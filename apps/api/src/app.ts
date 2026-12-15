@@ -1,0 +1,648 @@
+import { randomUUID } from "node:crypto";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import cookie from "@fastify/cookie";
+import cors from "@fastify/cors";
+import multipart from "@fastify/multipart";
+import { OPENAPI_SPEC, SUPPORTED_LOCALES, type LocaleCode, type ThemeMode } from "@funkonext/contracts";
+import {
+  ForgePlatform,
+  GUEST_ACTOR,
+  sanitizeInternalReturnTarget,
+  type AuthActor,
+  type PlatformOptions,
+} from "@funkonext/core";
+import { listCuratedFonts, parseSafeSvgGeometry } from "@funkonext/geometry";
+import {
+  CURATED_LABEL_TEMPLATES,
+  previewLabelsCsvBatch,
+  registerLabelsModule,
+  runLabelsCsvBatch,
+  type CsvBatchMapping,
+  type CsvManualOverride,
+  type LabelParameters,
+} from "@funkonext/module-labels";
+import {
+  CURATED_SPARE_PART_TEMPLATES,
+  SPARE_MEASUREMENT_SCHEMAS,
+  registerSparePartsModule,
+} from "@funkonext/module-spare-parts";
+
+const SESSION_COOKIE = "fnx_session";
+
+declare module "fastify" {
+  interface FastifyRequest {
+    actor: AuthActor;
+    sessionId?: string;
+    csrfToken?: string;
+    requestId: string;
+  }
+}
+
+export interface ApiAppResult {
+  app: FastifyInstance;
+  platform: ForgePlatform;
+}
+
+export function createApiApp(options: PlatformOptions & { platform?: ForgePlatform } = {}): ApiAppResult {
+  const platform = options.platform ?? new ForgePlatform(options);
+  registerLabelsModule(platform);
+  registerSparePartsModule(platform);
+  const app = Fastify({ logger: false, bodyLimit: 12 * 1024 * 1024 });
+
+  app.register(cookie);
+  app.register(cors, { origin: true, credentials: true });
+  app.register(multipart, { limits: { fileSize: 9 * 1024 * 1024, files: 1 } });
+
+  app.addHook("onRequest", async (req: FastifyRequest, reply: FastifyReply) => {
+    req.requestId = randomUUID();
+    reply.header("X-Request-Id", req.requestId);
+    const token = req.cookies?.[SESSION_COOKIE];
+    const auth = platform.identity.authenticateSession(token);
+    if (auth) {
+      req.actor = auth.actor;
+      req.sessionId = auth.sessionId;
+      req.csrfToken = auth.csrfToken;
+    } else {
+      req.actor = GUEST_ACTOR;
+    }
+    // Never allow shared caches/CDNs to store authenticated or private responses (F40)
+    if (!req.url.startsWith("/api/v1/public/") && req.url !== "/api/v1/health" && req.url !== "/api/v1/openapi.json") {
+      reply.header("Cache-Control", "private, no-store");
+    }
+  });
+
+  // CSRF check for mutating authenticated requests
+  app.addHook("preHandler", async (req: FastifyRequest, reply: FastifyReply) => {
+    const isMutating = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method);
+    const isAuthBootstrapOrLogin =
+      req.url.startsWith("/api/v1/auth/login") ||
+      req.url.startsWith("/api/v1/auth/register") ||
+      req.url.startsWith("/api/v1/auth/verify-email") ||
+      req.url.startsWith("/api/v1/auth/resend-verification") ||
+      req.url.startsWith("/api/v1/auth/password/reset") ||
+      req.url.startsWith("/api/v1/auth/bootstrap-admin");
+    if (isMutating && req.sessionId && !isAuthBootstrapOrLogin) {
+      const provided = String(req.headers["x-csrf-token"] || "");
+      if (!provided || provided !== req.csrfToken) {
+        return reply.code(403).send({
+          code: "CORE.CSRF_INVALID",
+          message: "Ungültiges oder fehlendes CSRF-Token.",
+          requestId: req.requestId,
+        });
+      }
+    }
+  });
+
+  app.setErrorHandler((err: Error & { statusCode?: number; code?: string; issues?: unknown; serverState?: unknown }, req, reply) => {
+    const rawMsg = err.message || "Unbekannter Fehler";
+    const codeMatch = rawMsg.match(/^((?:CORE|LABEL|SPARE)\.[A-Z0-9_]+):\s*(.*)$/);
+    const code = err.code || codeMatch?.[1] || "CORE.INTERNAL_ERROR";
+    const message = codeMatch?.[2] || rawMsg;
+    const status =
+      err.statusCode ||
+      (code.includes("AUTH_REQUIRED") || code.includes("INVALID_CREDENTIALS")
+        ? 401
+        : code.includes("FORBIDDEN") || code.includes("MFA_REQUIRED") || code.includes("CAP_EXCEEDED") || code.includes("LAST_ADMIN")
+          ? 403
+          : code.includes("NOT_FOUND") || code.includes("WITHDRAWN")
+            ? 404
+            : code.includes("CONFLICT")
+              ? 409
+              : code.includes("RATE_LIMIT")
+                ? 429
+                : 400);
+    reply.code(status).send({
+      code,
+      message,
+      requestId: req.requestId,
+      ...(err.issues ? { issues: err.issues } : {}),
+      ...(err.serverState ? { serverState: err.serverState } : {}),
+    });
+  });
+
+  // === HEALTH & OPENAPI ===
+  app.get("/api/v1/health", async () => ({
+    status: "ok",
+    contractVersion: OPENAPI_SPEC.info.version,
+    storageAvailable: platform.store.available,
+    mailMode: platform.identity.mailTransport.mode,
+    timestamp: new Date().toISOString(),
+  }));
+
+  app.get("/api/v1/openapi.json", async () => OPENAPI_SPEC);
+
+  // === PUBLIC ROUTES (Guest-safe projection ONLY — F02) ===
+  app.get("/api/v1/public/home", async () => ({
+    productName: "Funkonext Forge",
+    freeStatement: "100 % kostenlos · Kein Abo · Keine Wasserzeichen",
+    publicCollectionsCount: platform.catalog.listPublicCollections().length,
+    featuredCollections: platform.catalog.listPublicCollections().slice(0, 6),
+  }));
+
+  app.get("/api/v1/public/collections", async () => ({
+    items: platform.catalog.listPublicCollections(),
+  }));
+
+  app.get("/api/v1/public/collections/:slug", async (req, reply) => {
+    const { slug } = req.params as { slug: string };
+    const item = platform.catalog.getPublicCollectionDetail(slug);
+    if (!item) {
+      return reply.code(404).send({
+        code: "CORE.TEMPLATE_NOT_FOUND",
+        message: "Öffentliche Vorlage nicht gefunden oder zurückgezogen.",
+        requestId: req.requestId,
+      });
+    }
+    return { item };
+  });
+
+  app.get("/api/v1/public/faq", async (req) => {
+    const { locale } = req.query as { locale?: string };
+    const loc = SUPPORTED_LOCALES.includes(locale as LocaleCode) ? (locale as LocaleCode) : "de";
+    return { locale: loc, items: platform.listFaq(loc) };
+  });
+
+  // === AUTH & IDENTITY ===
+  app.post("/api/v1/auth/bootstrap-admin", async (req) => {
+    const body = req.body as { email: string; password: string; displayName: string; bootstrapToken: string };
+    const expected = process.env.FORGE_ADMIN_BOOTSTRAP_TOKEN || "";
+    return platform.identity.bootstrapInitialAdmin({ ...body, expectedBootstrapToken: expected });
+  });
+
+  app.post("/api/v1/auth/register", async (req, reply) => {
+    const body = req.body as { email: string; password: string; displayName: string; locale?: LocaleCode };
+    const res = platform.identity.register(body);
+    return reply.code(201).send(res);
+  });
+
+  app.post("/api/v1/auth/verify-email", async (req) => {
+    const body = req.body as { token: string };
+    return platform.identity.verifyEmail(body.token);
+  });
+
+  app.post("/api/v1/auth/resend-verification", async (req) => {
+    const body = req.body as { email: string };
+    return platform.identity.resendVerification(body.email);
+  });
+
+  app.post("/api/v1/auth/login", async (req, reply) => {
+    const body = req.body as { email: string; password: string; totpCode?: string; recoveryCode?: string; returnTo?: string };
+    const session = platform.identity.login({
+      email: body.email,
+      password: body.password,
+      totpCode: body.totpCode,
+      recoveryCode: body.recoveryCode,
+      userAgent: String(req.headers["user-agent"] || ""),
+    });
+    reply.setCookie(SESSION_COOKIE, session.sessionToken, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/",
+      maxAge: 7 * 24 * 3600,
+    });
+    const safeReturnTo = sanitizeInternalReturnTarget(body.returnTo);
+    return {
+      user: session.user,
+      csrfToken: session.csrfToken,
+      returnTo: safeReturnTo,
+    };
+  });
+
+  app.post("/api/v1/auth/logout", async (req, reply) => {
+    if (req.actor.userId && req.sessionId) {
+      platform.identity.revokeSession(req.actor.userId, req.sessionId);
+    }
+    reply.clearCookie(SESSION_COOKIE, { path: "/" });
+    return { ok: true };
+  });
+
+  app.get("/api/v1/auth/me", async (req) => {
+    if (!req.actor.userId) {
+      return { authenticated: false, role: "guest", capabilities: platform.policy.listCapabilities(GUEST_ACTOR) };
+    }
+    const row = platform.db.db
+      .prepare("SELECT id, email, display_name, role, account_state, locale, theme, mfa_enabled, profile_bio FROM users WHERE id = ?")
+      .get(req.actor.userId) as Record<string, unknown> | undefined;
+    if (!row) return { authenticated: false, role: "guest", capabilities: ["public.browse"] };
+    return {
+      authenticated: true,
+      csrfToken: req.csrfToken,
+      user: {
+        id: row.id,
+        email: row.email,
+        displayName: row.display_name,
+        role: row.role,
+        accountState: row.account_state,
+        locale: row.locale,
+        theme: row.theme,
+        mfaEnabled: Boolean(row.mfa_enabled),
+        mfaVerified: req.actor.mfaVerified,
+        bio: row.profile_bio,
+      },
+      capabilities: platform.policy.listCapabilities(req.actor),
+    };
+  });
+
+  app.get("/api/v1/auth/sessions", async (req) => {
+    platform.policy.assert(req.actor, "account.manage.own");
+    return { currentSessionId: req.sessionId, sessions: platform.identity.listSessions(req.actor.userId!) };
+  });
+
+  app.delete("/api/v1/auth/sessions/:sessionId", async (req) => {
+    platform.policy.assert(req.actor, "account.manage.own");
+    const { sessionId } = req.params as { sessionId: string };
+    platform.identity.revokeSession(req.actor.userId!, sessionId);
+    return { ok: true };
+  });
+
+  app.post("/api/v1/auth/password/reset-request", async (req) => {
+    const body = req.body as { email: string };
+    return platform.identity.requestPasswordReset(body.email);
+  });
+
+  app.post("/api/v1/auth/password/reset-confirm", async (req) => {
+    const body = req.body as { token: string; newPassword: string };
+    return platform.identity.confirmPasswordReset(body.token, body.newPassword);
+  });
+
+  app.post("/api/v1/auth/mfa/enroll", async (req) => {
+    platform.policy.assert(req.actor, "account.manage.own");
+    return platform.identity.enrollMfa(req.actor.userId!);
+  });
+
+  app.post("/api/v1/auth/mfa/verify", async (req) => {
+    platform.policy.assert(req.actor, "account.manage.own");
+    const body = req.body as { code: string };
+    return platform.identity.verifyAndActivateMfa(req.actor.userId!, req.sessionId!, body.code);
+  });
+
+  app.patch("/api/v1/auth/preferences", async (req) => {
+    platform.policy.assert(req.actor, "account.manage.own");
+    const body = req.body as { displayName?: string; locale?: LocaleCode; theme?: ThemeMode; bio?: string };
+    return platform.identity.updatePreferences(req.actor.userId!, body);
+  });
+
+  // === PROJECTS, REVISIONS, GEOMETRY & EXPORTS ===
+  app.get("/api/v1/projects", async (req) => {
+    const q = req.query as { query?: string; moduleId?: string; folder?: string; tag?: string; favorite?: string };
+    return {
+      items: platform.projects.listOwn(req.actor, {
+        query: q.query,
+        moduleId: q.moduleId,
+        folder: q.folder,
+        tag: q.tag,
+        favorite: q.favorite === "true",
+      }),
+    };
+  });
+
+  app.post("/api/v1/projects", async (req, reply) => {
+    const body = req.body as Parameters<typeof platform.projects.create>[1];
+    return reply.code(201).send(platform.projects.create(req.actor, body));
+  });
+
+  app.post("/api/v1/projects/from-public/:slug", async (req, reply) => {
+    const { slug } = req.params as { slug: string };
+    return reply.code(201).send(platform.catalog.copyPublicTemplateForMember(req.actor, slug, platform.projects));
+  });
+
+  app.post("/api/v1/projects/import", async (req, reply) => {
+    return reply.code(201).send(platform.projects.importTransferPackage(req.actor, req.body));
+  });
+
+  app.get("/api/v1/projects/:projectId", async (req) => {
+    const { projectId } = req.params as { projectId: string };
+    const { shareCode, revisionId } = req.query as { shareCode?: string; revisionId?: string };
+    return { project: platform.projects.getProject(req.actor, projectId, { shareCode, revisionId }) };
+  });
+
+  app.patch("/api/v1/projects/:projectId", async (req) => {
+    const { projectId } = req.params as { projectId: string };
+    return platform.projects.updateMeta(req.actor, projectId, req.body as Record<string, unknown>);
+  });
+
+  app.post("/api/v1/projects/:projectId/revisions", async (req, reply) => {
+    const { projectId } = req.params as { projectId: string };
+    return reply.code(201).send(platform.projects.saveRevision(req.actor, projectId, req.body as Parameters<typeof platform.projects.saveRevision>[2]));
+  });
+
+  app.post("/api/v1/projects/:projectId/restore/:revisionId", async (req, reply) => {
+    const { projectId, revisionId } = req.params as { projectId: string; revisionId: string };
+    return reply.code(201).send(platform.projects.restoreRevision(req.actor, projectId, revisionId));
+  });
+
+  app.post("/api/v1/projects/:projectId/geometry/preview", async (req) => {
+    const { projectId } = req.params as { projectId: string };
+    const proj = platform.projects.getProject(req.actor, projectId);
+    const body = (req.body || {}) as { parameters?: Record<string, unknown>; revisionId?: string; qualityProfile?: "preview" | "standard" };
+    const rev = platform.projects.getRevisionRow(body.revisionId || proj.currentRevisionId);
+    return platform.geometry.execute({
+      revisionId: rev.revisionId,
+      actorUserId: req.actor.userId ?? undefined,
+      purpose: "preview",
+      moduleId: rev.moduleId,
+      moduleVersion: rev.moduleVersion,
+      qualityProfile: body.qualityProfile ?? "preview",
+      parameters: body.parameters ?? rev.parameters,
+    });
+  });
+
+  app.post("/api/v1/projects/:projectId/exports", async (req, reply) => {
+    const { projectId } = req.params as { projectId: string };
+    const body = req.body as Omit<Parameters<typeof platform.exports.createAndRunExport>[1], "projectId">;
+    return reply.code(201).send(await platform.exports.createAndRunExport(req.actor, { ...body, projectId }));
+  });
+
+  app.post("/api/v1/projects/:projectId/shares", async (req, reply) => {
+    const { projectId } = req.params as { projectId: string };
+    return reply.code(201).send(platform.projects.createShare(req.actor, projectId, (req.body || {}) as Record<string, unknown>));
+  });
+
+  app.delete("/api/v1/shares/:shareId", async (req) => {
+    const { shareId } = req.params as { shareId: string };
+    return platform.projects.revokeShare(req.actor, shareId);
+  });
+
+  app.get("/api/v1/exports", async (req) => ({ items: platform.exports.listOwn(req.actor) }));
+
+  app.post("/api/v1/exports/:jobId/cancel", async (req) => {
+    const { jobId } = req.params as { jobId: string };
+    return platform.exports.cancelJob(req.actor, jobId);
+  });
+
+  app.get("/api/v1/exports/:jobId/download", async (req, reply) => {
+    const { jobId } = req.params as { jobId: string };
+    const file = platform.exports.downloadExport(req.actor, jobId);
+    reply.header("Content-Disposition", `attachment; filename="${file.filename}"`);
+    reply.header("X-Content-SHA256", file.sha256);
+    reply.type("application/octet-stream");
+    return reply.send(Buffer.from(file.bytes));
+  });
+
+  // === ASSETS, REFERENCE OBJECTS, PROFILES, FIT TESTS, BATCHES, JOURNAL ===
+  app.get("/api/v1/assets", async (req) => ({ items: platform.assets.listOwn(req.actor) }));
+  app.post("/api/v1/assets", async (req, reply) => {
+    const file = await req.file();
+    if (!file) throw new Error("CORE.ASSET_MISSING: Keine Datei im Upload enthalten.");
+    const buf = await file.toBuffer();
+    return reply.code(201).send(
+      platform.assets.upload(req.actor, {
+        bytes: new Uint8Array(buf),
+        originalFilename: file.filename,
+        declaredMediaType: file.mimetype,
+      })
+    );
+  });
+
+  app.get("/api/v1/assets/:assetId/content", async (req, reply) => {
+    const { assetId } = req.params as { assetId: string };
+    const asset = platform.assets.readAuthorizedBytes(req.actor, assetId);
+    reply.header("Content-Disposition", `inline; filename="${asset.filename}"`);
+    reply.type(asset.mediaType);
+    return reply.send(Buffer.from(asset.bytes));
+  });
+
+  app.get("/api/v1/objects", async (req) => ({ items: platform.referenceObjects.listOwn(req.actor) }));
+  app.post("/api/v1/objects", async (req, reply) => {
+    return reply.code(201).send(platform.referenceObjects.create(req.actor, req.body as Parameters<typeof platform.referenceObjects.create>[1]));
+  });
+  app.post("/api/v1/objects/:objectId/revisions", async (req, reply) => {
+    const { objectId } = req.params as { objectId: string };
+    return reply.code(201).send(
+      platform.referenceObjects.createRevision(req.actor, objectId, req.body as Parameters<typeof platform.referenceObjects.createRevision>[2])
+    );
+  });
+
+  app.get("/api/v1/print-profiles", async (req) => ({ items: platform.printProfiles.listAvailable(req.actor) }));
+  app.post("/api/v1/print-profiles", async (req, reply) => {
+    return reply.code(201).send(platform.printProfiles.create(req.actor, req.body as Parameters<typeof platform.printProfiles.create>[1]));
+  });
+
+  app.post("/api/v1/fit-tests", async (req, reply) => {
+    return reply.code(201).send(await platform.fitTests.create(req.actor, req.body as Parameters<typeof platform.fitTests.create>[1]));
+  });
+  app.post("/api/v1/fit-tests/:fitTestId/result", async (req) => {
+    const { fitTestId } = req.params as { fitTestId: string };
+    return platform.fitTests.recordPrintedResult(req.actor, fitTestId, req.body as Parameters<typeof platform.fitTests.recordPrintedResult>[2]);
+  });
+  app.post("/api/v1/fit-tests/:fitTestId/apply", async (req) => {
+    const { fitTestId } = req.params as { fitTestId: string };
+    const { variantId } = req.body as { variantId: string };
+    return platform.fitTests.applyVariantAsNewRevision(req.actor, fitTestId, variantId);
+  });
+
+  app.post("/api/v1/batches", async (req, reply) => {
+    return reply.code(201).send(await platform.batches.runBatch(req.actor, req.body as Parameters<typeof platform.batches.runBatch>[1]));
+  });
+
+  app.get("/api/v1/batches/:batchId/download", async (req, reply) => {
+    const { batchId } = req.params as { batchId: string };
+    const dl = platform.batches.downloadBatch(req.actor, batchId);
+    reply.header("Content-Disposition", `attachment; filename="${dl.filename}"`);
+    reply.type("application/zip");
+    return reply.send(Buffer.from(dl.bytes));
+  });
+
+  // === LABELS MODULE ENDPOINTS (Authenticated /api/v1 ONLY — never accessible to guests) ===
+  app.get("/api/v1/labels/fonts", async (req) => {
+    platform.policy.assert(req.actor, "project.read.own");
+    return {
+      items: listCuratedFonts().map(({ filePath: _fp, ...meta }) => meta),
+    };
+  });
+
+  app.get("/api/v1/labels/templates", async (req) => {
+    platform.policy.assert(req.actor, "project.read.own");
+    return { items: CURATED_LABEL_TEMPLATES };
+  });
+
+  app.post("/api/v1/labels/svg-report", async (req) => {
+    platform.policy.assert(req.actor, "library.manage.own");
+    const body = req.body as { assetId?: string; svgText?: string };
+    let svgText = body.svgText ?? "";
+    if (body.assetId) {
+      const asset = platform.assets.readAuthorizedBytes(req.actor, body.assetId);
+      svgText = new TextDecoder("utf-8").decode(asset.bytes);
+    }
+    const { polygons: _polys, ...report } = parseSafeSvgGeometry(svgText);
+    return { report };
+  });
+
+  app.post("/api/v1/labels/batches/csv-preview", async (req) => {
+    platform.policy.assert(req.actor, "batches.manage.own");
+    const body = req.body as {
+      projectId: string;
+      baseRevisionId?: string;
+      csvText: string;
+      mapping: CsvBatchMapping;
+      format?: "stl" | "3mf";
+      manualOverrides?: CsvManualOverride[];
+      rowKeyColumn?: string;
+    };
+    const proj = platform.projects.getProject(req.actor, body.projectId);
+    const rev = platform.projects.getRevisionRow(body.baseRevisionId || proj.currentRevisionId);
+    return previewLabelsCsvBatch({
+      baseParameters: rev.parameters as unknown as LabelParameters,
+      csvText: body.csvText,
+      mapping: body.mapping,
+      format: body.format,
+      manualOverrides: body.manualOverrides,
+      rowKeyColumn: body.rowKeyColumn,
+    });
+  });
+
+  app.post("/api/v1/labels/batches/csv-run", async (req, reply) => {
+    platform.policy.assert(req.actor, "batches.manage.own");
+    const body = req.body as Parameters<typeof runLabelsCsvBatch>[2];
+    return reply.code(201).send(await runLabelsCsvBatch(platform, req.actor, body));
+  });
+
+  app.get("/api/v1/moderation/checklist/:moduleId", async (req) => {
+    platform.policy.assert(req.actor, "moderation.access");
+    const { moduleId } = req.params as { moduleId: string };
+    const impl = platform.registry.get(moduleId);
+    return { moduleId, items: impl?.moderationChecklist ?? [] };
+  });
+
+  // === SPARE-PARTS MODULE ENDPOINTS (Authenticated /api/v1 ONLY — never accessible to guests) ===
+  app.get("/api/v1/spare-parts/templates", async (req) => {
+    platform.policy.assert(req.actor, "project.read.own");
+    return { items: CURATED_SPARE_PART_TEMPLATES };
+  });
+
+  app.get("/api/v1/spare-parts/measurement-schemas", async (req) => {
+    platform.policy.assert(req.actor, "project.read.own");
+    return { items: SPARE_MEASUREMENT_SCHEMAS };
+  });
+
+  app.get("/api/v1/journal", async (req) => ({ items: platform.journal.listOwn(req.actor) }));
+  app.post("/api/v1/journal", async (req, reply) => {
+    return reply.code(201).send(platform.journal.addEntry(req.actor, req.body as Parameters<typeof platform.journal.addEntry>[1]));
+  });
+
+  // === COMMUNITY, NOTIFICATIONS, SUPPORT ===
+  app.get("/api/v1/community/posts", async (req) => ({ items: platform.community.listPublishedPosts(req.actor) }));
+  app.post("/api/v1/community/submissions", async (req, reply) => {
+    return reply.code(201).send(platform.community.submitProject(req.actor, req.body as Parameters<typeof platform.community.submitProject>[1]));
+  });
+  app.post("/api/v1/community/submissions/:submissionId/withdraw", async (req) => {
+    const { submissionId } = req.params as { submissionId: string };
+    return platform.community.withdrawSubmission(req.actor, submissionId);
+  });
+  app.post("/api/v1/community/posts/:postId/remix", async (req, reply) => {
+    const { postId } = req.params as { postId: string };
+    return reply.code(201).send(platform.community.remixPost(req.actor, postId));
+  });
+  app.post("/api/v1/community/posts/:postId/comments", async (req, reply) => {
+    const { postId } = req.params as { postId: string };
+    const { body } = req.body as { body: string };
+    return reply.code(201).send(platform.community.addComment(req.actor, postId, body));
+  });
+  app.post("/api/v1/community/posts/:postId/reactions", async (req) => {
+    const { postId } = req.params as { postId: string };
+    return platform.community.toggleReaction(req.actor, postId);
+  });
+  app.post("/api/v1/community/reports", async (req, reply) => {
+    return reply.code(201).send(platform.community.reportContent(req.actor, req.body as Parameters<typeof platform.community.reportContent>[1]));
+  });
+  app.post("/api/v1/community/appeals", async (req, reply) => {
+    const { decisionId, reason } = req.body as { decisionId: string; reason: string };
+    return reply.code(201).send(platform.moderation.fileAppeal(req.actor, decisionId, reason));
+  });
+
+  app.get("/api/v1/notifications", async (req) => ({ items: platform.notifications.listOwn(req.actor) }));
+  app.post("/api/v1/notifications/:id/read", async (req) => {
+    const { id } = req.params as { id: string };
+    return platform.notifications.markRead(req.actor, id);
+  });
+
+  app.get("/api/v1/support/tickets", async (req) => ({ items: platform.support.listOwnTickets(req.actor) }));
+  app.post("/api/v1/support/tickets", async (req, reply) => {
+    return reply.code(201).send(platform.support.createTicket(req.actor, req.body as Parameters<typeof platform.support.createTicket>[1]));
+  });
+
+  // === MODERATION (Requires moderator/admin + MFA) ===
+  app.get("/api/v1/moderation/queue", async (req) => ({
+    items: platform.moderation.listQueue(req.actor, req.query as Record<string, string>),
+  }));
+  app.post("/api/v1/moderation/cases/:caseId/claim", async (req) => {
+    const { caseId } = req.params as { caseId: string };
+    return platform.moderation.claimCase(req.actor, caseId);
+  });
+  app.post("/api/v1/moderation/cases/:caseId/decide", async (req) => {
+    const { caseId } = req.params as { caseId: string };
+    return platform.moderation.decideSubmission(req.actor, caseId, req.body as Parameters<typeof platform.moderation.decideSubmission>[2]);
+  });
+  app.post("/api/v1/moderation/restrictions", async (req, reply) => {
+    return reply.code(201).send(platform.moderation.issueRestriction(req.actor, req.body as Parameters<typeof platform.moderation.issueRestriction>[1]));
+  });
+  app.post("/api/v1/moderation/appeals/:appealId/decide", async (req) => {
+    const { appealId } = req.params as { appealId: string };
+    return platform.moderation.decideAppeal(req.actor, appealId, req.body as Parameters<typeof platform.moderation.decideAppeal>[2]);
+  });
+
+  // === ADMINISTRATION (Requires admin + MFA) ===
+  app.get("/api/v1/admin/users", async (req) => {
+    const { query } = req.query as { query?: string };
+    return { items: platform.admin.listUsers(req.actor, query) };
+  });
+  app.post("/api/v1/admin/users/:userId/role", async (req) => {
+    const { userId } = req.params as { userId: string };
+    const body = req.body as Omit<Parameters<typeof platform.admin.setUserRole>[1], "targetUserId">;
+    return platform.admin.setUserRole(req.actor, { ...body, targetUserId: userId });
+  });
+  app.post("/api/v1/admin/users/:userId/state", async (req) => {
+    const { userId } = req.params as { userId: string };
+    const body = req.body as { state: "active" | "suspended" | "deletion_pending"; reason: string };
+    return platform.admin.setAccountState(req.actor, userId, body.state, body.reason);
+  });
+  app.get("/api/v1/admin/modules", async (req) => {
+    platform.policy.assert(req.actor, "module.manage");
+    return { items: platform.registry.listAllReleases() };
+  });
+  app.post("/api/v1/admin/modules/:moduleId/:moduleVersion/toggle", async (req) => {
+    const { moduleId, moduleVersion } = req.params as { moduleId: string; moduleVersion: string };
+    const { enabled } = req.body as { enabled: boolean };
+    return platform.admin.toggleModuleRelease(req.actor, moduleId, moduleVersion, enabled);
+  });
+  app.get("/api/v1/admin/standards", async (req) => {
+    platform.policy.assert(req.actor, "standards.manage");
+    return { items: platform.catalog.listStandards() };
+  });
+  app.post("/api/v1/admin/standards", async (req, reply) => {
+    return reply.code(201).send(platform.catalog.registerStandard(req.actor, req.body as Parameters<typeof platform.catalog.registerStandard>[1]));
+  });
+  app.post("/api/v1/admin/catalog/public", async (req, reply) => {
+    return reply.code(201).send(platform.catalog.publishPublicCatalogEntry(req.actor, req.body as Parameters<typeof platform.catalog.publishPublicCatalogEntry>[1]));
+  });
+  app.get("/api/v1/admin/support/tickets", async (req) => ({ items: platform.support.listAllTickets(req.actor) }));
+  app.post("/api/v1/admin/support/tickets/:ticketId/reply", async (req) => {
+    const { ticketId } = req.params as { ticketId: string };
+    return platform.support.replyAsAdmin(req.actor, ticketId, req.body as Parameters<typeof platform.support.replyAsAdmin>[2]);
+  });
+  app.get("/api/v1/admin/settings", async (req) => ({ items: platform.admin.listSettings(req.actor) }));
+  app.put("/api/v1/admin/settings/:key", async (req) => {
+    const { key } = req.params as { key: string };
+    return platform.admin.updateSetting(req.actor, key, req.body as Record<string, unknown>);
+  });
+  app.put("/api/v1/admin/translations", async (req) => {
+    const body = req.body as { locale: LocaleCode; key: string; value: string };
+    return platform.admin.setTranslationOverride(req.actor, body.locale, body.key, body.value);
+  });
+  app.get("/api/v1/admin/operations", async (req) => platform.admin.getOperationsSummary(req.actor));
+  app.post("/api/v1/privacy/export", async (req) => platform.admin.exportOwnAccountData(req.actor));
+  app.post("/api/v1/privacy/delete-request", async (req) => {
+    platform.policy.assert(req.actor, "account.manage.own");
+    return platform.identity.requestAccountDeletion(req.actor.userId!);
+  });
+  app.post("/api/v1/privacy/delete-cancel", async (req) => {
+    platform.policy.assert(req.actor, "account.manage.own");
+    return platform.identity.cancelAccountDeletion(req.actor.userId!);
+  });
+  app.get("/api/v1/admin/audit", async (req) => ({
+    items: platform.audit.query(req.actor, req.query as Record<string, string>),
+  }));
+
+  return { app, platform };
+}

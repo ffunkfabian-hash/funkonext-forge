@@ -1,0 +1,13 @@
+{
+  "name": "@funkonext/worker",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@funkonext/contracts": "1.0.0",
+    "@funkonext/core": "1.0.0",
+    "@funkonext/geometry": "1.0.0",
+    "@funkonext/module-labels": "1.0.0",
+    "@funkonext/module-spare-parts": "1.0.0"
+  }
+}

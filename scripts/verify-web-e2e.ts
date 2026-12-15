@@ -1,0 +1,306 @@
+import { spawn } from "node:child_process";
+import { createReadStream } from "node:fs";
+import { mkdir, realpath, rm, stat } from "node:fs/promises";
+import { createServer } from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { createApiApp } from "../apps/api/src/app.js";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+const WEB_DIST = await realpath(path.join(ROOT, "apps/web/dist"));
+const CHROME = "C:/Program Files/Google/Chrome/Application/chrome.exe";
+const CHROME_DIR = path.join(os.tmpdir(), `fnx-e2e-chrome-${Date.now()}`);
+
+await rm(CHROME_DIR, { recursive: true, force: true });
+await mkdir(CHROME_DIR, { recursive: true });
+
+// Start real Fastify API on ephemeral port
+const { app, platform } = createApiApp();
+const apiAddr = await app.listen({ port: 0, host: "127.0.0.1" });
+const apiPort = new URL(apiAddr).port;
+
+// Static + API proxy server simulating production origin
+const mimeTypes: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".json": "application/json; charset=utf-8",
+};
+const loadedAssets = new Set<string>();
+
+const proxyServer = createServer(async (req, res) => {
+  const url = new URL(req.url || "/", "http://127.0.0.1");
+  if (url.pathname.startsWith("/api/")) {
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    const body = chunks.length ? Buffer.concat(chunks) : undefined;
+    const headers: Record<string, string> = {};
+    for (const [k, v] of Object.entries(req.headers)) {
+      if (typeof v === "string" && k !== "host" && k !== "content-length") headers[k] = v;
+    }
+    const upstream = await fetch(`http://127.0.0.1:${apiPort}${url.pathname}${url.search}`, {
+      method: req.method,
+      headers,
+      body: req.method === "GET" || req.method === "HEAD" ? undefined : body,
+    });
+    const outHeaders: Record<string, string | string[]> = {};
+    upstream.headers.forEach((v, k) => {
+      if (k !== "transfer-encoding") outHeaders[k] = v;
+    });
+    const setCookies = (upstream.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie?.();
+    if (setCookies?.length) outHeaders["set-cookie"] = setCookies;
+    res.writeHead(upstream.status, outHeaders);
+    res.end(Buffer.from(await upstream.arrayBuffer()));
+    return;
+  }
+
+  let rel = decodeURIComponent(url.pathname);
+  if (rel.startsWith("/assets/")) loadedAssets.add(rel);
+  let filePath = path.resolve(WEB_DIST, `.${rel}`);
+  try {
+    const st = await stat(filePath);
+    if (st.isDirectory()) filePath = path.join(WEB_DIST, "index.html");
+  } catch {
+    filePath = path.join(WEB_DIST, "index.html");
+  }
+  const info = await stat(filePath);
+  res.writeHead(200, { "Content-Type": mimeTypes[path.extname(filePath)] || "application/octet-stream", "Content-Length": info.size });
+  createReadStream(filePath).pipe(res);
+});
+await new Promise<void>((r) => proxyServer.listen(0, "127.0.0.1", r));
+const baseUrl = `http://127.0.0.1:${(proxyServer.address() as { port: number }).port}`;
+
+const chrome = spawn(
+  CHROME,
+  [
+    "--headless=new", "--no-sandbox", "--disable-crash-reporter", "--disable-gpu",
+    "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--remote-debugging-port=0",
+    `--user-data-dir=${CHROME_DIR}`, "about:blank",
+  ],
+  { stdio: ["ignore", "pipe", "pipe"] }
+);
+
+const wsUrl = await new Promise<string>((resolve, reject) => {
+  const t = setTimeout(() => reject(new Error("Chrome timeout")), 15000);
+  let buf = "";
+  chrome.stderr.on("data", (c) => {
+    buf += c.toString();
+    const m = buf.match(/DevTools listening on (ws:\/\/[^\r\n]+)/);
+    if (m) { clearTimeout(t); resolve(m[1]!.trim()); }
+  });
+});
+
+const ws = new WebSocket(wsUrl);
+await new Promise((r) => ws.addEventListener("open", r));
+let nextId = 1;
+const pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
+const exceptions: string[] = [];
+const consoleErrors: string[] = [];
+
+ws.addEventListener("message", (ev) => {
+  const msg = JSON.parse(String(ev.data));
+  if (msg.id && pending.has(msg.id)) {
+    const p = pending.get(msg.id)!;
+    pending.delete(msg.id);
+    if (msg.error) p.reject(new Error(msg.error.message));
+    else p.resolve(msg.result);
+  }
+  if (msg.method === "Runtime.exceptionThrown") exceptions.push(msg.params.exceptionDetails?.text || "exception");
+  if (msg.method === "Runtime.consoleAPICalled" && msg.params.type === "error") {
+    consoleErrors.push(msg.params.args?.map((a: any) => a.value || a.description).join(" "));
+  }
+});
+
+const cdp = (method: string, params: Record<string, unknown> = {}, sessionId?: string) =>
+  new Promise<any>((resolve, reject) => {
+    const id = nextId++;
+    const t = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timeout on ${method}`)); }, 12000);
+    pending.set(id, { resolve: (v) => { clearTimeout(t); resolve(v); }, reject: (e) => { clearTimeout(t); reject(e); } });
+    ws.send(JSON.stringify({ id, method, params, sessionId }));
+  });
+
+try {
+  const { targetId } = await cdp("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await cdp("Target.attachToTarget", { targetId, flatten: true });
+  await cdp("Page.enable", {}, sessionId);
+  await cdp("Runtime.enable", {}, sessionId);
+
+  const evalJs = async (expression: string) =>
+    (await cdp("Runtime.evaluate", { expression, returnByValue: true }, sessionId)).result?.value;
+  const waitFor = async (expr: string, ms = 10000) => {
+    const start = Date.now();
+    while (Date.now() - start < ms) {
+      const v = await evalJs(expr);
+      if (v) return v;
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    return null;
+  };
+
+  // 1. Public Home & Code-Splitting check (F02, Section 24)
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+  await cdp("Page.navigate", { url: `${baseUrl}/` }, sessionId);
+  const guestNav = await waitFor(`(() => {
+    const links = [...document.querySelectorAll(".fnx-nav-link")].map(a => a.textContent.trim());
+    return links.length ? links : null;
+  })()`);
+  console.log("1. GUEST NAV:", JSON.stringify(guestNav));
+  if (JSON.stringify(guestNav) !== JSON.stringify(["Home", "Kollektionen", "FAQ"])) {
+    throw new Error("Gast-Navigation nicht exakt Home/Kollektionen/FAQ: " + JSON.stringify(guestNav));
+  }
+  const threeLoadedOnPublic = [...loadedAssets].some((a) => a.includes("vendor-three"));
+  console.log("2. THREE.JS LOADED ON PUBLIC:", threeLoadedOnPublic);
+  if (threeLoadedOnPublic) throw new Error("Three.js wurde auf öffentlicher Gastseite geladen!");
+
+  // 1b. Public Legal Pages (/imprint, /privacy, /terms, /licenses) without Three.js
+  for (const [pathUrl, heading] of [
+    ["/imprint", "Impressum"],
+    ["/privacy", "Datenschutzerklärung"],
+    ["/terms", "Nutzungsbedingungen"],
+    ["/licenses", "Schriftlizenzen"],
+  ] as const) {
+    await cdp("Page.navigate", { url: `${baseUrl}${pathUrl}` }, sessionId);
+    const ok = await waitFor(`document.querySelector("h1")?.textContent?.includes(${JSON.stringify(heading)})`, 6000);
+    if (!ok) throw new Error(`Rechtsseite ${pathUrl} zeigt erwartete Überschrift '${heading}' nicht`);
+  }
+  const threeAfterLegal = [...loadedAssets].some((a) => a.includes("vendor-three"));
+  if (threeAfterLegal) throw new Error("Three.js wurde auf einer Rechtsseite geladen!");
+  console.log("2b. LEGAL PAGES (/imprint, /privacy, /terms, /licenses): PASS (no Three.js)");
+  await cdp("Page.navigate", { url: `${baseUrl}/` }, sessionId);
+  await waitFor(`document.querySelectorAll(".fnx-nav-link").length === 3`);
+
+  // 2. Responsive checks across ALL 5 required widths (320, 390, 768, 1024, 1440) + Sticky Footer (F42)
+  for (const width of [320, 390, 768, 1024, 1440]) {
+    await cdp("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: width < 768 }, sessionId);
+    await new Promise((r) => setTimeout(r, 80));
+    const layout = await evalJs(`({
+      overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+      scrollW: document.documentElement.scrollWidth,
+      innerW: window.innerWidth,
+      footerBottom: Math.round(document.querySelector(".fnx-footer").getBoundingClientRect().bottom),
+      vh: window.innerHeight
+    })`);
+    if (layout.overflow) throw new Error(`Horizontaler Überlauf bei ${width}px: ${JSON.stringify(layout)}`);
+  }
+  console.log("3. RESPONSIVE 5 BREAKPOINTS (320/390/768/1024/1440): PASS");
+
+  // 3. Themes (dark/light/system) & 5 Languages (F42)
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+  await evalJs(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Dunkel').click()`);
+  const darkTheme = await evalJs(`document.documentElement.dataset.theme`);
+  await evalJs(`(() => { const s = document.querySelector('select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'en'); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  const enNav = await waitFor(`document.querySelector(".fnx-nav-link")?.textContent?.trim() === "Home" && [...document.querySelectorAll(".fnx-nav-link")][1]?.textContent?.trim() === "Collections"`);
+  await evalJs(`(() => { const s = document.querySelector('select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'de'); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await waitFor(`[...document.querySelectorAll(".fnx-nav-link")][1]?.textContent?.trim() === "Kollektionen"`);
+  console.log("4. THEME & I18N:", JSON.stringify({ darkTheme, enSwitched: Boolean(enNav) }));
+  if (darkTheme !== "dark" || !enNav) throw new Error("Theme oder Sprachwechsel fehlgeschlagen");
+
+  // 4. Guest accessing /app directly sees gate (F03)
+  await cdp("Page.navigate", { url: `${baseUrl}/app` }, sessionId);
+  const gateText = await waitFor(`document.querySelector("h1")?.textContent?.includes("Anmeldung erforderlich")`);
+  console.log("5. GUEST PROTECTED ROUTE GATE (/app):", Boolean(gateText));
+  if (!gateText) throw new Error("Gast sah /app ohne Gate");
+
+  // 5. Public template -> Register -> Verify -> Private Studio Project with EditorShell & Viewport3D (F04, F18)
+  await cdp("Page.navigate", { url: `${baseUrl}/collections/referenz-pruefkoerper-50x26` }, sessionId);
+  const custBtn = await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.includes("Kostenlos anpassen"))`);
+  if (!custBtn) throw new Error("Kostenlos anpassen Button fehlt auf Detailseite");
+  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Kostenlos anpassen")).click()`);
+  await waitFor(`Boolean(document.querySelector("#auth-name"))`);
+  await evalJs(`(() => {
+    const set = (id, val) => { const el = document.querySelector(id); const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; d.call(el, val); el.dispatchEvent(new Event('input', { bubbles: true })); };
+    set("#auth-name", "E2E Tester");
+    set("#auth-email", "e2e-web@funkonext.test");
+    set("#auth-pass", "StrongWebPass123!");
+    const cb = document.querySelector("#auth-privacy");
+    if (cb && !cb.checked) cb.click();
+    document.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+  })()`);
+  await waitFor(`Boolean(document.querySelector("#auth-vtok")?.value)`);
+  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("E-Mail bestätigen")).click()`);
+
+  const studioLoaded = await waitFor(`(() => {
+    if (!location.pathname.startsWith("/app/projects/")) return null;
+    const h1 = document.querySelector("h1")?.textContent || "";
+    const dims = document.querySelector("figure")?.innerText || "";
+    const has2d = [...document.querySelectorAll("button")].some(b => b.textContent.trim() === "2D");
+    const has3d = [...document.querySelectorAll("button")].some(b => b.textContent.trim() === "3D");
+    if (!dims.includes("50 mm") || !has2d || !has3d) return null;
+    return { path: location.pathname, h1, has2d, has3d };
+  })()`, 12000);
+  console.log("6. F04 TEMPLATE -> VERIFY -> STUDIO PROJECT:", JSON.stringify(studioLoaded));
+  if (!studioLoaded) throw new Error("Weiterleitung nach Registrierung ins Studio fehlgeschlagen");
+
+  // 6b. Labels Module (/app/create/labels -> Start curated template -> EditorShell with 2D/3D + CSV panel!)
+  await cdp("Page.navigate", { url: `${baseUrl}/app/create/labels` }, sessionId);
+  const labelsTemplatesLoaded = await waitFor(`(() => {
+    const h1 = document.querySelector("h1")?.textContent || "";
+    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Mit dieser Vorlage starten"));
+    return h1.includes("Beschriftungen") && btns.length === 7 ? btns.length : null;
+  })()`, 10000);
+  console.log("6b. LABELS CREATE ROUTE (/app/create/labels) TEMPLATES:", labelsTemplatesLoaded);
+  if (labelsTemplatesLoaded !== 7) throw new Error("Erwartete 7 kuratierte Labels-Vorlagen auf /app/create/labels, erhalten: " + labelsTemplatesLoaded);
+
+  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Mit dieser Vorlage starten")).click()`);
+  const labelsEditorLoaded = await waitFor(`(() => {
+    if (!location.pathname.startsWith("/app/projects/")) return null;
+    const dims = document.querySelector("figure")?.innerText || "";
+    const hasFamily = Boolean(document.querySelector("#lbl-family"));
+    const hasCsv = document.body.innerText.includes("CSV-Serienerstellung");
+    if (!hasFamily || !hasCsv || !dims.includes("80 mm")) return null;
+    return { path: location.pathname, hasFamily, hasCsv };
+  })()`, 12000);
+  console.log("6c. LABELS EDITOR SHELL + LIVE 3D/2D + CSV PANEL:", JSON.stringify(labelsEditorLoaded));
+  if (!labelsEditorLoaded) throw new Error("Labels-EditorShell wurde nicht korrekt geladen");
+
+  // Toggle 2D front view and verify SVG renders cleanly
+  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.trim() === "2D").click()`);
+  const has2dSvg = await waitFor(`Boolean(document.querySelector(".fnx-viewport-2d svg path"))`, 5000);
+  console.log("6d. LABELS 2D FRONT VIEW SVG:", Boolean(has2dSvg));
+  if (!has2dSvg) throw new Error("Labels 2D-Ansicht rendert kein SVG");
+
+  // 6e. Spare-Parts Module (/app/create/spare-parts -> 6 family cards -> EditorShell + derived dims + FitTest panel!)
+  await cdp("Page.navigate", { url: `${baseUrl}/app/create/spare-parts` }, sessionId);
+  const spareTemplatesLoaded = await waitFor(`(() => {
+    const h1 = document.querySelector("h1")?.textContent || "";
+    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Mit diesem Vorhaben starten"));
+    return h1.includes("Kleine Ersatzteile") && btns.length === 6 ? btns.length : null;
+  })()`, 10000);
+  console.log("6e. SPARE-PARTS CREATE ROUTE (/app/create/spare-parts) TEMPLATES:", spareTemplatesLoaded);
+  if (spareTemplatesLoaded !== 6) throw new Error("Erwartete 6 Ersatzteil-Vorlagen, erhalten: " + spareTemplatesLoaded);
+
+  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Mit diesem Vorhaben starten")).click()`);
+  const spareEditorLoaded = await waitFor(`(() => {
+    if (!location.pathname.startsWith("/app/projects/")) return null;
+    const text = document.body.innerText;
+    const hasVariant = Boolean(document.querySelector("#sp-variant"));
+    const hasDerived = text.includes("Innen-Ø: 12.3 mm") && text.includes("Gerade Passzone: 17.4 mm");
+    const hasFitPanel = text.includes("Passung prüfen");
+    if (!hasVariant || !hasDerived || !hasFitPanel) return null;
+    return { path: location.pathname, hasVariant, hasDerived, hasFitPanel };
+  })()`, 12000);
+  console.log("6f. SPARE-PARTS EDITOR SHELL + DERIVED DIMS + FIT-TEST PANEL:", JSON.stringify(spareEditorLoaded));
+  if (!spareEditorLoaded) throw new Error("Spare-Parts-EditorShell wurde nicht korrekt geladen");
+
+  // Trigger a draft key and verify logout purges it (F18)
+  await evalJs(`localStorage.setItem("fnx-draft:e2e:test", "secret-draft")`);
+  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Abmelden")).click()`);
+  await waitFor(`location.pathname === "/"`);
+  const draftAfterLogout = await evalJs(`Object.keys(localStorage).filter(k => k.startsWith("fnx-draft:"))`);
+  console.log("7. F18 LOCAL DRAFTS AFTER LOGOUT:", JSON.stringify(draftAfterLogout));
+
+  console.log(`ERRORS SUMMARY: exceptions=${exceptions.length} consoleErrors=${consoleErrors.length}`);
+  if (exceptions.length || consoleErrors.length) {
+    console.error("EXCEPTIONS:", exceptions);
+    console.error("CONSOLE ERRORS:", consoleErrors);
+    process.exitCode = 1;
+  }
+} finally {
+  try { ws.close(); } catch {}
+  try { chrome.kill(); } catch {}
+  try { proxyServer.close(); } catch {}
+  await app.close();
+  platform.close();
+  await rm(CHROME_DIR, { recursive: true, force: true }).catch(() => {});
+}

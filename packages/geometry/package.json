@@ -1,0 +1,22 @@
+{
+  "name": "@funkonext/geometry",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@funkonext/contracts": "1.0.0",
+    "dejavu-fonts-ttf": "2.37.3",
+    "fflate": "0.8.4",
+    "jsqr": "1.4.0",
+    "manifold-3d": "4.0.0",
+    "opentype.js": "2.0.2",
+    "qrcode": "1.5.4"
+  },
+  "devDependencies": {
+    "@types/qrcode": "1.5.6"
+  }
+}

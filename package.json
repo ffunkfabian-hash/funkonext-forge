@@ -1,0 +1,36 @@
+{
+  "name": "funkonext-forge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "workspaces": [
+    "packages/contracts",
+    "packages/geometry",
+    "packages/core",
+    "packages/ui",
+    "packages/modules/labels",
+    "packages/modules/spare-parts",
+    "apps/worker",
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "typecheck": "tsc -p tsconfig.typecheck.json --noEmit",
+    "build": "npm run check:boundaries && npm run build --workspace=@funkonext/web",
+    "test": "vitest run",
+    "test:geometry-poc": "tsx scripts/verify-geometry-poc.ts",
+    "dev:api": "tsx apps/api/src/server.ts",
+    "dev:worker": "tsx apps/worker/src/worker.ts",
+    "dev:web": "npm run dev --workspace=@funkonext/web"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  }
+}

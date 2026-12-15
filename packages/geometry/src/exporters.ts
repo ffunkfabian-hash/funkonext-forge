@@ -1,0 +1,309 @@
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
+import type { GeometryPart } from "@funkonext/contracts";
+
+export const THREEMF_SPEC_VERSION = "3MF Core Specification 1.2.3 (unit=millimeter, basematerials)" as const;
+
+export function printableParts(parts: GeometryPart[]): GeometryPart[] {
+  return parts.filter((part) => part.role !== "hardware_reference" && part.mesh && part.mesh.triangleCount > 0);
+}
+
+/**
+ * Exports printable parts into a valid binary STL (millimeter convention, little-endian).
+ * Explicitly excludes hardware_reference parts (Section 10 & 11).
+ */
+export function exportBinaryStl(parts: GeometryPart[], headerText = "Funkonext Forge STL (mm)"): Uint8Array {
+  const included = printableParts(parts);
+  let totalTriangles = 0;
+  for (const part of included) totalTriangles += part.mesh!.triangleCount;
+
+  const buffer = new ArrayBuffer(84 + totalTriangles * 50);
+  const view = new DataView(buffer);
+  const bytes = new Uint8Array(buffer);
+  const headerBytes = strToU8(headerText.slice(0, 80));
+  bytes.set(headerBytes, 0);
+  view.setUint32(80, totalTriangles, true);
+
+  let offset = 84;
+  for (const part of included) {
+    const { positions, indices, triangleCount } = part.mesh!;
+    for (let t = 0; t < triangleCount; t++) {
+      const i0 = indices[t * 3]! * 3;
+      const i1 = indices[t * 3 + 1]! * 3;
+      const i2 = indices[t * 3 + 2]! * 3;
+      const ax = positions[i0]!, ay = positions[i0 + 1]!, az = positions[i0 + 2]!;
+      const bx = positions[i1]!, by = positions[i1 + 1]!, bz = positions[i1 + 2]!;
+      const cx = positions[i2]!, cy = positions[i2 + 1]!, cz = positions[i2 + 2]!;
+
+      const ux = bx - ax, uy = by - ay, uz = bz - az;
+      const vx = cx - ax, vy = cy - ay, vz = cz - az;
+      let nx = uy * vz - uz * vy;
+      let ny = uz * vx - ux * vz;
+      let nz = ux * vy - uy * vx;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len; ny /= len; nz /= len;
+
+      view.setFloat32(offset, nx, true);
+      view.setFloat32(offset + 4, ny, true);
+      view.setFloat32(offset + 8, nz, true);
+      view.setFloat32(offset + 12, ax, true);
+      view.setFloat32(offset + 16, ay, true);
+      view.setFloat32(offset + 20, az, true);
+      view.setFloat32(offset + 24, bx, true);
+      view.setFloat32(offset + 28, by, true);
+      view.setFloat32(offset + 32, bz, true);
+      view.setFloat32(offset + 36, cx, true);
+      view.setFloat32(offset + 40, cy, true);
+      view.setFloat32(offset + 44, cz, true);
+      view.setUint16(offset + 48, 0, true);
+      offset += 50;
+    }
+  }
+  return bytes;
+}
+
+export interface StlValidationReport {
+  valid: boolean;
+  triangleCount: number;
+  boundsMm: { min: [number, number, number]; max: [number, number, number]; size: [number, number, number] };
+  errors: string[];
+}
+
+export function validateBinaryStl(bytes: Uint8Array): StlValidationReport {
+  const errors: string[] = [];
+  if (bytes.byteLength < 84) {
+    return {
+      valid: false,
+      triangleCount: 0,
+      boundsMm: { min: [0, 0, 0], max: [0, 0, 0], size: [0, 0, 0] },
+      errors: ["STL-Datei ist kleiner als 84 Bytes."],
+    };
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const triangleCount = view.getUint32(80, true);
+  const expectedSize = 84 + triangleCount * 50;
+  if (bytes.byteLength !== expectedSize) {
+    errors.push(`STL-Dateigröße (${bytes.byteLength}) passt nicht zur Dreiecksanzahl (${triangleCount}, erwartet ${expectedSize}).`);
+  }
+  if (triangleCount === 0) {
+    errors.push("STL enthält 0 Dreiecke.");
+  }
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  const safeCount = Math.min(triangleCount, Math.floor((bytes.byteLength - 84) / 50));
+  for (let t = 0; t < safeCount; t++) {
+    const base = 84 + t * 50;
+    for (let v = 0; v < 3; v++) {
+      const vx = view.getFloat32(base + 12 + v * 12, true);
+      const vy = view.getFloat32(base + 16 + v * 12, true);
+      const vz = view.getFloat32(base + 20 + v * 12, true);
+      if (!Number.isFinite(vx) || !Number.isFinite(vy) || !Number.isFinite(vz)) {
+        errors.push(`Nicht-endliche Koordinate in Dreieck ${t}.`);
+        break;
+      }
+      if (vx < minX) minX = vx;
+      if (vy < minY) minY = vy;
+      if (vz < minZ) minZ = vz;
+      if (vx > maxX) maxX = vx;
+      if (vy > maxY) maxY = vy;
+      if (vz > maxZ) maxZ = vz;
+    }
+  }
+  const min: [number, number, number] = Number.isFinite(minX)
+    ? [Number(minX.toFixed(4)), Number(minY.toFixed(4)), Number(minZ.toFixed(4))]
+    : [0, 0, 0];
+  const max: [number, number, number] = Number.isFinite(maxX)
+    ? [Number(maxX.toFixed(4)), Number(maxY.toFixed(4)), Number(maxZ.toFixed(4))]
+    : [0, 0, 0];
+  return {
+    valid: errors.length === 0,
+    triangleCount,
+    boundsMm: {
+      min,
+      max,
+      size: [
+        Number((max[0] - min[0]).toFixed(4)),
+        Number((max[1] - min[1]).toFixed(4)),
+        Number((max[2] - min[2]).toFixed(4)),
+      ],
+    },
+    errors,
+  };
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
+/**
+ * Generates a genuine 3MF Core Specification 1.2.3 archive with unit="millimeter",
+ * basematerials color assignments, separate named model objects, and build items.
+ * Never exports hardware_reference parts.
+ */
+export function export3mf(
+  parts: GeometryPart[],
+  metadata: {
+    title: string;
+    revisionId?: string;
+    engineVersion: string;
+    inputDigest: string;
+  }
+): Uint8Array {
+  const included = printableParts(parts);
+  const contentTypesXml = `<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>
+</Types>`;
+
+  const relsXml = `<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>
+</Relationships>`;
+
+  const materialsXml = included
+    .map(
+      (part, index) =>
+        `        <base name="${escapeXml(part.partId)}" displaycolor="${escapeXml((part.colorHex || "#64748B").toUpperCase())}" />`
+    )
+    .join("\n");
+
+  const objectsXml = included
+    .map((part, idx) => {
+      const objId = idx + 2;
+      const { positions, indices, vertexCount, triangleCount } = part.mesh!;
+      const vertLines: string[] = [];
+      for (let i = 0; i < vertexCount; i++) {
+        vertLines.push(
+          `          <vertex x="${positions[i * 3]!.toFixed(5)}" y="${positions[i * 3 + 1]!.toFixed(5)}" z="${positions[i * 3 + 2]!.toFixed(5)}" />`
+        );
+      }
+      const triLines: string[] = [];
+      for (let t = 0; t < triangleCount; t++) {
+        triLines.push(
+          `          <triangle v1="${indices[t * 3]}" v2="${indices[t * 3 + 1]}" v3="${indices[t * 3 + 2]}" pid="1" p1="${idx}" />`
+        );
+      }
+      return `    <object id="${objId}" name="${escapeXml(part.partId)}" type="model" pid="1" pindex="${idx}">
+      <mesh>
+        <vertices>
+${vertLines.join("\n")}
+        </vertices>
+        <triangles>
+${triLines.join("\n")}
+        </triangles>
+      </mesh>
+    </object>`;
+    })
+    .join("\n");
+
+  const buildItemsXml = included
+    .map((_, idx) => `    <item objectid="${idx + 2}" />`)
+    .join("\n");
+
+  const modelXml = `<?xml version="1.0" encoding="UTF-8"?>
+<model unit="millimeter" xml:lang="de-DE" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+  <metadata name="Title">${escapeXml(metadata.title)}</metadata>
+  <metadata name="Application">Funkonext Forge (${escapeXml(metadata.engineVersion)})</metadata>
+  <metadata name="Description">3MF Core Spec 1.2.3 · Revision ${escapeXml(metadata.revisionId || "working-copy")} · Digest ${escapeXml(metadata.inputDigest.slice(0, 16))}</metadata>
+  <resources>
+    <basematerials id="1">
+${materialsXml}
+    </basematerials>
+${objectsXml}
+  </resources>
+  <build>
+${buildItemsXml}
+  </build>
+</model>`;
+
+  return zipSync(
+    {
+      "[Content_Types].xml": strToU8(contentTypesXml),
+      "_rels/.rels": strToU8(relsXml),
+      "3D/3dmodel.model": strToU8(modelXml),
+    },
+    { level: 6 }
+  );
+}
+
+export interface ThreeMfValidationReport {
+  valid: boolean;
+  unit: string | null;
+  objectIds: string[];
+  objectNames: string[];
+  vertexCount: number;
+  triangleCount: number;
+  materialCount: number;
+  errors: string[];
+}
+
+export function validate3mf(bytes: Uint8Array): ThreeMfValidationReport {
+  const errors: string[] = [];
+  let entries: Record<string, Uint8Array>;
+  try {
+    entries = unzipSync(bytes);
+  } catch (err) {
+    return {
+      valid: false,
+      unit: null,
+      objectIds: [],
+      objectNames: [],
+      vertexCount: 0,
+      triangleCount: 0,
+      materialCount: 0,
+      errors: [`Ungültiges ZIP/3MF-Archiv: ${err instanceof Error ? err.message : String(err)}`],
+    };
+  }
+  if (!entries["[Content_Types].xml"]) errors.push("Fehlende [Content_Types].xml.");
+  if (!entries["_rels/.rels"]) errors.push("Fehlende _rels/.rels.");
+  if (!entries["3D/3dmodel.model"]) {
+    errors.push("Fehlende 3D/3dmodel.model.");
+    return { valid: false, unit: null, objectIds: [], objectNames: [], vertexCount: 0, triangleCount: 0, materialCount: 0, errors };
+  }
+
+  const xml = strFromU8(entries["3D/3dmodel.model"]);
+  const unitMatch = xml.match(/<model[^>]*\bunit="([^"]+)"/);
+  const unit = unitMatch?.[1] ?? null;
+  if (unit !== "millimeter") errors.push(`Erwartete Einheit 'millimeter', gefunden: '${unit ?? "keine"}'.`);
+
+  const objectIds = [...xml.matchAll(/<object\s+[^>]*id="([^"]+)"/g)].map((m) => m[1]!);
+  const objectNames = [...xml.matchAll(/<object\s+[^>]*name="([^"]+)"/g)].map((m) => m[1]!);
+  const vertexCount = (xml.match(/<vertex\s+/g) ?? []).length;
+  const triangleCount = (xml.match(/<triangle\s+/g) ?? []).length;
+  const materialCount = (xml.match(/<base\s+name="/g) ?? []).length;
+
+  if (objectIds.length === 0) errors.push("3MF enthält keine Modellobjekte.");
+  if (vertexCount === 0 || triangleCount === 0) errors.push("3MF enthält keine Mesh-Geometrie.");
+  if (!xml.includes("<build>")) errors.push("3MF enthält keinen <build>-Abschnitt.");
+
+  return {
+    valid: errors.length === 0,
+    unit,
+    objectIds,
+    objectNames,
+    vertexCount,
+    triangleCount,
+    materialCount,
+    errors,
+  };
+}
+
+export function exportStlZip(
+  parts: GeometryPart[],
+  manifest: Record<string, unknown>
+): Uint8Array {
+  const included = printableParts(parts);
+  const files: Record<string, Uint8Array> = {
+    "manifest.json": strToU8(JSON.stringify(manifest, null, 2)),
+  };
+  for (const part of included) {
+    const safeName = part.partId.replace(/[^a-zA-Z0-9_-]/g, "_");
+    files[`parts/${safeName}.stl`] = exportBinaryStl([part], `Funkonext Forge ${safeName} (mm)`);
+  }
+  return zipSync(files, { level: 6 });
+}

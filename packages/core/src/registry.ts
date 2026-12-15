@@ -1,0 +1,180 @@
+import type {
+  GeometryRequest,
+  GeometryResult,
+  ModuleManifest,
+  ModuleRelease,
+  StructuredIssue,
+} from "@funkonext/contracts";
+import {
+  CORE_CONTRACT_VERSION,
+  validateModuleManifest,
+  validateModuleRelease,
+} from "@funkonext/contracts";
+import type { ForgeDatabase } from "./db.js";
+
+export interface RegisteredModuleImplementation {
+  manifest: ModuleManifest;
+  release: ModuleRelease;
+  defaultParameters: Record<string, unknown>;
+  validateParameters(parameters: Record<string, unknown>): StructuredIssue[];
+  buildGeometry(request: GeometryRequest): Promise<GeometryResult>;
+  moderationChecklist: Array<{ id: string; label: string; required: boolean }>;
+}
+
+export class ModuleRegistry {
+  private readonly modules = new Map<string, RegisteredModuleImplementation>();
+
+  constructor(private readonly db: ForgeDatabase) {}
+
+  public register(impl: RegisteredModuleImplementation): void {
+    const mCheck = validateModuleManifest(impl.manifest);
+    if (!mCheck.valid) {
+      throw new Error("CORE.MODULE_MANIFEST_INVALID: " + JSON.stringify(mCheck.issues));
+    }
+    const rCheck = validateModuleRelease(impl.release);
+    if (!rCheck.valid) {
+      throw new Error("CORE.MODULE_RELEASE_INVALID: " + JSON.stringify(rCheck.issues));
+    }
+    if (impl.manifest.moduleId !== impl.release.moduleId || impl.manifest.moduleVersion !== impl.release.moduleVersion) {
+      throw new Error("CORE.MODULE_VERSION_MISMATCH: Manifest und Release müssen dieselbe moduleId/moduleVersion tragen.");
+    }
+
+    const key = `${impl.manifest.moduleId}@${impl.manifest.moduleVersion}`;
+    // Prevent mutating an already-published release to point to different buildHash (Section 6)
+    const existingRow = this.db.db
+      .prepare("SELECT build_hash FROM module_releases WHERE module_id = ? AND module_version = ?")
+      .get(impl.manifest.moduleId, impl.manifest.moduleVersion) as { build_hash: string } | undefined;
+
+    if (existingRow && existingRow.build_hash !== impl.release.buildHash) {
+      throw new Error(
+        `CORE.MODULE_RELEASE_IMMUTABLE: Veröffentlichter Release ${key} darf nicht nachträglich auf anderen Build-Hash umgebogen werden.`
+      );
+    }
+
+    if (!existingRow) {
+      this.db.db
+        .prepare(
+          `INSERT INTO module_releases (release_id, module_id, module_version, core_contract_version, schema_version, build_hash, engine_version, library_versions_json, quality_profiles_json, manifest_json, enabled, published_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          impl.release.releaseId,
+          impl.release.moduleId,
+          impl.release.moduleVersion,
+          impl.release.coreContractVersion,
+          impl.release.schemaVersion,
+          impl.release.buildHash,
+          impl.release.engineVersion,
+          JSON.stringify(impl.release.libraryVersions),
+          JSON.stringify(impl.release.qualityProfiles),
+          JSON.stringify(impl.manifest),
+          impl.release.enabled ? 1 : 0,
+          impl.release.publishedAt
+        );
+    }
+
+    this.modules.set(key, impl);
+  }
+
+  public get(moduleId: string, moduleVersion?: string): RegisteredModuleImplementation | undefined {
+    if (moduleVersion) {
+      return this.modules.get(`${moduleId}@${moduleVersion}`);
+    }
+    // Latest enabled release for moduleId
+    for (const impl of this.modules.values()) {
+      if (impl.manifest.moduleId === moduleId && this.isReleaseEnabled(moduleId, impl.manifest.moduleVersion)) {
+        return impl;
+      }
+    }
+    return undefined;
+  }
+
+  public isReleaseEnabled(moduleId: string, moduleVersion: string): boolean {
+    const row = this.db.db
+      .prepare("SELECT enabled FROM module_releases WHERE module_id = ? AND module_version = ?")
+      .get(moduleId, moduleVersion) as { enabled: number } | undefined;
+    return Boolean(row?.enabled);
+  }
+
+  public setReleaseEnabled(moduleId: string, moduleVersion: string, enabled: boolean): void {
+    this.db.db
+      .prepare("UPDATE module_releases SET enabled = ? WHERE module_id = ? AND module_version = ?")
+      .run(enabled ? 1 : 0, moduleId, moduleVersion);
+  }
+
+  public listAllReleases(): Array<ModuleRelease & { manifest: ModuleManifest; runtimeAvailable: boolean }> {
+    const rows = this.db.db
+      .prepare("SELECT * FROM module_releases ORDER BY module_id, published_at DESC")
+      .all() as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      releaseId: String(row.release_id),
+      moduleId: String(row.module_id),
+      moduleVersion: String(row.module_version),
+      coreContractVersion: String(row.core_contract_version),
+      schemaVersion: String(row.schema_version),
+      buildHash: String(row.build_hash),
+      engineVersion: String(row.engine_version),
+      libraryVersions: JSON.parse(String(row.library_versions_json)),
+      qualityProfiles: JSON.parse(String(row.quality_profiles_json)),
+      enabled: Boolean(row.enabled),
+      publishedAt: String(row.published_at),
+      manifest: JSON.parse(String(row.manifest_json)),
+      runtimeAvailable: this.modules.has(`${row.module_id}@${row.module_version}`),
+    }));
+  }
+
+  /**
+   * Conformance suite verifying any registered module satisfies the Core 1.0.0 contract (Section 6, F10, F46).
+   */
+  public async runConformanceCheck(moduleId: string, moduleVersion: string): Promise<{
+    passed: boolean;
+    checks: Array<{ name: string; passed: boolean; detail: string }>;
+  }> {
+    const checks: Array<{ name: string; passed: boolean; detail: string }> = [];
+    const impl = this.get(moduleId, moduleVersion);
+    if (!impl) {
+      return { passed: false, checks: [{ name: "registry", passed: false, detail: `Modul ${moduleId}@${moduleVersion} nicht registriert.` }] };
+    }
+
+    const mCheck = validateModuleManifest(impl.manifest);
+    checks.push({ name: "manifest-schema-2020-12", passed: mCheck.valid, detail: mCheck.valid ? "Manifest gültig" : JSON.stringify(mCheck.issues) });
+
+    const rCheck = validateModuleRelease(impl.release);
+    checks.push({ name: "release-schema-2020-12", passed: rCheck.valid, detail: rCheck.valid ? `Release ${impl.release.releaseId}` : JSON.stringify(rCheck.issues) });
+
+    checks.push({
+      name: "core-contract-compat",
+      passed: impl.release.coreContractVersion === CORE_CONTRACT_VERSION,
+      detail: `Core ${impl.release.coreContractVersion}`,
+    });
+
+    const valIssues = impl.validateParameters(impl.defaultParameters);
+    const noBlockers = !valIssues.some((i) => i.severity === "blocker");
+    checks.push({ name: "default-params-valid", passed: noBlockers, detail: noBlockers ? "Standardparameter valide" : JSON.stringify(valIssues) });
+
+    const geo = await impl.buildGeometry({
+      requestId: "conformance-check",
+      purpose: "validation",
+      moduleId,
+      moduleVersion,
+      engineVersion: impl.release.engineVersion,
+      qualityProfile: "preview",
+      parameters: impl.defaultParameters,
+      inputDigest: "conformance-digest",
+    });
+    const geoPassed = geo.checks.geometry.status === "passed" && geo.parts.length > 0;
+    checks.push({
+      name: "geometry-pipeline-valid",
+      passed: geoPassed,
+      detail: geoPassed ? `${geo.parts.length} Bauteile (${geo.dimensionsMm.join("×")} mm)` : JSON.stringify(geo.issues),
+    });
+
+    checks.push({
+      name: "moderation-checklist-present",
+      passed: impl.moderationChecklist.length > 0,
+      detail: `${impl.moderationChecklist.length} Prüfpunkte`,
+    });
+
+    return { passed: checks.every((c) => c.passed), checks };
+  }
+}

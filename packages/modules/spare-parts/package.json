@@ -1,0 +1,17 @@
+{
+  "name": "@funkonext/module-spare-parts",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "dependencies": {
+    "@funkonext/contracts": "1.0.0",
+    "@funkonext/core": "1.0.0",
+    "@funkonext/geometry": "1.0.0",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1"
+  }
+}

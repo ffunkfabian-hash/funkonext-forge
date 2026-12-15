@@ -1,0 +1,44 @@
+# Modul anschließen — Funkonext Forge (Core Contract `1.0.0`)
+
+Dieses Dokument beschreibt verbindlich, wie die Fachmodule **`labels`** (Masterprompt 02) und **`spare-parts`** (Masterprompt 03) sowie spätere Generatoren an das gemeinsame Fundament angeschlossen werden — **ohne** eigenes Login, eigenes Projektformat, eigenen Exportdialog oder eigenes Moderationssystem.
+
+## 1. Freigegebene Core-Version
+- **`CORE_CONTRACT_VERSION`:** `1.0.0`
+- **Einheiten & Koordinatensystem:** `mm` · `RH_Z_UP` (XY zentriert, Unterseite primäres Bauteil bei `Z = 0`)
+- **Geometrie-Engine:** `manifold-3d@4.0.0` + `opentype.js@2.0.2` + `fflate@0.8.4` (`3MF Core Spec 1.2.3`)
+
+## 2. Paketort & Paketgrenzen
+- Beschriftungen: `packages/modules/labels` (`moduleId: "labels"`)
+- Kleine Ersatzteile: `packages/modules/spare-parts` (`moduleId: "spare-parts"`)
+- Erlaubte Importe laut `scripts/check-boundaries.mjs`: `@funkonext/contracts`, `@funkonext/core`, `@funkonext/geometry`, `@funkonext/ui`.
+- **Verboten:** Eigene Kontotabellen, eigene Storage-Pfade, eigene Export-Endpunkte oder Importe aus dem Altprojekt `FORGE_ThreeJS`.
+
+## 3. Pflichtartefakte je Fachmodul
+1. **Parameterschema (JSON Schema Draft 2020-12)** in `packages/contracts` oder im Modul mit stabiler `schemaVersion` (SemVer).
+2. **`ModuleManifest` & unveränderlicher `ModuleRelease`**:
+   ```json
+   {
+     "moduleId": "labels",
+     "moduleVersion": "1.0.0",
+     "compatibleCoreRange": ">=1.0.0 <2.0.0",
+     "schemaVersion": "1.0.0",
+     "parameterSchemaRef": "internal://schemas/labels-parameters.json",
+     "editorEntry": "internal://modules/labels/editor",
+     "validateEntry": "internal://modules/labels/validate",
+     "buildEntry": "internal://modules/labels/build",
+     "templateProvider": "internal://modules/labels/templates",
+     "moderationChecklistRef": "internal://checklists/labels",
+     "supportedExports": ["stl", "3mf", "stl-zip", "forge-project-json", "forge-project-zip"]
+   }
+   ```
+3. **Validator (`validateParameters`)**: liefert strukturierte `StructuredIssue[]` mit Präfix `LABEL.*` bzw. `SPARE.*` und JSON-Pointer `fieldPaths`.
+4. **Konstruktion (`buildGeometry`)**: nutzt `packages/geometry` (`getManifoldWasm`, `extrudeTextManifold`, `computeOffsetPrismaticContour`, `validateGeometryParts`), liefert `GeometryResult` inkl. `svgTopView` und kennzeichnet Kaufteile strikt als `role: "hardware_reference"`.
+5. **UI-Slot in `EditorShell`**: liefert nur `parameterSlot` (nutzt `DimensionInput`, `ParameterField`, `MeasurementDiagram`) — Speichern, Konflikte, Revisionen, Passproben, ExportDialog und Einreichung kommen unverändert aus Core & `packages/ui`.
+6. **Moderations-Checkliste**: versionierte Liste fachlicher Prüfpunkte für `ModerationService`.
+
+## 4. Konformitätsprüfung vor Aktivierung
+Jedes neue Modul muss bestehen:
+1. `platform.registry.register(moduleImpl)` ohne Schema-/Release-Fehler.
+2. `await platform.registry.runConformanceCheck(moduleId, moduleVersion)` -> `passed === true`.
+3. `npm run check:boundaries` + `npm run typecheck` + `npm test`.
+4. Einreichungs-, Remix- und öffentlicher Kollektions-Veröffentlichungsweg über `CommunityService` / `ModerationService` / `CatalogService`.
