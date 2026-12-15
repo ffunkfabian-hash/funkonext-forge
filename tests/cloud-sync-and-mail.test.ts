@@ -40,8 +40,10 @@ describe("0-€-Cloud-Stack: Supabase-Storage-Sync & Brevo/Resend-Mailversand", 
       return;
     }
 
-    // Mock Supabase Storage REST API
-    if (req.headers.authorization !== "Bearer test-service-role-key") {
+    // Mock Supabase Storage REST API (accepts legacy Bearer JWT OR new `sb_secret_` via `apikey` only)
+    const isLegacyOk = req.headers.authorization === "Bearer test-service-role-key";
+    const isNewSecretOk = req.headers.apikey === "sb_secret_test_key" && !req.headers.authorization;
+    if (!isLegacyOk && !isNewSecretOk) {
       res.writeHead(401);
       res.end("Unauthorized");
       return;
@@ -218,5 +220,20 @@ describe("0-€-Cloud-Stack: Supabase-Storage-Sync & Brevo/Resend-Mailversand", 
     expect(failedRes.status).toBe("failed");
     expect(failedRes.error).toContain("HTTP 401");
     p.close();
+  });
+
+  it("unterstützt neue Supabase Secret Keys (sb_secret_...) ohne Authorization-Bearer-Header", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fnx-cloud-sbsecret-"));
+    try {
+      const store = new SupabaseBackedObjectStore(dir, {
+        supabaseUrl: mockBaseUrl,
+        serviceRoleKey: "sb_secret_test_key",
+        bucket: "forge-private-v2",
+      });
+      await store.ensureBucketExists();
+      expect(buckets.get("forge-private-v2")?.public).toBe(false);
+    } finally {
+      try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
+    }
   });
 });

@@ -28,14 +28,17 @@ export class SupabaseBackedObjectStore implements ObjectStore {
   ) {
     this.rootDir = path.resolve(localDir);
     this.local = new LocalPrivateObjectStore(this.rootDir);
-    this.baseUrl = cfg.supabaseUrl.replace(/\/+$/, "");
+    this.baseUrl = cfg.supabaseUrl.replace(/\/rest\/v1\/?$/, "").replace(/\/+$/, "");
     this.fetchFn = cfg.fetchImpl ?? fetch;
   }
 
   private authHeaders(contentType?: string): Record<string, string> {
+    // New Supabase secret keys (`sb_secret_...`) are NOT JWTs and must use `apikey` only (no Authorization: Bearer).
+    // Legacy `service_role` JWT keys require both `apikey` and `Authorization: Bearer`.
+    const isNewSecretKey = this.cfg.serviceRoleKey.startsWith("sb_secret_");
     return {
-      Authorization: `Bearer ${this.cfg.serviceRoleKey}`,
       apikey: this.cfg.serviceRoleKey,
+      ...(isNewSecretKey ? {} : { Authorization: `Bearer ${this.cfg.serviceRoleKey}` }),
       ...(contentType ? { "Content-Type": contentType } : {}),
     };
   }
