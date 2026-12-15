@@ -9,21 +9,37 @@ import {
 import { Badge, Button, Card, DataTable, ParameterField } from "@funkonext/ui/primitives";
 import { apiRequest, clearUserLocalRecovery, setCsrfToken } from "./api.js";
 import {
+  FolderIcon,
   GoogleIcon,
+  GridIcon,
+  HelpCircleIcon,
+  HomeIcon,
   LanguageMenu,
   LockIcon,
   LogInIcon,
   LogOutIcon,
+  MenuIcon,
   MonitorIcon,
   MoonIcon,
+  PanelLeftIcon,
+  RulerIcon,
+  SettingsIcon,
   ShieldIcon,
+  SlidersIcon,
   SunIcon,
+  TagIcon,
   UserIcon,
+  UsersIcon,
+  WrenchIcon,
 } from "./Icons.js";
+import { MeshBackground } from "./MeshBackground.js";
 
 // Code-splitting: public pages NEVER download Three.js or studio/team workspace chunks (Section 15 & 24)
 const StudioProjectView = React.lazy(() =>
   import("./StudioProjectView.js").then((m) => ({ default: m.StudioProjectView }))
+);
+const PublicCustomizerView = React.lazy(() =>
+  import("./PublicCustomizerView.js").then((m) => ({ default: m.PublicCustomizerView }))
 );
 const LabelsCreateView = React.lazy(() =>
   import("./LabelsStudioView.js").then((m) => ({ default: m.LabelsCreateView }))
@@ -39,6 +55,9 @@ const MemberCommunityView = React.lazy(() =>
 );
 const MemberSettingsView = React.lazy(() =>
   import("./MemberSections.js").then((m) => ({ default: m.MemberSettingsView }))
+);
+const MemberAppSettingsView = React.lazy(() =>
+  import("./MemberSections.js").then((m) => ({ default: m.MemberAppSettingsView }))
 );
 const MemberPublicProfileView = React.lazy(() =>
   import("./MemberSections.js").then((m) => ({ default: m.MemberPublicProfileView }))
@@ -66,6 +85,10 @@ export function App() {
     return saved && SUPPORTED_LOCALES.includes(saved) ? saved : "de";
   });
   const [theme, setTheme] = React.useState<ThemeMode>(() => (localStorage.getItem("fnx-theme") as ThemeMode) || "dark");
+  const [sidebarCollapsed, setSidebarCollapsed] = React.useState(() => localStorage.getItem("fnx-sidebar-collapsed") === "1");
+  const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
+  const [meshBgEnabled, setMeshBgEnabled] = React.useState(() => localStorage.getItem("fnx-mesh-bg") !== "0");
+  const [activeCustomizerSlug, setActiveCustomizerSlug] = React.useState<string | null>(null);
   const [auth, setAuth] = React.useState<{ authenticated: boolean; user?: any; capabilities: Capability[] }>({
     authenticated: false,
     capabilities: ["public.browse"],
@@ -78,12 +101,27 @@ export function App() {
 
   const t = (key: string) => translate(locale, key);
 
+  const toggleSidebarCollapsed = React.useCallback((next?: boolean) => {
+    setSidebarCollapsed((prev) => {
+      const v = typeof next === "boolean" ? next : !prev;
+      localStorage.setItem("fnx-sidebar-collapsed", v ? "1" : "0");
+      return v;
+    });
+  }, []);
+
+  const toggleMeshBg = React.useCallback((next: boolean) => {
+    setMeshBgEnabled(next);
+    localStorage.setItem("fnx-mesh-bg", next ? "1" : "0");
+  }, []);
+
   const navigate = React.useCallback((nextPath: string) => {
     const cleanPath = nextPath.split("?")[0] || "/";
     if (window.location.pathname + window.location.search !== nextPath) {
       window.history.pushState(null, "", nextPath);
     }
     setRoute(cleanPath);
+    setMobileMenuOpen(false);
+    if (!cleanPath.startsWith("/collections/")) setActiveCustomizerSlug(null);
     setNotice("");
   }, []);
 
@@ -146,138 +184,242 @@ export function App() {
 
   // Guest guard on protected routes (F03)
   const isProtectedRoute = route.startsWith("/app") || route.startsWith("/moderation") || route.startsWith("/admin");
+  const isStudioViewport = route.startsWith("/app/projects/") || Boolean(activeCustomizerSlug && route.startsWith("/collections/"));
 
   return (
     <>
+      <MeshBackground enabled={meshBgEnabled} dimmed={isStudioViewport} />
       <a className="fnx-skip-link" href="#fnx-main">Zum Hauptinhalt springen</a>
 
-      <header className="fnx-header">
-        <a className="fnx-brand" href="/" onClick={(e) => { e.preventDefault(); navigate("/"); }}>
-          <span className="fnx-brand-mark" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 2L2 7l10 5 10-5-10-5z" />
-              <path d="M2 17l10 5 10-5" />
-              <path d="M2 12l10 5 10-5" />
-            </svg>
-          </span>
-          <span>{t("brand.name")}</span>
-        </a>
+      <div className="fnx-shell">
+        <div
+          className={`fnx-sidebar-backdrop${mobileMenuOpen ? " is-open" : ""}`}
+          onClick={() => setMobileMenuOpen(false)}
+          aria-hidden="true"
+        />
 
-        {/* Strict Guest Navigation: ONLY Home, Collections, FAQ (Section 15, F02) */}
-        <nav className="fnx-nav" aria-label="Hauptnavigation">
-          <a className="fnx-nav-link" href="/" aria-current={route === "/" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/"); }}>
-            {t("nav.home")}
-          </a>
-          <a className="fnx-nav-link" href="/collections" aria-current={route.startsWith("/collections") ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/collections"); }}>
-            {t("nav.collections")}
-          </a>
-          <a className="fnx-nav-link" href="/faq" aria-current={route === "/faq" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/faq"); }}>
-            {t("nav.faq")}
-          </a>
-          {isMember && (
-            <>
-              <a className="fnx-nav-link" href="/app" aria-current={route === "/app" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app"); }}>
-                {t("nav.app")}
-              </a>
-              <a className="fnx-nav-link" href="/app/create/labels" aria-current={route === "/app/create/labels" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/create/labels"); }}>
-                {t("nav.createLabels")}
-              </a>
-              <a className="fnx-nav-link" href="/app/create/spare-parts" aria-current={route === "/app/create/spare-parts" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/create/spare-parts"); }}>
-                {t("nav.createSpareParts")}
-              </a>
-              <a className="fnx-nav-link" href="/app/objects" aria-current={route === "/app/objects" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/objects"); }}>
-                {t("nav.objects")}
-              </a>
-              <a className="fnx-nav-link" href="/app/community" aria-current={route === "/app/community" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/community"); }}>
-                {t("nav.community")}
-              </a>
-            </>
-          )}
-          {hasModRole && (
-            <a className="fnx-nav-link" href="/moderation" aria-current={route.startsWith("/moderation") ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/moderation"); }} style={{ gap: 5 }}>
-              <span>{t("nav.moderation")}</span>
-              {!canMod && <LockIcon size={12} />}
+        {/* Collapsible Left Sidebar Navigation */}
+        <aside
+          className={`fnx-sidebar${sidebarCollapsed ? " is-collapsed" : ""}${mobileMenuOpen ? " is-mobile-open" : ""}`}
+          aria-label="Seitenleiste"
+        >
+          <div className="fnx-sidebar-top">
+            <a className="fnx-brand" href="/" onClick={(e) => { e.preventDefault(); navigate("/"); }}>
+              <span className="fnx-brand-mark" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 2L2 7l10 5 10-5-10-5z" />
+                  <path d="M2 17l10 5 10-5" />
+                  <path d="M2 12l10 5 10-5" />
+                </svg>
+              </span>
+              <span className="fnx-brand-label">{t("brand.name")}</span>
             </a>
-          )}
-          {hasAdminRole && (
-            <a className="fnx-nav-link" href="/admin" aria-current={route.startsWith("/admin") ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/admin"); }} style={{ gap: 5 }}>
-              <ShieldIcon size={14} />
-              <span>{t("nav.admin")}</span>
-              {!canAdmin && <LockIcon size={12} />}
-            </a>
-          )}
-        </nav>
-
-        <div className="fnx-header-actions">
-          <LanguageMenu locale={locale} onChange={setLocale} />
-
-          <div role="group" aria-label="Darstellung" className="fnx-pill-group">
-            {(
-              [
-                ["light", <SunIcon key="l" />],
-                ["dark", <MoonIcon key="d" />],
-                ["system", <MonitorIcon key="s" />],
-              ] as const
-            ).map(([m, icon]) => (
-              <button
-                key={m}
-                type="button"
-                className="fnx-icon-btn"
-                data-theme-btn={m}
-                aria-pressed={theme === m}
-                aria-label={t(`theme.${m}`)}
-                title={t(`theme.${m}`)}
-                onClick={() => setTheme(m)}
-              >
-                {icon}
-              </button>
-            ))}
+            <button
+              type="button"
+              className="fnx-icon-btn fnx-side-hide"
+              title={sidebarCollapsed ? "Navigation ausklappen" : "Navigation einklappen"}
+              aria-label={sidebarCollapsed ? "Navigation ausklappen" : "Navigation einklappen"}
+              onClick={() => toggleSidebarCollapsed()}
+            >
+              <PanelLeftIcon />
+            </button>
           </div>
 
-          {auth.authenticated ? (
-            <>
-              <a
-                className="fnx-profile-pill"
-                href="/app/profile"
-                aria-current={route === "/app/profile" || route === "/app/settings" ? "page" : undefined}
-                title="Mein Profil & Sicherheit"
-                onClick={(e) => {
-                  e.preventDefault();
-                  navigate("/app/profile");
-                }}
-              >
-                <span className="fnx-avatar" aria-hidden="true">{userInitials}</span>
-                <span>{auth.user?.displayName}</span>
-                {auth.user?.role === "admin" && <Badge tone="warn">Admin</Badge>}
-                {auth.user?.role === "moderator" && <Badge tone="ok">Mod</Badge>}
+          <div className="fnx-sidebar-scroll">
+            <div className="fnx-sidebar-section">Entdecken</div>
+            {/* Strict Guest Navigation: ONLY Home, Collections, FAQ (Section 15, F02) */}
+            <nav className="fnx-nav" aria-label="Hauptnavigation">
+              <a className="fnx-nav-link" href="/" title={t("nav.home")} aria-current={route === "/" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/"); }}>
+                <HomeIcon />
+                <span className="fnx-nav-text">{t("nav.home")}</span>
               </a>
+              <a className="fnx-nav-link" href="/collections" title={t("nav.collections")} aria-current={route.startsWith("/collections") ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/collections"); }}>
+                <GridIcon />
+                <span className="fnx-nav-text">{t("nav.collections")}</span>
+              </a>
+              <a className="fnx-nav-link" href="/faq" title={t("nav.faq")} aria-current={route === "/faq" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/faq"); }}>
+                <HelpCircleIcon />
+                <span className="fnx-nav-text">{t("nav.faq")}</span>
+              </a>
+
+              {isMember && (
+                <>
+                  <div className="fnx-sidebar-section">Studio &amp; Generatoren</div>
+                  <a className="fnx-nav-link" href="/app" title={t("nav.app")} aria-current={route === "/app" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app"); }}>
+                    <FolderIcon />
+                    <span className="fnx-nav-text">{t("nav.app")}</span>
+                  </a>
+                  <a className="fnx-nav-link" href="/app/create/labels" title={t("nav.createLabels")} aria-current={route === "/app/create/labels" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/create/labels"); }}>
+                    <TagIcon />
+                    <span className="fnx-nav-text">{t("nav.createLabels")}</span>
+                  </a>
+                  <a className="fnx-nav-link" href="/app/create/spare-parts" title={t("nav.createSpareParts")} aria-current={route === "/app/create/spare-parts" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/create/spare-parts"); }}>
+                    <WrenchIcon />
+                    <span className="fnx-nav-text">{t("nav.createSpareParts")}</span>
+                  </a>
+                  <a className="fnx-nav-link" href="/app/objects" title={t("nav.objects")} aria-current={route === "/app/objects" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/objects"); }}>
+                    <RulerIcon />
+                    <span className="fnx-nav-text">{t("nav.objects")}</span>
+                  </a>
+                  <a className="fnx-nav-link" href="/app/community" title={t("nav.community")} aria-current={route === "/app/community" || route.startsWith("/app/members/") ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/community"); }}>
+                    <UsersIcon />
+                    <span className="fnx-nav-text">{t("nav.community")}</span>
+                  </a>
+                </>
+              )}
+
+              {(hasModRole || hasAdminRole) && <div className="fnx-sidebar-section">Team</div>}
+              {hasModRole && (
+                <a className="fnx-nav-link" href="/moderation" title={t("nav.moderation")} aria-current={route.startsWith("/moderation") ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/moderation"); }}>
+                  <ShieldIcon />
+                  <span className="fnx-nav-text">{t("nav.moderation")}</span>
+                  {!canMod && <LockIcon size={12} />}
+                </a>
+              )}
+              {hasAdminRole && (
+                <a className="fnx-nav-link" href="/admin" title={t("nav.admin")} aria-current={route.startsWith("/admin") ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/admin"); }}>
+                  <ShieldIcon />
+                  <span className="fnx-nav-text">{t("nav.admin")}</span>
+                  {!canAdmin && <LockIcon size={12} />}
+                </a>
+              )}
+            </nav>
+          </div>
+
+          {/* Sidebar Footer: Profile + Settings + Auth */}
+          <div className="fnx-sidebar-footer">
+            {auth.authenticated ? (
+              <>
+                <a
+                  className="fnx-sidebar-profile"
+                  href="/app/profile"
+                  aria-current={route === "/app/profile" ? "page" : undefined}
+                  title="Mein Profil & Projekte teilen"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate("/app/profile");
+                  }}
+                >
+                  <span className="fnx-avatar" aria-hidden="true">
+                    {auth.user?.avatarUrl ? <img src={auth.user.avatarUrl} alt="" /> : userInitials}
+                  </span>
+                  <div className="fnx-side-hide" style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {auth.user?.displayName}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: "var(--fnx-text-muted)" }}>
+                      {auth.user?.role === "admin" ? "Administrator" : auth.user?.role === "moderator" ? "Moderator" : "Mein Profil"}
+                    </div>
+                  </div>
+                </a>
+                <a
+                  className="fnx-side-item"
+                  href="/app/settings"
+                  aria-current={route === "/app/settings" ? "page" : undefined}
+                  title="Einstellungen"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate("/app/settings");
+                  }}
+                >
+                  <SettingsIcon />
+                  <span className="fnx-nav-text">Einstellungen</span>
+                </a>
+                <button
+                  type="button"
+                  className="fnx-side-item"
+                  title={t("nav.logout")}
+                  onClick={handleLogout}
+                >
+                  <LogOutIcon />
+                  <span className="fnx-nav-text">{t("nav.logout")}</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="fnx-side-item"
+                  title={t("nav.login")}
+                  onClick={() => navigate("/auth/login")}
+                >
+                  <LogInIcon />
+                  <span className="fnx-nav-text">{t("nav.login")}</span>
+                </button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  style={{ width: "100%", padding: sidebarCollapsed ? "0 8px" : undefined }}
+                  title={t("nav.register")}
+                  onClick={() => navigate("/auth/register")}
+                >
+                  <UserIcon size={15} />
+                  <span className="fnx-side-hide">{t("nav.register")}</span>
+                </Button>
+              </>
+            )}
+          </div>
+        </aside>
+
+        {/* Main Shell Body: Slim Topbar with Floating Language & Theme Badges + Content + Sticky Footer */}
+        <div className="fnx-shell-body">
+          <header className="fnx-topbar">
+            <div className="fnx-topbar-left">
               <button
                 type="button"
                 className="fnx-icon-btn"
-                style={{ border: "1px solid var(--fnx-border-strong)", background: "var(--fnx-surface)" }}
-                aria-label={t("nav.logout")}
-                title={t("nav.logout")}
-                onClick={handleLogout}
+                style={{ border: "1px solid var(--fnx-border)", background: "var(--fnx-surface)" }}
+                aria-label="Navigation umschalten"
+                title="Seitenleiste ein-/ausblenden"
+                onClick={() => {
+                  if (window.innerWidth <= 960) setMobileMenuOpen((v) => !v);
+                  else toggleSidebarCollapsed();
+                }}
               >
-                <LogOutIcon />
+                <MenuIcon />
               </button>
-            </>
-          ) : (
-            <>
-              <Button size="sm" onClick={() => navigate("/auth/login")}>
-                <LogInIcon size={15} />
-                <span>{t("nav.login")}</span>
-              </Button>
-              <Button size="sm" variant="primary" onClick={() => navigate("/auth/register")}>
-                <UserIcon size={15} />
-                <span>{t("nav.register")}</span>
-              </Button>
-            </>
-          )}
-        </div>
-      </header>
+              <a className="fnx-brand fnx-mobile-brand" href="/" onClick={(e) => { e.preventDefault(); navigate("/"); }}>
+                <span className="fnx-brand-mark" aria-hidden="true" style={{ width: 30, height: 30 }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 2L2 7l10 5 10-5-10-5z" />
+                    <path d="M2 17l10 5 10-5" />
+                    <path d="M2 12l10 5 10-5" />
+                  </svg>
+                </span>
+                <span>{t("brand.name")}</span>
+              </a>
+            </div>
 
-      <main id="fnx-main" className={route.startsWith("/app/projects/") ? "fnx-main fnx-main--fluid" : "fnx-main"}>
+            {/* Top-Right Floating Badges: Language Flags & Theme Switcher */}
+            <div className="fnx-topbar-badges">
+              <LanguageMenu locale={locale} onChange={setLocale} />
+
+              <div role="group" aria-label="Darstellung" className="fnx-pill-group">
+                {(
+                  [
+                    ["light", <SunIcon key="l" />],
+                    ["dark", <MoonIcon key="d" />],
+                    ["system", <MonitorIcon key="s" />],
+                  ] as const
+                ).map(([m, icon]) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className="fnx-icon-btn"
+                    data-theme-btn={m}
+                    aria-pressed={theme === m}
+                    aria-label={t(`theme.${m}`)}
+                    title={t(`theme.${m}`)}
+                    onClick={() => setTheme(m)}
+                  >
+                    {icon}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </header>
+
+          <main id="fnx-main" className={isStudioViewport ? "fnx-main fnx-main--fluid" : "fnx-main"}>
         {notice && <Card>{notice}</Card>}
 
         {/* HOME */}
@@ -361,12 +503,36 @@ export function App() {
           </div>
         )}
 
-        {/* PUBLIC COLLECTION DETAIL (NO editor, NO meshes, NO download for guests — F02 & F04) */}
+        {/* PUBLIC COLLECTION DETAIL + FREE LIVE GUEST CUSTOMIZER */}
         {route.startsWith("/collections/") && (
           (() => {
             const slug = route.replace("/collections/", "");
             const item = publicCollections.find((c) => c.slug === slug);
             if (!item) return <Card>Vorlage nicht gefunden. <Button onClick={() => navigate("/collections")}>{t("collections.back")}</Button></Card>;
+
+            const handleSaveCopy = async () => {
+              if (!isMember) {
+                setReturnTo(`/collections/${slug}`);
+                navigate("/auth/register");
+                return;
+              }
+              const created = await apiRequest(`/projects/from-public/${encodeURIComponent(slug)}`, { method: "POST" });
+              navigate(`/app/projects/${created.projectId}`);
+            };
+
+            if (activeCustomizerSlug === slug) {
+              return (
+                <React.Suspense fallback={<Card>Kostenloser Live-3D-Editor wird geladen …</Card>}>
+                  <PublicCustomizerView
+                    slug={slug}
+                    isMember={isMember}
+                    onSaveToAccount={handleSaveCopy}
+                    onClose={() => setActiveCustomizerSlug(null)}
+                  />
+                </React.Suspense>
+              );
+            }
+
             return (
               <Card>
                 <Button size="sm" onClick={() => navigate("/collections")}>← {t("collections.back")}</Button>
@@ -379,20 +545,15 @@ export function App() {
                     <div><strong>Einsatzbereich:</strong> {item.useCase}</div>
                     <div><strong>Ungefähre Maße:</strong> <span className="fnx-tabular">{item.approximateDimensionsMm}</span></div>
                     <div><strong>Lizenz:</strong> {item.license}</div>
-                    <p style={{ fontSize: 13, color: "var(--fnx-text-muted)" }}>{t("collections.publicNotice")}</p>
-                    <div>
-                      <Button
-                        variant="primary"
-                        onClick={async () => {
-                          if (!isMember) {
-                            setReturnTo(`/collections/${slug}`);
-                            navigate("/auth/register");
-                            return;
-                          }
-                          const created = await apiRequest(`/projects/from-public/${encodeURIComponent(slug)}`, { method: "POST" });
-                          navigate(`/app/projects/${created.projectId}`);
-                        }}
-                      >
+                    <p style={{ fontSize: 13, color: "var(--fnx-text-muted)" }}>
+                      Du kannst diese Vorlage sofort kostenlos im Browser anpassen und als STL/3MF herunterladen — ohne Konto gehen Änderungen beim Schließen verloren.
+                    </p>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+                      <Button variant="primary" onClick={() => setActiveCustomizerSlug(slug)}>
+                        <SlidersIcon size={15} />
+                        <span>Direkt bearbeiten (ohne Konto)</span>
+                      </Button>
+                      <Button onClick={handleSaveCopy}>
                         {t("collections.customize")} →
                       </Button>
                     </div>
@@ -572,7 +733,7 @@ export function App() {
               onNavigate={navigate}
             />
           )}
-          {isMember && (route === "/app/settings" || route === "/app/profile") && (
+          {isMember && route === "/app/profile" && (
             <MemberSettingsView
               user={auth.user}
               onRefresh={refreshAuth}
@@ -588,6 +749,21 @@ export function App() {
               onLocaleChange={setLocale}
               onThemeChange={setTheme}
               onNavigate={navigate}
+            />
+          )}
+          {isMember && route === "/app/settings" && (
+            <MemberAppSettingsView
+              user={auth.user}
+              locale={locale}
+              theme={theme}
+              meshBgEnabled={meshBgEnabled}
+              sidebarCollapsed={sidebarCollapsed}
+              onLocaleChange={setLocale}
+              onThemeChange={setTheme}
+              onToggleMeshBg={toggleMeshBg}
+              onToggleSidebarCollapsed={toggleSidebarCollapsed}
+              onNavigate={navigate}
+              onRefresh={refreshAuth}
             />
           )}
           {canMod && route.startsWith("/moderation") && <ModerationWorkspace />}
@@ -620,19 +796,21 @@ export function App() {
         </React.Suspense>
       </main>
 
-      <footer className="fnx-footer">
-        <div className="fnx-footer-inner">
-          <span><strong>{t("brand.name")}</strong> · {t("brand.tagline")} · Core 1.0.0</span>
-          <nav className="fnx-footer-links" aria-label="Rechtliches und Hilfe">
-            <a href="/faq" onClick={(e) => { e.preventDefault(); navigate("/faq"); }}>{t("nav.faq")}</a>
-            <a href="/imprint" onClick={(e) => { e.preventDefault(); navigate("/imprint"); }}>{t("footer.imprint")}</a>
-            <a href="/privacy" onClick={(e) => { e.preventDefault(); navigate("/privacy"); }}>{t("footer.privacy")}</a>
-            <a href="/terms" onClick={(e) => { e.preventDefault(); navigate("/terms"); }}>Nutzungsbedingungen</a>
-            <a href="/licenses" onClick={(e) => { e.preventDefault(); navigate("/licenses"); }}>{t("footer.licenses")}</a>
-            <a href="/auth/login" onClick={(e) => { e.preventDefault(); navigate("/auth/login"); }}>{t("footer.support")}</a>
-          </nav>
+          <footer className="fnx-footer">
+            <div className="fnx-footer-inner">
+              <span><strong>{t("brand.name")}</strong> · {t("brand.tagline")} · Core 1.0.0</span>
+              <nav className="fnx-footer-links" aria-label="Rechtliches und Hilfe">
+                <a href="/faq" onClick={(e) => { e.preventDefault(); navigate("/faq"); }}>{t("nav.faq")}</a>
+                <a href="/imprint" onClick={(e) => { e.preventDefault(); navigate("/imprint"); }}>{t("footer.imprint")}</a>
+                <a href="/privacy" onClick={(e) => { e.preventDefault(); navigate("/privacy"); }}>{t("footer.privacy")}</a>
+                <a href="/terms" onClick={(e) => { e.preventDefault(); navigate("/terms"); }}>Nutzungsbedingungen</a>
+                <a href="/licenses" onClick={(e) => { e.preventDefault(); navigate("/licenses"); }}>{t("footer.licenses")}</a>
+                <a href="/auth/login" onClick={(e) => { e.preventDefault(); navigate("/auth/login"); }}>{t("footer.support")}</a>
+              </nav>
+            </div>
+          </footer>
         </div>
-      </footer>
+      </div>
     </>
   );
 }

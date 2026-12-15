@@ -8,10 +8,12 @@ import {
   ForgePlatform,
   GUEST_ACTOR,
   sanitizeInternalReturnTarget,
+  uploadExternalImage,
   type AuthActor,
+  type CloudinaryConfig,
   type PlatformOptions,
 } from "@funkonext/core";
-import { listCuratedFonts, parseSafeSvgGeometry } from "@funkonext/geometry";
+import { export3mf, exportBinaryStl, listCuratedFonts, parseSafeSvgGeometry } from "@funkonext/geometry";
 import {
   CURATED_LABEL_TEMPLATES,
   previewLabelsCsvBatch,
@@ -81,7 +83,8 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       req.url.startsWith("/api/v1/auth/verify-email") ||
       req.url.startsWith("/api/v1/auth/resend-verification") ||
       req.url.startsWith("/api/v1/auth/password/reset") ||
-      req.url.startsWith("/api/v1/auth/bootstrap-admin");
+      req.url.startsWith("/api/v1/auth/bootstrap-admin") ||
+      req.url.startsWith("/api/v1/public/");
     if (isMutating && req.sessionId && !isAuthBootstrapOrLogin) {
       const provided = String(req.headers["x-csrf-token"] || "");
       if (!provided || provided !== req.csrfToken) {
@@ -155,6 +158,86 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       });
     }
     return { item };
+  });
+
+  // Stateless free Public Collection Customizer (Guests & Members — NO DB writes, NO private data)
+  app.get("/api/v1/public/collections/:slug/customizer", async (req, reply) => {
+    const { slug } = req.params as { slug: string };
+    const recipe = platform.catalog.getPublishedRecipeForPublicCustomizer(slug);
+    if (!recipe) {
+      return reply.code(404).send({
+        code: "CORE.TEMPLATE_NOT_FOUND",
+        message: "Öffentliche Vorlage nicht gefunden oder zurückgezogen.",
+        requestId: req.requestId,
+      });
+    }
+    return { customizer: recipe };
+  });
+
+  app.post("/api/v1/public/collections/:slug/preview", async (req, reply) => {
+    const { slug } = req.params as { slug: string };
+    const recipe = platform.catalog.getPublishedRecipeForPublicCustomizer(slug);
+    if (!recipe) {
+      return reply.code(404).send({
+        code: "CORE.TEMPLATE_NOT_FOUND",
+        message: "Öffentliche Vorlage nicht gefunden.",
+        requestId: req.requestId,
+      });
+    }
+    const body = (req.body || {}) as { parameters?: Record<string, unknown> };
+    const mergedParams = body.parameters ? { ...recipe.parameters, ...body.parameters } : recipe.parameters;
+    return platform.geometry.execute({
+      revisionId: `public-sandbox:${slug}`,
+      purpose: "preview",
+      moduleId: recipe.moduleId,
+      moduleVersion: recipe.moduleVersion,
+      qualityProfile: "preview",
+      parameters: mergedParams,
+    });
+  });
+
+  app.post("/api/v1/public/collections/:slug/export", async (req, reply) => {
+    const { slug } = req.params as { slug: string };
+    const recipe = platform.catalog.getPublishedRecipeForPublicCustomizer(slug);
+    if (!recipe) {
+      return reply.code(404).send({
+        code: "CORE.TEMPLATE_NOT_FOUND",
+        message: "Öffentliche Vorlage nicht gefunden.",
+        requestId: req.requestId,
+      });
+    }
+    const body = (req.body || {}) as { format?: "stl" | "3mf"; parameters?: Record<string, unknown> };
+    const format = body.format === "3mf" ? "3mf" : "stl";
+    const mergedParams = body.parameters ? { ...recipe.parameters, ...body.parameters } : recipe.parameters;
+    const geom = await platform.geometry.execute({
+      revisionId: `public-sandbox:${slug}`,
+      purpose: "export",
+      moduleId: recipe.moduleId,
+      moduleVersion: recipe.moduleVersion,
+      qualityProfile: "standard",
+      parameters: mergedParams,
+    });
+    const hasBlocker = geom.issues.some((i) => i.severity === "blocker");
+    if (hasBlocker || !geom.parts.length) {
+      return reply.code(400).send({
+        code: "CORE.GEOMETRY_BLOCKED",
+        message: "Export wegen Geometrie-Fehlern blockiert. Bitte Parameter anpassen.",
+        issues: geom.issues,
+        requestId: req.requestId,
+      });
+    }
+    const bytes =
+      format === "3mf"
+        ? export3mf(geom.parts, {
+            title: recipe.title,
+            engineVersion: geom.engineVersion,
+            inputDigest: geom.inputDigest,
+          })
+        : exportBinaryStl(geom.parts, `Funkonext Forge ${slug} (mm)`);
+    const safeFilename = `${slug.replace(/[^a-zA-Z0-9_-]/g, "_")}.${format}`;
+    reply.header("Content-Disposition", `attachment; filename="${safeFilename}"`);
+    reply.type("application/octet-stream");
+    return reply.send(Buffer.from(bytes));
   });
 
   app.get("/api/v1/public/faq", async (req) => {
@@ -348,7 +431,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       return { authenticated: false, role: "guest", capabilities: platform.policy.listCapabilities(GUEST_ACTOR) };
     }
     const row = platform.db.db
-      .prepare("SELECT id, email, display_name, role, account_state, locale, theme, mfa_enabled, profile_bio FROM users WHERE id = ?")
+      .prepare("SELECT id, email, display_name, role, account_state, locale, theme, mfa_enabled, profile_bio, avatar_url FROM users WHERE id = ?")
       .get(req.actor.userId) as Record<string, unknown> | undefined;
     if (!row) return { authenticated: false, role: "guest", capabilities: ["public.browse"] };
     return {
@@ -365,6 +448,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
         mfaEnabled: Boolean(row.mfa_enabled),
         mfaVerified: req.actor.mfaVerified,
         bio: row.profile_bio,
+        avatarUrl: String(row.avatar_url || ""),
       },
       capabilities: platform.policy.listCapabilities(req.actor),
     };
@@ -508,6 +592,62 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     reply.header("X-Content-SHA256", file.sha256);
     reply.type("application/octet-stream");
     return reply.send(Buffer.from(file.bytes));
+  });
+
+  // === EXTERNAL IMAGE UPLOAD (Cloudinary Free 25 GB primary, external Supabase Storage fallback) ===
+  const getCloudinaryConfig = (): CloudinaryConfig | null => {
+    const cloudName = process.env.CLOUDINARY_CLOUD_NAME?.trim();
+    const apiKey = process.env.CLOUDINARY_API_KEY?.trim();
+    const apiSecret = process.env.CLOUDINARY_API_SECRET?.trim();
+    return cloudName && apiKey && apiSecret ? { cloudName, apiKey, apiSecret } : null;
+  };
+
+  app.get("/api/v1/media/status", async () => {
+    const hasCloudinary = Boolean(getCloudinaryConfig());
+    return {
+      provider: hasCloudinary ? "cloudinary" : "supabase_storage",
+      maxKb: 600,
+    };
+  });
+
+  app.post("/api/v1/media/upload", async (req, reply) => {
+    platform.policy.assert(req.actor, "account.manage.own");
+    const q = req.query as { purpose?: string };
+    const purpose = q.purpose === "avatar" ? "avatar" : "community_photo";
+    const file = await req.file();
+    if (!file) throw new Error("CORE.MEDIA_INVALID: Keine Bilddatei im Upload enthalten.");
+    const buf = await file.toBuffer();
+    const result = await uploadExternalImage({
+      bytes: new Uint8Array(buf),
+      purpose,
+      userId: req.actor.userId!,
+      store: platform.store,
+      cloudinary: getCloudinaryConfig(),
+    });
+    if (purpose === "avatar") {
+      platform.db.db
+        .prepare("UPDATE users SET avatar_url = ?, updated_at = ? WHERE id = ?")
+        .run(result.url, new Date().toISOString(), req.actor.userId!);
+    }
+    return reply.code(201).send(result);
+  });
+
+  app.get("/api/v1/media/public/:file", async (req, reply) => {
+    const { file } = req.params as { file: string };
+    const match = file.match(/^([a-zA-Z0-9-]+)\.(webp|png|jpg)$/);
+    if (!match) {
+      return reply.code(400).send({ code: "CORE.MEDIA_INVALID", message: "Ungültiger Bildpfad." });
+    }
+    const [, keyId, ext] = match;
+    const bytes = platform.store.get(`public-media/${keyId}`);
+    if (!bytes) {
+      return reply.code(404).send({ code: "CORE.MEDIA_NOT_FOUND", message: "Bild nicht gefunden." });
+    }
+    const ct = ext === "webp" ? "image/webp" : ext === "png" ? "image/png" : "image/jpeg";
+    reply.header("Cache-Control", "public, max-age=604800, immutable");
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.type(ct);
+    return reply.send(Buffer.from(bytes));
   });
 
   // === ASSETS, REFERENCE OBJECTS, PROFILES, FIT TESTS, BATCHES, JOURNAL ===

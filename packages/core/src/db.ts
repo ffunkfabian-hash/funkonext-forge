@@ -556,6 +556,14 @@ export const CORE_MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    id: "005_external_media_urls",
+    sql: `
+      ALTER TABLE users ADD COLUMN avatar_url TEXT NOT NULL DEFAULT '';
+      ALTER TABLE community_submissions ADD COLUMN cover_image_url TEXT NOT NULL DEFAULT '';
+      ALTER TABLE community_posts ADD COLUMN cover_image_url TEXT NOT NULL DEFAULT '';
+    `,
+  },
 ];
 
 export class ForgeDatabase {

@@ -1,6 +1,7 @@
 import React from "react";
 import { Badge, Button, Card, DataTable, ParameterField } from "@funkonext/ui/primitives";
 import { apiRequest } from "./api.js";
+import { uploadCompressedExternalImage } from "./image-upload.js";
 
 function getInitials(name?: string, fallback?: string): string {
   return (name || fallback || "?")
@@ -177,6 +178,7 @@ export function MemberCommunityView({
         ) : (
           filtered.map((p) => (
             <Card key={p.id} className="fnx-card--interactive">
+              {p.coverImageUrl && <img className="fnx-cover-photo" src={p.coverImageUrl} alt={`Druckfoto: ${p.title}`} loading="lazy" />}
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
                 <Badge>{p.moduleId}</Badge>
                 {p.category && <Badge tone="neutral">{p.category}</Badge>}
@@ -290,7 +292,9 @@ export function MemberPublicProfileView({
       <Card>
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 18 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-            <div className="fnx-avatar fnx-avatar--lg" aria-hidden="true">{getInitials(member.displayName)}</div>
+            <div className="fnx-avatar fnx-avatar--lg" aria-hidden="true">
+              {member.avatarUrl ? <img src={member.avatarUrl} alt="" /> : getInitials(member.displayName)}
+            </div>
             <div style={{ display: "grid", gap: 6 }}>
               <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
                 <h1 style={{ margin: 0, fontSize: 26 }}>{member.displayName}</h1>
@@ -340,6 +344,7 @@ export function MemberPublicProfileView({
           <div className="fnx-grid fnx-grid-2">
             {posts.map((p: any) => (
               <Card key={p.id} className="fnx-card--interactive">
+                {p.coverImageUrl && <img className="fnx-cover-photo" src={p.coverImageUrl} alt={`Druckfoto: ${p.title}`} loading="lazy" />}
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
                   <Badge>{p.moduleId}</Badge>
                   <Badge tone="neutral">{p.category}</Badge>
@@ -426,7 +431,7 @@ export function MemberSettingsView({
   const [projectFilter, setProjectFilter] = React.useState("");
   const [msg, setMsg] = React.useState("");
 
-  // Community Share Form state (Full Description, Category, Tags, License, Kind)
+  // Community Share Form state (Full Description, Category, Tags, License, Kind, External Photo)
   const [shareProjectId, setShareProjectId] = React.useState("");
   const [shareKind, setShareKind] = React.useState<"model_recipe" | "make_photo">("model_recipe");
   const [shareTitle, setShareTitle] = React.useState("");
@@ -434,6 +439,18 @@ export function MemberSettingsView({
   const [shareCategory, setShareCategory] = React.useState("Werkstatt & Schilder");
   const [shareTags, setShareTags] = React.useState("PLA, 0.2mm");
   const [shareLicense, setShareLicense] = React.useState("CC-BY-4.0");
+  const [shareCoverUrl, setShareCoverUrl] = React.useState("");
+  const [uploadingAvatar, setUploadingAvatar] = React.useState(false);
+  const [uploadingCover, setUploadingCover] = React.useState(false);
+  const [mediaProvider, setMediaProvider] = React.useState<"cloudinary" | "supabase_storage">("supabase_storage");
+
+  React.useEffect(() => {
+    apiRequest("/media/status")
+      .then((r) => {
+        if (r?.provider) setMediaProvider(r.provider);
+      })
+      .catch(() => {});
+  }, []);
 
   // Direct Share-Code Form state
   const [codeProjectId, setCodeProjectId] = React.useState("");
@@ -522,6 +539,48 @@ export function MemberSettingsView({
     }
   };
 
+  const handleAvatarFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setUploadingAvatar(true);
+    setMsg("");
+    try {
+      const res = await uploadCompressedExternalImage(file, "avatar");
+      setMsg(
+        `Profilbild hochgeladen (${Math.max(1, Math.round(res.byteSize / 1024))} KB WebP, extern über ${
+          res.provider === "cloudinary" ? "Cloudinary CDN" : "Supabase Storage"
+        }, GPS/EXIF entfernt).`
+      );
+      onRefresh();
+    } catch (err: any) {
+      setMsg(err.message);
+    } finally {
+      setUploadingAvatar(false);
+    }
+  };
+
+  const handleCoverFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setUploadingCover(true);
+    setMsg("");
+    try {
+      const res = await uploadCompressedExternalImage(file, "community_photo");
+      setShareCoverUrl(res.url);
+      setMsg(
+        `Druckfoto hochgeladen (${Math.max(1, Math.round(res.byteSize / 1024))} KB WebP, extern über ${
+          res.provider === "cloudinary" ? "Cloudinary CDN" : "Supabase Storage"
+        }, GPS/EXIF entfernt).`
+      );
+    } catch (err: any) {
+      setMsg(err.message);
+    } finally {
+      setUploadingCover(false);
+    }
+  };
+
   const submitToCommunity = async (e: React.FormEvent) => {
     e.preventDefault();
     setMsg("");
@@ -544,9 +603,11 @@ export function MemberSettingsView({
           category: shareCategory,
           tags,
           license: shareLicense,
+          coverImageUrl: shareCoverUrl || undefined,
         }),
       });
       setShareDesc("");
+      setShareCoverUrl("");
       setMsg(
         `Projekt „${shareTitle.trim()}“ erfolgreich eingereicht (Status: ${res.submissionState}). Sobald die Moderation den Snapshot freigibt, erscheint es in der Community und auf deinem öffentlichen Profil.`
       );
@@ -685,7 +746,15 @@ export function MemberSettingsView({
       <Card>
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 18, justifyContent: "space-between" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-            <div className="fnx-avatar fnx-avatar--lg" aria-hidden="true">{getInitials(user.displayName, user.email)}</div>
+            <div style={{ display: "grid", gap: 6, justifyItems: "center" }}>
+              <div className="fnx-avatar fnx-avatar--lg" aria-hidden="true">
+                {user.avatarUrl ? <img src={user.avatarUrl} alt="" /> : getInitials(user.displayName, user.email)}
+              </div>
+              <label style={{ fontSize: 12, fontWeight: 700, color: "var(--fnx-accent)", cursor: "pointer" }}>
+                {uploadingAvatar ? "Lädt …" : "Bild ändern"}
+                <input type="file" accept="image/*" onChange={handleAvatarFile} disabled={uploadingAvatar} style={{ display: "none" }} />
+              </label>
+            </div>
             <div style={{ display: "grid", gap: 5 }}>
               <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
                 <h1 style={{ margin: 0, fontSize: 24 }}>{user.displayName}</h1>
@@ -922,6 +991,30 @@ export function MemberSettingsView({
                     </ParameterField>
                   </div>
 
+                  <div style={{ padding: 12, borderRadius: 12, background: "var(--fnx-surface-muted)", border: "1px solid var(--fnx-border)", display: "grid", gap: 8 }}>
+                    <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                      <div>
+                        <strong style={{ fontSize: 13.5 }}>Druckfoto / Vorschaubild (optional)</strong>
+                        <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>
+                          Wird im Browser als WebP komprimiert (~80 KB, GPS/EXIF entfernt) · Externer Speicher:{" "}
+                          <strong>{mediaProvider === "cloudinary" ? "Cloudinary CDN (25 GB Free)" : "Supabase Storage (1 GB Free)"}</strong>
+                        </div>
+                      </div>
+                      <label className="fnx-btn fnx-btn--sm" style={{ cursor: "pointer" }}>
+                        {uploadingCover ? "Komprimiere & lade hoch …" : "Foto auswählen"}
+                        <input type="file" accept="image/*" onChange={handleCoverFile} disabled={uploadingCover} style={{ display: "none" }} />
+                      </label>
+                    </div>
+                    {shareCoverUrl && (
+                      <div style={{ display: "grid", gap: 6 }}>
+                        <img className="fnx-cover-photo" style={{ maxHeight: 200, marginBottom: 0 }} src={shareCoverUrl} alt="Hochgeladenes Druckfoto" />
+                        <div>
+                          <Button size="sm" variant="danger" onClick={() => setShareCoverUrl("")}>Foto entfernen</Button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   <Button type="submit" variant="primary">Mit Beschreibung zur Veröffentlichung einreichen →</Button>
                 </form>
               )}
@@ -1011,6 +1104,7 @@ export function MemberSettingsView({
                   const st = submissionStateBadge(sub.submissionState);
                   return (
                     <div key={sub.id} className="fnx-feature-tile" style={{ display: "grid", gap: 8 }}>
+                      {sub.coverImageUrl && <img className="fnx-cover-photo" style={{ maxHeight: 170, marginBottom: 0 }} src={sub.coverImageUrl} alt={`Druckfoto: ${sub.title}`} loading="lazy" />}
                       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                           <Badge tone={st.tone}>{st.label}</Badge>
@@ -1188,6 +1282,225 @@ export function MemberSettingsView({
           </Card>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Dedicated Settings Page (/app/settings) accessed from the bottom of the collapsible sidebar:
+ * App appearance (language, theme, mesh background, sidebar default), custom 3D print profiles & studio defaults.
+ */
+export function MemberAppSettingsView({
+  user,
+  locale,
+  theme,
+  meshBgEnabled,
+  sidebarCollapsed,
+  onLocaleChange,
+  onThemeChange,
+  onToggleMeshBg,
+  onToggleSidebarCollapsed,
+  onNavigate,
+  onRefresh,
+}: {
+  user: any;
+  locale: string;
+  theme: string;
+  meshBgEnabled: boolean;
+  sidebarCollapsed: boolean;
+  onLocaleChange: (loc: any) => void;
+  onThemeChange: (mode: any) => void;
+  onToggleMeshBg: (next: boolean) => void;
+  onToggleSidebarCollapsed: (next: boolean) => void;
+  onNavigate: (path: string) => void;
+  onRefresh: () => void;
+}) {
+  const [profiles, setProfiles] = React.useState<any[]>([]);
+  const [profName, setProfName] = React.useState("");
+  const [profMaterial, setProfMaterial] = React.useState("PLA");
+  const [profNozzle, setProfNozzle] = React.useState("0,4");
+  const [profLayer, setProfLayer] = React.useState("0,2");
+  const [defaultExport, setDefaultExport] = React.useState(() => localStorage.getItem("fnx-default-export") || "3mf");
+  const [msg, setMsg] = React.useState("");
+
+  const loadProfiles = React.useCallback(async () => {
+    const res = await apiRequest("/print-profiles").catch(() => ({ items: [] }));
+    setProfiles(res.items || []);
+  }, []);
+
+  React.useEffect(() => {
+    loadProfiles();
+  }, [loadProfiles]);
+
+  const saveDisplayDefaults = async (nextLocale: string, nextTheme: string) => {
+    onLocaleChange(nextLocale);
+    onThemeChange(nextTheme);
+    try {
+      await apiRequest("/auth/preferences", {
+        method: "PATCH",
+        body: JSON.stringify({ locale: nextLocale, theme: nextTheme }),
+      });
+      setMsg("Darstellungs- und Spracheinstellungen gespeichert.");
+      onRefresh();
+    } catch (err: any) {
+      setMsg(err.message);
+    }
+  };
+
+  const createPrintProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMsg("");
+    try {
+      const nozzleMm = Number(profNozzle.replace(",", ".")) || 0.4;
+      const layerHeightMm = Number(profLayer.replace(",", ".")) || 0.2;
+      await apiRequest("/print-profiles", {
+        method: "POST",
+        body: JSON.stringify({
+          name: profName.trim(),
+          printerType: "FDM",
+          material: profMaterial,
+          nozzleDiameterMm: nozzleMm,
+          layerHeightMm,
+          lineWidthMm: Number((nozzleMm * 1.05).toFixed(2)),
+          bedSurface: "Textured PEI",
+        }),
+      });
+      setProfName("");
+      setMsg("Eigenes Druckprofil gespeichert.");
+      await loadProfiles();
+    } catch (err: any) {
+      setMsg(err.message);
+    }
+  };
+
+  return (
+    <div style={{ display: "grid", gap: 18 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+        <div>
+          <h1 style={{ margin: 0 }}>Einstellungen</h1>
+          <p style={{ margin: "4px 0 0", color: "var(--fnx-text-muted)" }}>
+            Oberfläche, animierter Hintergrund, 3D-Druckprofile und Studio-Standards konfigurieren.
+          </p>
+        </div>
+        <Button size="sm" onClick={() => onNavigate("/app/profile")}>Zum Profil &amp; Teilen →</Button>
+      </div>
+
+      {msg && <Card role="status">{msg}</Card>}
+
+      <div className="fnx-grid fnx-grid-2">
+        <Card>
+          <h2 style={{ marginTop: 0 }}>Oberfläche &amp; Darstellung</h2>
+          <div style={{ display: "grid", gap: 14 }}>
+            <ParameterField id="set-locale" label="Sprache">
+              <select id="set-locale" className="fnx-select" value={locale} onChange={(e) => saveDisplayDefaults(e.target.value, theme)}>
+                <option value="de">Deutsch (DE)</option>
+                <option value="en">English (EN)</option>
+                <option value="fr">Français (FR)</option>
+                <option value="es">Español (ES)</option>
+                <option value="nl">Nederlands (NL)</option>
+              </select>
+            </ParameterField>
+
+            <ParameterField id="set-theme" label="Designfarbe / Theme">
+              <select id="set-theme" className="fnx-select" value={theme} onChange={(e) => saveDisplayDefaults(locale, e.target.value)}>
+                <option value="dark">Dunkel (Obsidian &amp; Forge-Orange)</option>
+                <option value="light">Hell</option>
+                <option value="system">Systemeinstellung übernehmen</option>
+              </select>
+            </ParameterField>
+
+            <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "10px 12px", borderRadius: 10, background: "var(--fnx-surface-muted)" }}>
+              <span>
+                <strong>Interaktiver Netz-Hintergrund</strong>
+                <div style={{ fontSize: 12.5, color: "var(--fnx-text-muted)" }}>Bewegte Verbindungslinien, die auf den Mauszeiger reagieren</div>
+              </span>
+              <input type="checkbox" checked={meshBgEnabled} onChange={(e) => onToggleMeshBg(e.target.checked)} />
+            </label>
+
+            <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "10px 12px", borderRadius: 10, background: "var(--fnx-surface-muted)" }}>
+              <span>
+                <strong>Kompakte Seitenleiste (Icon-Modus)</strong>
+                <div style={{ fontSize: 12.5, color: "var(--fnx-text-muted)" }}>Mehr Platz für Studio und 3D-Vorschau auf kleineren Monitoren</div>
+              </span>
+              <input type="checkbox" checked={sidebarCollapsed} onChange={(e) => onToggleSidebarCollapsed(e.target.checked)} />
+            </label>
+          </div>
+        </Card>
+
+        <Card>
+          <h2 style={{ marginTop: 0 }}>Studio, Export &amp; Konto-Sicherheit</h2>
+          <div style={{ display: "grid", gap: 14 }}>
+            <ParameterField id="set-export" label="Bevorzugtes Druckdatei-Format">
+              <select
+                id="set-export"
+                className="fnx-select"
+                value={defaultExport}
+                onChange={(e) => {
+                  setDefaultExport(e.target.value);
+                  localStorage.setItem("fnx-default-export", e.target.value);
+                  setMsg(`Standard-Exportformat auf ${e.target.value.toUpperCase()} gesetzt.`);
+                }}
+              >
+                <option value="3mf">3MF (Mehrfarb-Druck &amp; getrennte Körper empfohlen)</option>
+                <option value="stl">STL (Binär, universell für alle Slicer)</option>
+              </select>
+            </ParameterField>
+
+            <div className="fnx-feature-tile" style={{ display: "grid", gap: 8 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <strong>Zwei-Faktor-Authentifizierung (MFA)</strong>
+                <Badge tone={user.mfaEnabled && user.mfaVerified ? "ok" : "warn"}>
+                  {user.mfaEnabled ? (user.mfaVerified ? "Aktiv" : "Bestätigung offen") : "Aus"}
+                </Badge>
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                <Button size="sm" onClick={() => onNavigate("/app/profile?tab=security")}>MFA verwalten →</Button>
+                <Button size="sm" onClick={() => onNavigate("/app/profile?tab=privacy")}>DSGVO &amp; Sitzungen →</Button>
+              </div>
+            </div>
+          </div>
+        </Card>
+      </div>
+
+      <Card>
+        <h2 style={{ marginTop: 0 }}>Meine 3D-Druckprofile ({profiles.length})</h2>
+        <form onSubmit={createPrintProfile} className="fnx-grid fnx-grid-3" style={{ marginBottom: 16 }}>
+          <ParameterField id="pp-name" label="Profilname">
+            <input id="pp-name" className="fnx-input" required value={profName} onChange={(e) => setProfName(e.target.value)} placeholder="z. B. Bambu P1S · PETG 0,4 mm" />
+          </ParameterField>
+          <ParameterField id="pp-mat" label="Material">
+            <select id="pp-mat" className="fnx-select" value={profMaterial} onChange={(e) => setProfMaterial(e.target.value)}>
+              <option value="PLA">PLA</option>
+              <option value="PETG">PETG</option>
+              <option value="ASA">ASA</option>
+              <option value="ABS">ABS</option>
+              <option value="TPU">TPU</option>
+            </select>
+          </ParameterField>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+            <ParameterField id="pp-noz" label="Düse (mm)">
+              <input id="pp-noz" className="fnx-input fnx-tabular" value={profNozzle} onChange={(e) => setProfNozzle(e.target.value)} />
+            </ParameterField>
+            <ParameterField id="pp-lay" label="Schicht (mm)">
+              <input id="pp-lay" className="fnx-input fnx-tabular" value={profLayer} onChange={(e) => setProfLayer(e.target.value)} />
+            </ParameterField>
+          </div>
+          <div style={{ gridColumn: "1 / -1" }}>
+            <Button type="submit" variant="primary">+ Druckprofil speichern</Button>
+          </div>
+        </form>
+
+        <DataTable
+          rows={profiles}
+          emptyText="Noch keine eigenen Druckprofile angelegt."
+          columns={[
+            { key: "name", header: "Profil", render: (p) => <strong>{p.name}</strong> },
+            { key: "mat", header: "Material", render: (p) => <Badge>{p.material}</Badge> },
+            { key: "noz", header: "Düse", render: (p) => <span className="fnx-tabular">{p.nozzleDiameterMm} mm</span> },
+            { key: "lay", header: "Schichthöhe", render: (p) => <span className="fnx-tabular">{p.layerHeightMm} mm</span> },
+          ]}
+        />
+      </Card>
     </div>
   );
 }

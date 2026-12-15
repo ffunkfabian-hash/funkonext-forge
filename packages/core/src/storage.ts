@@ -286,9 +286,11 @@ export function validateUploadedAsset(
   return { ok: false, detectedMediaType: "application/octet-stream", issues };
 }
 
+export type StorageNamespace = "assets" | "exports" | "batches" | "public-media";
+
 export interface ObjectStore {
   readonly available: boolean;
-  put(namespace: "assets" | "exports" | "batches", bytes: Uint8Array): { storageKey: string; sha256: string; size: number };
+  put(namespace: StorageNamespace, bytes: Uint8Array): { storageKey: string; sha256: string; size: number };
   get(storageKey: string): Uint8Array | null;
   delete(storageKey: string): void;
 }
@@ -302,7 +304,7 @@ export class LocalPrivateObjectStore implements ObjectStore {
     mkdirSync(this.rootDir, { recursive: true });
   }
 
-  public put(namespace: "assets" | "exports" | "batches", bytes: Uint8Array) {
+  public put(namespace: StorageNamespace, bytes: Uint8Array) {
     const sha256 = sha256Hex(bytes);
     // Opaque key prevents guessable URLs and avoids global deduplication side-channels (Section 22)
     const storageKey = `${namespace}/${randomUUID()}-${sha256.slice(0, 12)}`;
@@ -332,7 +334,7 @@ export class MemoryPrivateObjectStore implements ObjectStore {
   public readonly available = true;
   private readonly blobs = new Map<string, Uint8Array>();
 
-  public put(namespace: "assets" | "exports" | "batches", bytes: Uint8Array) {
+  public put(namespace: StorageNamespace, bytes: Uint8Array) {
     const sha256 = sha256Hex(bytes);
     const storageKey = `${namespace}/${randomUUID()}-${sha256.slice(0, 12)}`;
     this.blobs.set(storageKey, new Uint8Array(bytes));

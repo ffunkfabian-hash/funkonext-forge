@@ -133,3 +133,22 @@ Fertig! GitHub Actions prüft automatisch alle Tests, und Render baut und veröf
 | `GOOGLE_CLIENT_SECRET` | Dein Google OAuth Client-Secret (`GOCSPX-...`) |
 
 Nach dem Neustart wird der Button **„Mit Google anmelden“** auf `/auth/login` und `/auth/register` automatisch aktiv. Bestehende Admin-/Moderator-Konten behalten ihre Rolle, müssen aber für Admin- & Moderationsbereiche weiterhin einmalig per TOTP-MFA bestätigt werden.
+
+---
+
+## Optional: Maximale 0-€-Bildkapazität via Cloudinary Free (bis zu 25 GB, ohne Kreditkarte!)
+
+Standardmäßig speichert Funkonext Forge komprimierte WebP-Profilbilder (~15 KB) und Druckfotos (~80–120 KB) bereits **extern in deinem Supabase-Storage-Bucket** (1 GB frei ≈ ~10.000 Fotos, sofort ohne Einrichtung aktiv).
+
+Wenn du die **maximale 0-€-Kapazität (~250.000 WebP-Fotos + direktes globales Bild-CDN ohne Render-Traffic)** nutzen möchtest:
+1. Erstelle ein kostenloses Konto bei [cloudinary.com](https://cloudinary.com) (*Programmable Media – Free Plan, keine Kreditkarte erforderlich*).
+2. Kopiere aus dem Cloudinary-Dashboard **Cloud Name**, **API Key** und **API Secret**.
+3. Trage diese 3 Variablen in Render unter **Environment** ein und speichere:
+
+| Name | Wert |
+|---|---|
+| `CLOUDINARY_CLOUD_NAME` | Dein Cloud Name (z. B. `dxyz123abc`) |
+| `CLOUDINARY_API_KEY` | Dein API Key |
+| `CLOUDINARY_API_SECRET` | Dein API Secret |
+
+Sobald die 3 Variablen gesetzt sind, lädt Funkonext Forge alle neuen Profilbilder & Community-Druckfotos automatisch signiert zu **Cloudinary CDN** hoch. Vergiss nicht, Cloudinary in diesem Fall kurz in `apps/web/src/legal-config.ts` / Datenschutzerklärung zu ergänzen.

@@ -8,7 +8,10 @@ import {
   HttpApiMailTransport,
   SupabaseBackedObjectStore,
   SupabaseSqliteSync,
+  uploadExternalImage,
 } from "@funkonext/core";
+import { validateBinaryStl } from "@funkonext/geometry";
+import { createApiApp } from "../apps/api/src/app.js";
 
 describe("0-€-Cloud-Stack: Supabase-Storage-Sync & Brevo/Resend-Mailversand", () => {
   const buckets = new Map<string, { public: boolean }>();
@@ -318,6 +321,97 @@ describe("0-€-Cloud-Stack: Supabase-Storage-Sync & Brevo/Resend-Mailversand", 
       expect(profile.member.displayName).toBe("Knister Maker");
       expect(profile.member.bio).toBe("Bambu P1S · PETG & PLA");
       expect((profile.member as Record<string, unknown>).email).toBeUndefined(); // E-Mail bleibt strikt privat!
+    } finally {
+      p.close();
+    }
+  });
+
+  it("Nicht-Registrierte (Gäste) können öffentliche Kollektionsvorlagen kostenlos anpassen und als STL/3MF exportieren", async () => {
+    const { app, platform } = createApiApp();
+    try {
+      const custRes = await app.inject({ method: "GET", url: "/api/v1/public/collections/referenz-pruefkoerper-50x26/customizer" });
+      expect(custRes.statusCode).toBe(200);
+      expect(custRes.json().customizer.moduleId).toBe("core-reference-coupon");
+
+      const prevRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/public/collections/referenz-pruefkoerper-50x26/preview",
+        payload: { parameters: { labelText: "GAST 01", lengthMm: 56 } },
+      });
+      expect(prevRes.statusCode).toBe(200);
+      expect(prevRes.json().parts.length).toBeGreaterThanOrEqual(1);
+      expect(prevRes.json().dimensionsMm[0]).toBeCloseTo(56, 1);
+
+      const stlRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/public/collections/referenz-pruefkoerper-50x26/export",
+        payload: { format: "stl", parameters: { labelText: "GAST 01", lengthMm: 56 } },
+      });
+      expect(stlRes.statusCode).toBe(200);
+      const stlCheck = validateBinaryStl(new Uint8Array(stlRes.rawPayload));
+      expect(stlCheck.valid).toBe(true);
+      expect(stlCheck.triangleCount).toBeGreaterThan(20);
+    } finally {
+      await app.close();
+      platform.close();
+    }
+  });
+
+  it("Externer Bildupload: prüft Magic-Bytes, unterstützt Cloudinary-Signatur & Supabase-Storage-Fallback", async () => {
+    const p = new ForgePlatform();
+    try {
+      // Fake HTML payload must be rejected by magic-byte validation
+      await expect(
+        uploadExternalImage({
+          bytes: new TextEncoder().encode("<html><script>alert(1)</script></html>"),
+          purpose: "avatar",
+          userId: "user-1",
+          store: p.store,
+        })
+      ).rejects.toThrow(/MEDIA_INVALID/);
+
+      // Valid minimal WebP header (RIFF....WEBP + payload)
+      const validWebp = new Uint8Array([
+        0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00,
+        0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20,
+        0x00, 0x00, 0x00, 0x00,
+      ]);
+
+      // 1. Supabase-Storage fallback (works immediately without Cloudinary keys)
+      const sbRes = await uploadExternalImage({
+        bytes: validWebp,
+        purpose: "community_photo",
+        userId: "user-42",
+        store: p.store,
+      });
+      expect(sbRes.provider).toBe("supabase_storage");
+      expect(sbRes.url).toMatch(/^\/api\/v1\/media\/public\/[a-zA-Z0-9-]+\.webp$/);
+
+      // 2. Cloudinary external CDN upload with SHA-1 signature
+      let capturedBodyText = "";
+      const clRes = await uploadExternalImage({
+        bytes: validWebp,
+        purpose: "avatar",
+        userId: "user-42",
+        store: p.store,
+        cloudinary: {
+          cloudName: "demo-forge",
+          apiKey: "key-123",
+          apiSecret: "secret-abc",
+          endpointOverride: "https://mock.cloudinary.test/upload",
+          fetchImpl: async (_url, init) => {
+            const fd = init?.body as FormData;
+            capturedBodyText = `${fd.get("folder")}|${fd.get("api_key")}|${String(fd.get("signature")).length}`;
+            return new Response(
+              JSON.stringify({ secure_url: "https://res.cloudinary.com/demo-forge/image/upload/v1/avatar.webp" }),
+              { status: 200, headers: { "Content-Type": "application/json" } }
+            );
+          },
+        },
+      });
+      expect(clRes.provider).toBe("cloudinary");
+      expect(clRes.url).toBe("https://res.cloudinary.com/demo-forge/image/upload/v1/avatar.webp");
+      expect(capturedBodyText).toBe("funkonext-forge/avatar|key-123|40");
     } finally {
       p.close();
     }

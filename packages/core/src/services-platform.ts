@@ -224,6 +224,25 @@ export class CatalogService {
   }
 
   /**
+   * Returns the published recipe snapshot for the stateless public collection customizer (guests + members).
+   * Strictly limited to status='published' catalog entries; never touches private projects or user data.
+   */
+  public getPublishedRecipeForPublicCustomizer(slug: string) {
+    const row = this.db.db
+      .prepare("SELECT slug, title, module_id, module_version, recipe_snapshot_json FROM public_catalog_entries WHERE slug = ? AND status = 'published'")
+      .get(slug) as Record<string, unknown> | undefined;
+    if (!row) return null;
+    const recipe = JSON.parse(String(row.recipe_snapshot_json)) as { parameters: Record<string, unknown> };
+    return {
+      slug: String(row.slug),
+      title: String(row.title),
+      moduleId: String(row.module_id),
+      moduleVersion: String(row.module_version),
+      parameters: recipe.parameters,
+    };
+  }
+
+  /**
    * Copies a published public catalog entry as a private project for an authenticated active user (F04).
    */
   public copyPublicTemplateForMember(actor: AuthActor, slug: string, projects: ProjectService) {
@@ -343,6 +362,7 @@ export class CommunityService {
       category: string;
       tags?: string[];
       license: string;
+      coverImageUrl?: string;
     }
   ) {
     this.policy.assert(actor, "submission.create.own", { restrictionScope: "community_submit" });
@@ -409,6 +429,12 @@ export class CommunityService {
     };
     const snapshotDigest = computeInputDigest(snapshot);
 
+    const rawCover = (input.coverImageUrl || "").trim();
+    const safeCoverImageUrl =
+      rawCover && (rawCover.startsWith("https://res.cloudinary.com/") || rawCover.startsWith("/api/v1/media/public/"))
+        ? rawCover
+        : "";
+
     const submissionId = randomUUID();
     const caseId = randomUUID();
     const now = new Date().toISOString();
@@ -416,8 +442,8 @@ export class CommunityService {
     this.db.transaction(() => {
       this.db.db
         .prepare(
-          `INSERT INTO community_submissions (id, author_id, project_id, source_revision_id, publication_revision_id, submission_kind, title, description, category, tags_json, license, snapshot_json, snapshot_digest, submission_state, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitted', ?, ?)`
+          `INSERT INTO community_submissions (id, author_id, project_id, source_revision_id, publication_revision_id, submission_kind, title, description, category, tags_json, license, cover_image_url, snapshot_json, snapshot_digest, submission_state, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitted', ?, ?)`
         )
         .run(
           submissionId,
@@ -431,6 +457,7 @@ export class CommunityService {
           input.category,
           JSON.stringify(input.tags ?? []),
           input.license,
+          safeCoverImageUrl,
           JSON.stringify(snapshot),
           snapshotDigest,
           now,
@@ -489,6 +516,7 @@ export class CommunityService {
       category: String(r.category),
       tags: JSON.parse(String(r.tags_json || "[]")),
       license: String(r.license),
+      coverImageUrl: String(r.cover_image_url || ""),
       submissionState: String(r.submission_state) as SubmissionState,
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
@@ -501,7 +529,7 @@ export class CommunityService {
   public getMemberProfile(actor: AuthActor, targetUserId: string) {
     this.policy.assert(actor, "community.read");
     const u = this.db.db
-      .prepare("SELECT id, display_name, role, profile_bio, created_at, account_state FROM users WHERE id = ?")
+      .prepare("SELECT id, display_name, role, profile_bio, avatar_url, created_at, account_state FROM users WHERE id = ?")
       .get(targetUserId) as Record<string, unknown> | undefined;
     if (!u || u.account_state === "suspended") {
       throw new Error("CORE.ACCOUNT_NOT_FOUND: Mitgliederprofil nicht gefunden.");
@@ -515,6 +543,7 @@ export class CommunityService {
         displayName: String(u.display_name),
         role: String(u.role),
         bio: String(u.profile_bio || ""),
+        avatarUrl: String(u.avatar_url || ""),
         createdAt: String(u.created_at),
       },
       stats: {
@@ -547,6 +576,7 @@ export class CommunityService {
       category: String(r.category),
       tags: JSON.parse(String(r.tags_json)),
       license: String(r.license),
+      coverImageUrl: String(r.cover_image_url || ""),
       snapshot: JSON.parse(String(r.snapshot_json)),
       snapshotDigest: String(r.snapshot_digest),
       publicationState: String(r.publication_state) as PublicationState,
@@ -854,8 +884,8 @@ export class ModerationService {
         // F38: publicCatalogRecommended ONLY flags recommendation — NEVER publishes to public guest catalog!
         this.db.db
           .prepare(
-            `INSERT INTO community_posts (id, submission_id, author_id, module_id, post_kind, title, description, category, tags_json, license, snapshot_json, snapshot_digest, publication_state, public_catalog_recommended, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?, ?)`
+            `INSERT INTO community_posts (id, submission_id, author_id, module_id, post_kind, title, description, category, tags_json, license, cover_image_url, snapshot_json, snapshot_digest, publication_state, public_catalog_recommended, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?, ?)`
           )
           .run(
             createdPostId,
@@ -868,6 +898,7 @@ export class ModerationService {
             String(sub.category),
             String(sub.tags_json),
             String(sub.license),
+            String(sub.cover_image_url || ""),
             String(sub.snapshot_json),
             String(sub.snapshot_digest),
             input.recommendPublicCatalog ? 1 : 0,

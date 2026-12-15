@@ -1,7 +1,8 @@
+import { createHash, randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ForgeDatabase } from "./db.js";
-import { LocalPrivateObjectStore, type ObjectStore } from "./storage.js";
+import { LocalPrivateObjectStore, type ObjectStore, type StorageNamespace } from "./storage.js";
 
 export interface SupabaseStorageConfig {
   supabaseUrl: string;
@@ -115,7 +116,7 @@ export class SupabaseBackedObjectStore implements ObjectStore {
    */
   public async hydrateAllObjects(): Promise<{ restoredCount: number }> {
     let restoredCount = 0;
-    for (const ns of ["assets", "exports", "batches"] as const) {
+    for (const ns of ["assets", "exports", "batches", "public-media"] as const) {
       const keys = await this.listPrefix(ns);
       for (const key of keys) {
         const localPath = path.resolve(this.rootDir, key);
@@ -131,7 +132,7 @@ export class SupabaseBackedObjectStore implements ObjectStore {
     return { restoredCount };
   }
 
-  public put(namespace: "assets" | "exports" | "batches", bytes: Uint8Array) {
+  public put(namespace: StorageNamespace, bytes: Uint8Array) {
     const res = this.local.put(namespace, bytes);
     const task = this.uploadObject(res.storageKey, bytes)
       .catch((err) => console.error("[cloud-sync] Blob-Upload fehlgeschlagen:", err))
@@ -241,4 +242,124 @@ export function listLocalCacheFiles(dir: string): string[] {
     else out.push(full);
   }
   return out;
+}
+
+export interface ValidatedExternalImage {
+  mediaType: "image/webp" | "image/png" | "image/jpeg";
+  ext: "webp" | "png" | "jpg";
+  byteSize: number;
+}
+
+export const MAX_EXTERNAL_IMAGE_BYTES = 600 * 1024; // 600 KB (WebP compressed in browser is ~15-120 KB)
+
+/**
+ * Strict magic-byte check for uploaded images (WebP, PNG, JPEG only — never scripts/HTML/SVG).
+ */
+export function validateExternalImageBytes(bytes: Uint8Array): ValidatedExternalImage {
+  if (!bytes || bytes.byteLength < 16) {
+    throw new Error("CORE.MEDIA_INVALID: Bilddatei ist leer oder beschädigt.");
+  }
+  if (bytes.byteLength > MAX_EXTERNAL_IMAGE_BYTES) {
+    throw new Error("CORE.MEDIA_TOO_LARGE: Bilddatei überschreitet das 600-KB-Limit (bitte als komprimiertes WebP/JPG hochladen).");
+  }
+  // WebP: RIFF....WEBP
+  const isWebp =
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50;
+  if (isWebp) return { mediaType: "image/webp", ext: "webp", byteSize: bytes.byteLength };
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  const isPng =
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a;
+  if (isPng) return { mediaType: "image/png", ext: "png", byteSize: bytes.byteLength };
+
+  // JPEG: FF D8 FF
+  const isJpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if (isJpeg) return { mediaType: "image/jpeg", ext: "jpg", byteSize: bytes.byteLength };
+
+  throw new Error("CORE.MEDIA_INVALID: Nur echte WebP-, PNG- oder JPEG-Bilder sind erlaubt.");
+}
+
+export interface CloudinaryConfig {
+  cloudName: string;
+  apiKey: string;
+  apiSecret: string;
+  endpointOverride?: string;
+  fetchImpl?: typeof fetch;
+}
+
+/**
+ * Uploads a validated image externally:
+ * 1) Cloudinary Free CDN (up to 25 GB/mo, 0 EUR, no credit card!) when configured via env vars.
+ * 2) External Supabase Storage fallback (1 GB free, already connected!) via ObjectStore.
+ */
+export async function uploadExternalImage(input: {
+  bytes: Uint8Array;
+  purpose: "avatar" | "community_photo";
+  userId: string;
+  store: ObjectStore;
+  cloudinary?: CloudinaryConfig | null;
+}): Promise<{ provider: "cloudinary" | "supabase_storage"; url: string; mediaType: string; byteSize: number }> {
+  const checked = validateExternalImageBytes(input.bytes);
+
+  if (input.cloudinary?.cloudName && input.cloudinary.apiKey && input.cloudinary.apiSecret) {
+    const cfg = input.cloudinary;
+    const fetchFn = cfg.fetchImpl ?? fetch;
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const folder = `funkonext-forge/${input.purpose}`;
+    const toSign = `folder=${folder}&timestamp=${timestamp}${cfg.apiSecret}`;
+    const signature = createHash("sha1").update(toSign, "utf8").digest("hex");
+
+    const form = new FormData();
+    const copy = new Uint8Array(input.bytes.byteLength);
+    copy.set(input.bytes);
+    form.append("file", new Blob([copy], { type: checked.mediaType }), `${input.purpose}.${checked.ext}`);
+    form.append("api_key", cfg.apiKey);
+    form.append("timestamp", timestamp);
+    form.append("folder", folder);
+    form.append("signature", signature);
+
+    const endpoint = cfg.endpointOverride || `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/image/upload`;
+    const res = await fetchFn(endpoint, { method: "POST", body: form });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "");
+      throw new Error(`CORE.MEDIA_UPLOAD_FAILED: Externer Bild-Upload (Cloudinary) fehlgeschlagen (HTTP ${res.status}): ${txt.slice(0, 160)}`);
+    }
+    const json = (await res.json()) as { secure_url?: string };
+    if (!json.secure_url || !json.secure_url.startsWith("https://")) {
+      throw new Error("CORE.MEDIA_UPLOAD_FAILED: Externer Dienst lieferte keine gültige Bild-URL.");
+    }
+    return {
+      provider: "cloudinary",
+      url: json.secure_url,
+      mediaType: checked.mediaType,
+      byteSize: checked.byteSize,
+    };
+  }
+
+  // Automatic external Supabase Storage fallback via ObjectStore under isolated `public-media/` prefix
+  if (!input.store.available) {
+    throw new Error("CORE.STORAGE_UNAVAILABLE: Externer Bildspeicher ist derzeit nicht erreichbar.");
+  }
+  const stored = input.store.put("public-media", input.bytes);
+  const keyId = stored.storageKey.replace(/^public-media\//, "");
+  return {
+    provider: "supabase_storage",
+    url: `/api/v1/media/public/${keyId}.${checked.ext}`,
+    mediaType: checked.mediaType,
+    byteSize: checked.byteSize,
+  };
 }
