@@ -287,6 +287,73 @@ try {
   console.log("6f. SPARE-PARTS EDITOR SHELL + DERIVED DIMS + FIT-TEST PANEL:", JSON.stringify(spareEditorLoaded));
   if (!spareEditorLoaded) throw new Error("Spare-Parts-EditorShell wurde nicht korrekt geladen");
 
+  // 6g. Searchable & Filterable Public Collections Hub (>= 25 curated entries)
+  await cdp("Page.navigate", { url: `${baseUrl}/collections` }, sessionId);
+  const collectionsOk = await waitFor(`(() => {
+    const cards = document.querySelectorAll(".fnx-card--interactive").length;
+    const search = document.querySelector('input[type="search"]');
+    return cards >= 25 && Boolean(search) ? cards : null;
+  })()`, 8000);
+  console.log("6g. COLLECTIONS HUB SEARCH & CURATED CARDS:", collectionsOk);
+  if (!collectionsOk) throw new Error("Kollektionen-Hub zeigt < 25 Vorlagen oder Suchfeld fehlt");
+
+  // 6h. Stamp & Craft Studio (/app/create/stamp-craft -> QualityGateBanner G1/G2/G3/G4)
+  await cdp("Page.navigate", { url: `${baseUrl}/app/create/stamp-craft` }, sessionId);
+  const craftLoaded = await waitFor(`(() => {
+    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Vorlage im Studio öffnen"));
+    return btns.length >= 11 ? btns.length : null;
+  })()`, 10000);
+  console.log("6h. STAMP-CRAFT CREATE ROUTE TEMPLATES:", craftLoaded);
+  if (!craftLoaded) throw new Error("Stamp-Craft-Vorlagen nicht geladen: " + craftLoaded);
+  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Vorlage im Studio öffnen")).click()`);
+  const craftEditorOk = await waitFor(`(() => {
+    if (!location.pathname.startsWith("/app/projects/")) return null;
+    const t = document.body.innerText;
+    return Boolean(document.querySelector("#sc-kind")) && t.includes("G1 Geometrie") && t.includes("G3 Slicer: Offen") ? true : null;
+  })()`, 12000);
+  if (!craftEditorOk) throw new Error("Stamp-Craft-Editor oder QualityGateBanner fehlt");
+
+  // 6i. Hinge Box Studio (/app/create/hinge-box -> live 3D + G2 gate)
+  await cdp("Page.navigate", { url: `${baseUrl}/app/create/hinge-box` }, sessionId);
+  const hboxCount = await waitFor(`(() => {
+    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Klappbox im Studio öffnen"));
+    return btns.length >= 7 ? btns.length : null;
+  })()`, 10000);
+  console.log("6i. HINGE-BOX CREATE ROUTE TEMPLATES:", hboxCount);
+  if (!hboxCount) throw new Error("Hinge-Box-Vorlagen nicht geladen");
+  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Klappbox im Studio öffnen")).click()`);
+  const hboxEditorOk = await waitFor(`(() => {
+    if (!location.pathname.startsWith("/app/projects/")) return null;
+    return Boolean(document.querySelector("#hb-shape")) && document.body.innerText.includes("G2 Druckbarkeit") ? true : null;
+  })()`, 12000);
+  if (!hboxEditorOk) throw new Error("Hinge-Box-Editor nicht korrekt geladen");
+
+  // 6j. Brick Builder Studio (/app/create/brick-builder -> Open Pen Holder Set -> Interactive Grid + Connector-Graph + BOM!)
+  await cdp("Page.navigate", { url: `${baseUrl}/app/create/brick-builder` }, sessionId);
+  const brickCount = await waitFor(`(() => {
+    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Im Klemmbaustein-Studio öffnen"));
+    return btns.length >= 5 ? btns.length : null;
+  })()`, 10000);
+  console.log("6j. BRICK-BUILDER CREATE ROUTE TEMPLATES:", brickCount);
+  if (!brickCount) throw new Error("Brick-Builder-Vorlagen nicht geladen");
+  // Open Pen Holder Assembly Set specifically
+  await evalJs(`(() => {
+    const cards = [...document.querySelectorAll(".fnx-card--interactive")];
+    const setCard = cards.find(c => c.innerText.includes("Bauset") || c.innerText.includes("Stiftehalter"));
+    const btn = (setCard || cards[0]).querySelector("button");
+    btn.click();
+  })()`);
+  const brickEditorOk = await waitFor(`(() => {
+    if (!location.pathname.startsWith("/app/projects/")) return null;
+    const t = document.body.innerText;
+    const hasGrid = Boolean(document.querySelector('[role="grid"]'));
+    const hasBom = t.includes("Stückliste (BOM");
+    const hasGraph = t.includes("Verbunden:") && t.includes("Kollisionen: 0");
+    return hasGrid && hasBom && hasGraph ? { hasGrid, hasBom, hasGraph } : null;
+  })()`, 12000);
+  console.log("6k. BRICK BUILDER INTERACTIVE GRID + CONNECTOR GRAPH + BOM:", JSON.stringify(brickEditorOk));
+  if (!brickEditorOk) throw new Error("Klemmbaustein-Builder Grid/Connector-Graph/BOM fehlt");
+
   // Trigger a draft key and verify logout purges it (F18)
   await evalJs(`localStorage.setItem("fnx-draft:e2e:test", "secret-draft")`);
   await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Abmelden")).click()`);

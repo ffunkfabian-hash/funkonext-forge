@@ -2,6 +2,13 @@ import React from "react";
 import { Badge, Button, Card, ParameterField, Viewport3D } from "@funkonext/ui";
 import { apiRequest } from "./api.js";
 import { DownloadIcon } from "./Icons.js";
+import { SwapTagsParameterPanel } from "./SwapTagsStudioView.js";
+import {
+  BrickBuilderParameterPanel,
+  HingeBoxParameterPanel,
+  QualityGateBanner,
+  StampCraftParameterPanel,
+} from "./ExpansionStudioViews.js";
 
 /**
  * Lazy-loaded free Guest & Member Public Collection Customizer (/collections/:slug).
@@ -22,7 +29,13 @@ export function PublicCustomizerView({
   const [meta, setMeta] = React.useState<{ title: string; moduleId: string; moduleVersion: string } | null>(null);
   const [params, setParams] = React.useState<Record<string, any> | null>(null);
   const [defaultParams, setDefaultParams] = React.useState<Record<string, any> | null>(null);
-  const [preview, setPreview] = React.useState<{ parts: any[]; svgTopView?: string; issues: any[]; status: string } | null>(null);
+  const [preview, setPreview] = React.useState<{
+    parts: any[];
+    svgTopView?: string;
+    issues: any[];
+    status: string;
+    metadata?: Record<string, unknown>;
+  } | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [exporting, setExporting] = React.useState<"stl" | "3mf" | null>(null);
   const [error, setError] = React.useState("");
@@ -53,6 +66,7 @@ export function PublicCustomizerView({
           svgTopView: res.svgTopView,
           issues: res.issues || [],
           status: res.status || "succeeded",
+          metadata: res.metadata,
         });
       } catch (err: any) {
         setError(err.message);
@@ -296,6 +310,26 @@ export function PublicCustomizerView({
                 </>
               )}
 
+              {/* Module 4: Swap Tags & Interlocking Systems (Pilzkopf, Dovetail, Snap-Pin, Magnet) */}
+              {meta.moduleId === "swap-tags" && (
+                <SwapTagsParameterPanel params={params} onChange={(next) => setParams(next)} />
+              )}
+
+              {/* Module 5: Stamp, Craft, Garden, Barista, Pattern Rollers & Door Signs */}
+              {meta.moduleId === "stamp-craft" && (
+                <StampCraftParameterPanel params={params} onChange={(next) => setParams(next)} />
+              )}
+
+              {/* Module 6: Hinge Boxes */}
+              {meta.moduleId === "hinge-box" && (
+                <HingeBoxParameterPanel params={params} onChange={(next) => setParams(next)} />
+              )}
+
+              {/* Module 7: 8-mm Brick Builder */}
+              {meta.moduleId === "brick-builder" && (
+                <BrickBuilderParameterPanel params={params} geometry={preview as any} onChange={(next) => setParams(next)} />
+              )}
+
               {/* Validation summary */}
               {preview && preview.issues.length > 0 && (
                 <div style={{ display: "grid", gap: 6, marginTop: 6 }}>
@@ -310,12 +344,13 @@ export function PublicCustomizerView({
           </Card>
         </aside>
 
-        <section>
+        <section style={{ display: "grid", gap: 12, alignContent: "start" }}>
           <Viewport3D
             parts={preview?.parts || []}
             svgTopView={preview?.svgTopView}
             title={meta.title}
           />
+          <QualityGateBanner geometry={preview as any} filePrefix={slug} />
         </section>
       </div>
     </div>

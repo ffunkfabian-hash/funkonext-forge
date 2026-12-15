@@ -1,0 +1,1199 @@
+import { createHash } from "node:crypto";
+import type {
+  GeometryPart,
+  GeometryRequest,
+  GeometryResult,
+  ModuleManifest,
+  ModuleRelease,
+  StructuredIssue,
+} from "@funkonext/contracts";
+import { CORE_CONTRACT_VERSION, computeInputDigest } from "@funkonext/contracts";
+import type { ForgePlatform, RegisteredModuleImplementation } from "@funkonext/core";
+import {
+  GEOMETRY_ENGINE_VERSION,
+  buildGeometryPart,
+  buildTextContoursMm,
+  extractSolidFromManifold,
+  getManifoldWasm,
+  validateGeometryParts,
+} from "@funkonext/geometry";
+
+export const SWAP_TAGS_MODULE_ID = "swap-tags" as const;
+export const SWAP_TAGS_MODULE_VERSION = "1.0.0" as const;
+
+export type SwapConnectorKind = "mushroom_lock" | "dovetail_slide" | "snap_pin" | "magnet_swap";
+export type SwapSnapStrength = "light" | "medium" | "firm";
+export type SwapOutputMode = "both" | "plate_only" | "carrier_only" | "test_pad";
+export type SwapHoleKind = "slot" | "single_hole" | "dual_hole" | "none";
+
+export interface SwapTagParameters {
+  connectorKind: SwapConnectorKind;
+  outputMode: SwapOutputMode;
+  widthMm: number;
+  lengthMm: number;
+  cornerRadiusMm: number;
+  carrierThicknessMm: number;
+  plateThicknessMm: number;
+  holeKind: SwapHoleKind;
+  holeMarginMm: number;
+  snapStrength: SwapSnapStrength;
+  clearanceMm: number;
+  magnetDiameterMm: number;
+  magnetDepthMm: number;
+  labelText: string;
+  fontSizeMm: number;
+  textVertical: boolean;
+  materials: {
+    carrierHex: string;
+    plateHex: string;
+    textHex: string;
+  };
+}
+
+export interface CuratedSwapTagTemplate {
+  templateId: string;
+  slug: string;
+  title: string;
+  summary: string;
+  useCase: string;
+  category: string;
+  approximateDimensionsMm: string;
+  publishToPublicCatalog: boolean;
+  parameters: SwapTagParameters;
+}
+
+const SNAP_PRESETS: Record<SwapSnapStrength, { stemD: number; headD: number; pitch: number; pinH: number }> = {
+  light: { stemD: 1.05, headD: 1.62, pitch: 2.9, pinH: 2.15 },
+  medium: { stemD: 1.15, headD: 1.78, pitch: 2.75, pinH: 2.25 },
+  firm: { stemD: 1.2, headD: 1.9, pitch: 2.68, pinH: 2.35 },
+};
+
+export const CURATED_SWAP_TAG_TEMPLATES: CuratedSwapTagTemplate[] = [
+  {
+    templateId: "swap-mushroom-lucy",
+    slug: "pilzkopf-wechselanhaenger",
+    title: "Pilzkopf-Wechselanhänger (Dual-Lock)",
+    summary:
+      "Biegsamer Träger mit Langloch & 3D-druckbaren Pilzkopf-Noppen + austauschbares Face-Down-Namensschild. Supportfrei druckbar!",
+    useCase: "Schlüsselanhänger, Koffer-, Rucksack- & Schulranzen-Schilder mit wechselbarem Namen",
+    category: "Steck- & Wechselsysteme",
+    approximateDimensionsMm: "ca. 24 × 82 × 3,3 mm (2 Teile)",
+    publishToPublicCatalog: true,
+    parameters: {
+      connectorKind: "mushroom_lock",
+      outputMode: "both",
+      widthMm: 24,
+      lengthMm: 82,
+      cornerRadiusMm: 1.8,
+      carrierThicknessMm: 1.0,
+      plateThicknessMm: 1.6,
+      holeKind: "slot",
+      holeMarginMm: 13,
+      snapStrength: "medium",
+      clearanceMm: 0.25,
+      magnetDiameterMm: 6,
+      magnetDepthMm: 2.1,
+      labelText: "Lucy",
+      fontSizeMm: 12,
+      textVertical: true,
+      materials: {
+        carrierHex: "#1E293B",
+        plateHex: "#1D78D8",
+        textHex: "#DC2626",
+      },
+    },
+  },
+  {
+    templateId: "swap-mushroom-pads",
+    slug: "pilzkopf-befestigungspads",
+    title: "Pilzkopf-Befestigungspads (2er-Set)",
+    summary:
+      "Universelles Dual-Lock-Klett-Paar direkt aus dem 3D-Drucker – mit 2 Befestigungslöchern für Werkstatt, Regal, Kabel oder Schilder.",
+    useCase: "Abnehmbare Wand-, Regal-, Werkzeug- & Fernbedienungshalter (PETG/TPU)",
+    category: "Steck- & Wechselsysteme",
+    approximateDimensionsMm: "ca. 30 × 62 × 3,2 mm (2 Pads)",
+    publishToPublicCatalog: true,
+    parameters: {
+      connectorKind: "mushroom_lock",
+      outputMode: "both",
+      widthMm: 30,
+      lengthMm: 62,
+      cornerRadiusMm: 1.5,
+      carrierThicknessMm: 1.0,
+      plateThicknessMm: 1.0,
+      holeKind: "dual_hole",
+      holeMarginMm: 9,
+      snapStrength: "firm",
+      clearanceMm: 0.25,
+      magnetDiameterMm: 6,
+      magnetDepthMm: 2.1,
+      labelText: "",
+      fontSizeMm: 10,
+      textVertical: true,
+      materials: {
+        carrierHex: "#18181B",
+        plateHex: "#27272A",
+        textHex: "#F97316",
+      },
+    },
+  },
+  {
+    templateId: "swap-mushroom-testpad",
+    slug: "pilzkopf-klick-testpad",
+    title: "Pilzkopf Klick-Testpad (Passprobe)",
+    summary:
+      "Kompaktes 18 × 18 mm Test-Paar (5 Min. Druckzeit), um die Klick-Stärke für dein Filament (PETG / TPU / PLA) vorab zu prüfen.",
+    useCase: "Schnelle Kalibrierung vor dem Druck großer Pilzkopf-Anhänger",
+    category: "Steck- & Wechselsysteme",
+    approximateDimensionsMm: "ca. 18 × 18 × 3,2 mm (2 Testpads)",
+    publishToPublicCatalog: false,
+    parameters: {
+      connectorKind: "mushroom_lock",
+      outputMode: "test_pad",
+      widthMm: 18,
+      lengthMm: 18,
+      cornerRadiusMm: 1.5,
+      carrierThicknessMm: 1.0,
+      plateThicknessMm: 1.0,
+      holeKind: "none",
+      holeMarginMm: 0,
+      snapStrength: "medium",
+      clearanceMm: 0.25,
+      magnetDiameterMm: 6,
+      magnetDepthMm: 2.1,
+      labelText: "",
+      fontSizeMm: 9,
+      textVertical: false,
+      materials: {
+        carrierHex: "#1E293B",
+        plateHex: "#F97316",
+        textHex: "#FFFFFF",
+      },
+    },
+  },
+  {
+    templateId: "swap-dovetail-tag",
+    slug: "schwalbenschwanz-wechselanhaenger",
+    title: "Schwalbenschwanz-Wechselanhänger",
+    summary:
+      "Formschlüssiger 45°-Einschub mit Endanschlag & einstellbarem Schiebespiel – ideal für starres PLA und extrem sicheren Halt.",
+    useCase: "Schlüsselanhänger, Kofferschilder & austauschbare Werkstattschilder",
+    category: "Steck- & Wechselsysteme",
+    approximateDimensionsMm: "ca. 28 × 72 × 5,0 mm (2 Teile)",
+    publishToPublicCatalog: true,
+    parameters: {
+      connectorKind: "dovetail_slide",
+      outputMode: "both",
+      widthMm: 28,
+      lengthMm: 72,
+      cornerRadiusMm: 3,
+      carrierThicknessMm: 2.4,
+      plateThicknessMm: 2.2,
+      holeKind: "slot",
+      holeMarginMm: 13,
+      snapStrength: "medium",
+      clearanceMm: 0.25,
+      magnetDiameterMm: 6,
+      magnetDepthMm: 2.1,
+      labelText: "FORGE",
+      fontSizeMm: 11,
+      textVertical: true,
+      materials: {
+        carrierHex: "#1E293B",
+        plateHex: "#F97316",
+        textHex: "#F8FAFC",
+      },
+    },
+  },
+  {
+    templateId: "swap-snap-pin-tag",
+    slug: "bajonett-wechselanhaenger",
+    title: "Schlüsselloch-Bajonett Anhänger",
+    summary:
+      "Flacher Steck- & Schiebeverschluss mit 2 T-Kopf-Rastzapfen – aufsetzen, 3,5 mm einschieben, sitzt werkzeuglos & bündig.",
+    useCase: "Flache Namens- & Motivanhänger mit wechselbarer Frontplatte",
+    category: "Steck- & Wechselsysteme",
+    approximateDimensionsMm: "ca. 28 × 72 × 4,8 mm (2 Teile)",
+    publishToPublicCatalog: false,
+    parameters: {
+      connectorKind: "snap_pin",
+      outputMode: "both",
+      widthMm: 28,
+      lengthMm: 72,
+      cornerRadiusMm: 3,
+      carrierThicknessMm: 2.4,
+      plateThicknessMm: 1.8,
+      holeKind: "single_hole",
+      holeMarginMm: 12,
+      snapStrength: "medium",
+      clearanceMm: 0.25,
+      magnetDiameterMm: 6,
+      magnetDepthMm: 2.1,
+      labelText: "SWAP",
+      fontSizeMm: 11,
+      textVertical: true,
+      materials: {
+        carrierHex: "#334155",
+        plateHex: "#0EA5E9",
+        textHex: "#F8FAFC",
+      },
+    },
+  },
+  {
+    templateId: "swap-magnet-tag",
+    slug: "magnet-wechselanhaenger",
+    title: "Magnet-Wechselanhänger (Neodym + Pins)",
+    summary:
+      "Blitzschneller Einhand-Wechsel durch 2 Neodym-Magnettaschen (Ø 6×2 mm) plus integrierte Zentrierpins als Verdrehschutz.",
+    useCase: "Schlüsselanhänger, Kühlschrank-/Whiteboard-Wechselschilder & Badges",
+    category: "Steck- & Wechselsysteme",
+    approximateDimensionsMm: "ca. 28 × 68 × 5,6 mm (2 Teile)",
+    publishToPublicCatalog: false,
+    parameters: {
+      connectorKind: "magnet_swap",
+      outputMode: "both",
+      widthMm: 28,
+      lengthMm: 68,
+      cornerRadiusMm: 3,
+      carrierThicknessMm: 2.8,
+      plateThicknessMm: 2.6,
+      holeKind: "slot",
+      holeMarginMm: 13,
+      snapStrength: "medium",
+      clearanceMm: 0.2,
+      magnetDiameterMm: 6,
+      magnetDepthMm: 2.1,
+      labelText: "CLICK",
+      fontSizeMm: 10.5,
+      textVertical: true,
+      materials: {
+        carrierHex: "#1E293B",
+        plateHex: "#10B981",
+        textHex: "#FFFFFF",
+      },
+    },
+  },
+];
+
+export const DEFAULT_SWAP_TAG_PARAMETERS: SwapTagParameters = structuredClone(CURATED_SWAP_TAG_TEMPLATES[0]!.parameters);
+
+export const SWAP_TAGS_MANIFEST: ModuleManifest = {
+  moduleId: SWAP_TAGS_MODULE_ID,
+  moduleVersion: SWAP_TAGS_MODULE_VERSION,
+  compatibleCoreRange: ">=1.0.0 <2.0.0",
+  schemaVersion: "1.0.0",
+  parameterSchemaRef: "internal://schemas/swap-tags/1.0.0/parameters.json",
+  editorEntry: "internal://modules/swap-tags/editor",
+  validateEntry: "internal://modules/swap-tags/validate",
+  buildEntry: "internal://modules/swap-tags/build",
+  templateProvider: "internal://modules/swap-tags/templates",
+  moderationChecklistRef: "internal://checklists/swap-tags/v1",
+  supportedExports: ["stl", "3mf", "stl-zip", "forge-project-json", "forge-project-zip"],
+  internalOnly: false,
+};
+
+export const SWAP_TAGS_RELEASE: ModuleRelease = {
+  releaseId: "swap-tags-1.0.0-r1",
+  moduleId: SWAP_TAGS_MODULE_ID,
+  moduleVersion: SWAP_TAGS_MODULE_VERSION,
+  coreContractVersion: CORE_CONTRACT_VERSION,
+  schemaVersion: "1.0.0",
+  buildHash: createHash("sha256").update("funkonext-swap-tags-1.0.0-mushroom-dovetail-snappin-magnet").digest("hex"),
+  engineVersion: GEOMETRY_ENGINE_VERSION,
+  libraryVersions: {
+    "manifold-3d": "4.0.0",
+    "opentype.js": "1.3.4",
+    "dejavu-fonts-ttf": "2.37.3",
+  },
+  qualityProfiles: {
+    preview: { circularSegments: 24, curveToleranceMm: 0.25 },
+    standard: { circularSegments: 36, curveToleranceMm: 0.12 },
+    export: { circularSegments: 48, curveToleranceMm: 0.06 },
+  },
+  enabled: true,
+  publishedAt: "2026-12-15T00:00:00.000Z",
+};
+
+export const SWAP_TAGS_MODERATION_CHECKLIST = [
+  { id: "swap-text-legal", label: "Beschriftung ist rechtlich unbedenklich und frei von verbotenen Symbolen", required: true },
+  { id: "swap-fdm-printable", label: "Beide Stecksystem-Teile liegen flach auf Z=0 und sind supportfrei druckbar", required: true },
+  { id: "swap-clearance", label: "Klick-Stärke bzw. Schiebespiel ist plausibel und dokumentiert", required: true },
+];
+
+export function normalizeSwapTagParameters(raw: Record<string, unknown>): SwapTagParameters {
+  const d = DEFAULT_SWAP_TAG_PARAMETERS;
+  const mat = (raw.materials && typeof raw.materials === "object" ? raw.materials : {}) as Record<string, unknown>;
+  return {
+    connectorKind: (["mushroom_lock", "dovetail_slide", "snap_pin", "magnet_swap"].includes(String(raw.connectorKind))
+      ? String(raw.connectorKind)
+      : d.connectorKind) as SwapConnectorKind,
+    outputMode: (["both", "plate_only", "carrier_only", "test_pad"].includes(String(raw.outputMode))
+      ? String(raw.outputMode)
+      : d.outputMode) as SwapOutputMode,
+    widthMm: Number.isFinite(Number(raw.widthMm)) ? Number(raw.widthMm) : d.widthMm,
+    lengthMm: Number.isFinite(Number(raw.lengthMm)) ? Number(raw.lengthMm) : d.lengthMm,
+    cornerRadiusMm: Number.isFinite(Number(raw.cornerRadiusMm)) ? Number(raw.cornerRadiusMm) : d.cornerRadiusMm,
+    carrierThicknessMm: Number.isFinite(Number(raw.carrierThicknessMm)) ? Number(raw.carrierThicknessMm) : d.carrierThicknessMm,
+    plateThicknessMm: Number.isFinite(Number(raw.plateThicknessMm)) ? Number(raw.plateThicknessMm) : d.plateThicknessMm,
+    holeKind: (["slot", "single_hole", "dual_hole", "none"].includes(String(raw.holeKind))
+      ? String(raw.holeKind)
+      : d.holeKind) as SwapHoleKind,
+    holeMarginMm: Number.isFinite(Number(raw.holeMarginMm)) ? Number(raw.holeMarginMm) : d.holeMarginMm,
+    snapStrength: (["light", "medium", "firm"].includes(String(raw.snapStrength))
+      ? String(raw.snapStrength)
+      : d.snapStrength) as SwapSnapStrength,
+    clearanceMm: Number.isFinite(Number(raw.clearanceMm)) ? Number(raw.clearanceMm) : d.clearanceMm,
+    magnetDiameterMm: Number.isFinite(Number(raw.magnetDiameterMm)) ? Number(raw.magnetDiameterMm) : d.magnetDiameterMm,
+    magnetDepthMm: Number.isFinite(Number(raw.magnetDepthMm)) ? Number(raw.magnetDepthMm) : d.magnetDepthMm,
+    labelText: typeof raw.labelText === "string" ? raw.labelText.slice(0, 28) : d.labelText,
+    fontSizeMm: Number.isFinite(Number(raw.fontSizeMm)) ? Number(raw.fontSizeMm) : d.fontSizeMm,
+    textVertical: typeof raw.textVertical === "boolean" ? raw.textVertical : d.textVertical,
+    materials: {
+      carrierHex: typeof mat.carrierHex === "string" ? mat.carrierHex : d.materials.carrierHex,
+      plateHex: typeof mat.plateHex === "string" ? mat.plateHex : d.materials.plateHex,
+      textHex: typeof mat.textHex === "string" ? mat.textHex : d.materials.textHex,
+    },
+  };
+}
+
+export function validateSwapTagParameters(raw: Record<string, unknown>): { valid: boolean; params: SwapTagParameters; issues: StructuredIssue[] } {
+  const params = normalizeSwapTagParameters(raw);
+  const issues: StructuredIssue[] = [];
+
+  if (params.widthMm < 14 || params.widthMm > 120) {
+    issues.push({
+      code: "LABEL.SWAP_WIDTH_OUT_OF_RANGE",
+      severity: "blocker",
+      fieldPaths: ["/parameters/widthMm"],
+      messageKey: "Breite muss zwischen 14 mm und 120 mm liegen.",
+    });
+  }
+  if (params.lengthMm < 16 || params.lengthMm > 180) {
+    issues.push({
+      code: "LABEL.SWAP_LENGTH_OUT_OF_RANGE",
+      severity: "blocker",
+      fieldPaths: ["/parameters/lengthMm"],
+      messageKey: "Länge muss zwischen 16 mm und 180 mm liegen.",
+    });
+  }
+  if (params.carrierThicknessMm < 0.7 || params.carrierThicknessMm > 8) {
+    issues.push({
+      code: "LABEL.SWAP_CARRIER_THICKNESS",
+      severity: "blocker",
+      fieldPaths: ["/parameters/carrierThicknessMm"],
+      messageKey: "Trägerstärke muss zwischen 0,7 mm und 8 mm liegen.",
+    });
+  }
+  if (params.plateThicknessMm < 0.8 || params.plateThicknessMm > 8) {
+    issues.push({
+      code: "LABEL.SWAP_PLATE_THICKNESS",
+      severity: "blocker",
+      fieldPaths: ["/parameters/plateThicknessMm"],
+      messageKey: "Schildstärke muss zwischen 0,8 mm und 8 mm liegen.",
+    });
+  }
+  if (params.clearanceMm < 0.05 || params.clearanceMm > 0.8) {
+    issues.push({
+      code: "LABEL.SWAP_CLEARANCE_RANGE",
+      severity: "blocker",
+      fieldPaths: ["/parameters/clearanceMm"],
+      messageKey: "Steck-/Schiebespiel muss zwischen 0,05 mm und 0,80 mm liegen.",
+    });
+  }
+  if (params.connectorKind === "magnet_swap") {
+    if (params.magnetDiameterMm < 3 || params.magnetDiameterMm > Math.min(20, params.widthMm - 6)) {
+      issues.push({
+        code: "LABEL.SWAP_MAGNET_TOO_LARGE",
+        severity: "blocker",
+        fieldPaths: ["/parameters/magnetDiameterMm"],
+        messageKey: "Magnetdurchmesser passt nicht in die gewählte Breite (mind. 3 mm Rand je Seite nötig).",
+      });
+    }
+    if (params.magnetDepthMm > Math.min(params.carrierThicknessMm, params.plateThicknessMm) - 0.5) {
+      issues.push({
+        code: "LABEL.SWAP_MAGNET_TOO_DEEP",
+        severity: "blocker",
+        fieldPaths: ["/parameters/magnetDepthMm"],
+        messageKey: "Magnettasche ist zu tief — bitte Träger-/Schildstärke um mindestens 0,6 mm größer als die Magnettiefe wählen.",
+      });
+    }
+  }
+  if (params.connectorKind === "mushroom_lock" && params.carrierThicknessMm > 1.6) {
+    issues.push({
+      code: "LABEL.SWAP_MUSHROOM_FLEX_HINT",
+      severity: "warning",
+      fieldPaths: ["/parameters/carrierThicknessMm"],
+      messageKey: "Hinweis: Für leichtes Abziehen des Pilzkopf-Trägers empfehlen sich 0,8–1,2 mm in PETG oder TPU.",
+    });
+  }
+
+  return { valid: !issues.some((i) => i.severity === "blocker"), params, issues };
+}
+
+function roundedRectPoly(w: number, h: number, r: number, steps = 8): Array<[number, number]> {
+  const hw = w / 2;
+  const hh = h / 2;
+  const cr = Math.min(Math.max(0, r), hw - 0.1, hh - 0.1);
+  if (cr < 0.05) {
+    return [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]];
+  }
+  const corners = [
+    { cx: hw - cr, cy: -hh + cr, a0: -Math.PI / 2, a1: 0 },
+    { cx: hw - cr, cy: hh - cr, a0: 0, a1: Math.PI / 2 },
+    { cx: -hw + cr, cy: hh - cr, a0: Math.PI / 2, a1: Math.PI },
+    { cx: -hw + cr, cy: -hh + cr, a0: Math.PI, a1: 1.5 * Math.PI },
+  ];
+  const pts: Array<[number, number]> = [];
+  for (const c of corners) {
+    for (let i = 0; i <= steps; i++) {
+      const a = c.a0 + (c.a1 - c.a0) * (i / steps);
+      pts.push([c.cx + Math.cos(a) * cr, c.cy + Math.sin(a) * cr]);
+    }
+  }
+  return pts;
+}
+
+function stadiumSlotPoly(cx: number, cy: number, slotWidth: number, slotHeight: number, steps = 10): Array<[number, number]> {
+  const r = slotHeight / 2;
+  const straight = Math.max(0.2, slotWidth - slotHeight);
+  const hx = straight / 2;
+  const pts: Array<[number, number]> = [];
+  for (let i = 0; i <= steps; i++) {
+    const a = -Math.PI / 2 + (Math.PI * i) / steps;
+    pts.push([cx + hx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+  }
+  for (let i = 0; i <= steps; i++) {
+    const a = Math.PI / 2 + (Math.PI * i) / steps;
+    pts.push([cx - hx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+  }
+  return pts;
+}
+
+function circlePoly(cx: number, cy: number, r: number, segs = 20): Array<[number, number]> {
+  const pts: Array<[number, number]> = [];
+  for (let i = 0; i < segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+  }
+  return pts;
+}
+
+function subtractCarrierHoles(
+  Manifold: any,
+  CrossSection: any,
+  solid: any,
+  widthMm: number,
+  lengthMm: number,
+  thicknessMm: number,
+  holeKind: SwapHoleKind,
+  holeMarginMm: number
+): any {
+  if (holeKind === "none" || holeMarginMm < 4) return solid;
+  const topEdge = lengthMm / 2;
+  const holeY = topEdge - holeMarginMm / 2;
+  let cut: any = null;
+  if (holeKind === "slot") {
+    const slotW = Math.min(Math.max(8, widthMm * 0.56), widthMm - 6);
+    const slotH = Math.min(4.2, Math.max(2.8, holeMarginMm * 0.36));
+    cut = Manifold.extrude(CrossSection.evenOdd([stadiumSlotPoly(0, holeY, slotW, slotH)]), thicknessMm + 2, 1).translate([0, 0, -1]);
+  } else if (holeKind === "single_hole") {
+    const d = Math.min(5.0, Math.max(3.2, holeMarginMm * 0.42));
+    cut = Manifold.cylinder(thicknessMm + 2, d / 2, d / 2, 24).translate([0, holeY, -1]);
+  } else if (holeKind === "dual_hole") {
+    const d = 3.2;
+    const dx = Math.max(4.5, widthMm / 2 - 5.5);
+    const c1 = Manifold.cylinder(thicknessMm + 2, d / 2, d / 2, 20).translate([-dx, holeY, -1]);
+    const c2 = Manifold.cylinder(thicknessMm + 2, d / 2, d / 2, 20).translate([dx, holeY, -1]);
+    cut = Manifold.union([c1, c2]);
+  }
+  if (!cut) return solid;
+  const res = solid.subtract(cut);
+  cut.delete?.();
+  solid.delete?.();
+  return res;
+}
+
+/**
+ * Builds one 45°-support-free hexagonal mushroom-head pin (Dual-Lock principle) starting at z = baseZ.
+ */
+function buildSingleMushroomPin(Manifold: any, baseZ: number, stemD: number, headD: number, totalH: number): any {
+  const stemR = stemD / 2;
+  const headR = headD / 2;
+  const flareH = Math.max(0.35, (headR - stemR) * 1.15); // ~41-45° printable without support!
+  const capH = Math.max(0.35, totalH * 0.24);
+  const stemH = Math.max(0.6, totalH - flareH - capH);
+  const embed = 0.2;
+
+  const s1 = Manifold.cylinder(stemH + embed, stemR, stemR, 6).translate([0, 0, baseZ - embed]);
+  const s2 = Manifold.cylinder(flareH + 0.05, stemR, headR, 6).translate([0, 0, baseZ + stemH - 0.02]);
+  const s3 = Manifold.cylinder(capH, headR, headR * 0.62, 6).translate([0, 0, baseZ + stemH + flareH]);
+  const pin = Manifold.union([s1, s2, s3]);
+  s1.delete?.();
+  s2.delete?.();
+  s3.delete?.();
+  return pin;
+}
+
+function buildMushroomPinArray(
+  Manifold: any,
+  baseZ: number,
+  areaMinX: number,
+  areaMaxX: number,
+  areaMinY: number,
+  areaMaxY: number,
+  strength: SwapSnapStrength
+): { pinsSolid: any; pinCount: number; preset: { stemD: number; headD: number; pitch: number; pinH: number } } {
+  const preset = SNAP_PRESETS[strength];
+  const inset = preset.headD / 2 + 1.1;
+  const usableW = areaMaxX - areaMinX - inset * 2;
+  const usableH = areaMaxY - areaMinY - inset * 2;
+  const cols = Math.max(2, Math.floor(usableW / preset.pitch) + 1);
+  const rows = Math.max(2, Math.floor(usableH / preset.pitch) + 1);
+  // Keep geometry snappy even on huge pads
+  const maxPins = 260;
+  let stepPitch = preset.pitch;
+  let c = cols;
+  let r = rows;
+  if (c * r > maxPins) {
+    const scale = Math.sqrt((c * r) / maxPins);
+    stepPitch = Number((preset.pitch * scale).toFixed(2));
+    c = Math.max(2, Math.floor(usableW / stepPitch) + 1);
+    r = Math.max(2, Math.floor(usableH / stepPitch) + 1);
+  }
+
+  const startX = (areaMinX + areaMaxX) / 2 - ((c - 1) * stepPitch) / 2;
+  const startY = (areaMinY + areaMaxY) / 2 - ((r - 1) * stepPitch) / 2;
+
+  const proto = buildSingleMushroomPin(Manifold, baseZ, preset.stemD, preset.headD, preset.pinH);
+  const instances: any[] = [];
+  for (let ix = 0; ix < c; ix++) {
+    for (let iy = 0; iy < r; iy++) {
+      instances.push(proto.translate([startX + ix * stepPitch, startY + iy * stepPitch, 0]));
+    }
+  }
+  proto.delete?.();
+
+  // Combine pin instances via manifold-3d batch union
+  const pinsSolid = Manifold.union(instances);
+  for (const inst of instances) inst.delete?.();
+  return { pinsSolid, pinCount: c * r, preset: { ...preset, pitch: stepPitch } };
+}
+
+function buildTextSolids(
+  Manifold: any,
+  CrossSection: any,
+  text: string,
+  fontSizeMm: number,
+  areaWidthMm: number,
+  areaHeightMm: number,
+  vertical: boolean,
+  extrudeHeightMm: number,
+  mirrorX: boolean
+): any | null {
+  const clean = text.trim();
+  if (!clean) return null;
+
+  const maxSpan = (vertical ? areaHeightMm : areaWidthMm) * 0.82;
+  const maxCross = (vertical ? areaWidthMm : areaHeightMm) * 0.72;
+  let size = Math.max(4, Math.min(fontSizeMm, maxCross));
+
+  let shaped = buildTextContoursMm(clean, size, { curveSteps: 6 });
+
+  if (shaped.polygons.length === 0) return null;
+
+  if (shaped.boundsMm.width > maxSpan && shaped.boundsMm.width > 0.1) {
+    size = Math.max(4, size * (maxSpan / shaped.boundsMm.width));
+    shaped = buildTextContoursMm(clean, size, { curveSteps: 6 });
+  }
+  if (shaped.polygons.length === 0) return null;
+
+  const cx = (shaped.boundsMm.minX + shaped.boundsMm.maxX) / 2;
+  const cy = (shaped.boundsMm.minY + shaped.boundsMm.maxY) / 2;
+
+  const transformed = shaped.polygons.map((poly) =>
+    poly.map(([px, py]): [number, number] => {
+      const lx = px - cx;
+      const ly = py - cy;
+      // Rotate -90° for vertical keychain strip reading top-to-bottom like "Lucy"
+      let x = vertical ? ly : lx;
+      let y = vertical ? -lx : ly;
+      if (mirrorX) x = -x;
+      return [x, y];
+    })
+  );
+
+  // Use EvenOdd winding for clean font glyph holes (O, A, B, e, y)
+  const cs = CrossSection.evenOdd(transformed);
+  const solid = Manifold.extrude(cs, extrudeHeightMm, 1);
+  cs.delete?.();
+  return solid;
+}
+
+export async function buildSwapTagGeometry(request: GeometryRequest): Promise<GeometryResult> {
+  const started = Date.now();
+  const validation = validateSwapTagParameters(request.parameters);
+  const p = validation.params;
+  const issues: StructuredIssue[] = [...validation.issues];
+  const inputDigest = computeInputDigest({ module: SWAP_TAGS_MODULE_ID, version: SWAP_TAGS_MODULE_VERSION, params: p });
+
+  if (!validation.valid) {
+    return {
+      requestId: request.requestId,
+      revisionId: request.revisionId,
+      inputDigest,
+      engineVersion: GEOMETRY_ENGINE_VERSION,
+      parts: [],
+      dimensionsMm: [0, 0, 0],
+      issues,
+      checks: {
+        schema: { area: "schema", status: "failed", notes: "Parameter ungültig." },
+        geometry: { area: "geometry", status: "failed", notes: "Übersprungen." },
+        slicer: { area: "slicer", status: "not_run", notes: "Noch nicht geslict." },
+        physical_print: { area: "physical_print", status: "not_run", notes: "Noch nicht gedruckt." },
+      },
+      durationMs: Date.now() - started,
+    };
+  }
+
+  const mod = await getManifoldWasm();
+  const { Manifold, CrossSection } = mod;
+
+  const isTestPad = p.outputMode === "test_pad";
+  const w = isTestPad ? 18 : p.widthMm;
+  const totalL = isTestPad ? 18 : p.lengthMm;
+  const holeZone = isTestPad || p.holeKind === "none" ? 0 : Math.min(p.holeMarginMm, totalL * 0.35);
+  const activeL = Math.max(14, totalL - holeZone);
+  const gapX = 8;
+
+  const includeCarrier = isTestPad || p.outputMode === "both" || p.outputMode === "carrier_only";
+  const includePlate = isTestPad || p.outputMode === "both" || p.outputMode === "plate_only";
+  const carrierOffsetX = includeCarrier && includePlate ? -(w / 2 + gapX / 2) : 0;
+  const plateOffsetX = includeCarrier && includePlate ? w / 2 + gapX / 2 : 0;
+
+  const parts: GeometryPart[] = [];
+  let pinCountMeta = 0;
+
+  if (p.connectorKind === "mushroom_lock") {
+    // 1. CARRIER STRIP (with hole at +Y + mushroom pins on active zone facing +Z)
+    if (includeCarrier) {
+      const basePoly = roundedRectPoly(w, totalL, p.cornerRadiusMm);
+      let carrier = Manifold.extrude(CrossSection.evenOdd([basePoly]), p.carrierThicknessMm, 1);
+      carrier = subtractCarrierHoles(Manifold, CrossSection, carrier, w, totalL, p.carrierThicknessMm, isTestPad ? "none" : p.holeKind, holeZone);
+
+      const activeMinY = -totalL / 2;
+      const activeMaxY = totalL / 2 - holeZone;
+      const { pinsSolid, pinCount } = buildMushroomPinArray(Manifold, p.carrierThicknessMm, -w / 2, w / 2, activeMinY, activeMaxY, p.snapStrength);
+      pinCountMeta = pinCount;
+
+      const combined = Manifold.union([carrier, pinsSolid]).translate([carrierOffsetX, 0, 0]);
+      carrier.delete?.();
+      pinsSolid.delete?.();
+      const extracted = extractSolidFromManifold(combined);
+      combined.delete?.();
+      parts.push(
+        buildGeometryPart(
+          "carrier_mushroom",
+          isTestPad ? "Pilzkopf Testpad A" : "Trägerstreifen (Pilzkopf)",
+          "body",
+          extracted,
+          p.materials.carrierHex,
+          ["carrier_mushroom"]
+        )
+      );
+    }
+
+    // 2. EXCHANGEABLE MOTIF PLATE (Face-Down Inlay at Z=0 + Mushroom Pins on back facing +Z — ZERO SUPPORTS!)
+    if (includePlate) {
+      const platePoly = roundedRectPoly(w, activeL, p.cornerRadiusMm);
+      let plate = Manifold.extrude(CrossSection.evenOdd([platePoly]), p.plateThicknessMm, 1);
+
+      // Optional Face-Down multi-color text inlay at Z = 0..0.6 mm (mirrored so it reads right-way-round when flipped!)
+      const inlayDepth = Math.min(0.6, p.plateThicknessMm * 0.45);
+      const textSolid = !isTestPad && p.labelText.trim()
+        ? buildTextSolids(Manifold, CrossSection, p.labelText, p.fontSizeMm, w, activeL, p.textVertical, inlayDepth, true)
+        : null;
+
+      if (textSolid) {
+        const cutter = textSolid.scale([1, 1, 1.05]).translate([0, 0, -0.02]);
+        const carved = plate.subtract(cutter);
+        cutter.delete?.();
+        plate.delete?.();
+        plate = carved;
+
+        const inlayPlaced = textSolid.translate([plateOffsetX, -holeZone / 2, 0]);
+        const extractedInlay = extractSolidFromManifold(inlayPlaced);
+        inlayPlaced.delete?.();
+        textSolid.delete?.();
+        parts.push(
+          buildGeometryPart(
+            "plate_inlay_text",
+            `Wechselschild-Schrift (${p.labelText.trim()})`,
+            "insert",
+            extractedInlay,
+            p.materials.textHex,
+            ["plate_inlay_text"]
+          )
+        );
+      }
+
+      const { pinsSolid } = buildMushroomPinArray(Manifold, p.plateThicknessMm, -w / 2, w / 2, -activeL / 2, activeL / 2, p.snapStrength);
+      const combinedPlate = Manifold.union([plate, pinsSolid]).translate([plateOffsetX, -holeZone / 2, 0]);
+      plate.delete?.();
+      pinsSolid.delete?.();
+      const extractedPlate = extractSolidFromManifold(combinedPlate);
+      combinedPlate.delete?.();
+      parts.push(
+        buildGeometryPart(
+          "plate_mushroom",
+          isTestPad ? "Pilzkopf Testpad B" : p.labelText.trim() ? `Wechselschild „${p.labelText.trim()}“` : "Pilzkopf-Gegenpad",
+          "body",
+          extractedPlate,
+          p.materials.plateHex,
+          ["plate_mushroom"]
+        )
+      );
+    }
+  } else if (p.connectorKind === "dovetail_slide") {
+    const railWall = Math.max(2.6, Math.min(4.2, w * 0.14));
+    const slotH = Math.max(2.0, p.plateThicknessMm);
+    const bevel = 1.2; // 45° dovetail overhang
+    const innerTopW = w - railWall * 2;
+    const innerBotW = innerTopW + bevel * 2;
+
+    if (includeCarrier) {
+      const carrierH = p.carrierThicknessMm + slotH + 0.6;
+      const basePoly = roundedRectPoly(w, totalL, p.cornerRadiusMm);
+      let carrier = Manifold.extrude(CrossSection.evenOdd([basePoly]), carrierH, 1);
+      carrier = subtractCarrierHoles(Manifold, CrossSection, carrier, w, totalL, carrierH, p.holeKind, holeZone);
+
+      // Cut open the top of the hole tab so only the active zone has the rail walls
+      if (holeZone > 0.5) {
+        const tabTrim = Manifold.cube([w + 4, holeZone + 2, slotH + 2], true).translate([
+          0,
+          totalL / 2 - holeZone / 2 + 1,
+          p.carrierThicknessMm + (slotH + 2) / 2,
+        ]);
+        const trimmed = carrier.subtract(tabTrim);
+        tabTrim.delete?.();
+        carrier.delete?.();
+        carrier = trimmed;
+      }
+
+      // Carve 45° dovetail channel along Y (leaving a 2.5 mm end-stop wall at the top of active zone)
+      const endStopY = totalL / 2 - holeZone - 2.5;
+      const grooveLen = activeL - 2.5 + 4;
+      const grooveProfile: Array<[number, number]> = [
+        [-innerBotW / 2, 0],
+        [innerBotW / 2, 0],
+        [innerTopW / 2, slotH + 1.2],
+        [-innerTopW / 2, slotH + 1.2],
+      ];
+      // Extrude along Z then rotate X=90° so it runs along Y
+      const groove = Manifold.extrude(CrossSection.evenOdd([grooveProfile]), grooveLen, 1)
+        .rotate([90, 0, 0])
+        .translate([0, endStopY, p.carrierThicknessMm]);
+      const finalCarrier = carrier.subtract(groove).translate([carrierOffsetX, 0, 0]);
+      groove.delete?.();
+      carrier.delete?.();
+
+      const extracted = extractSolidFromManifold(finalCarrier);
+      finalCarrier.delete?.();
+      parts.push(
+        buildGeometryPart(
+          "carrier_dovetail",
+          "Schwalbenschwanz-Träger",
+          "body",
+          extracted,
+          p.materials.carrierHex,
+          ["carrier_dovetail"]
+        )
+      );
+    }
+
+    if (includePlate) {
+      const clr = p.clearanceMm;
+      const plateBotW = Math.max(8, innerBotW - clr * 2);
+      const plateTopW = Math.max(6, innerTopW - clr * 2);
+      const slideLen = Math.max(12, activeL - 3.0);
+      const slideProfile: Array<[number, number]> = [
+        [-plateBotW / 2, 0],
+        [plateBotW / 2, 0],
+        [plateTopW / 2, slotH - 0.1],
+        [-plateTopW / 2, slotH - 0.1],
+      ];
+      const slidePlate = Manifold.extrude(CrossSection.evenOdd([slideProfile]), slideLen, 1)
+        .rotate([90, 0, 0])
+        .translate([plateOffsetX, slideLen / 2 - holeZone / 2, 0]);
+      const extractedPlate = extractSolidFromManifold(slidePlate);
+      slidePlate.delete?.();
+      parts.push(
+        buildGeometryPart(
+          "plate_dovetail",
+          `Einschub-Schild „${p.labelText.trim() || "Wechsel"}“`,
+          "body",
+          extractedPlate,
+          p.materials.plateHex,
+          ["plate_dovetail"]
+        )
+      );
+
+      // Raised multi-color text on top of slide plate
+      const textSolid = buildTextSolids(Manifold, CrossSection, p.labelText, p.fontSizeMm, plateTopW - 1.5, slideLen - 3, p.textVertical, 0.7, false);
+      if (textSolid) {
+        const placed = textSolid.translate([plateOffsetX, -holeZone / 2, slotH - 0.15]);
+        const extractedText = extractSolidFromManifold(placed);
+        placed.delete?.();
+        textSolid.delete?.();
+        parts.push(
+          buildGeometryPart(
+            "plate_dovetail_text",
+            `Beschriftung (${p.labelText.trim()})`,
+            "insert",
+            extractedText,
+            p.materials.textHex,
+            ["plate_dovetail_text"]
+          )
+        );
+      }
+    }
+  } else if (p.connectorKind === "snap_pin") {
+    const pinY1 = -holeZone / 2 + activeL * 0.24;
+    const pinY2 = -holeZone / 2 - activeL * 0.24;
+    const headR = Math.min(3.4, w * 0.16);
+    const neckR = headR * 0.56;
+    const slideShift = 3.6;
+
+    if (includeCarrier) {
+      const basePoly = roundedRectPoly(w, totalL, p.cornerRadiusMm);
+      let carrier = Manifold.extrude(CrossSection.evenOdd([basePoly]), p.carrierThicknessMm, 1);
+      carrier = subtractCarrierHoles(Manifold, CrossSection, carrier, w, totalL, p.carrierThicknessMm, p.holeKind, holeZone);
+
+      // 2 Keyhole bayonet cutouts: entry circle (headR + clr) + narrow lock slot (neckR + clr) shifted by -slideShift
+      const clr = p.clearanceMm;
+      const cuts: any[] = [];
+      for (const py of [pinY1, pinY2]) {
+        const entryHole = Manifold.cylinder(p.carrierThicknessMm + 2, headR + clr, headR + clr, 24).translate([0, py, -1]);
+        const neckSlot = Manifold.extrude(
+          CrossSection.evenOdd([stadiumSlotPoly(0, py - slideShift / 2, (neckR + clr) * 2, slideShift + (neckR + clr) * 2)]),
+          p.carrierThicknessMm + 2,
+          1
+        ).translate([0, 0, -1]);
+        // Back recess for T-head so it locks flush
+        const recess = Manifold.extrude(
+          CrossSection.evenOdd([stadiumSlotPoly(0, py - slideShift / 2, (headR + clr) * 2, slideShift + (headR + clr) * 2)]),
+          Math.max(0.9, p.carrierThicknessMm * 0.48),
+          1
+        ).translate([0, 0, -0.05]);
+        cuts.push(entryHole, neckSlot, recess);
+      }
+      const cutUnion = Manifold.union(cuts);
+      for (const c of cuts) c.delete?.();
+      const finalCarrier = carrier.subtract(cutUnion).translate([carrierOffsetX, 0, 0]);
+      cutUnion.delete?.();
+      carrier.delete?.();
+      const extracted = extractSolidFromManifold(finalCarrier);
+      finalCarrier.delete?.();
+      parts.push(
+        buildGeometryPart(
+          "carrier_bayonet",
+          "Bajonett-Träger (Schlüsselloch)",
+          "body",
+          extracted,
+          p.materials.carrierHex,
+          ["carrier_bayonet"]
+        )
+      );
+    }
+
+    if (includePlate) {
+      const platePoly = roundedRectPoly(w, activeL, p.cornerRadiusMm);
+      let plate = Manifold.extrude(CrossSection.evenOdd([platePoly]), p.plateThicknessMm, 1);
+
+      // Face-down text inlay at Z=0
+      const inlayDepth = Math.min(0.6, p.plateThicknessMm * 0.45);
+      const textSolid = buildTextSolids(Manifold, CrossSection, p.labelText, p.fontSizeMm, w, activeL, p.textVertical, inlayDepth, true);
+      if (textSolid) {
+        const cutter = textSolid.scale([1, 1, 1.05]).translate([0, 0, -0.02]);
+        const carved = plate.subtract(cutter);
+        cutter.delete?.();
+        plate.delete?.();
+        plate = carved;
+        const placed = textSolid.translate([plateOffsetX, -holeZone / 2, 0]);
+        const extractedInlay = extractSolidFromManifold(placed);
+        placed.delete?.();
+        textSolid.delete?.();
+        parts.push(
+          buildGeometryPart(
+            "plate_bayonet_text",
+            `Beschriftung (${p.labelText.trim()})`,
+            "insert",
+            extractedInlay,
+            p.materials.textHex,
+            ["plate_bayonet_text"]
+          )
+        );
+      }
+
+      // 2 T-Head bayonet pins growing upward (+Z) with 45° support-free flare!
+      const pinH = Math.max(1.8, p.carrierThicknessMm - 0.15);
+      const pins: any[] = [];
+      for (const relY of [activeL * 0.24, -activeL * 0.24]) {
+        const pin = buildSingleMushroomPin(Manifold, p.plateThicknessMm, neckR * 2, headR * 2, pinH).translate([0, relY, 0]);
+        pins.push(pin);
+      }
+      const combined = Manifold.union([plate, ...pins]).translate([plateOffsetX, -holeZone / 2, 0]);
+      plate.delete?.();
+      for (const pin of pins) pin.delete?.();
+      const extractedPlate = extractSolidFromManifold(combined);
+      combined.delete?.();
+      parts.push(
+        buildGeometryPart(
+          "plate_bayonet",
+          `Bajonett-Wechselschild „${p.labelText.trim() || "Motiv"}“`,
+          "body",
+          extractedPlate,
+          p.materials.plateHex,
+          ["plate_bayonet"]
+        )
+      );
+    }
+  } else {
+    // magnet_swap: Neodymium pockets + 2 anti-rotation alignment pins!
+    const magR = (p.magnetDiameterMm + p.clearanceMm) / 2;
+    const magY = Math.max(magR + 3, activeL * 0.25);
+    const alignX = Math.max(4, w / 2 - 4.2);
+
+    if (includeCarrier) {
+      const basePoly = roundedRectPoly(w, totalL, p.cornerRadiusMm);
+      let carrier = Manifold.extrude(CrossSection.evenOdd([basePoly]), p.carrierThicknessMm, 1);
+      carrier = subtractCarrierHoles(Manifold, CrossSection, carrier, w, totalL, p.carrierThicknessMm, p.holeKind, holeZone);
+
+      const m1 = Manifold.cylinder(p.magnetDepthMm + 0.5, magR, magR, 32).translate([0, -holeZone / 2 + magY, p.carrierThicknessMm - p.magnetDepthMm]);
+      const m2 = Manifold.cylinder(p.magnetDepthMm + 0.5, magR, magR, 32).translate([0, -holeZone / 2 - magY, p.carrierThicknessMm - p.magnetDepthMm]);
+      const pockets = Manifold.union([m1, m2]);
+      m1.delete?.();
+      m2.delete?.();
+      const carved = carrier.subtract(pockets);
+      pockets.delete?.();
+      carrier.delete?.();
+
+      // 2 conical alignment pins (anti-twist)
+      const a1 = Manifold.cylinder(1.3, 1.4, 1.0, 16).translate([-alignX, -holeZone / 2, p.carrierThicknessMm - 0.1]);
+      const a2 = Manifold.cylinder(1.3, 1.4, 1.0, 16).translate([alignX, -holeZone / 2, p.carrierThicknessMm - 0.1]);
+      const finalCarrier = Manifold.union([carved, a1, a2]).translate([carrierOffsetX, 0, 0]);
+      carved.delete?.();
+      a1.delete?.();
+      a2.delete?.();
+
+      const extracted = extractSolidFromManifold(finalCarrier);
+      finalCarrier.delete?.();
+      parts.push(
+        buildGeometryPart(
+          "carrier_magnet",
+          `Magnet-Träger (2× Ø ${p.magnetDiameterMm} mm)`,
+          "body",
+          extracted,
+          p.materials.carrierHex,
+          ["carrier_magnet"]
+        )
+      );
+    }
+
+    if (includePlate) {
+      const platePoly = roundedRectPoly(w, activeL, p.cornerRadiusMm);
+      let plate = Manifold.extrude(CrossSection.evenOdd([platePoly]), p.plateThicknessMm, 1);
+
+      // Opposite magnet pockets + alignment holes on bottom (Z=0)
+      const m1 = Manifold.cylinder(p.magnetDepthMm + 0.2, magR, magR, 32).translate([0, magY, -0.1]);
+      const m2 = Manifold.cylinder(p.magnetDepthMm + 0.2, magR, magR, 32).translate([0, -magY, -0.1]);
+      const h1 = Manifold.cylinder(1.6, 1.4 + p.clearanceMm, 1.4 + p.clearanceMm, 16).translate([-alignX, 0, -0.1]);
+      const h2 = Manifold.cylinder(1.6, 1.4 + p.clearanceMm, 1.4 + p.clearanceMm, 16).translate([alignX, 0, -0.1]);
+      const cuts = Manifold.union([m1, m2, h1, h2]);
+      m1.delete?.();
+      m2.delete?.();
+      h1.delete?.();
+      h2.delete?.();
+      const carved = plate.subtract(cuts).translate([plateOffsetX, -holeZone / 2, 0]);
+      cuts.delete?.();
+      plate.delete?.();
+
+      const extractedPlate = extractSolidFromManifold(carved);
+      carved.delete?.();
+      parts.push(
+        buildGeometryPart(
+          "plate_magnet",
+          `Magnet-Wechselschild „${p.labelText.trim() || "Motiv"}“`,
+          "body",
+          extractedPlate,
+          p.materials.plateHex,
+          ["plate_magnet"]
+        )
+      );
+
+      // Raised multi-color text on top of magnet plate
+      const textSolid = buildTextSolids(Manifold, CrossSection, p.labelText, p.fontSizeMm, w - 3, activeL - 4, p.textVertical, 0.7, false);
+      if (textSolid) {
+        const placed = textSolid.translate([plateOffsetX, -holeZone / 2, p.plateThicknessMm - 0.05]);
+        const extractedText = extractSolidFromManifold(placed);
+        placed.delete?.();
+        textSolid.delete?.();
+        parts.push(
+          buildGeometryPart(
+            "plate_magnet_text",
+            `Beschriftung (${p.labelText.trim()})`,
+            "insert",
+            extractedText,
+            p.materials.textHex,
+            ["plate_magnet_text"]
+          )
+        );
+      }
+    }
+  }
+
+  const geomIssues = validateGeometryParts(parts);
+  issues.push(...geomIssues);
+  const geomOk = !geomIssues.some((i) => i.severity === "blocker");
+
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (const part of parts) {
+    const pos = part.mesh?.positions;
+    if (!pos) continue;
+    for (let i = 0; i < pos.length; i += 3) {
+      if (pos[i]! < minX) minX = pos[i]!;
+      if (pos[i + 1]! < minY) minY = pos[i + 1]!;
+      if (pos[i + 2]! < minZ) minZ = pos[i + 2]!;
+      if (pos[i]! > maxX) maxX = pos[i]!;
+      if (pos[i + 1]! > maxY) maxY = pos[i + 1]!;
+      if (pos[i + 2]! > maxZ) maxZ = pos[i + 2]!;
+    }
+  }
+  const dims: [number, number, number] = Number.isFinite(minX)
+    ? [Number((maxX - minX).toFixed(2)), Number((maxY - minY).toFixed(2)), Number((maxZ - minZ).toFixed(2))]
+    : [w, totalL, p.carrierThicknessMm];
+
+  const svgTopView = buildSwapTagPreviewSvg(p);
+
+  return {
+    requestId: request.requestId,
+    revisionId: request.revisionId,
+    inputDigest,
+    engineVersion: GEOMETRY_ENGINE_VERSION,
+    parts,
+    dimensionsMm: dims,
+    issues,
+    svgTopView,
+    metadata: {
+      connectorKind: p.connectorKind,
+      outputMode: p.outputMode,
+      pinCountPerSide: pinCountMeta,
+      supportFree: true,
+    },
+    checks: {
+      schema: { area: "schema", status: "passed", notes: "Parameter gültig." },
+      geometry: {
+        area: "geometry",
+        status: geomOk ? "passed" : "failed",
+        notes: `${parts.length} wasserdichte Körper · supportfrei flach auf Z=0${
+          p.connectorKind === "mushroom_lock" ? ` (${pinCountMeta} Pilzköpfe/Seite)` : ` (Spiel ${p.clearanceMm} mm)`
+        }.`,
+      },
+      slicer: { area: "slicer", status: "not_run", notes: "Im Slicer prüfen (Empfehlung: 0,12–0,16 mm bei Pilzkopf)." },
+      physical_print: { area: "physical_print", status: "not_run", notes: "Optional über Klick-Testpad (18×18 mm) prüfen." },
+    },
+    durationMs: Date.now() - started,
+  };
+}
+
+export function buildSwapTagPreviewSvg(p: SwapTagParameters): string {
+  const safeText = (p.labelText || "").replace(/[<>&"]/g, "");
+  const carrierC = p.materials.carrierHex || "#1E293B";
+  const plateC = p.materials.plateHex || "#1D78D8";
+  const textC = p.materials.textHex || "#DC2626";
+
+  const dots: string[] = [];
+  if (p.connectorKind === "mushroom_lock") {
+    for (let x = 44; x <= 96; x += 10) {
+      for (let y = 44; y <= 130; y += 10) {
+        dots.push(`<circle cx="${x}" cy="${y}" r="2.1" fill="#94a3b8" opacity="0.85"/>`);
+      }
+    }
+  } else if (p.connectorKind === "magnet_swap") {
+    dots.push(`<circle cx="70" cy="64" r="10" fill="#0f172a" stroke="#94a3b8" stroke-width="2"/>`);
+    dots.push(`<circle cx="70" cy="112" r="10" fill="#0f172a" stroke="#94a3b8" stroke-width="2"/>`);
+  } else if (p.connectorKind === "dovetail_slide") {
+    dots.push(`<path d="M40 38 V136 M100 38 V136" stroke="#f97316" stroke-width="3" stroke-dasharray="5 3"/>`);
+  } else {
+    dots.push(`<circle cx="70" cy="64" r="7" fill="#0f172a"/><rect x="66.5" y="64" width="7" height="12" rx="3" fill="#0f172a"/>`);
+    dots.push(`<circle cx="70" cy="108" r="7" fill="#0f172a"/><rect x="66.5" y="108" width="7" height="12" rx="3" fill="#0f172a"/>`);
+  }
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 156" role="img" aria-label="Vorschau Wechselsystem">
+    <rect x="34" y="14" width="72" height="128" rx="7" fill="${carrierC}" stroke="#64748b" stroke-width="2"/>
+    ${p.holeKind !== "none" ? `<rect x="52" y="22" width="36" height="9" rx="4.5" fill="#f1f5f9"/>` : ""}
+    ${dots.join("")}
+    <rect x="148" y="34" width="72" height="108" rx="7" fill="${plateC}" stroke="#64748b" stroke-width="2"/>
+    ${
+      safeText
+        ? `<text x="184" y="92" text-anchor="middle" fill="${textC}" font-family="Segoe UI, sans-serif" font-weight="800" font-size="18" transform="rotate(90 184 88)">${safeText.slice(0, 10)}</text>`
+        : dots.join("").replace(/cx="(\d+)"/g, (_, v) => `cx="${Number(v) + 114}"`)
+    }
+    <text x="70" y="152" text-anchor="middle" fill="#475569" font-size="9" font-weight="700" font-family="Segoe UI, sans-serif">Träger</text>
+    <text x="184" y="152" text-anchor="middle" fill="#475569" font-size="9" font-weight="700" font-family="Segoe UI, sans-serif">Wechselschild</text>
+  </svg>`;
+}
+
+export function createSwapTagsModuleImplementation(): RegisteredModuleImplementation {
+  return {
+    manifest: SWAP_TAGS_MANIFEST,
+    release: SWAP_TAGS_RELEASE,
+    defaultParameters: DEFAULT_SWAP_TAG_PARAMETERS as unknown as Record<string, unknown>,
+    validateParameters(parameters) {
+      return validateSwapTagParameters(parameters).issues;
+    },
+    buildGeometry(request) {
+      return buildSwapTagGeometry(request);
+    },
+    moderationChecklist: SWAP_TAGS_MODERATION_CHECKLIST,
+  };
+}
+
+/**
+ * Registers swap-tags@1.0.0 ("Steck- & Wechselsysteme") and seeds curated public catalog previews
+ * so both guests and members can customize Pilzkopf-Anhänger & other swap systems right away.
+ */
+export function registerSwapTagsModule(platform: ForgePlatform): void {
+  platform.registry.register(createSwapTagsModuleImplementation());
+
+  const now = "2026-12-15T00:00:00.000Z";
+  let sort = 40;
+  for (const tpl of CURATED_SWAP_TAG_TEMPLATES) {
+    if (!tpl.publishToPublicCatalog) continue;
+    const exists = platform.db.db.prepare("SELECT 1 FROM public_catalog_entries WHERE slug = ?").get(tpl.slug);
+    if (exists) continue;
+    platform.db.db
+      .prepare(
+        `INSERT INTO public_catalog_entries (slug, template_id, template_revision_id, module_id, module_version, title, summary, use_case, category, approximate_dimensions_mm, preview_svg, recipe_snapshot_json, license, status, sort_order, published_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CC-BY-4.0', 'published', ?, ?, ?, ?)`
+      )
+      .run(
+        tpl.slug,
+        tpl.templateId,
+        `tpl-rev-${tpl.templateId}-1`,
+        SWAP_TAGS_MODULE_ID,
+        SWAP_TAGS_MODULE_VERSION,
+        tpl.title,
+        tpl.summary,
+        tpl.useCase,
+        tpl.category,
+        tpl.approximateDimensionsMm,
+        buildSwapTagPreviewSvg(tpl.parameters),
+        JSON.stringify({ parameters: tpl.parameters }),
+        sort++,
+        now,
+        now,
+        now
+      );
+  }
+}

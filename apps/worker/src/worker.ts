@@ -1,5 +1,11 @@
 import { ForgePlatform } from "@funkonext/core";
-import { registerLabelsModule } from "@funkonext/module-labels";
+import {
+  registerBrickBuilderModule,
+  registerHingeBoxModule,
+  registerLabelsModule,
+  registerStampCraftModule,
+  registerSwapTagsModule,
+} from "@funkonext/module-labels";
 import { registerSparePartsModule } from "@funkonext/module-spare-parts";
 
 /**
@@ -24,6 +30,10 @@ if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, "/")}`) {
   const platform = new ForgePlatform({ dbPath, storageDir });
   registerLabelsModule(platform);
   registerSparePartsModule(platform);
+  registerSwapTagsModule(platform);
+  registerStampCraftModule(platform);
+  registerHingeBoxModule(platform);
+  registerBrickBuilderModule(platform);
   console.log(`[worker] Funkonext Forge Worker aktiv (DB=${dbPath})`);
   const tick = async () => {
     const res = await runWorkerPass(platform);

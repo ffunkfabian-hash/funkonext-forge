@@ -4,6 +4,13 @@ import { Badge, Button, Card, DimensionInput, EditorShell, ExportDialog, Paramet
 import { apiRequest } from "./api.js";
 import { LabelsCsvBatchPanel, LabelsParameterPanel } from "./LabelsStudioView.js";
 import { SparePartsFitTestPanel, SparePartsParameterPanel } from "./SparePartsStudioView.js";
+import { SwapTagsParameterPanel } from "./SwapTagsStudioView.js";
+import {
+  BrickBuilderParameterPanel,
+  HingeBoxParameterPanel,
+  QualityGateBanner,
+  StampCraftParameterPanel,
+} from "./ExpansionStudioViews.js";
 
 export function StudioProjectView({
   projectId,
@@ -221,6 +228,14 @@ export function StudioProjectView({
               geometry={geometry}
               onChange={replaceParams}
             />
+          ) : project.moduleId === "swap-tags" ? (
+            <SwapTagsParameterPanel params={params} onChange={replaceParams} />
+          ) : project.moduleId === "stamp-craft" ? (
+            <StampCraftParameterPanel params={params} onChange={replaceParams} />
+          ) : project.moduleId === "hinge-box" ? (
+            <HingeBoxParameterPanel params={params} onChange={replaceParams} />
+          ) : project.moduleId === "brick-builder" ? (
+            <BrickBuilderParameterPanel params={params} geometry={geometry} onChange={replaceParams} />
           ) : project.moduleId === "spare-parts" ? (
             <SparePartsParameterPanel
               params={params}
@@ -254,6 +269,8 @@ export function StudioProjectView({
           )
         }
       />
+
+      <QualityGateBanner geometry={geometry} filePrefix={project.title.replace(/[^a-zA-Z0-9_-]/g, "_")} />
 
       {project.moduleId === "labels" && (
         <LabelsCsvBatchPanel projectId={projectId} textBlockId={params.textBlocks?.[0]?.id || "text-main"} />

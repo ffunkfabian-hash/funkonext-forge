@@ -3,7 +3,16 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
-import { OPENAPI_SPEC, SUPPORTED_LOCALES, type LocaleCode, type ThemeMode } from "@funkonext/contracts";
+import {
+  MATERIAL_SPECS,
+  OPENAPI_SPEC,
+  PRINTER_PROFILES,
+  RISK_CLASS_NOTICES,
+  SUPPORTED_LOCALES,
+  listConnectorSpecs,
+  type LocaleCode,
+  type ThemeMode,
+} from "@funkonext/contracts";
 import {
   ForgePlatform,
   GUEST_ACTOR,
@@ -13,11 +22,19 @@ import {
   type CloudinaryConfig,
   type PlatformOptions,
 } from "@funkonext/core";
-import { export3mf, exportBinaryStl, listCuratedFonts, parseSafeSvgGeometry } from "@funkonext/geometry";
+import { CURATED_VECTOR_ICONS, export3mf, exportBinaryStl, listCuratedFonts, parseSafeSvgGeometry } from "@funkonext/geometry";
 import {
+  CURATED_BRICK_TEMPLATES,
+  CURATED_CRAFT_TEMPLATES,
+  CURATED_HINGE_BOX_TEMPLATES,
   CURATED_LABEL_TEMPLATES,
+  CURATED_SWAP_TAG_TEMPLATES,
   previewLabelsCsvBatch,
+  registerBrickBuilderModule,
+  registerHingeBoxModule,
   registerLabelsModule,
+  registerStampCraftModule,
+  registerSwapTagsModule,
   runLabelsCsvBatch,
   type CsvBatchMapping,
   type CsvManualOverride,
@@ -50,6 +67,10 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   const platform = options.platform ?? new ForgePlatform(options);
   registerLabelsModule(platform);
   registerSparePartsModule(platform);
+  registerSwapTagsModule(platform);
+  registerStampCraftModule(platform);
+  registerHingeBoxModule(platform);
+  registerBrickBuilderModule(platform);
   const app = Fastify({ logger: false, bodyLimit: 12 * 1024 * 1024 });
 
   app.register(cookie);
@@ -99,7 +120,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
 
   app.setErrorHandler((err: Error & { statusCode?: number; code?: string; issues?: unknown; serverState?: unknown }, req, reply) => {
     const rawMsg = err.message || "Unbekannter Fehler";
-    const codeMatch = rawMsg.match(/^((?:CORE|LABEL|SPARE)\.[A-Z0-9_]+):\s*(.*)$/);
+    const codeMatch = rawMsg.match(/^((?:CORE|LABEL|SPARE|BOX|CRAFT|BRICK|SWAP)\.[A-Z0-9_]+):\s*(.*)$/);
     const code = err.code || codeMatch?.[1] || "CORE.INTERNAL_ERROR";
     const message = codeMatch?.[2] || rawMsg;
     const status =
@@ -244,6 +265,49 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     const { locale } = req.query as { locale?: string };
     const loc = SUPPORTED_LOCALES.includes(locale as LocaleCode) ? (locale as LocaleCode) : "de";
     return { locale: loc, items: platform.listFaq(loc) };
+  });
+
+  app.get("/api/v1/public/foundation", async () => ({
+    printers: Object.values(PRINTER_PROFILES),
+    materials: Object.values(MATERIAL_SPECS),
+    connectors: listConnectorSpecs(),
+    riskClasses: RISK_CLASS_NOTICES,
+    icons: CURATED_VECTOR_ICONS.map(({ polygons: _polys, ...meta }) => meta),
+  }));
+
+  app.post("/api/v1/public/collections/:slug/plotter", async (req, reply) => {
+    const { slug } = req.params as { slug: string };
+    const recipe = platform.catalog.getPublishedRecipeForPublicCustomizer(slug);
+    if (!recipe) {
+      return reply.code(404).send({
+        code: "CORE.TEMPLATE_NOT_FOUND",
+        message: "Öffentliche Vorlage nicht gefunden.",
+        requestId: req.requestId,
+      });
+    }
+    const body = (req.body || {}) as { format?: "svg" | "dxf"; parameters?: Record<string, unknown> };
+    const format = body.format === "dxf" ? "dxf" : "svg";
+    const mergedParams = body.parameters ? { ...recipe.parameters, ...body.parameters } : recipe.parameters;
+    const geom = await platform.geometry.execute({
+      revisionId: `public-plotter:${slug}`,
+      purpose: "export",
+      moduleId: recipe.moduleId,
+      moduleVersion: recipe.moduleVersion,
+      qualityProfile: "standard",
+      parameters: mergedParams,
+    });
+    const content = format === "dxf" ? (geom.metadata?.plotterDxf as string | undefined) : (geom.metadata?.plotterSvg as string | undefined);
+    if (!content) {
+      return reply.code(400).send({
+        code: "CRAFT.PLOTTER_NOT_AVAILABLE",
+        message: "Für diese Vorlage ist kein 2D-Plotter-Export verfügbar.",
+        requestId: req.requestId,
+      });
+    }
+    const safeFilename = `${slug.replace(/[^a-zA-Z0-9_-]/g, "_")}_plotter.${format}`;
+    reply.header("Content-Disposition", `attachment; filename="${safeFilename}"`);
+    reply.type(format === "dxf" ? "application/dxf" : "image/svg+xml; charset=utf-8");
+    return reply.send(content);
   });
 
   // === AUTH & IDENTITY ===
@@ -725,6 +789,26 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   app.get("/api/v1/labels/templates", async (req) => {
     platform.policy.assert(req.actor, "project.read.own");
     return { items: CURATED_LABEL_TEMPLATES };
+  });
+
+  app.get("/api/v1/swap-tags/templates", async (req) => {
+    platform.policy.assert(req.actor, "project.read.own");
+    return { items: CURATED_SWAP_TAG_TEMPLATES };
+  });
+
+  app.get("/api/v1/stamp-craft/templates", async (req) => {
+    platform.policy.assert(req.actor, "project.read.own");
+    return { items: CURATED_CRAFT_TEMPLATES };
+  });
+
+  app.get("/api/v1/hinge-box/templates", async (req) => {
+    platform.policy.assert(req.actor, "project.read.own");
+    return { items: CURATED_HINGE_BOX_TEMPLATES };
+  });
+
+  app.get("/api/v1/brick-builder/templates", async (req) => {
+    platform.policy.assert(req.actor, "project.read.own");
+    return { items: CURATED_BRICK_TEMPLATES };
   });
 
   app.post("/api/v1/labels/svg-report", async (req) => {

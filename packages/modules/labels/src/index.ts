@@ -4,3 +4,7 @@ export * from "./templates.js";
 export * from "./geometry.js";
 export * from "./csv-batch.js";
 export * from "./module.js";
+export * from "./swap-tags.js";
+export * from "./stamp-craft.js";
+export * from "./hinge-box.js";
+export * from "./brick-builder.js";

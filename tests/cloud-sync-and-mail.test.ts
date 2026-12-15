@@ -10,7 +10,7 @@ import {
   SupabaseSqliteSync,
   uploadExternalImage,
 } from "@funkonext/core";
-import { validateBinaryStl } from "@funkonext/geometry";
+import { validate3mf, validateBinaryStl } from "@funkonext/geometry";
 import { createApiApp } from "../apps/api/src/app.js";
 
 describe("0-€-Cloud-Stack: Supabase-Storage-Sync & Brevo/Resend-Mailversand", () => {
@@ -414,6 +414,60 @@ describe("0-€-Cloud-Stack: Supabase-Storage-Sync & Brevo/Resend-Mailversand", 
       expect(capturedBodyText).toBe("funkonext-forge/avatar|key-123|40");
     } finally {
       p.close();
+    }
+  });
+
+  it("Wechselsysteme (Pilzkopf Dual-Lock, Schwalbenschwanz, Bajonett & Magnet) erzeugen wasserdichte 3D-Teile inkl. Gast-3MF-Export", async () => {
+    const { app, platform } = createApiApp();
+    try {
+      // 1. Pilzkopf-Wechselanhänger "Lucy" direkt im öffentlichen Gast-Customizer anpassbar & als Mehrfarb-3MF exportierbar!
+      const custRes = await app.inject({ method: "GET", url: "/api/v1/public/collections/pilzkopf-wechselanhaenger/customizer" });
+      expect(custRes.statusCode).toBe(200);
+      expect(custRes.json().customizer.moduleId).toBe("swap-tags");
+
+      const preview3d = await app.inject({
+        method: "POST",
+        url: "/api/v1/public/collections/pilzkopf-wechselanhaenger/preview",
+        payload: { parameters: { labelText: "LUCY", snapStrength: "firm", outputMode: "both" } },
+      });
+      expect(preview3d.statusCode).toBe(200);
+      const pj = preview3d.json();
+      expect(pj.parts.length).toBe(3); // Träger + Wechselschild + Face-Down-Inlay-Schrift!
+      expect(pj.metadata.pinCountPerSide).toBeGreaterThanOrEqual(20);
+
+      const export3mfRes = await app.inject({
+        method: "POST",
+        url: "/api/v1/public/collections/pilzkopf-wechselanhaenger/export",
+        payload: { format: "3mf", parameters: { labelText: "LUCY", snapStrength: "medium" } },
+      });
+      expect(export3mfRes.statusCode).toBe(200);
+      const check3mf = validate3mf(new Uint8Array(export3mfRes.rawPayload));
+      expect(check3mf.valid).toBe(true);
+      expect(check3mf.objectIds.length).toBe(3);
+
+      // 2. Alle weiteren Stecksysteme (Schwalbenschwanz, Bajonett, Magnet + Testpad) erzeugen gültige wasserdichte Geometrie
+      for (const kind of ["dovetail_slide", "snap_pin", "magnet_swap"] as const) {
+        const res = await app.inject({
+          method: "POST",
+          url: "/api/v1/public/collections/pilzkopf-wechselanhaenger/export",
+          payload: {
+            format: "stl",
+            parameters: {
+              connectorKind: kind,
+              carrierThicknessMm: 2.8,
+              plateThicknessMm: 2.6,
+              labelText: "TEST",
+            },
+          },
+        });
+        expect(res.statusCode).toBe(200);
+        const stl = validateBinaryStl(new Uint8Array(res.rawPayload));
+        expect(stl.valid).toBe(true);
+        expect(stl.triangleCount).toBeGreaterThan(40);
+      }
+    } finally {
+      await app.close();
+      platform.close();
     }
   });
 });

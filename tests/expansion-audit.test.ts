@@ -1,0 +1,518 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  CONNECTOR_REGISTRY,
+  MATERIAL_SPECS,
+  PRINTER_PROFILES,
+  RISK_CLASS_NOTICES,
+  evaluatePrintabilityG2,
+  listConnectorSpecs,
+} from "@funkonext/contracts";
+import {
+  CURATED_VECTOR_ICONS,
+  buildArcTextPolygonsMm,
+  export3mf,
+  exportBinaryStl,
+  validate3mf,
+} from "@funkonext/geometry";
+import {
+  BRICK_BUILDER_MODULE_ID,
+  CURATED_BRICK_TEMPLATES,
+  CURATED_CRAFT_TEMPLATES,
+  CURATED_HINGE_BOX_TEMPLATES,
+  CURATED_SWAP_TAG_TEMPLATES,
+  HINGE_BOX_MODULE_ID,
+  STAMP_CRAFT_MODULE_ID,
+  SWAP_TAGS_MODULE_ID,
+  analyzeBrickAssembly,
+  type BrickBuilderParameters,
+  type HingeBoxParameters,
+  type StampCraftParameters,
+} from "@funkonext/module-labels";
+import { createApiApp } from "../apps/api/src/app.js";
+
+function makeTempEnv() {
+  const dir = mkdtempSync(join(tmpdir(), "fnx-expansion-audit-"));
+  return {
+    dir,
+    dbPath: join(dir, "forge.sqlite"),
+    storageDir: join(dir, "store"),
+  };
+}
+
+function clone<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v));
+}
+
+describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
+  const env = makeTempEnv();
+  let api: ReturnType<typeof createApiApp>;
+
+  beforeAll(async () => {
+    api = createApiApp({ dbPath: env.dbPath, storageDir: env.storageDir });
+    await api.app.ready();
+  });
+
+  afterAll(async () => {
+    await api.app.close();
+    api.platform.close();
+    rmSync(env.dir, { recursive: true, force: true });
+  });
+
+  /* --------------------------------------------------------------------------
+   * ETAPPE 1: Platform Foundation (Printers, Risk Classes, Connectors, CC0 Icons)
+   * -------------------------------------------------------------------------- */
+  describe("Etappe 1 — Platform Foundation & Honest Risk/Quality Gates", () => {
+    it("registers all 8 formal versioned connectors with nominal mm specs & calibration guidance", () => {
+      const specs = listConnectorSpecs();
+      expect(specs.length).toBeGreaterThanOrEqual(8);
+      const requiredIds = [
+        "fnx.conn.mushroom-lock@1.0.0",
+        "fnx.conn.dovetail-slide@1.0.0",
+        "fnx.conn.keyhole-bayonet@1.0.0",
+        "fnx.conn.magnet-align@1.0.0",
+        "fnx.conn.stamp-bayonet@1.0.0",
+        "fnx.conn.hinge-knuckle@1.0.0",
+        "fnx.conn.roller-hub@1.0.0",
+        "fnx.conn.brick-8mm@1.0.0",
+      ];
+      for (const id of requiredIds) {
+        const spec = CONNECTOR_REGISTRY[id];
+        expect(spec, `Missing connector ${id}`).toBeDefined();
+        expect(spec!.calibrationFixtureHint.length).toBeGreaterThan(10);
+        expect(Object.keys(spec!.nominalDimensionsMm).length).toBeGreaterThan(0);
+      }
+    });
+
+    it("provides >= 26 original CC0-1.0 vector icons without any copyrighted official norm signs", () => {
+      expect(CURATED_VECTOR_ICONS.length).toBeGreaterThanOrEqual(26);
+      for (const icon of CURATED_VECTOR_ICONS) {
+        expect(icon.license).toBe("CC0-1.0 (Funkonext Forge Original)");
+        expect(icon.isOfficialNormSign).toBe(false);
+        expect(icon.polygons.length).toBeGreaterThan(0);
+        for (const poly of icon.polygons) {
+          expect(poly.length).toBeGreaterThanOrEqual(3);
+        }
+      }
+    });
+
+    it("generates curved circular arc text polygons in mm (top, bottom & mirrored for stamps)", () => {
+      const top = buildArcTextPolygonsMm({ text: "HANDMADE", radiusMm: 16, fontSizeMm: 4.5, position: "top" });
+      const bottom = buildArcTextPolygonsMm({ text: "BY FABIAN", radiusMm: 16, fontSizeMm: 4.5, position: "bottom" });
+      const mirrored = buildArcTextPolygonsMm({ text: "HANDMADE", radiusMm: 16, fontSizeMm: 4.5, position: "top", mirrorX: true });
+      expect(top.length).toBeGreaterThan(0);
+      expect(bottom.length).toBeGreaterThan(0);
+      expect(mirrored.length).toBe(top.length);
+      // Verify X coordinates actually flipped on mirrored stamp face
+      const firstX = top[0]![0]![0];
+      const mirroredX = mirrored[0]![0]![0];
+      expect(Math.sign(firstX)).toBe(-Math.sign(mirroredX));
+    });
+
+    it("enforces Bambu A1 mini build-volume blocker and ASA enclosure warning while keeping G3/G4 honestly not_run", () => {
+      expect(PRINTER_PROFILES["bambu-a1-mini"].usableVolumeMm).toEqual([176, 176, 176]);
+      expect(MATERIAL_SPECS.ASA.requiresEnclosure).toBe(true);
+
+      const dummyPart = {
+        partId: "p1",
+        nameKey: "p1",
+        role: "body" as const,
+        meshRef: "mesh:p1",
+        colorHex: "#F97316",
+        transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+        materialRegionIds: ["body"],
+        volumeMm3: 1000,
+        manifold: true,
+        boundsMm: {
+          min: [0, 0, 0] as [number, number, number],
+          max: [200, 200, 10] as [number, number, number],
+          size: [200, 200, 10] as [number, number, number],
+        },
+        mesh: {
+          positions: [0, 0, 0, 10, 0, 0, 0, 10, 0],
+          indices: [0, 1, 2],
+          vertexCount: 3,
+          triangleCount: 1,
+        },
+      };
+
+      const a1Check = evaluatePrintabilityG2({
+        parts: [dummyPart],
+        dimensionsMm: [200, 200, 10],
+        printerId: "bambu-a1-mini",
+        materialId: "ASA",
+        minWallMm: 2.0,
+        riskClass: "general",
+      });
+
+      expect(a1Check.gate.g1Geometry).toBe("passed");
+      expect(a1Check.gate.g2Printability).toBe("failed");
+      expect(a1Check.gate.g3Slicer).toBe("not_run");
+      expect(a1Check.gate.g4Physical).toBe("not_run");
+      expect(a1Check.issues.some((i) => i.code === "CORE.BUILD_VOLUME_EXCEEDED" && i.severity === "blocker")).toBe(true);
+      expect(a1Check.issues.some((i) => i.code === "CORE.MATERIAL_REQUIRES_ENCLOSURE" && i.severity === "warning")).toBe(true);
+
+      const p1sCheck = evaluatePrintabilityG2({
+        parts: [dummyPart],
+        dimensionsMm: [200, 200, 10],
+        printerId: "bambu-p1s",
+        materialId: "ASA",
+        minWallMm: 2.0,
+        riskClass: "general",
+      });
+      expect(p1sCheck.gate.g2Printability).toBe("passed");
+      expect(p1sCheck.issues.some((i) => i.code === "CORE.BUILD_VOLUME_EXCEEDED")).toBe(false);
+      expect(p1sCheck.issues.some((i) => i.code === "CORE.MATERIAL_REQUIRES_ENCLOSURE")).toBe(false);
+      expect(RISK_CLASS_NOTICES.food_contact_notice.body).not.toMatch(/100\s*%\s*lebensmittelecht/i);
+    });
+  });
+
+  /* --------------------------------------------------------------------------
+   * ETAPPE 2: Stamp, Craft, Garden, Barista, Pattern Rollers & 2D Plotter SVG/DXF
+   * -------------------------------------------------------------------------- */
+  describe("Etappe 2 — stamp-craft@1.0.0 (7 Familien + Plotter SVG/DXF)", () => {
+    it("generates watertight geometry & valid STL/3MF across all 11 curated craft templates", async () => {
+      expect(CURATED_CRAFT_TEMPLATES.length).toBeGreaterThanOrEqual(11);
+      for (const tpl of CURATED_CRAFT_TEMPLATES) {
+        const res = await api.platform.geometry.execute({
+          revisionId: `test-${tpl.templateId}`,
+          purpose: "export",
+          moduleId: STAMP_CRAFT_MODULE_ID,
+          moduleVersion: "1.0.0",
+          qualityProfile: "standard",
+          parameters: clone(tpl.parameters) as unknown as Record<string, unknown>,
+        });
+        expect(res.parts.length, `Template ${tpl.slug} produced 0 parts`).toBeGreaterThan(0);
+        for (const p of res.parts) {
+          expect(p.manifold, `Part ${p.partId} in ${tpl.slug} not manifold`).toBe(true);
+          expect(p.mesh?.triangleCount || 0).toBeGreaterThan(10);
+        }
+        expect(res.checks.slicer.status).toBe("not_run");
+        expect(res.checks.physical_print.status).toBe("not_run");
+
+        const stl = exportBinaryStl(res.parts, tpl.slug);
+        expect(stl.byteLength).toBeGreaterThan(200);
+        const threemf = export3mf(res.parts, {
+          title: tpl.title,
+          engineVersion: res.engineVersion,
+          inputDigest: res.inputDigest,
+        });
+        const report = validate3mf(threemf);
+        expect(report.valid, `3MF invalid for ${tpl.slug}: ${report.errors.join("; ")}`).toBe(true);
+        expect(report.objectIds.length).toBeGreaterThan(0);
+      }
+    });
+
+    it("supports Maker's Mark impression preview toggle & coupling calibration fixture", async () => {
+      const base = clone(CURATED_CRAFT_TEMPLATES.find((t) => t.parameters.craftKind === "makers_mark")!.parameters);
+      const impression = await api.platform.geometry.execute({
+        revisionId: "mm-impression",
+        purpose: "preview",
+        moduleId: STAMP_CRAFT_MODULE_ID,
+        moduleVersion: "1.0.0",
+        qualityProfile: "preview",
+        parameters: { ...base, previewImpression: true } as unknown as Record<string, unknown>,
+      });
+      expect(impression.parts.length).toBe(1);
+      expect(impression.parts[0]!.nameKey).toContain("Abdruck-Vorschau");
+      expect(impression.parts[0]!.colorHex).toBe("#B45309");
+
+      const coupling = await api.platform.geometry.execute({
+        revisionId: "mm-coupling",
+        purpose: "export",
+        moduleId: STAMP_CRAFT_MODULE_ID,
+        moduleVersion: "1.0.0",
+        qualityProfile: "standard",
+        parameters: { ...base, outputMode: "coupling_test" } as unknown as Record<string, unknown>,
+      });
+      expect(coupling.parts.length).toBeGreaterThanOrEqual(2);
+      expect(coupling.dimensionsMm[0]).toBeLessThan(80);
+    });
+
+    it("blocks oversized 200mm Barista Cake Stencil on Bambu A1 mini but allows on P1S", async () => {
+      const base = clone(CURATED_CRAFT_TEMPLATES.find((t) => t.parameters.craftKind === "barista_stencil")!.parameters);
+      const onA1 = await api.platform.geometry.execute({
+        revisionId: "barista-a1",
+        purpose: "export",
+        moduleId: STAMP_CRAFT_MODULE_ID,
+        moduleVersion: "1.0.0",
+        qualityProfile: "standard",
+        parameters: { ...base, printerProfileId: "bambu-a1-mini", diameterOrWidthMm: 200 } as unknown as Record<string, unknown>,
+      });
+      expect(onA1.issues.some((i) => i.code === "CORE.BUILD_VOLUME_EXCEEDED" && i.severity === "blocker")).toBe(true);
+
+      const onP1S = await api.platform.geometry.execute({
+        revisionId: "barista-p1s",
+        purpose: "export",
+        moduleId: STAMP_CRAFT_MODULE_ID,
+        moduleVersion: "1.0.0",
+        qualityProfile: "standard",
+        parameters: { ...base, printerProfileId: "bambu-p1s", diameterOrWidthMm: 200 } as unknown as Record<string, unknown>,
+      });
+      expect(onP1S.issues.some((i) => i.code === "CORE.BUILD_VOLUME_EXCEEDED")).toBe(false);
+    });
+
+    it("generates 1:1 millimeter 2D Plotter SVG & AutoCAD R12 DXF alongside pattern roller & embossing folder", async () => {
+      const folderTpl = CURATED_CRAFT_TEMPLATES.find(
+        (t) => t.parameters.craftKind === "pattern_roller" && t.parameters.outputMode === "embossing_folder"
+      )!;
+      const res = await api.platform.geometry.execute({
+        revisionId: "plotter-check",
+        purpose: "export",
+        moduleId: STAMP_CRAFT_MODULE_ID,
+        moduleVersion: "1.0.0",
+        qualityProfile: "standard",
+        parameters: clone(folderTpl.parameters) as unknown as Record<string, unknown>,
+      });
+      const svg = String(res.metadata?.plotterSvg || "");
+      const dxf = String(res.metadata?.plotterDxf || "");
+      expect(svg).toContain('xmlns="http://www.w3.org/2000/svg"');
+      expect(svg).toContain("mm");
+      expect(svg).toContain('id="CUT"');
+      expect(svg).toContain('id="EMBOSS_REF"');
+      expect(svg).toContain('id="ALIGNMENT_MARKS"');
+      expect(dxf).toContain("$INSUNITS");
+      expect(dxf).toContain("ENTITIES");
+      expect(dxf).toContain("LINE");
+      expect(dxf).toContain("EOF");
+    });
+  });
+
+  /* --------------------------------------------------------------------------
+   * ETAPPE 3: Hinge Boxes (`hinge-box@1.0.0`)
+   * -------------------------------------------------------------------------- */
+  describe("Etappe 3 — hinge-box@1.0.0 (6 Formen, Testscharnier & Bauraum-Gate)", () => {
+    it("generates flat Z=0 watertight Print-in-Place geometry & valid 3MF across all 7 curated hinge box templates", async () => {
+      expect(CURATED_HINGE_BOX_TEMPLATES.length).toBeGreaterThanOrEqual(7);
+      for (const tpl of CURATED_HINGE_BOX_TEMPLATES) {
+        const res = await api.platform.geometry.execute({
+          revisionId: `hbox-${tpl.templateId}`,
+          purpose: "export",
+          moduleId: HINGE_BOX_MODULE_ID,
+          moduleVersion: "1.0.0",
+          qualityProfile: "standard",
+          parameters: clone(tpl.parameters) as unknown as Record<string, unknown>,
+        });
+        expect(res.parts.length).toBeGreaterThan(0);
+        for (const p of res.parts) {
+          expect(p.manifold, `Hinge box part ${p.partId} in ${tpl.slug} not manifold`).toBe(true);
+          expect(p.boundsMm.min[2]).toBeGreaterThanOrEqual(-0.08);
+        }
+        const threemf = export3mf(res.parts, {
+          title: tpl.title,
+          engineVersion: res.engineVersion,
+          inputDigest: res.inputDigest,
+        });
+        expect(validate3mf(threemf).valid).toBe(true);
+      }
+    });
+
+    it("detects opened 180° hinge box exceeding Bambu A1 mini usable 176 mm bed", async () => {
+      const largeBox: HingeBoxParameters = {
+        ...clone(CURATED_HINGE_BOX_TEMPLATES[0]!.parameters),
+        printerProfileId: "bambu-a1-mini",
+        widthMm: 110,
+        depthMm: 95,
+      };
+      const resA1 = await api.platform.geometry.execute({
+        revisionId: "hbox-big-a1",
+        purpose: "export",
+        moduleId: HINGE_BOX_MODULE_ID,
+        moduleVersion: "1.0.0",
+        qualityProfile: "standard",
+        parameters: largeBox as unknown as Record<string, unknown>,
+      });
+      expect(resA1.issues.some((i) => i.code === "CORE.BUILD_VOLUME_EXCEEDED" && i.severity === "blocker")).toBe(true);
+
+      const resP1S = await api.platform.geometry.execute({
+        revisionId: "hbox-big-p1s",
+        purpose: "export",
+        moduleId: HINGE_BOX_MODULE_ID,
+        moduleVersion: "1.0.0",
+        qualityProfile: "standard",
+        parameters: { ...largeBox, printerProfileId: "bambu-p1s" } as unknown as Record<string, unknown>,
+      });
+      expect(resP1S.issues.some((i) => i.code === "CORE.BUILD_VOLUME_EXCEEDED")).toBe(false);
+    });
+  });
+
+  /* --------------------------------------------------------------------------
+   * ETAPPE 4: 8-mm Brick Builder & Real Connector-Graph
+   * -------------------------------------------------------------------------- */
+  describe("Etappe 4 — brick-builder@1.0.0 (Kalibrierpaar, Connector-Graph, BOM & Druckplatten)", () => {
+    it("generates watertight geometry & 3MF for all curated brick templates including calibration pair and assembly sets", async () => {
+      expect(CURATED_BRICK_TEMPLATES.length).toBeGreaterThanOrEqual(5);
+      for (const tpl of CURATED_BRICK_TEMPLATES) {
+        const res = await api.platform.geometry.execute({
+          revisionId: `brick-${tpl.templateId}`,
+          purpose: "export",
+          moduleId: BRICK_BUILDER_MODULE_ID,
+          moduleVersion: "1.0.0",
+          qualityProfile: "standard",
+          parameters: clone(tpl.parameters) as unknown as Record<string, unknown>,
+        });
+        expect(res.parts.length).toBeGreaterThan(0);
+        for (const p of res.parts) {
+          expect(p.manifold, `Brick part ${p.partId} in ${tpl.slug} not manifold`).toBe(true);
+        }
+        const threemf = export3mf(res.parts, {
+          title: tpl.title,
+          engineVersion: res.engineVersion,
+          inputDigest: res.inputDigest,
+        });
+        expect(validate3mf(threemf).valid).toBe(true);
+      }
+    });
+
+    it("detects voxel collisions (blocker), detects floating bricks (warning), and lays out print_plates flat on Z=0", async () => {
+      const penTpl = CURATED_BRICK_TEMPLATES.find((t) => t.slug === "klemmbaustein-set-stiftehalter")!;
+      const goodAnalysis = analyzeBrickAssembly(penTpl.parameters.bricks);
+      expect(goodAnalysis.collisions.length).toBe(0);
+      expect(goodAnalysis.floatingBrickIds.length).toBe(0);
+      expect(goodAnalysis.connectedCount).toBe(penTpl.parameters.bricks.length);
+      const bomSum = goodAnalysis.bom.reduce((s, r) => s + r.quantity, 0);
+      expect(bomSum).toBe(penTpl.parameters.bricks.length);
+
+      // Print plates layout must put EVERY single brick flat at Z=0
+      const printPlatesParams: BrickBuilderParameters = {
+        ...clone(penTpl.parameters),
+        layoutMode: "print_plates",
+      };
+      const plateRes = await api.platform.geometry.execute({
+        revisionId: "brick-plates",
+        purpose: "export",
+        moduleId: BRICK_BUILDER_MODULE_ID,
+        moduleVersion: "1.0.0",
+        qualityProfile: "standard",
+        parameters: printPlatesParams as unknown as Record<string, unknown>,
+      });
+      const bodyParts = plateRes.parts.filter((p) => p.role === "body");
+      expect(bodyParts.length).toBeGreaterThan(0);
+      for (const part of bodyParts) {
+        expect(part.boundsMm.min[2]).toBeGreaterThanOrEqual(-0.08);
+        expect(part.boundsMm.min[2]).toBeLessThanOrEqual(0.08);
+      }
+
+      // Collision + Floating test
+      const faultySet: BrickBuilderParameters = {
+        ...clone(penTpl.parameters),
+        bricks: [
+          { id: "a", kind: "brick", studsX: 2, studsY: 4, platesH: 3, x: 0, y: 0, z: 0, rotationDeg: 0, colorHex: "#F97316" },
+          // Overlaps "a" at (1,1,0)
+          { id: "b-overlap", kind: "brick", studsX: 2, studsY: 2, platesH: 3, x: 1, y: 1, z: 0, rotationDeg: 0, colorHex: "#1E293B" },
+          // Floats disconnected at z=6
+          { id: "c-float", kind: "brick", studsX: 2, studsY: 2, platesH: 3, x: 5, y: 5, z: 6, rotationDeg: 0, colorHex: "#2563EB" },
+        ],
+      };
+      const faultyRes = await api.platform.geometry.execute({
+        revisionId: "brick-faulty",
+        purpose: "preview",
+        moduleId: BRICK_BUILDER_MODULE_ID,
+        moduleVersion: "1.0.0",
+        qualityProfile: "preview",
+        parameters: faultySet as unknown as Record<string, unknown>,
+      });
+      expect(faultyRes.issues.some((i) => i.code === "BRICK.COLLISION_OVERLAP" && i.severity === "blocker")).toBe(true);
+      expect(faultyRes.issues.some((i) => i.code === "BRICK.FLOATING_UNCONNECTED" && i.severity === "warning")).toBe(true);
+    });
+  });
+
+  /* --------------------------------------------------------------------------
+   * ETAPPE 5: Public API, Customizer, Plotter Endpoint & Parameter Fuzzing
+   * -------------------------------------------------------------------------- */
+  describe("Etappe 5 — Public Foundation, Collections API & Parameter Fuzzing", () => {
+    it("exposes /api/v1/public/foundation and >= 25 published public collection templates that all preview cleanly", async () => {
+      const fRes = await api.app.inject({ method: "GET", url: "/api/v1/public/foundation" });
+      expect(fRes.statusCode).toBe(200);
+      const foundation = fRes.json();
+      expect(foundation.printers.length).toBeGreaterThanOrEqual(4);
+      expect(foundation.materials.length).toBeGreaterThanOrEqual(4);
+      expect(foundation.connectors.length).toBeGreaterThanOrEqual(8);
+      expect(foundation.icons.length).toBeGreaterThanOrEqual(26);
+
+      const cRes = await api.app.inject({ method: "GET", url: "/api/v1/public/collections" });
+      expect(cRes.statusCode).toBe(200);
+      const items = cRes.json().items as Array<{ slug: string; moduleId: string }>;
+      expect(items.length).toBeGreaterThanOrEqual(25);
+
+      // Verify every single public catalog entry opens in customizer and previews without error
+      for (const item of items) {
+        const cust = await api.app.inject({
+          method: "GET",
+          url: `/api/v1/public/collections/${encodeURIComponent(item.slug)}/customizer`,
+        });
+        expect(cust.statusCode, `Customizer failed for ${item.slug}`).toBe(200);
+
+        const prev = await api.app.inject({
+          method: "POST",
+          url: `/api/v1/public/collections/${encodeURIComponent(item.slug)}/preview`,
+          payload: {},
+        });
+        expect(prev.statusCode, `Preview failed for ${item.slug}`).toBe(200);
+        const body = prev.json();
+        expect(body.parts.length, `0 parts for public template ${item.slug}`).toBeGreaterThan(0);
+      }
+
+      // Verify 2D Plotter endpoint returns SVG and DXF for embossing folder template
+      const plotterSvgRes = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/public/collections/papier-praege-klappform-visitenkarte/plotter",
+        payload: { format: "svg" },
+      });
+      expect(plotterSvgRes.statusCode).toBe(200);
+      expect(plotterSvgRes.body).toContain("<svg");
+
+      const plotterDxfRes = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/public/collections/papier-praege-klappform-visitenkarte/plotter",
+        payload: { format: "dxf" },
+      });
+      expect(plotterDxfRes.statusCode).toBe(200);
+      expect(plotterDxfRes.body).toContain("ENTITIES");
+    });
+
+    it("survives adversarial parameter fuzzing (NaN, Infinity, negative, extreme values, invalid enums) across all new modules", async () => {
+      // 1. Raw JS NaN / Infinity must be rejected deterministically by canonicalJson contract guard
+      await expect(
+        api.platform.geometry.execute({
+          revisionId: "fuzz-nonfinite",
+          purpose: "preview",
+          moduleId: STAMP_CRAFT_MODULE_ID,
+          moduleVersion: "1.0.0",
+          qualityProfile: "preview",
+          parameters: { diameterOrWidthMm: Number.NaN, lengthOrHeightMm: Number.POSITIVE_INFINITY },
+        })
+      ).rejects.toThrow(/CORE\.NUMBER_NOT_FINITE/);
+
+      // 2. JSON-serializable adversarial payloads must never crash any module
+      const fuzzPayloads: Array<Record<string, unknown>> = [
+        {},
+        { widthMm: -999, lengthMm: 999999, depthMm: null, diameterOrWidthMm: 0 },
+        { craftKind: "nonexistent", shape: "triangle_invalid", primaryText: "A".repeat(500), iconId: "missing" },
+        { boxShape: "invalid", outputMode: "invalid", hingeClearanceMm: -5, wallThicknessMm: 0 },
+        { mode: "assembly_set", studDiameterMm: 0, bricks: "not-an-array" },
+        { connectorKind: "bogus", widthMm: 0, lengthMm: 0, labelText: "💀🔥<script>alert(1)</script>" },
+      ];
+
+      const moduleIds = [SWAP_TAGS_MODULE_ID, STAMP_CRAFT_MODULE_ID, HINGE_BOX_MODULE_ID, BRICK_BUILDER_MODULE_ID];
+      for (const moduleId of moduleIds) {
+        for (let idx = 0; idx < fuzzPayloads.length; idx++) {
+          const res = await api.platform.geometry.execute({
+            revisionId: `fuzz-${moduleId}-${idx}`,
+            purpose: "preview",
+            moduleId,
+            moduleVersion: "1.0.0",
+            qualityProfile: "preview",
+            parameters: fuzzPayloads[idx]!,
+          });
+          expect(res).toBeDefined();
+          expect(Array.isArray(res.issues)).toBe(true);
+          expect(Array.isArray(res.parts)).toBe(true);
+        }
+      }
+      expect(CURATED_SWAP_TAG_TEMPLATES.length).toBeGreaterThanOrEqual(5);
+    });
+  });
+});

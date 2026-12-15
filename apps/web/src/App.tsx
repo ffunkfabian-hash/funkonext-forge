@@ -47,6 +47,18 @@ const LabelsCreateView = React.lazy(() =>
 const SparePartsCreateView = React.lazy(() =>
   import("./SparePartsStudioView.js").then((m) => ({ default: m.SparePartsCreateView }))
 );
+const SwapTagsCreateView = React.lazy(() =>
+  import("./SwapTagsStudioView.js").then((m) => ({ default: m.SwapTagsCreateView }))
+);
+const StampCraftCreateView = React.lazy(() =>
+  import("./ExpansionStudioViews.js").then((m) => ({ default: m.StampCraftCreateView }))
+);
+const HingeBoxCreateView = React.lazy(() =>
+  import("./ExpansionStudioViews.js").then((m) => ({ default: m.HingeBoxCreateView }))
+);
+const BrickBuilderCreateView = React.lazy(() =>
+  import("./ExpansionStudioViews.js").then((m) => ({ default: m.BrickBuilderCreateView }))
+);
 const MemberObjectsView = React.lazy(() =>
   import("./MemberSections.js").then((m) => ({ default: m.MemberObjectsView }))
 );
@@ -94,6 +106,8 @@ export function App() {
     capabilities: ["public.browse"],
   });
   const [publicCollections, setPublicCollections] = React.useState<any[]>([]);
+  const [collectionSearch, setCollectionSearch] = React.useState("");
+  const [collectionCategory, setCollectionCategory] = React.useState("all");
   const [faqItems, setFaqItems] = React.useState<any[]>([]);
   const [projects, setProjects] = React.useState<any[]>([]);
   const [returnTo, setReturnTo] = React.useState<string | null>(null);
@@ -256,6 +270,22 @@ export function App() {
                   <a className="fnx-nav-link" href="/app/create/spare-parts" title={t("nav.createSpareParts")} aria-current={route === "/app/create/spare-parts" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/create/spare-parts"); }}>
                     <WrenchIcon />
                     <span className="fnx-nav-text">{t("nav.createSpareParts")}</span>
+                  </a>
+                  <a className="fnx-nav-link" href="/app/create/swap-tags" title="Wechselsysteme (Pilzkopf & mehr)" aria-current={route === "/app/create/swap-tags" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/create/swap-tags"); }}>
+                    <SlidersIcon />
+                    <span className="fnx-nav-text">Wechselsysteme</span>
+                  </a>
+                  <a className="fnx-nav-link" href="/app/create/stamp-craft" title="Stempel, Walzen, Garten & Schablonen" aria-current={route === "/app/create/stamp-craft" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/create/stamp-craft"); }}>
+                    <TagIcon />
+                    <span className="fnx-nav-text">Stempel &amp; Craft</span>
+                  </a>
+                  <a className="fnx-nav-link" href="/app/create/hinge-box" title="Hinge Boxen (Print-in-Place)" aria-current={route === "/app/create/hinge-box" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/create/hinge-box"); }}>
+                    <GridIcon />
+                    <span className="fnx-nav-text">Hinge Boxen</span>
+                  </a>
+                  <a className="fnx-nav-link" href="/app/create/brick-builder" title="Klemmbausteine & Bauset-Builder" aria-current={route === "/app/create/brick-builder" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/create/brick-builder"); }}>
+                    <FolderIcon />
+                    <span className="fnx-nav-text">Klemmbausteine</span>
                   </a>
                   <a className="fnx-nav-link" href="/app/objects" title={t("nav.objects")} aria-current={route === "/app/objects" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/objects"); }}>
                     <RulerIcon />
@@ -469,7 +499,7 @@ export function App() {
                 <Button size="sm" onClick={() => navigate("/collections")}>Alle ansehen →</Button>
               </div>
               <div className="fnx-grid fnx-grid-3">
-                {publicCollections.map((c) => (
+                {publicCollections.slice(0, 6).map((c) => (
                   <Card key={c.slug} className="fnx-card--interactive">
                     <div className="fnx-preview-box" dangerouslySetInnerHTML={{ __html: c.previewSvg }} />
                     <h3 style={{ margin: "14px 0 6px" }}>{c.title}</h3>
@@ -485,23 +515,81 @@ export function App() {
           </div>
         )}
 
-        {/* PUBLIC COLLECTIONS LIST */}
-        {route === "/collections" && (
-          <div style={{ display: "grid", gap: 16 }}>
-            <h1>{t("collections.title")}</h1>
-            <p style={{ color: "var(--fnx-text-muted)", marginTop: 0 }}>{t("collections.subtitle")}</p>
-            <div className="fnx-grid fnx-grid-3">
-              {publicCollections.map((c) => (
-                <Card key={c.slug}>
-                  <div className="fnx-preview-box" dangerouslySetInnerHTML={{ __html: c.previewSvg }} />
-                  <h3 style={{ margin: "12px 0 6px" }}>{c.title}</h3>
-                  <p style={{ fontSize: 14, color: "var(--fnx-text-muted)" }}>{c.summary}</p>
-                  <Button variant="primary" onClick={() => navigate(`/collections/${c.slug}`)}>Vorschau öffnen</Button>
-                </Card>
-              ))}
+        {/* PUBLIC COLLECTIONS LIST (Searchable & Filterable Curated Hub) */}
+        {route === "/collections" && (() => {
+          const categories = Array.from(new Set(publicCollections.map((c) => String(c.category || "Allgemein"))));
+          const q = collectionSearch.trim().toLowerCase();
+          const filtered = publicCollections.filter((c) => {
+            if (collectionCategory !== "all" && String(c.category || "Allgemein") !== collectionCategory) return false;
+            if (!q) return true;
+            return (
+              String(c.title || "").toLowerCase().includes(q) ||
+              String(c.summary || "").toLowerCase().includes(q) ||
+              String(c.category || "").toLowerCase().includes(q) ||
+              String(c.useCase || "").toLowerCase().includes(q)
+            );
+          });
+          return (
+            <div style={{ display: "grid", gap: 16 }}>
+              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 12 }}>
+                <div>
+                  <h1 style={{ margin: "0 0 4px" }}>{t("collections.title")}</h1>
+                  <p style={{ color: "var(--fnx-text-muted)", margin: 0 }}>
+                    {t("collections.subtitle")} · <strong>{publicCollections.length} kuratierte Vorlagen</strong> (kostenlos direkt anpassbar)
+                  </p>
+                </div>
+                <input
+                  type="search"
+                  className="fnx-input"
+                  style={{ maxWidth: 320 }}
+                  placeholder="Vorlagen durchsuchen (z. B. Stempel, Box, Baustein …)"
+                  aria-label="Kollektionen durchsuchen"
+                  value={collectionSearch}
+                  onChange={(e) => setCollectionSearch(e.target.value)}
+                />
+              </div>
+
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                <Button
+                  size="sm"
+                  variant={collectionCategory === "all" ? "primary" : "default"}
+                  onClick={() => setCollectionCategory("all")}
+                >
+                  Alle ({publicCollections.length})
+                </Button>
+                {categories.map((cat) => (
+                  <Button
+                    key={cat}
+                    size="sm"
+                    variant={collectionCategory === cat ? "primary" : "default"}
+                    onClick={() => setCollectionCategory(cat)}
+                  >
+                    {cat} ({publicCollections.filter((c) => String(c.category || "Allgemein") === cat).length})
+                  </Button>
+                ))}
+              </div>
+
+              {filtered.length === 0 ? (
+                <Card>Keine passende Vorlage für „{collectionSearch}“ gefunden.</Card>
+              ) : (
+                <div className="fnx-grid fnx-grid-3">
+                  {filtered.map((c) => (
+                    <Card key={c.slug} className="fnx-card--interactive">
+                      <div className="fnx-preview-box" dangerouslySetInnerHTML={{ __html: c.previewSvg }} />
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+                        <Badge>{c.category}</Badge>
+                        <Badge tone="ok">{c.approximateDimensionsMm}</Badge>
+                      </div>
+                      <h3 style={{ margin: "10px 0 6px" }}>{c.title}</h3>
+                      <p style={{ fontSize: 14, color: "var(--fnx-text-muted)", margin: "0 0 12px" }}>{c.summary}</p>
+                      <Button variant="primary" onClick={() => navigate(`/collections/${c.slug}`)}>Vorschau öffnen</Button>
+                    </Card>
+                  ))}
+                </div>
+              )}
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* PUBLIC COLLECTION DETAIL + FREE LIVE GUEST CUSTOMIZER */}
         {route.startsWith("/collections/") && (
@@ -657,6 +745,18 @@ export function App() {
                 <Button variant="primary" onClick={() => navigate("/app/create/spare-parts")}>
                   + Neues Ersatzteil
                 </Button>
+                <Button variant="primary" onClick={() => navigate("/app/create/swap-tags")}>
+                  + Wechselsystem
+                </Button>
+                <Button variant="primary" onClick={() => navigate("/app/create/stamp-craft")}>
+                  + Stempel / Craft / Walze
+                </Button>
+                <Button variant="primary" onClick={() => navigate("/app/create/hinge-box")}>
+                  + Hinge Box
+                </Button>
+                <Button variant="primary" onClick={() => navigate("/app/create/brick-builder")}>
+                  + Klemmbaustein-Set
+                </Button>
                 <Button
                   onClick={async () => {
                     const created = await apiRequest("/projects", {
@@ -705,6 +805,30 @@ export function App() {
           )}
           {isMember && route === "/app/create/spare-parts" && (
             <SparePartsCreateView
+              onCreated={(id) => navigate(`/app/projects/${id}`)}
+              onBack={() => navigate("/app")}
+            />
+          )}
+          {isMember && route === "/app/create/swap-tags" && (
+            <SwapTagsCreateView
+              onCreated={(id) => navigate(`/app/projects/${id}`)}
+              onBack={() => navigate("/app")}
+            />
+          )}
+          {isMember && route === "/app/create/stamp-craft" && (
+            <StampCraftCreateView
+              onCreated={(id) => navigate(`/app/projects/${id}`)}
+              onBack={() => navigate("/app")}
+            />
+          )}
+          {isMember && route === "/app/create/hinge-box" && (
+            <HingeBoxCreateView
+              onCreated={(id) => navigate(`/app/projects/${id}`)}
+              onBack={() => navigate("/app")}
+            />
+          )}
+          {isMember && route === "/app/create/brick-builder" && (
+            <BrickBuilderCreateView
               onCreated={(id) => navigate(`/app/projects/${id}`)}
               onBack={() => navigate("/app")}
             />

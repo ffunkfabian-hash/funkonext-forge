@@ -1,0 +1,108 @@
+# Funkonext Forge — Realdruck- & Slicer-Abnahmeprotokoll (G3 & G4)
+
+> **Wichtiger Grundsatz (Audit-Regel G1–G4):**  
+> Automatisierte Tests im Repository prüfen **G1 (Geometrie/Manifold/3MF/STL)** und **G2 (Druckbarkeits-Heuristik, Bauraum, Wandstärke, Z=0-Auflage)**.  
+> **G3 (Slicer-Prüfung)** und **G4 (Realdruck & Funktionsprüfung)** können **ausschließlich** durch echte Slicer-Läufe und reale 3D-Drucke abgenommen werden. Dieses Protokoll dokumentiert die verbindlichen Prüfschritte für die Erst-Kalibrierung auf **Bambu Lab A1 mini** und **Bambu Lab P1S/X1C**.
+
+---
+
+## Status-Übersicht der Qualitätsstufen
+
+| Stufe | Bezeichnung | Aktueller Stand | Nachweis |
+|---|---|---|---|
+| **G1** | Geometrie & Export (Manifold, wasserdicht, 0 Degenerate Faces, 3MF/STL/SVG/DXF) | **Automatisiert geprüft (CI / Vitest)** | `tests/expansion-audit.test.ts` |
+| **G2** | Druckbarkeits- & Bauraum-Regeln (A1 mini 176 mm, P1S 250 mm, Wandstärke, Z=0) | **Automatisiert geprüft (CI / Vitest)** | `evaluatePrintabilityG2` |
+| **G3** | Slicer-Prüfung (Bambu Studio / OrcaSlicer / PrusaSlicer, 0 Floating Regions, 0 Supports) | **OFFEN (lokal im Slicer prüfen)** | Tabelle unten |
+| **G4** | Realdruck & Funktionsprobe (Steckkraft, Scharnierlauf, Klemmkraft, Stempelabdruck) | **OFFEN (Praxisdruck durch Fabian)** | Tabelle unten |
+
+---
+
+## Gemeinsame Druck-Standardprofile für die Erstprüfung
+
+- **Referenzdrucker 1:** Bambu Lab A1 mini (0,4 mm Düse, Textured PEI Plate, Bauraum 180×180×180 mm, Nutzfläche 176×176 mm)
+- **Referenzdrucker 2:** Bambu Lab P1S / X1C (0,4 mm Düse, Textured PEI Plate, Bauraum 256×256×256 mm, eingehaust)
+- **Standard-Layerhöhe:** `0,20 mm` (für Pilzkopf-Wechselsystem `0,12–0,16 mm` empfohlen)
+- **Wandlinien:** `2–3` (Arachne oder Classic mit `Detect thin walls` aktiv)
+- **Stützstrukturen (Supports):** **AUS** (alle Passproben & Kernmodule sind supportfrei ausgelegt)
+
+---
+
+## Checkliste der 4 Pflicht-Passproben (vor Großdrucken)
+
+### 1. Pilzkopfverschluss (`fnx.conn.mushroom-lock@1.0.0`) — 18 × 18 mm Testpad
+- **Vorlage / Modus:** `swap-tags` → `outputMode = "test_pad"` (oder Kollektion `pilzkopf-wechselschild-lucy`)
+- **Empfohlenes Material:** PETG oder TPU 95A (PLA nur für Einzeltest, spröder beim wiederholten Klick)
+- **Empfohlene Layerhöhe:** `0,12 mm` oder `0,16 mm`
+- **G3 (Slicer-Prüfung):**
+  - [ ] 0 Stützstrukturen, 0 schwebende Bereiche gemeldet
+  - [ ] Pilzköpfe werden sauber mit mindestens 2 Perimeter-Ringen geslict
+- **G4 (Realdruck-Abnahme):**
+  - [ ] Beide Hälften lassen sich mit deutlichem Klick-Gefühl zusammendrücken
+  - [ ] Hält beim Schütteln zuverlässig zusammen, lässt sich ohne Werkzeug/Bruch wieder abziehen
+  - [ ] Mindestens 10 Steckzyklen ohne abbrechende Stiele überstanden
+- **Kalibrier-Anpassung:** Zu schwer / bricht → `mushroomHeadDiameterMm` −0,05 mm oder PETG statt PLA; zu locker → +0,05 mm.
+
+### 2. Maker's Mark Handstempel (`fnx.conn.stamp-bayonet@1.0.0`) — Kupplungs-Passprobe & Abdruck
+- **Vorlage / Modus:** `stamp-craft` → `craftKind = "makers_mark"`, `outputMode = "coupling_test"` danach `"complete"`
+- **Empfohlenes Material:** PLA (Kopf/Griff) oder TPU 95A (Stempelkopf für weiche Oberflächen)
+- **G3 (Slicer-Prüfung):**
+  - [ ] Stempelkopf liegt flach auf der Rückseite, Relief zeigt nach oben (`+Z`), keine Supports nötig
+  - [ ] Griff druckt stehend stabil ohne Supports
+  - [ ] `previewImpression` ist vor dem Export **deaktiviert** (Relief ist spiegelverkehrt!)
+- **G4 (Realdruck-Abnahme):**
+  - [ ] D-Zapfen des Stempelkopfs rastet verdrehsicher im Griff ein (ohne Gewalt, ohne Wackeln)
+  - [ ] Testabdruck in Knete / Modelliermasse ist **richtig herum lesbar** (Bogenschrift + Symbol sauber abgebildet)
+- **Kalibrier-Anpassung:** Zapfen zu eng → `clearanceMm` von `0,25` auf `0,30 mm`; zu locker → `0,20 mm`.
+
+### 3. Hinge Box (`fnx.conn.hinge-knuckle@1.0.0`) — 25 mm Testscharnier & Klappbox
+- **Vorlage / Modus:** `hinge-box` → `outputMode = "test_hinge"` (ca. 5 Min Druckzeit), danach `hinge-box-klassisch`
+- **Empfohlenes Material:** PLA oder PETG
+- **G3 (Slicer-Prüfung):**
+  - [ ] Komplette aufgeklappte 180°-Box passt auf Bambu A1 mini (`≤ 176 × 176 mm`)
+  - [ ] Spalt zwischen Scharniergliedern im Slicer-Layer-Preview klar als Luftspalt sichtbar (`hingeClearanceMm = 0,35 mm`)
+  - [ ] Face-Down-Deckelmotiv liegt exakt auf Layer 1–3 (`Z = 0..0,6 mm`)
+- **G4 (Realdruck-Abnahme):**
+  - [ ] Testscharnier lässt sich nach dem Druck leicht lösen („Break-Free“) ohne Bruch
+  - [ ] Deckel schließt sauber bis 0°, Schnapp-Clip rastet spürbar ein und lässt sich wieder öffnen
+  - [ ] Mindestens 20 Öffnungszyklen ohne Rissbildung
+- **Kalibrier-Anpassung:** Scharnier verklebt → `hingeClearanceMm` auf `0,40–0,45 mm` erhöhen; zu wackelig → `0,28–0,30 mm`.
+
+### 4. 8-mm-Klemmbausteine (`fnx.conn.brick-8mm@1.0.0`) — 2 × 2 Kalibrierpaar
+- **Vorlage / Modus:** `brick-builder` → `mode = "calibration_pair"` (Kollektion `klemmbaustein-kalibrierpaar-2x2`)
+- **Empfohlenes Material:** PLA (geringste Schrumpfung) oder PETG
+- **G3 (Slicer-Prüfung):**
+  - [ ] Beide 2×2-Steine liegen plan bei `Z = 0`, 0 Supports
+  - [ ] Unterseiten-Röhre (`Ø 6,51 mm`) und Wand (`1,5 mm`) sauber geslict
+- **G4 (Realdruck-Abnahme):**
+  - [ ] Beide Steine lassen sich bündig aufeinanderdrücken
+  - [ ] Eigengewicht + leichtes Schütteln hält sicher („Clutch Power“), aber kinderfreundlich trennbar
+  - [ ] Optional: Stecktest gegen vorhandenen Standard-8-mm-Stein dokumentieren
+- **Kalibrier-Anpassung:** Zu locker → `studDiameterMm` in `+0,02 mm`-Schritten erhöhen (z. B. `4,84` / `4,86 mm`); zu stramm → `−0,02 mm` (z. B. `4,80` / `4,78 mm`).
+
+---
+
+## Zusätzliche Funktionsprüfungen (Plotter & Alltagsteile)
+
+### 5. Musterwalze / Prägeordner + 2D-Plotter-Schnittbogen (`stamp-craft` → `pattern_roller`)
+- **G3 (2D-CAM / Plotter-Prüfung):**
+  - [ ] Heruntergeladene `_plotter.svg` bzw. `_plotter.dxf` öffnet maßhaltig 1:1 (`85 × 55 mm` Visitenkarte oder `148 × 105 mm` Klappkarte)
+  - [ ] Ebenen `CUT`, `SCORE_FOLD`, `EMBOSS_REF` und `ALIGNMENT_MARKS` sind getrennt anwählbar
+- **G4 (Praxistest):**
+  - [ ] Geplottete Karte (250–300 g/m² Karton) passt exakt in die Ausrichtkante des 3D-gedruckten Prägeordners bzw. unter die Musterwalze
+
+### 6. Pflanzenschild, Barista-Schablone & Schiebeschild
+- [ ] **Pflanzenschild:** Lässt sich ohne Abknicken in Blumenerde stecken (PETG/ASA empfohlen für Balkon/Garten)
+- [ ] **Barista-Schablone:** Passt sauber über den gemessenen Tassenrand; keine gelösten Inneninseln (Stege halten!)
+- [ ] **Schiebeschild (Frei/Besetzt):** Schieber gleitet sauber in der Schwalbenschwanz-Nut ohne herauszufallen
+
+---
+
+## Abnahme-Log (von Fabian nach echten Drucken auszufüllen)
+
+| Datum | Drucker & Düse | Material | Prüfling | Parameter-Anpassung | G3 Slicer | G4 Realdruck | Notizen |
+|---|---|---|---|---|---|---|---|
+| _offen_ | Bambu A1 mini (0,4) | PETG | Pilzkopf 18×18 Testpad | — | ⬜ | ⬜ | |
+| _offen_ | Bambu A1 mini (0,4) | PLA | Maker's Mark Kupplung | — | ⬜ | ⬜ | |
+| _offen_ | Bambu A1 mini (0,4) | PLA | Hinge Box 25 mm Test | — | ⬜ | ⬜ | |
+| _offen_ | Bambu A1 mini (0,4) | PLA | Klemmbaustein 2×2 Paar | — | ⬜ | ⬜ | |
+| _offen_ | Bambu P1S (0,4) | PLA/PETG | Prägeordner + Plotter SVG | — | ⬜ | ⬜ | |

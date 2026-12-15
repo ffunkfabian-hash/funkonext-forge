@@ -5,3 +5,5 @@ export * from "./svg-geometry.js";
 export * from "./qr.js";
 export * from "./exporters.js";
 export * from "./reference-coupon.js";
+export * from "./icons.js";
+export * from "./plotter-export.js";
