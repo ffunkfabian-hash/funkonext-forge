@@ -40,6 +40,9 @@ const MemberCommunityView = React.lazy(() =>
 const MemberSettingsView = React.lazy(() =>
   import("./MemberSections.js").then((m) => ({ default: m.MemberSettingsView }))
 );
+const MemberPublicProfileView = React.lazy(() =>
+  import("./MemberSections.js").then((m) => ({ default: m.MemberPublicProfileView }))
+);
 const ModerationWorkspace = React.lazy(() =>
   import("./TeamWorkspaces.js").then((m) => ({ default: m.ModerationWorkspace }))
 );
@@ -402,14 +405,36 @@ export function App() {
 
         {/* FAQ */}
         {route === "/faq" && (
-          <div style={{ display: "grid", gap: 12, maxWidth: 820 }}>
-            <h1>{t("faq.title")}</h1>
-            {faqItems.map((item) => (
-              <details key={item.id} className="fnx-card" open>
-                <summary style={{ cursor: "pointer", fontWeight: 700 }}>{item.question}</summary>
-                <p style={{ marginBottom: 0, color: "var(--fnx-text-muted)" }}>{item.answer}</p>
-              </details>
-            ))}
+          <div className="fnx-faq-wrap">
+            <header className="fnx-faq-header">
+              <Badge tone="ok">Hilfe &amp; Antworten</Badge>
+              <h1 style={{ margin: 0, fontSize: "clamp(26px, 3.6vw, 38px)", letterSpacing: "-0.025em" }}>{t("faq.title")}</h1>
+              <p style={{ margin: 0, maxWidth: "56ch", color: "var(--fnx-text-muted)" }}>
+                Alles Wichtige zu kostenlosen Druckdateien (STL &amp; 3MF), Maßen in Millimetern, Datenschutz und deinen Projekten.
+              </p>
+            </header>
+
+            <div style={{ display: "grid", gap: 12 }}>
+              {faqItems.map((item, idx) => (
+                <details key={item.id} className="fnx-faq-item" open={idx < 2}>
+                  <summary>{item.question}</summary>
+                  <p>{item.answer}</p>
+                </details>
+              ))}
+            </div>
+
+            <Card style={{ textAlign: "center", display: "grid", justifyItems: "center", gap: 10 }}>
+              <h2 style={{ margin: 0, fontSize: 19 }}>Bereit zum Loslegen?</h2>
+              <p style={{ margin: 0, color: "var(--fnx-text-muted)", maxWidth: "48ch" }}>
+                Schau dir fertige Vorlagen in den Kollektionen an oder starte kostenlos dein eigenes 3D-Projekt.
+              </p>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 10, justifyContent: "center", marginTop: 4 }}>
+                <Button variant="primary" onClick={() => navigate(isMember ? "/app" : "/auth/register")}>
+                  {isMember ? "Zum Studio →" : "Kostenlos registrieren →"}
+                </Button>
+                <Button onClick={() => navigate("/collections")}>Kollektionen ansehen</Button>
+              </div>
+            </Card>
           </div>
         )}
 
@@ -492,7 +517,18 @@ export function App() {
                 { key: "title", header: "Projekt", render: (p) => <strong>{p.title}</strong> },
                 { key: "module", header: "Modul", render: (p) => <Badge>{p.moduleId}</Badge> },
                 { key: "rev", header: "Revisionen", render: (p) => <span className="fnx-tabular">#{p.revisionCounter}</span> },
-                { key: "open", header: "Aktion", render: (p) => <Button size="sm" onClick={() => navigate(`/app/projects/${p.id}`)}>Öffnen</Button> },
+                {
+                  key: "open",
+                  header: "Aktion",
+                  render: (p) => (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                      <Button size="sm" onClick={() => navigate(`/app/projects/${p.id}`)}>Öffnen</Button>
+                      <Button size="sm" variant="primary" onClick={() => navigate(`/app/profile?tab=share&projectId=${encodeURIComponent(p.id)}`)}>
+                        Teilen
+                      </Button>
+                    </div>
+                  ),
+                },
               ]}
             />
           </div>
@@ -522,21 +558,36 @@ export function App() {
           )}
           {isMember && route === "/app/objects" && <MemberObjectsView />}
           {isMember && route === "/app/community" && (
-            <MemberCommunityView onOpenProject={(id) => navigate(`/app/projects/${id}`)} />
+            <MemberCommunityView
+              onOpenProject={(id) => navigate(`/app/projects/${id}`)}
+              onOpenMember={(uid) => navigate(`/app/members/${uid}`)}
+              onShareOwn={() => navigate("/app/profile?tab=share")}
+            />
+          )}
+          {isMember && route.startsWith("/app/members/") && (
+            <MemberPublicProfileView
+              memberId={route.replace("/app/members/", "")}
+              currentUserId={auth.user.id}
+              onOpenProject={(id) => navigate(`/app/projects/${id}`)}
+              onNavigate={navigate}
+            />
           )}
           {isMember && (route === "/app/settings" || route === "/app/profile") && (
             <MemberSettingsView
               user={auth.user}
               onRefresh={refreshAuth}
               initialTab={
-                new URLSearchParams(window.location.search).get("tab") === "security"
-                  ? "security"
-                  : new URLSearchParams(window.location.search).get("tab") === "privacy"
-                    ? "privacy"
-                    : "profile"
+                (() => {
+                  const tParam = new URLSearchParams(window.location.search).get("tab");
+                  if (tParam === "share" || tParam === "projects" || tParam === "security" || tParam === "privacy") {
+                    return tParam;
+                  }
+                  return "profile";
+                })()
               }
               onLocaleChange={setLocale}
               onThemeChange={setTheme}
+              onNavigate={navigate}
             />
           )}
           {canMod && route.startsWith("/moderation") && <ModerationWorkspace />}

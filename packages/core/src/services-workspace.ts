@@ -1262,6 +1262,31 @@ export class ProjectService {
     return { revoked: true };
   }
 
+  public listOwnShares(actor: AuthActor) {
+    this.policy.assert(actor, "share.manage.own");
+    const rows = this.db.db
+      .prepare(
+        `SELECT s.id, s.project_id, s.revision_id, s.share_code, s.allow_remix, s.purpose, s.expires_at, s.revoked_at, s.created_at,
+                p.title as project_title, p.module_id
+         FROM project_shares s JOIN projects p ON p.id = s.project_id
+         WHERE s.owner_id = ? ORDER BY s.created_at DESC LIMIT 100`
+      )
+      .all(actor.userId!) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      shareId: String(r.id),
+      projectId: String(r.project_id),
+      projectTitle: String(r.project_title),
+      moduleId: String(r.module_id),
+      revisionId: String(r.revision_id),
+      shareCode: String(r.share_code),
+      allowRemix: Boolean(r.allow_remix),
+      purpose: String(r.purpose),
+      expiresAt: r.expires_at ? String(r.expires_at) : null,
+      revokedAt: r.revoked_at ? String(r.revoked_at) : null,
+      createdAt: String(r.created_at),
+    }));
+  }
+
   public getRevisionRow(revisionId: string): ProjectRevision & { dependencyManifest: DependencyManifest; inputDigest: string } {
     const row = this.db.db.prepare("SELECT * FROM project_revisions WHERE revision_id = ?").get(revisionId) as
       | Record<string, unknown>

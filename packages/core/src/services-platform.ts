@@ -469,6 +469,63 @@ export class CommunityService {
     return { submissionState: "withdrawn" as SubmissionState };
   }
 
+  public listOwnSubmissions(actor: AuthActor) {
+    this.policy.assert(actor, "account.manage.own");
+    const rows = this.db.db
+      .prepare(
+        `SELECT s.*, p.title as project_title, p.module_id
+         FROM community_submissions s LEFT JOIN projects p ON p.id = s.project_id
+         WHERE s.author_id = ? ORDER BY s.created_at DESC LIMIT 100`
+      )
+      .all(actor.userId!) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      projectId: String(r.project_id),
+      projectTitle: r.project_title ? String(r.project_title) : String(r.title),
+      moduleId: r.module_id ? String(r.module_id) : "unknown",
+      submissionKind: String(r.submission_kind),
+      title: String(r.title),
+      description: String(r.description),
+      category: String(r.category),
+      tags: JSON.parse(String(r.tags_json || "[]")),
+      license: String(r.license),
+      submissionState: String(r.submission_state) as SubmissionState,
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    }));
+  }
+
+  /**
+   * Privacy-safe member profile view (only published community posts + public bio; NEVER private email or private projects).
+   */
+  public getMemberProfile(actor: AuthActor, targetUserId: string) {
+    this.policy.assert(actor, "community.read");
+    const u = this.db.db
+      .prepare("SELECT id, display_name, role, profile_bio, created_at, account_state FROM users WHERE id = ?")
+      .get(targetUserId) as Record<string, unknown> | undefined;
+    if (!u || u.account_state === "suspended") {
+      throw new Error("CORE.ACCOUNT_NOT_FOUND: Mitgliederprofil nicht gefunden.");
+    }
+    const posts = this.listPublishedPosts(actor).filter((p) => p.authorId === targetUserId);
+    const totalLikes = posts.reduce((acc, p) => acc + p.likesCount, 0);
+    const totalRemixes = posts.reduce((acc, p) => acc + p.remixesCount, 0);
+    return {
+      member: {
+        id: String(u.id),
+        displayName: String(u.display_name),
+        role: String(u.role),
+        bio: String(u.profile_bio || ""),
+        createdAt: String(u.created_at),
+      },
+      stats: {
+        publishedCount: posts.length,
+        totalLikes,
+        totalRemixes,
+      },
+      posts,
+    };
+  }
+
   public listPublishedPosts(actor: AuthActor) {
     this.policy.assert(actor, "community.read");
     const rows = this.db.db

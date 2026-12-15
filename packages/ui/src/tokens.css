@@ -203,17 +203,26 @@ a { color: var(--fnx-accent); }
 }
 .fnx-divider::before, .fnx-divider::after { content: ""; flex: 1; height: 1px; background: var(--fnx-border); }
 
-/* Main & Sticky Footer — 100% Full-Width Studio Layout */
-.fnx-main { flex: 1 0 auto; width: 100%; max-width: none; margin: 0; padding: clamp(16px, 2vw, 26px) clamp(14px, 2.2vw, 28px); }
-.fnx-main--fluid { max-width: none; padding: 14px clamp(12px, 1.8vw, 24px); }
+/* Main & Sticky Footer — Balanced Centered Pages + Full-Viewport Dynamic Studio */
+.fnx-main {
+  flex: 1 0 auto; width: 100%; max-width: 1320px; margin: 0 auto;
+  padding: clamp(14px, 2.2vw, 28px) clamp(12px, 2.5vw, 28px);
+}
+.fnx-main--fluid {
+  max-width: 1680px; margin: 0 auto;
+  padding: clamp(10px, 1.2vw, 16px) clamp(10px, 1.8vw, 22px);
+}
 .fnx-footer {
   margin-top: auto; flex: none;
   border-top: 1px solid var(--fnx-border);
   background: var(--fnx-surface);
   color: var(--fnx-text-muted);
-  padding: 16px clamp(14px, 2.2vw, 28px);
+  padding: 14px clamp(12px, 2.5vw, 28px);
 }
-.fnx-footer-inner { width: 100%; max-width: none; margin: 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; font-size: 13px; }
+.fnx-footer-inner {
+  width: 100%; max-width: 1320px; margin: 0 auto;
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; font-size: 13px;
+}
 .fnx-footer-links { display: flex; flex-wrap: wrap; gap: 16px; }
 .fnx-footer-links a { color: var(--fnx-text-muted); text-decoration: none; font-weight: 600; transition: color 140ms ease; }
 .fnx-footer-links a:hover { color: var(--fnx-accent); }
@@ -310,69 +319,150 @@ a { color: var(--fnx-accent); }
 .fnx-table th, .fnx-table td { padding: 12px 14px; border-bottom: 1px solid var(--fnx-border); }
 .fnx-table th { background: var(--fnx-surface-muted); font-weight: 700; }
 
-/* EditorShell & Full-Height Studio 3D Viewport */
+/* EditorShell & Dynamic 1-Screen CAD Blueprint Viewport (Desktop / Tablet / Mobile) */
 .fnx-editor-shell {
   display: grid;
-  grid-template-columns: minmax(320px, 390px) minmax(0, 1fr) minmax(260px, 320px);
-  gap: var(--fnx-space-4);
+  grid-template-columns: minmax(290px, 360px) minmax(0, 1fr) minmax(250px, 310px);
+  gap: clamp(10px, 1.2vw, 16px);
   align-items: stretch;
-  min-height: calc(100dvh - 185px);
+  height: calc(100dvh - 168px);
+  min-height: 460px;
+  max-height: 840px;
 }
-.fnx-editor-shell > aside:first-child {
-  max-height: calc(100dvh - 185px);
+.fnx-editor-shell > aside {
+  max-height: 100%;
   overflow-y: auto;
+  scrollbar-width: thin;
 }
-@media (max-width: 1180px) { .fnx-editor-shell { grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); } }
+.fnx-editor-shell > section {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+@media (max-width: 1180px) {
+  .fnx-editor-shell {
+    grid-template-columns: minmax(270px, 340px) minmax(0, 1fr);
+    height: auto;
+    max-height: none;
+  }
+  .fnx-editor-shell > aside { max-height: 68dvh; }
+  .fnx-editor-shell > aside:last-child { grid-column: 1 / -1; max-height: none; }
+}
 @media (max-width: 768px) {
-  .fnx-editor-shell { grid-template-columns: 1fr; min-height: auto; }
-  .fnx-editor-shell > aside:first-child { max-height: none; overflow-y: visible; }
+  .fnx-header { padding: 8px 12px; gap: 8px; }
+  .fnx-nav { width: 100%; justify-content: center; border-radius: 14px; padding: 4px; }
+  .fnx-nav-link { padding: 0 10px; font-size: 13px; min-height: 34px; }
+  .fnx-header-actions { width: 100%; justify-content: space-between; }
+  .fnx-editor-shell { grid-template-columns: 1fr; height: auto; min-height: auto; max-height: none; }
+  .fnx-editor-shell > aside { max-height: none; overflow-y: visible; }
 }
 .fnx-editor-bar {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
-  margin-bottom: var(--fnx-space-3); padding: 12px 18px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  margin-bottom: 10px; padding: 10px 16px;
   border: 1px solid var(--fnx-border); border-radius: var(--fnx-radius-lg);
   background: var(--fnx-surface); box-shadow: var(--fnx-shadow-sm);
 }
 
+.fnx-cad-figure {
+  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; height: 100%;
+}
 .fnx-viewport-wrap {
-  position: relative; border: 1px solid var(--fnx-border-strong); border-radius: var(--fnx-radius-lg);
-  background: var(--fnx-stage-bg); overflow: hidden;
-  min-height: max(560px, calc(100dvh - 245px));
-  display: flex; flex-direction: column; box-shadow: var(--fnx-shadow-md);
+  position: relative; flex: 1 1 auto; min-height: 400px; height: 100%;
+  border: 1px solid rgba(148, 163, 184, 0.28); border-radius: var(--fnx-radius-lg);
+  overflow: hidden; display: flex; flex-direction: column;
+  box-shadow: var(--fnx-shadow-md);
 }
-.fnx-viewport-toolbar {
+/* Classic Keychain-Forge Dark Slate CAD Blueprint Canvas */
+.fnx-viewport-wrap--cad {
+  background-color: #242e3b;
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.22) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.22) 1px, transparent 1px),
+    linear-gradient(to right, rgba(148, 163, 184, 0.09) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.09) 1px, transparent 1px);
+  background-size: 120px 120px, 120px 120px, 24px 24px, 24px 24px;
+  background-position: center center;
+}
+.fnx-hud-top {
+  position: absolute; top: 12px; left: 12px; right: 12px; z-index: 5;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 10px 12px;
-  background: rgba(15, 23, 42, 0.88);
-  backdrop-filter: blur(10px);
-  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
-  color: #f8fafc;
+  pointer-events: none;
 }
-.fnx-vp-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.fnx-vp-btn {
+.fnx-hud-left { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; pointer-events: auto; }
+.fnx-hud-pill {
+  display: inline-flex; align-items: center; gap: 2px; padding: 3px;
+  border-radius: 10px; background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  pointer-events: auto;
+}
+.fnx-hud-btn {
   display: inline-flex; align-items: center; justify-content: center;
-  min-height: 32px; padding: 0 10px; border-radius: 8px;
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  background: rgba(30, 41, 59, 0.72); color: #e2e8f0;
-  font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  min-width: 30px; height: 30px; padding: 0 9px; border: 0; border-radius: 7px;
+  background: transparent; color: #cbd5e1; font: inherit; font-size: 12.5px; font-weight: 650;
+  cursor: pointer; transition: background 120ms ease, color 120ms ease;
+}
+.fnx-hud-btn:hover { background: rgba(255, 255, 255, 0.1); color: #ffffff; }
+.fnx-hud-btn.is-active { background: rgba(249, 115, 22, 0.24); color: #fb923c; }
+.fnx-hud-chip {
+  height: 36px; padding: 0 12px; border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(15, 23, 42, 0.72); color: #cbd5e1;
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  font: inherit; font-size: 12.5px; font-weight: 650; cursor: pointer;
   transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 }
-.fnx-vp-btn:hover { background: rgba(51, 65, 85, 0.9); color: #ffffff; border-color: rgba(249, 115, 22, 0.6); }
-.fnx-vp-btn.is-active {
-  background: linear-gradient(135deg, #f97316 0%, #ea580c 100%);
-  border-color: transparent; color: #ffffff;
+.fnx-hud-chip:hover { color: #ffffff; border-color: rgba(249, 115, 22, 0.55); }
+.fnx-hud-chip.is-active { background: rgba(249, 115, 22, 0.22); border-color: rgba(249, 115, 22, 0.65); color: #fdba74; }
+.fnx-hud-dims {
+  position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 4;
+  padding: 5px 12px; border-radius: 999px; pointer-events: none;
+  background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(148, 163, 184, 0.24);
+  color: #f1f5f9; font-size: 12px; font-weight: 650; white-space: nowrap;
+  backdrop-filter: blur(6px);
 }
-.fnx-viewport-stage { position: relative; flex: 1 1 auto; min-height: max(500px, calc(100dvh - 305px)); }
-.fnx-viewport-canvas { width: 100%; height: 100%; min-height: max(500px, calc(100dvh - 305px)); display: block; cursor: grab; touch-action: none; }
+.fnx-hud-axes { position: absolute; bottom: 10px; left: 12px; z-index: 4; pointer-events: none; }
+.fnx-hud-zoom {
+  position: absolute; bottom: 12px; right: 12px; z-index: 5;
+  display: inline-flex; align-items: center; gap: 2px; padding: 3px;
+  border-radius: 10px; background: rgba(15, 23, 42, 0.76);
+  border: 1px solid rgba(148, 163, 184, 0.24); backdrop-filter: blur(8px);
+}
+.fnx-viewport-stage { position: relative; flex: 1 1 auto; min-height: 0; height: 100%; }
+.fnx-viewport-canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
 .fnx-viewport-canvas:active { cursor: grabbing; }
-.fnx-vp-hint {
-  position: absolute; bottom: 10px; left: 12px; pointer-events: none;
-  padding: 4px 10px; border-radius: 999px;
-  background: rgba(15, 23, 42, 0.72); color: #e2e8f0;
-  font-size: 11.5px; font-weight: 600; backdrop-filter: blur(6px);
+.fnx-viewport-2d { width: 100%; flex: 1 1 auto; min-height: 400px; display: grid; place-items: center; padding: 56px 24px 24px; }
+.fnx-viewport-2d svg { width: 100%; height: 100%; max-height: 480px; display: block; background: #ffffff; border-radius: 10px; padding: 10px; }
+.fnx-cad-caption {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+  margin-top: 8px; padding: 0 4px; font-size: 12.5px; color: var(--fnx-text-muted);
 }
-.fnx-viewport-2d { width: 100%; flex: 1 1 auto; min-height: max(500px, calc(100dvh - 305px)); display: grid; place-items: center; padding: 24px; }
-.fnx-viewport-2d svg { width: 100%; height: 100%; max-height: 540px; display: block; }
+@media (max-width: 768px) {
+  .fnx-viewport-wrap { min-height: 320px; height: clamp(320px, 46dvh, 440px); }
+  .fnx-hud-views { display: none; }
+  .fnx-hud-dims { bottom: 54px; font-size: 11px; }
+}
+
+/* Centered FAQ & Reading Pages */
+.fnx-faq-wrap { width: 100%; max-width: 840px; margin: 0 auto; display: grid; gap: 16px; }
+.fnx-faq-header { text-align: center; padding: clamp(14px, 2.5vw, 28px) 12px 6px; display: grid; justify-items: center; gap: 10px; }
+.fnx-faq-item {
+  background: var(--fnx-surface); border: 1px solid var(--fnx-border);
+  border-radius: var(--fnx-radius-lg); padding: 18px 22px;
+  box-shadow: var(--fnx-shadow-sm);
+  transition: border-color 140ms ease;
+}
+.fnx-faq-item[open] { border-color: var(--fnx-border-strong); }
+.fnx-faq-item summary {
+  cursor: pointer; font-weight: 700; font-size: 16px; list-style: none;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.fnx-faq-item summary::-webkit-details-marker { display: none; }
+.fnx-faq-item summary::after {
+  content: "+"; font-size: 20px; font-weight: 600; color: var(--fnx-accent); line-height: 1; flex-shrink: 0;
+}
+.fnx-faq-item[open] summary::after { content: "−"; }
+.fnx-faq-item p { margin: 12px 0 0; color: var(--fnx-text-muted); line-height: 1.65; }
 
 .fnx-preview-box {
   background: var(--fnx-stage-bg); border: 1px solid #cbd5e1;

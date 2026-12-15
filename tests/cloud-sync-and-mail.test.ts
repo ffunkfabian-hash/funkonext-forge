@@ -283,4 +283,43 @@ describe("0-€-Cloud-Stack: Supabase-Storage-Sync & Brevo/Resend-Mailversand", 
       p.close();
     }
   });
+
+  it("Profil- & Projekt-Teilen-APIs (listOwnShares, listOwnSubmissions, getMemberProfile) schützen private E-Mails", () => {
+    const p = new ForgePlatform();
+    try {
+      const g = p.identity.loginOrRegisterWithGoogle({
+        email: "creator@funkonext.test",
+        displayName: "Knister Maker",
+        googleSub: "555123",
+      });
+      const actor = p.identity.authenticateSession(g.sessionToken)!.actor;
+      p.identity.updatePreferences(g.user.id, { bio: "Bambu P1S · PETG & PLA" });
+
+      const proj = p.projects.create(actor, { title: "Werkstatt-Schild", moduleId: "core-reference-coupon" });
+      const share = p.projects.createShare(actor, proj.projectId, { allowRemix: true });
+      const ownShares = p.projects.listOwnShares(actor);
+      expect(ownShares.length).toBe(1);
+      expect(ownShares[0]!.shareCode).toBe(share.shareCode);
+
+      const sub = p.community.submitProject(actor, {
+        projectId: proj.projectId,
+        title: "Werkstatt-Schild 50mm",
+        description: "Komplette Druckbeschreibung: PLA 0,2 mm Schichthöhe, 3 Wände, kein Support nötig.",
+        category: "Werkstatt & Schilder",
+        tags: ["PLA", "Werkstatt"],
+        license: "CC-BY-4.0",
+      });
+      const ownSubs = p.community.listOwnSubmissions(actor);
+      expect(ownSubs.length).toBe(1);
+      expect(ownSubs[0]!.id).toBe(sub.submissionId);
+      expect(ownSubs[0]!.description).toContain("0,2 mm Schichthöhe");
+
+      const profile = p.community.getMemberProfile(actor, g.user.id);
+      expect(profile.member.displayName).toBe("Knister Maker");
+      expect(profile.member.bio).toBe("Bambu P1S · PETG & PLA");
+      expect((profile.member as Record<string, unknown>).email).toBeUndefined(); // E-Mail bleibt strikt privat!
+    } finally {
+      p.close();
+    }
+  });
 });

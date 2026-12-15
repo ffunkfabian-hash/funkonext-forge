@@ -1,27 +1,26 @@
 import React from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type { GeometryPart } from "@funkonext/contracts";
 
 type ViewPreset = "iso" | "front" | "right" | "back" | "left" | "top" | "bottom";
 
 const PRESET_DIRS: Record<ViewPreset, [number, number, number]> = {
-  iso: [0.72, -0.82, 0.64],
-  front: [0, -1, 0.08],
-  right: [1, 0, 0.08],
-  back: [0, 1, 0.08],
-  left: [-1, 0, 0.08],
+  iso: [0.58, -0.82, 0.72],
+  front: [0, -1, 0.04],
+  right: [1, 0, 0.04],
+  back: [0, 1, 0.04],
+  left: [-1, 0, 0.04],
   top: [0, -0.01, 1],
   bottom: [0, -0.01, -1],
 };
 
 /**
- * High-grade Studio 3D Viewport built on Three.js:
- * - Real OrbitControls with smooth damping, pan, wheel zoom & touch support
- * - PMREM RoomEnvironment studio lighting + ACESFilmic tone mapping + soft PCF ground shadows
- * - Realistic FDM filament MeshPhysicalMaterial with optional crisp CAD edge lines, auto-rotate & section cut
- * - Clean light studio backdrop + subtle millimeter build-plate grid
+ * Crisp CAD Studio 3D Viewport inspired by the classic Keychain-Forge inspection look:
+ * - Matte flat-shaded FDM filament rendering with balanced 3-point CAD studio lighting
+ * - Dark slate blueprint grid backdrop (adapts cleanly to dark & light themes) with floating translucent HUD
+ * - Smooth OrbitControls (drag, pan, wheel zoom, touch) + bottom-right [- / + / Fit] controls & bottom-left X/Y triad
+ * - Toggleable 3D / 2D front view, dimension overlay ("Maße"), camera presets & optional section cut
  */
 export function Viewport3D({
   parts,
@@ -34,8 +33,7 @@ export function Viewport3D({
 }) {
   const [mode, setMode] = React.useState<"3d" | "2d">("3d");
   const [preset, setPreset] = React.useState<ViewPreset>("iso");
-  const [showEdges, setShowEdges] = React.useState(true);
-  const [autoRotate, setAutoRotate] = React.useState(false);
+  const [showDims, setShowDims] = React.useState(true);
   const [sectionCut, setSectionCut] = React.useState(false);
   const [webglFallback, setWebglFallback] = React.useState(false);
 
@@ -44,7 +42,7 @@ export function Viewport3D({
   const cameraRef = React.useRef<THREE.PerspectiveCamera | null>(null);
   const fitRef = React.useRef<{ center: THREE.Vector3; dist: number }>({
     center: new THREE.Vector3(0, 0, 5),
-    dist: 120,
+    dist: 110,
   });
   const animGoalRef = React.useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
 
@@ -67,11 +65,17 @@ export function Viewport3D({
     }
   }, []);
 
-  React.useEffect(() => {
-    if (controlsRef.current) {
-      controlsRef.current.autoRotate = autoRotate;
-    }
-  }, [autoRotate]);
+  const zoomBy = React.useCallback((factor: number) => {
+    const cam = cameraRef.current;
+    const ctrl = controlsRef.current;
+    if (!cam || !ctrl) return;
+    animGoalRef.current = null;
+    const offset = cam.position.clone().sub(ctrl.target);
+    const nextLen = Math.min(Math.max(offset.length() * factor, ctrl.minDistance), ctrl.maxDistance);
+    offset.setLength(nextLen);
+    cam.position.copy(ctrl.target).add(offset);
+    ctrl.update();
+  }, []);
 
   React.useEffect(() => {
     if (mode !== "3d" || !canvasRef.current) return;
@@ -87,62 +91,39 @@ export function Viewport3D({
 
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.localClippingEnabled = sectionCut;
 
     const scene = new THREE.Scene();
 
-    // Studio softbox environment reflections (makes plastic/filament & metallic surfaces look crisp and real!)
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envTex;
-
-    const camera = new THREE.PerspectiveCamera(34, 1, 0.2, 4000);
+    const camera = new THREE.PerspectiveCamera(32, 1, 0.2, 4000);
     camera.up.set(0, 0, 1); // RH_Z_UP standard
     cameraRef.current = camera;
 
     const controls = new OrbitControls(camera, canvas);
     controls.enableDamping = true;
-    controls.dampingFactor = 0.08;
+    controls.dampingFactor = 0.09;
     controls.rotateSpeed = 0.85;
     controls.zoomSpeed = 1.05;
     controls.panSpeed = 0.8;
     controls.screenSpacePanning = true;
-    controls.autoRotate = autoRotate;
-    controls.autoRotateSpeed = 1.4;
     controlsRef.current = controls;
 
-    // Cancel camera preset glide as soon as user interacts
     const onUserStart = () => {
       animGoalRef.current = null;
     };
     controls.addEventListener("start", onUserStart);
 
-    // 3-point studio lighting with soft ground shadow
-    scene.add(new THREE.HemisphereLight(0xffffff, 0xdbe3ee, 0.95));
-
-    const keyLight = new THREE.DirectionalLight(0xfffaf3, 1.85);
-    keyLight.position.set(75, -95, 145);
-    keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(1024, 1024);
-    keyLight.shadow.camera.near = 10;
-    keyLight.shadow.camera.far = 450;
-    keyLight.shadow.bias = -0.0006;
-    keyLight.shadow.normalBias = 0.04;
+    // Classic crisp CAD 3-point lighting (warm key + cool rim + soft hemisphere)
+    scene.add(new THREE.HemisphereLight(0xffffff, 0xb6c1d4, 1.55));
+    const keyLight = new THREE.DirectionalLight(0xfff6e8, 2.05);
+    keyLight.position.set(70, -90, 140);
     scene.add(keyLight);
 
-    const fillLight = new THREE.DirectionalLight(0xe0ecff, 0.72);
-    fillLight.position.set(-90, 65, 80);
-    scene.add(fillLight);
-
-    const rimLight = new THREE.DirectionalLight(0xffedd5, 0.52);
-    rimLight.position.set(20, 110, 45);
+    const rimLight = new THREE.DirectionalLight(0xdaebff, 1.0);
+    rimLight.position.set(-70, 85, 75);
     scene.add(rimLight);
 
-    // Build all geometry parts
+    // Build all geometry parts with crisp matte flat-shaded CAD filament finish
     const group = new THREE.Group();
     const box = new THREE.Box3();
     const clipPlanes = sectionCut ? [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)] : [];
@@ -155,81 +136,30 @@ export function Viewport3D({
       geom.computeVertexNormals();
 
       const isRef = part.role === "hardware_reference";
-      const baseColor = new THREE.Color(part.colorHex || "#2563eb");
+      const baseColor = new THREE.Color(part.colorHex || "#64748b");
 
-      const mat = new THREE.MeshPhysicalMaterial({
+      const mat = new THREE.MeshStandardMaterial({
         color: baseColor,
-        roughness: isRef ? 0.35 : 0.42,
-        metalness: isRef ? 0.48 : 0.06,
-        clearcoat: isRef ? 0.1 : 0.18,
-        clearcoatRoughness: 0.38,
-        envMapIntensity: 0.95,
+        roughness: isRef ? 0.45 : 0.72,
+        metalness: isRef ? 0.35 : 0.04,
+        flatShading: true,
         transparent: isRef,
-        opacity: isRef ? 0.45 : 1.0,
+        opacity: isRef ? 0.42 : 1.0,
         side: sectionCut ? THREE.DoubleSide : THREE.FrontSide,
         clippingPlanes: clipPlanes,
       });
 
       const mesh = new THREE.Mesh(geom, mat);
-      mesh.castShadow = !isRef;
-      mesh.receiveShadow = !isRef;
       group.add(mesh);
-
-      if (showEdges && !isRef) {
-        const edgesGeom = new THREE.EdgesGeometry(geom, 28);
-        const edgeMat = new THREE.LineBasicMaterial({
-          color: baseColor.clone().multiplyScalar(0.45),
-          transparent: true,
-          opacity: 0.32,
-          clippingPlanes: clipPlanes,
-        });
-        const lines = new THREE.LineSegments(edgesGeom, edgeMat);
-        mesh.add(lines);
-      }
-
       box.expandByObject(mesh);
     }
     scene.add(group);
 
     const center = box.isEmpty() ? new THREE.Vector3(0, 0, 5) : box.getCenter(new THREE.Vector3());
     const size = box.isEmpty() ? new THREE.Vector3(60, 30, 6) : box.getSize(new THREE.Vector3());
-    const maxSpan = Math.max(size.x, size.y, size.z, 18);
-    const radius = Math.max(size.length() * 0.56, 12);
+    const radius = Math.max(size.length() * 0.54, 12);
 
-    // Update shadow camera frustum tightly around the actual part for razor-sharp shadows
-    const shadowHalf = Math.max(maxSpan * 1.15, 45);
-    keyLight.shadow.camera.left = -shadowHalf;
-    keyLight.shadow.camera.right = shadowHalf;
-    keyLight.shadow.camera.top = shadowHalf;
-    keyLight.shadow.camera.bottom = -shadowHalf;
-    keyLight.shadow.camera.updateProjectionMatrix();
-
-    // Subtle build-plate grid + soft contact shadow receiver plane at Z = -0.02
-    const plateSize = Math.max(Math.ceil((maxSpan * 2.2) / 20) * 20, 100);
-    const divisions = Math.min(Math.max(Math.round(plateSize / 10), 10), 32);
-
-    const plateBg = new THREE.Mesh(
-      new THREE.PlaneGeometry(plateSize, plateSize),
-      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.92, metalness: 0.0, transparent: true, opacity: 0.65 })
-    );
-    plateBg.position.set(center.x, center.y, -0.04);
-    plateBg.receiveShadow = false;
-    scene.add(plateBg);
-
-    const shadowPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(plateSize, plateSize),
-      new THREE.ShadowMaterial({ opacity: 0.19 })
-    );
-    shadowPlane.position.set(center.x, center.y, -0.02);
-    shadowPlane.receiveShadow = true;
-    scene.add(shadowPlane);
-
-    const grid = new THREE.GridHelper(plateSize, divisions, 0x94a3b8, 0xdbe3ee);
-    grid.rotation.x = Math.PI / 2;
-    grid.position.set(center.x, center.y, -0.01);
-    scene.add(grid);
-
-    const fitDist = radius * 2.35;
+    const fitDist = radius * 2.25;
     fitRef.current = { center, dist: fitDist };
     controls.minDistance = Math.max(radius * 0.45, 6);
     controls.maxDistance = Math.max(radius * 8, 500);
@@ -251,14 +181,15 @@ export function Viewport3D({
 
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
     ro?.observe(canvas);
+    window.addEventListener("resize", resize);
 
     let rafId = 0;
-    const animate = () => {
-      rafId = requestAnimationFrame(animate);
+    const renderLoop = () => {
+      rafId = requestAnimationFrame(renderLoop);
       if (animGoalRef.current) {
         camera.position.lerp(animGoalRef.current.pos, 0.16);
         controls.target.lerp(animGoalRef.current.target, 0.16);
-        if (camera.position.distanceTo(animGoalRef.current.pos) < 0.15) {
+        if (camera.position.distanceTo(animGoalRef.current.pos) < 0.08) {
           camera.position.copy(animGoalRef.current.pos);
           controls.target.copy(animGoalRef.current.target);
           animGoalRef.current = null;
@@ -267,120 +198,175 @@ export function Viewport3D({
       controls.update();
       renderer.render(scene, camera);
     };
-    animate();
+    renderLoop();
 
     return () => {
       cancelAnimationFrame(rafId);
       ro?.disconnect();
+      window.removeEventListener("resize", resize);
       controls.removeEventListener("start", onUserStart);
       controls.dispose();
-      pmrem.dispose();
-      envTex.dispose();
       group.traverse((obj) => {
         if ((obj as THREE.Mesh).geometry) (obj as THREE.Mesh).geometry.dispose();
         const m = (obj as THREE.Mesh).material;
-        if (Array.isArray(m)) m.forEach((mm) => mm.dispose());
+        if (Array.isArray(m)) m.forEach((x) => x.dispose());
         else if (m) m.dispose();
       });
       renderer.dispose();
     };
-  }, [parts, mode, showEdges, sectionCut]);
+  }, [parts, mode, sectionCut]);
 
-  const zoomBy = (factor: number) => {
-    const cam = cameraRef.current;
-    const ctrl = controlsRef.current;
-    if (!cam || !ctrl) return;
-    const offset = cam.position.clone().sub(ctrl.target).multiplyScalar(factor);
-    cam.position.copy(ctrl.target).add(offset);
-    ctrl.update();
+  // Compute overall bounding box summary in mm directly from mesh positions
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (const p of parts) {
+    const pos = p.mesh?.positions;
+    if (!pos || pos.length < 3) continue;
+    for (let i = 0; i < pos.length; i += 3) {
+      const x = pos[i]!;
+      const y = pos[i + 1]!;
+      const z = pos[i + 2]!;
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (z < minZ) minZ = z;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+      if (z > maxZ) maxZ = z;
+    }
+  }
+  const hasBounds = Number.isFinite(minX);
+  const fmtMm = (v: number) => {
+    const r = Math.round(v * 10) / 10;
+    return Number.isInteger(r) ? String(r) : r.toFixed(1).replace(".", ",");
   };
+  const dimText = hasBounds
+    ? `${fmtMm(maxX - minX)} × ${fmtMm(maxY - minY)} × ${fmtMm(maxZ - minZ)} mm`
+    : "—";
 
-  const handleKeyNav = (e: React.KeyboardEvent) => {
-    const cam = cameraRef.current;
-    const ctrl = controlsRef.current;
-    if (!cam || !ctrl) return;
-    const offset = cam.position.clone().sub(ctrl.target);
-    const sph = new THREE.Spherical().setFromVector3(new THREE.Vector3(offset.x, offset.z, -offset.y));
-    if (e.key === "ArrowLeft") sph.theta -= 0.18;
-    else if (e.key === "ArrowRight") sph.theta += 0.18;
-    else if (e.key === "ArrowUp") sph.phi = Math.max(0.08, sph.phi - 0.14);
-    else if (e.key === "ArrowDown") sph.phi = Math.min(Math.PI - 0.08, sph.phi + 0.14);
-    else if (e.key === "+" || e.key === "=") {
-      zoomBy(0.84);
-      e.preventDefault();
-      return;
-    } else if (e.key === "-") {
-      zoomBy(1.18);
-      e.preventDefault();
-      return;
-    } else return;
-    e.preventDefault();
-    const v = new THREE.Vector3().setFromSpherical(sph);
-    cam.position.set(ctrl.target.x + v.x, ctrl.target.y - v.z, ctrl.target.z + v.y);
-    ctrl.update();
-  };
+  const viewButtons: Array<[ViewPreset, string]> = [
+    ["iso", "Iso"],
+    ["front", "Vorn"],
+    ["top", "Oben"],
+    ["right", "Rechts"],
+    ["back", "Hinten"],
+    ["bottom", "Unten"],
+  ];
 
   return (
-    <div className="fnx-viewport-wrap" role="region" aria-label={`Studio-Vorschau: ${title}`}>
-      <div className="fnx-viewport-toolbar">
-        <div role="group" aria-label="Ansichtsmodus" className="fnx-vp-group">
-          <button type="button" className={`fnx-vp-btn ${mode === "3d" ? "is-active" : ""}`} aria-pressed={mode === "3d"} onClick={() => setMode("3d")}>
-            3D
-          </button>
-          <button type="button" className={`fnx-vp-btn ${mode === "2d" ? "is-active" : ""}`} aria-pressed={mode === "2d"} onClick={() => setMode("2d")}>
-            2D
-          </button>
-        </div>
+    <figure className="fnx-cad-figure" style={{ margin: 0 }}>
+      <div className="fnx-viewport-wrap fnx-viewport-wrap--cad">
+        {/* Top-left floating Keychain-Forge style HUD */}
+        <div className="fnx-hud-top" role="toolbar" aria-label="Ansichtssteuerung">
+          <div className="fnx-hud-left">
+            <div className="fnx-hud-pill">
+              <button
+                type="button"
+                className={`fnx-hud-btn${mode === "3d" ? " is-active" : ""}`}
+                onClick={() => setMode("3d")}
+              >
+                3D
+              </button>
+              <button
+                type="button"
+                className={`fnx-hud-btn${mode === "2d" ? " is-active" : ""}`}
+                onClick={() => setMode("2d")}
+              >
+                2D
+              </button>
+            </div>
 
-        {mode === "3d" && !webglFallback && (
-          <>
-            <div role="group" aria-label="Perspektiven" className="fnx-vp-group">
-              {(["iso", "front", "top", "right", "back", "left", "bottom"] as ViewPreset[]).map((p) => (
+            <button
+              type="button"
+              className={`fnx-hud-chip${showDims ? " is-active" : ""}`}
+              aria-pressed={showDims}
+              onClick={() => setShowDims((v) => !v)}
+            >
+              Maße
+            </button>
+
+            {mode === "3d" && (
+              <button
+                type="button"
+                className={`fnx-hud-chip${sectionCut ? " is-active" : ""}`}
+                aria-pressed={sectionCut}
+                onClick={() => setSectionCut((v) => !v)}
+              >
+                Schnitt
+              </button>
+            )}
+          </div>
+
+          {mode === "3d" && (
+            <div className="fnx-hud-pill fnx-hud-views" role="group" aria-label="Kamera-Perspektiven">
+              {viewButtons.map(([key, label]) => (
                 <button
-                  key={p}
+                  key={key}
                   type="button"
-                  className={`fnx-vp-btn ${preset === p ? "is-active" : ""}`}
-                  onClick={() => moveCameraToPreset(p)}
+                  className={`fnx-hud-btn${preset === key ? " is-active" : ""}`}
+                  onClick={() => moveCameraToPreset(key)}
                 >
-                  {p === "iso" ? "Iso" : p === "front" ? "Vorn" : p === "right" ? "Rechts" : p === "back" ? "Hinten" : p === "left" ? "Links" : p === "top" ? "Oben" : "Unten"}
+                  {label}
                 </button>
               ))}
             </div>
+          )}
+        </div>
 
-            <div role="group" aria-label="Darstellung & Zoom" className="fnx-vp-group">
-              <button type="button" className={`fnx-vp-btn ${showEdges ? "is-active" : ""}`} aria-pressed={showEdges} onClick={() => setShowEdges((v) => !v)} title="CAD-Kantenlinien">
-                Kanten
-              </button>
-              <button type="button" className={`fnx-vp-btn ${sectionCut ? "is-active" : ""}`} aria-pressed={sectionCut} onClick={() => setSectionCut((v) => !v)} title="Schnittansicht durch Bauteilmitte">
-                Schnitt
-              </button>
-              <button type="button" className={`fnx-vp-btn ${autoRotate ? "is-active" : ""}`} aria-pressed={autoRotate} onClick={() => setAutoRotate((v) => !v)} title="Automatisch drehen">
-                Drehen
-              </button>
-              <button type="button" className="fnx-vp-btn" aria-label="Verkleinern" onClick={() => zoomBy(1.2)}>−</button>
-              <button type="button" className="fnx-vp-btn" aria-label="Vergrößern" onClick={() => zoomBy(0.82)}>+</button>
-              <button type="button" className="fnx-vp-btn" onClick={() => moveCameraToPreset("iso")}>Einpassen</button>
+        {/* Center Stage */}
+        {mode === "3d" && !webglFallback ? (
+          <div className="fnx-viewport-stage">
+            <canvas
+              ref={canvasRef}
+              className="fnx-viewport-canvas"
+              tabIndex={0}
+              aria-label={`Interaktive 3D-Ansicht: ${title} (${dimText})`}
+            />
+
+            {/* Dimension overlay pill (bottom-center) */}
+            {showDims && hasBounds && (
+              <div className="fnx-hud-dims fnx-tabular" aria-live="polite">
+                B {fmtMm(maxX - minX)} mm · T {fmtMm(maxY - minY)} mm · H {fmtMm(maxZ - minZ)} mm
+              </div>
+            )}
+
+            {/* Classic bottom-left X/Y CAD axis triad */}
+            <svg className="fnx-hud-axes" width="44" height="44" viewBox="0 0 44 44" aria-hidden="true">
+              <line x1="8" y1="34" x2="34" y2="34" stroke="#f97316" strokeWidth="1.6" />
+              <text x="36" y="37" fill="#f97316" fontSize="9" fontWeight="700" fontFamily="monospace">X</text>
+              <line x1="8" y1="34" x2="8" y2="10" stroke="#94a3b8" strokeWidth="1.6" />
+              <text x="5" y="8" fill="#cbd5e1" fontSize="9" fontWeight="700" fontFamily="monospace">Y</text>
+            </svg>
+
+            {/* Classic bottom-right [- / + / Fit] zoom pill */}
+            <div className="fnx-hud-zoom" role="group" aria-label="Zoom und Einpassen">
+              <button type="button" className="fnx-hud-btn" title="Herauszoomen" aria-label="Herauszoomen" onClick={() => zoomBy(1.25)}>−</button>
+              <button type="button" className="fnx-hud-btn" title="Hineinzoomen" aria-label="Hineinzoomen" onClick={() => zoomBy(0.8)}>+</button>
+              <button type="button" className="fnx-hud-btn" title="Ansicht einpassen" aria-label="Ansicht einpassen" onClick={() => moveCameraToPreset("iso")}>⛶</button>
             </div>
-          </>
+          </div>
+        ) : (
+          <div className="fnx-viewport-2d" aria-label={`2D-Frontansicht: ${title}`}>
+            {svgTopView ? (
+              <div style={{ width: "100%", maxWidth: 680 }} dangerouslySetInnerHTML={{ __html: svgTopView }} />
+            ) : (
+              <div style={{ textAlign: "center", color: "#cbd5e1" }}>
+                <strong>2D-Vorschau</strong>
+                <div className="fnx-tabular" style={{ marginTop: 6 }}>{dimText}</div>
+              </div>
+            )}
+          </div>
         )}
       </div>
 
-      {mode === "2d" || webglFallback ? (
-        <div className="fnx-viewport-2d" dangerouslySetInnerHTML={{ __html: svgTopView || "<p>Keine 2D-Draufsicht verfügbar.</p>" }} />
-      ) : (
-        <div className="fnx-viewport-stage">
-          <canvas
-            ref={canvasRef}
-            tabIndex={0}
-            onKeyDown={handleKeyNav}
-            className="fnx-viewport-canvas"
-            aria-label="Interaktive 3D-Studio-Vorschau. Links ziehen zum Drehen, Rechts ziehen zum Verschieben, Mausrad zum Zoomen."
-          />
-          <div className="fnx-vp-hint" aria-hidden="true">
-            Ziehen: Drehen · Rechtsklick: Verschieben · Mausrad: Zoom · RH_Z_UP (mm)
-          </div>
-        </div>
-      )}
-    </div>
+      {/* Classic subtle status caption bar underneath canvas */}
+      <figcaption className="fnx-cad-caption">
+        <span>Maßhaltige Vorschau · Ziehen = Drehen · Scroll = Zoom · Rechtsklick = Schieben</span>
+        <span className="fnx-tabular" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <span style={{ width: 7, height: 7, borderRadius: 99, background: "#f97316", display: "inline-block" }} />
+          <strong>{dimText}</strong>
+          <span>({parts.length} {parts.length === 1 ? "Körper" : "Körper"})</span>
+        </span>
+      </figcaption>
+    </figure>
   );
 }

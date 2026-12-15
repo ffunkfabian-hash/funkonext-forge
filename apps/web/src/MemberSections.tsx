@@ -2,6 +2,30 @@ import React from "react";
 import { Badge, Button, Card, DataTable, ParameterField } from "@funkonext/ui/primitives";
 import { apiRequest } from "./api.js";
 
+function getInitials(name?: string, fallback?: string): string {
+  return (name || fallback || "?")
+    .split(/\s+/)
+    .map((p) => p[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+}
+
+function roleLabel(role?: string): string {
+  if (role === "admin") return "Administrator";
+  if (role === "moderator") return "Moderator";
+  return "Mitglied";
+}
+
+function submissionStateBadge(state: string): { tone: "ok" | "warn" | "error" | "neutral"; label: string } {
+  if (state === "approved") return { tone: "ok", label: "Veröffentlicht" };
+  if (state === "submitted" || state === "in_review") return { tone: "warn", label: "Wartet auf Prüfung" };
+  if (state === "changes_requested") return { tone: "warn", label: "Änderung erbeten" };
+  if (state === "rejected") return { tone: "error", label: "Abgelehnt" };
+  if (state === "withdrawn") return { tone: "neutral", label: "Zurückgezogen" };
+  return { tone: "neutral", label: state };
+}
+
 export function MemberObjectsView() {
   const [items, setItems] = React.useState<any[]>([]);
   const [name, setName] = React.useState("");
@@ -70,8 +94,17 @@ export function MemberObjectsView() {
   );
 }
 
-export function MemberCommunityView({ onOpenProject }: { onOpenProject: (id: string) => void }) {
+export function MemberCommunityView({
+  onOpenProject,
+  onOpenMember,
+  onShareOwn,
+}: {
+  onOpenProject: (id: string) => void;
+  onOpenMember?: (userId: string) => void;
+  onShareOwn?: () => void;
+}) {
   const [posts, setPosts] = React.useState<any[]>([]);
+  const [query, setQuery] = React.useState("");
   const [msg, setMsg] = React.useState("");
 
   const load = React.useCallback(async () => {
@@ -88,29 +121,106 @@ export function MemberCommunityView({ onOpenProject }: { onOpenProject: (id: str
     } catch (err: any) { setMsg(err.message); }
   };
 
+  const filtered = posts.filter((p) => {
+    if (!query.trim()) return true;
+    const q = query.trim().toLowerCase();
+    return (
+      String(p.title).toLowerCase().includes(q) ||
+      String(p.description).toLowerCase().includes(q) ||
+      String(p.authorName).toLowerCase().includes(q) ||
+      (Array.isArray(p.tags) && p.tags.some((t: string) => t.toLowerCase().includes(q)))
+    );
+  });
+
   return (
     <div style={{ display: "grid", gap: 16 }}>
-      <h1>Mitglieder-Community</h1>
-      {msg && <Card>{msg}</Card>}
+      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
+        <div>
+          <h1 style={{ margin: 0 }}>Mitglieder-Community</h1>
+          <p style={{ margin: "4px 0 0", color: "var(--fnx-text-muted)" }}>
+            Entdecke geprüfte 3D-Rezepte mit vollständigen Druckbeschreibungen, remixe sie oder teile deine eigenen Projekte.
+          </p>
+        </div>
+        {onShareOwn && (
+          <Button variant="primary" onClick={onShareOwn}>+ Eigenes Projekt teilen</Button>
+        )}
+      </div>
+
+      <div style={{ maxWidth: 420 }}>
+        <input
+          className="fnx-input"
+          type="search"
+          aria-label="Community durchsuchen"
+          placeholder="Nach Titel, Beschreibung, Tag oder Autor suchen …"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+      </div>
+
+      {msg && <Card role="status">{msg}</Card>}
+
       <div className="fnx-grid fnx-grid-3">
-        {posts.length === 0 ? (
-          <Card>Noch keine freigegebenen Community-Beiträge vorhanden.</Card>
+        {filtered.length === 0 ? (
+          <Card>
+            <div style={{ display: "grid", gap: 10 }}>
+              <strong>Noch keine passenden Community-Beiträge vorhanden.</strong>
+              <span style={{ color: "var(--fnx-text-muted)", fontSize: 14 }}>
+                Teile als Erstes eines deiner Projekte aus deinem Profil – inklusive kompletter Beschreibung, Drucktipps und Lizenz!
+              </span>
+              {onShareOwn && (
+                <div>
+                  <Button size="sm" variant="primary" onClick={onShareOwn}>Projekt jetzt teilen →</Button>
+                </div>
+              )}
+            </div>
+          </Card>
         ) : (
-          posts.map((p) => (
-            <Card key={p.id}>
-              <Badge>{p.moduleId}</Badge>
-              <h3 style={{ margin: "10px 0 6px" }}>{p.title}</h3>
-              <p style={{ fontSize: 14, color: "var(--fnx-text-muted)" }}>{p.description}</p>
-              <div style={{ fontSize: 12, color: "var(--fnx-text-muted)", marginBottom: 12 }}>
-                Von {p.authorName} · Lizenz {p.license} · ♥ {p.likesCount} · Remixe {p.remixesCount}
+          filtered.map((p) => (
+            <Card key={p.id} className="fnx-card--interactive">
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
+                <Badge>{p.moduleId}</Badge>
+                {p.category && <Badge tone="neutral">{p.category}</Badge>}
               </div>
-              <div style={{ display: "flex", gap: 8 }}>
+              <h3 style={{ margin: "0 0 8px" }}>{p.title}</h3>
+              <p style={{ fontSize: 14, color: "var(--fnx-text-muted)", whiteSpace: "pre-line", margin: "0 0 12px" }}>
+                {p.description}
+              </p>
+              {Array.isArray(p.tags) && p.tags.length > 0 && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
+                  {p.tags.map((tag: string) => (
+                    <span key={tag} style={{ fontSize: 11.5, padding: "2px 8px", borderRadius: 999, background: "var(--fnx-surface-muted)", color: "var(--fnx-text-muted)" }}>
+                      #{tag}
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div style={{ fontSize: 12.5, color: "var(--fnx-text-muted)", marginBottom: 12 }}>
+                Von{" "}
+                {onOpenMember ? (
+                  <a
+                    href={`/app/members/${p.authorId}`}
+                    style={{ fontWeight: 700 }}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onOpenMember(p.authorId);
+                    }}
+                  >
+                    {p.authorName}
+                  </a>
+                ) : (
+                  <strong>{p.authorName}</strong>
+                )}{" "}
+                · {p.license} · ♥ {p.likesCount} · Remixe {p.remixesCount}
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                 <Button size="sm" onClick={async () => { await apiRequest(`/community/posts/${p.id}/reactions`, { method: "POST" }); await load(); }}>
                   ♥ Gefällt mir
                 </Button>
-                <Button size="sm" variant="primary" onClick={() => handleRemix(p.id)}>
-                  In mein Studio remixen
-                </Button>
+                {p.postKind === "model_recipe" && (
+                  <Button size="sm" variant="primary" onClick={() => handleRemix(p.id)}>
+                    In mein Studio remixen
+                  </Button>
+                )}
               </div>
             </Card>
           ))
@@ -120,20 +230,183 @@ export function MemberCommunityView({ onOpenProject }: { onOpenProject: (id: str
   );
 }
 
+/**
+ * Public Member Profile Page (/app/members/:userId) visible to signed-in members.
+ * Shows public bio, printer setup, stats and all published community projects with full descriptions.
+ */
+export function MemberPublicProfileView({
+  memberId,
+  currentUserId,
+  onOpenProject,
+  onNavigate,
+}: {
+  memberId: string;
+  currentUserId: string;
+  onOpenProject: (id: string) => void;
+  onNavigate: (path: string) => void;
+}) {
+  const [data, setData] = React.useState<any>(null);
+  const [error, setError] = React.useState("");
+
+  const load = React.useCallback(async () => {
+    setError("");
+    try {
+      const res = await apiRequest(`/members/${encodeURIComponent(memberId)}/profile`);
+      setData(res);
+    } catch (err: any) {
+      setError(err.message);
+    }
+  }, [memberId]);
+
+  React.useEffect(() => {
+    load();
+  }, [load]);
+
+  if (error) {
+    return (
+      <Card>
+        <p role="alert">{error}</p>
+        <Button size="sm" onClick={() => onNavigate("/app/community")}>← Zur Community</Button>
+      </Card>
+    );
+  }
+  if (!data) return <Card>Mitgliederprofil wird geladen …</Card>;
+
+  const { member, stats, posts } = data;
+  const isOwn = member.id === currentUserId;
+
+  return (
+    <div style={{ display: "grid", gap: 18 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+        <Button size="sm" onClick={() => onNavigate("/app/community")}>← Zur Community</Button>
+        {isOwn && (
+          <div style={{ display: "flex", gap: 8 }}>
+            <Button size="sm" onClick={() => onNavigate("/app/profile")}>Profil bearbeiten</Button>
+            <Button size="sm" variant="primary" onClick={() => onNavigate("/app/profile?tab=share")}>+ Projekt teilen</Button>
+          </div>
+        )}
+      </div>
+
+      <Card>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 18 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+            <div className="fnx-avatar fnx-avatar--lg" aria-hidden="true">{getInitials(member.displayName)}</div>
+            <div style={{ display: "grid", gap: 6 }}>
+              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+                <h1 style={{ margin: 0, fontSize: 26 }}>{member.displayName}</h1>
+                <Badge tone={member.role === "admin" ? "warn" : "ok"}>{roleLabel(member.role)}</Badge>
+              </div>
+              <div style={{ fontSize: 13, color: "var(--fnx-text-muted)" }}>
+                Mitglied seit {new Date(member.createdAt).toLocaleDateString("de-DE", { month: "long", year: "numeric" })}
+              </div>
+              {member.bio ? (
+                <p style={{ margin: "4px 0 0", maxWidth: "62ch", whiteSpace: "pre-line" }}>{member.bio}</p>
+              ) : (
+                <p style={{ margin: "4px 0 0", color: "var(--fnx-text-muted)", fontSize: 14 }}>
+                  Noch keine Profilbeschreibung hinterlegt.
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+            <div className="fnx-feature-tile" style={{ minWidth: 112, textAlign: "center" }}>
+              <div className="fnx-tabular" style={{ fontSize: 22, fontWeight: 800 }}>{stats.publishedCount}</div>
+              <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>Geteilte Projekte</div>
+            </div>
+            <div className="fnx-feature-tile" style={{ minWidth: 112, textAlign: "center" }}>
+              <div className="fnx-tabular" style={{ fontSize: 22, fontWeight: 800 }}>{stats.totalLikes}</div>
+              <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>♥ Likes</div>
+            </div>
+            <div className="fnx-feature-tile" style={{ minWidth: 112, textAlign: "center" }}>
+              <div className="fnx-tabular" style={{ fontSize: 22, fontWeight: 800 }}>{stats.totalRemixes}</div>
+              <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>Remixe</div>
+            </div>
+          </div>
+        </div>
+      </Card>
+
+      <section style={{ display: "grid", gap: 14 }}>
+        <h2 style={{ margin: 0 }}>Veröffentlichte Projekte von {member.displayName} ({posts.length})</h2>
+        {posts.length === 0 ? (
+          <Card>
+            <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
+              {isOwn
+                ? "Du hast noch keine Projekte in der Community veröffentlicht. Teile jetzt deinen ersten Entwurf mit kompletter Beschreibung!"
+                : "Dieses Mitglied hat noch keine Projekte öffentlich in der Community geteilt."}
+            </p>
+          </Card>
+        ) : (
+          <div className="fnx-grid fnx-grid-2">
+            {posts.map((p: any) => (
+              <Card key={p.id} className="fnx-card--interactive">
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
+                  <Badge>{p.moduleId}</Badge>
+                  <Badge tone="neutral">{p.category}</Badge>
+                  <Badge tone="ok">{p.license}</Badge>
+                </div>
+                <h3 style={{ margin: "0 0 8px" }}>{p.title}</h3>
+                <p style={{ margin: "0 0 12px", color: "var(--fnx-text-muted)", whiteSpace: "pre-line", fontSize: 14.5 }}>
+                  {p.description}
+                </p>
+                {Array.isArray(p.tags) && p.tags.length > 0 && (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
+                    {p.tags.map((tag: string) => (
+                      <span key={tag} style={{ fontSize: 12, padding: "2px 9px", borderRadius: 999, background: "var(--fnx-surface-muted)", color: "var(--fnx-text-muted)" }}>
+                        #{tag}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                  <span style={{ fontSize: 12.5, color: "var(--fnx-text-muted)" }}>
+                    ♥ {p.likesCount} · Remixe {p.remixesCount} · {new Date(p.createdAt).toLocaleDateString("de-DE")}
+                  </span>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <Button size="sm" onClick={async () => { await apiRequest(`/community/posts/${p.id}/reactions`, { method: "POST" }); await load(); }}>
+                      ♥ Gefällt mir
+                    </Button>
+                    {p.postKind === "model_recipe" && (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={async () => {
+                          const res = await apiRequest(`/community/posts/${encodeURIComponent(p.id)}/remix`, { method: "POST" });
+                          onOpenProject(res.projectId);
+                        }}
+                      >
+                        In mein Studio remixen
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </Card>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+type ProfileTab = "profile" | "share" | "projects" | "security" | "privacy";
+
 export function MemberSettingsView({
   user,
   onRefresh,
   initialTab = "profile",
   onLocaleChange,
   onThemeChange,
+  onNavigate,
 }: {
   user: any;
   onRefresh: () => void;
-  initialTab?: "profile" | "security" | "privacy";
+  initialTab?: ProfileTab;
   onLocaleChange?: (loc: any) => void;
   onThemeChange?: (mode: any) => void;
+  onNavigate?: (path: string) => void;
 }) {
-  const [tab, setTab] = React.useState<"profile" | "security" | "privacy">(initialTab);
+  const [tab, setTab] = React.useState<ProfileTab>(initialTab);
   const [displayName, setDisplayName] = React.useState<string>(user.displayName || "");
   const [bio, setBio] = React.useState<string>(user.bio || "");
   const [prefLocale, setPrefLocale] = React.useState<string>(user.locale || "de");
@@ -141,8 +414,32 @@ export function MemberSettingsView({
   const [mfaData, setMfaData] = React.useState<any>(null);
   const [mfaCode, setMfaCode] = React.useState("");
   const [sessions, setSessions] = React.useState<any[]>([]);
-  const [stats, setStats] = React.useState<{ projects: number; objects: number }>({ projects: 0, objects: 0 });
+  const [projects, setProjects] = React.useState<any[]>([]);
+  const [objectsCount, setObjectsCount] = React.useState(0);
+  const [submissions, setSubmissions] = React.useState<any[]>([]);
+  const [shares, setShares] = React.useState<any[]>([]);
+  const [publishedStats, setPublishedStats] = React.useState<{ count: number; likes: number; remixes: number }>({
+    count: 0,
+    likes: 0,
+    remixes: 0,
+  });
+  const [projectFilter, setProjectFilter] = React.useState("");
   const [msg, setMsg] = React.useState("");
+
+  // Community Share Form state (Full Description, Category, Tags, License, Kind)
+  const [shareProjectId, setShareProjectId] = React.useState("");
+  const [shareKind, setShareKind] = React.useState<"model_recipe" | "make_photo">("model_recipe");
+  const [shareTitle, setShareTitle] = React.useState("");
+  const [shareDesc, setShareDesc] = React.useState("");
+  const [shareCategory, setShareCategory] = React.useState("Werkstatt & Schilder");
+  const [shareTags, setShareTags] = React.useState("PLA, 0.2mm");
+  const [shareLicense, setShareLicense] = React.useState("CC-BY-4.0");
+
+  // Direct Share-Code Form state
+  const [codeProjectId, setCodeProjectId] = React.useState("");
+  const [codeAllowRemix, setCodeAllowRemix] = React.useState(true);
+  const [codeExpiryDays, setCodeExpiryDays] = React.useState("30");
+  const [lastShareCode, setLastShareCode] = React.useState<{ code: string; url: string } | null>(null);
 
   React.useEffect(() => {
     setTab(initialTab);
@@ -155,19 +452,53 @@ export function MemberSettingsView({
     setPrefTheme(user.theme || "dark");
   }, [user]);
 
-  const loadMeta = React.useCallback(async () => {
-    const [sessRes, projRes, objRes] = await Promise.all([
+  const loadAll = React.useCallback(async () => {
+    const [sessRes, projRes, objRes, subRes, shareRes, pubRes] = await Promise.all([
       apiRequest("/auth/sessions").catch(() => ({ sessions: [] })),
       apiRequest("/projects").catch(() => ({ items: [] })),
       apiRequest("/objects").catch(() => ({ items: [] })),
+      apiRequest("/community/submissions/own").catch(() => ({ items: [] })),
+      apiRequest("/shares/own").catch(() => ({ items: [] })),
+      apiRequest(`/members/${encodeURIComponent(user.id)}/profile`).catch(() => null),
     ]);
+    const projItems = projRes.items || [];
     setSessions(sessRes.sessions || []);
-    setStats({ projects: (projRes.items || []).length, objects: (objRes.items || []).length });
-  }, []);
+    setProjects(projItems);
+    setObjectsCount((objRes.items || []).length);
+    setSubmissions(subRes.items || []);
+    setShares(shareRes.items || []);
+    if (pubRes?.stats) {
+      setPublishedStats({
+        count: pubRes.stats.publishedCount || 0,
+        likes: pubRes.stats.totalLikes || 0,
+        remixes: pubRes.stats.totalRemixes || 0,
+      });
+    }
+    if (projItems.length > 0) {
+      const requestedProjId = new URLSearchParams(window.location.search).get("projectId");
+      const preferred = (requestedProjId && projItems.find((p: any) => p.id === requestedProjId)) || projItems[0];
+      setShareProjectId((cur) => {
+        if (cur && !requestedProjId) return cur;
+        setShareTitle(preferred.title || "");
+        setShareCategory(preferred.moduleId === "spare-parts" ? "Ersatzteile & Reparatur" : "Werkstatt & Schilder");
+        return preferred.id;
+      });
+      setCodeProjectId((cur) => (requestedProjId ? preferred.id : cur || preferred.id));
+    }
+  }, [user.id]);
 
   React.useEffect(() => {
-    loadMeta();
-  }, [loadMeta]);
+    loadAll();
+  }, [loadAll]);
+
+  const selectProjectForSharing = (proj: any) => {
+    setShareProjectId(proj.id);
+    setCodeProjectId(proj.id);
+    setShareTitle(proj.title || "");
+    setShareCategory(proj.moduleId === "spare-parts" ? "Ersatzteile & Reparatur" : "Werkstatt & Schilder");
+    setTab("share");
+    setMsg(`Projekt „${proj.title}“ zum Teilen vorausgewählt.`);
+  };
 
   const saveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -184,10 +515,95 @@ export function MemberSettingsView({
       });
       onLocaleChange?.(prefLocale);
       onThemeChange?.(prefTheme);
-      setMsg("Profil & Einstellungen gespeichert.");
+      setMsg("Profil & Einstellungen erfolgreich gespeichert.");
       onRefresh();
     } catch (err: any) {
       setMsg(err.message);
+    }
+  };
+
+  const submitToCommunity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMsg("");
+    if (!shareProjectId) {
+      setMsg("Bitte wähle zuerst ein Projekt aus.");
+      return;
+    }
+    try {
+      const tags = shareTags
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const res = await apiRequest("/community/submissions", {
+        method: "POST",
+        body: JSON.stringify({
+          projectId: shareProjectId,
+          submissionKind: shareKind,
+          title: shareTitle.trim(),
+          description: shareDesc.trim(),
+          category: shareCategory,
+          tags,
+          license: shareLicense,
+        }),
+      });
+      setShareDesc("");
+      setMsg(
+        `Projekt „${shareTitle.trim()}“ erfolgreich eingereicht (Status: ${res.submissionState}). Sobald die Moderation den Snapshot freigibt, erscheint es in der Community und auf deinem öffentlichen Profil.`
+      );
+      await loadAll();
+    } catch (err: any) {
+      setMsg(err.message);
+    }
+  };
+
+  const withdrawSubmission = async (submissionId: string) => {
+    setMsg("");
+    try {
+      await apiRequest(`/community/submissions/${encodeURIComponent(submissionId)}/withdraw`, { method: "POST" });
+      setMsg("Einreichung zurückgezogen.");
+      await loadAll();
+    } catch (err: any) {
+      setMsg(err.message);
+    }
+  };
+
+  const createDirectShare = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMsg("");
+    if (!codeProjectId) return;
+    try {
+      const days = Number(codeExpiryDays);
+      const expiresAt = days > 0 ? new Date(Date.now() + days * 24 * 3600_000).toISOString() : null;
+      const res = await apiRequest(`/projects/${encodeURIComponent(codeProjectId)}/shares`, {
+        method: "POST",
+        body: JSON.stringify({ allowRemix: codeAllowRemix, expiresAt }),
+      });
+      const url = `${window.location.origin}/app/projects/${codeProjectId}?shareCode=${encodeURIComponent(res.shareCode)}`;
+      setLastShareCode({ code: res.shareCode, url });
+      setMsg(`Freigabe-Code ${res.shareCode} erstellt!`);
+      await loadAll();
+    } catch (err: any) {
+      setMsg(err.message);
+    }
+  };
+
+  const revokeShare = async (shareId: string) => {
+    setMsg("");
+    try {
+      await apiRequest(`/shares/${encodeURIComponent(shareId)}`, { method: "DELETE" });
+      setMsg("Freigabe-Link widerrufen.");
+      await loadAll();
+    } catch (err: any) {
+      setMsg(err.message);
+    }
+  };
+
+  const copyText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setMsg(`${label} in die Zwischenablage kopiert.`);
+    } catch {
+      setMsg(`${label}: ${text}`);
     }
   };
 
@@ -209,7 +625,7 @@ export function MemberSettingsView({
       setMfaData(null);
       setMfaCode("");
       onRefresh();
-      await loadMeta();
+      await loadAll();
     } catch (err: any) {
       setMsg(err.message);
     }
@@ -219,7 +635,7 @@ export function MemberSettingsView({
     try {
       await apiRequest(`/auth/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
       setMsg("Sitzung widerrufen.");
-      await loadMeta();
+      await loadAll();
     } catch (err: any) {
       setMsg(err.message);
     }
@@ -256,53 +672,72 @@ export function MemberSettingsView({
     }
   };
 
-  const initials = (user.displayName || user.email || "?")
-    .split(/\s+/)
-    .map((p: string) => p[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
-
-  const roleLabel = user.role === "admin" ? "Administrator" : user.role === "moderator" ? "Moderator" : "Mitglied";
-  const activeSessionsCount = sessions.filter((s) => !s.revoked_at).length;
+  const activeSharesCount = shares.filter((s) => !s.revokedAt).length;
+  const filteredProjects = projects.filter((p) => {
+    if (!projectFilter.trim()) return true;
+    const q = projectFilter.trim().toLowerCase();
+    return String(p.title).toLowerCase().includes(q) || String(p.moduleId).toLowerCase().includes(q);
+  });
 
   return (
     <div style={{ display: "grid", gap: 18 }}>
+      {/* Profile Header Banner */}
       <Card>
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 18, justifyContent: "space-between" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-            <div className="fnx-avatar fnx-avatar--lg" aria-hidden="true">{initials}</div>
-            <div style={{ display: "grid", gap: 4 }}>
+            <div className="fnx-avatar fnx-avatar--lg" aria-hidden="true">{getInitials(user.displayName, user.email)}</div>
+            <div style={{ display: "grid", gap: 5 }}>
               <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
                 <h1 style={{ margin: 0, fontSize: 24 }}>{user.displayName}</h1>
-                <Badge tone={user.role === "admin" ? "warn" : "ok"}>{roleLabel}</Badge>
+                <Badge tone={user.role === "admin" ? "warn" : "ok"}>{roleLabel(user.role)}</Badge>
                 <Badge tone={user.accountState === "active" ? "ok" : "warn"}>{user.accountState}</Badge>
               </div>
               <div style={{ color: "var(--fnx-text-muted)", fontSize: 14 }}>{user.email}</div>
-              {user.bio && <div style={{ fontSize: 14, marginTop: 2 }}>{user.bio}</div>}
+              {user.bio && <div style={{ fontSize: 14, maxWidth: "58ch", whiteSpace: "pre-line" }}>{user.bio}</div>}
+              {onNavigate && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
+                  <Button size="sm" onClick={() => onNavigate(`/app/members/${user.id}`)}>
+                    Öffentliches Profil ansehen →
+                  </Button>
+                  <Button size="sm" variant="primary" onClick={() => setTab("share")}>
+                    + Projekt teilen
+                  </Button>
+                </div>
+              )}
             </div>
           </div>
 
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-            <div className="fnx-feature-tile" style={{ minWidth: 110, textAlign: "center" }}>
-              <div className="fnx-tabular" style={{ fontSize: 22, fontWeight: 800 }}>{stats.projects}</div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(105px, 1fr))", gap: 10 }}>
+            <div className="fnx-feature-tile" style={{ textAlign: "center", padding: "10px 12px" }}>
+              <div className="fnx-tabular" style={{ fontSize: 21, fontWeight: 800 }}>{projects.length}</div>
               <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>Projekte</div>
             </div>
-            <div className="fnx-feature-tile" style={{ minWidth: 110, textAlign: "center" }}>
-              <div className="fnx-tabular" style={{ fontSize: 22, fontWeight: 800 }}>{stats.objects}</div>
-              <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>Messobjekte</div>
+            <div className="fnx-feature-tile" style={{ textAlign: "center", padding: "10px 12px" }}>
+              <div className="fnx-tabular" style={{ fontSize: 21, fontWeight: 800 }}>{publishedStats.count}</div>
+              <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>Veröffentlicht</div>
             </div>
-            <div className="fnx-feature-tile" style={{ minWidth: 110, textAlign: "center" }}>
-              <div className="fnx-tabular" style={{ fontSize: 22, fontWeight: 800 }}>{activeSessionsCount}</div>
-              <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>Sitzungen</div>
+            <div className="fnx-feature-tile" style={{ textAlign: "center", padding: "10px 12px" }}>
+              <div className="fnx-tabular" style={{ fontSize: 21, fontWeight: 800 }}>{publishedStats.likes}</div>
+              <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>♥ Likes</div>
+            </div>
+            <div className="fnx-feature-tile" style={{ textAlign: "center", padding: "10px 12px" }}>
+              <div className="fnx-tabular" style={{ fontSize: 21, fontWeight: 800 }}>{activeSharesCount}</div>
+              <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>Share-Links</div>
             </div>
           </div>
         </div>
       </Card>
 
+      {/* Navigation Tabs */}
       <div className="fnx-tabs" role="tablist" aria-label="Profil- und Kontobereiche">
         <button type="button" role="tab" className="fnx-tab" aria-selected={tab === "profile"} onClick={() => setTab("profile")}>
           Mein Profil
+        </button>
+        <button type="button" role="tab" className="fnx-tab" aria-selected={tab === "share"} onClick={() => setTab("share")}>
+          Projekte teilen ({submissions.length})
+        </button>
+        <button type="button" role="tab" className="fnx-tab" aria-selected={tab === "projects"} onClick={() => setTab("projects")}>
+          Meine Projekte ({projects.length})
         </button>
         <button type="button" role="tab" className="fnx-tab" aria-selected={tab === "security"} onClick={() => setTab("security")}>
           Sicherheit &amp; MFA {user.mfaVerified ? "✓" : user.role !== "user" ? "🔒" : ""}
@@ -314,48 +749,351 @@ export function MemberSettingsView({
 
       {msg && <Card role="status">{msg}</Card>}
 
+      {/* TAB 1: MEIN PROFIL */}
       {tab === "profile" && (
+        <div className="fnx-grid fnx-grid-2">
+          <Card>
+            <h2 style={{ marginTop: 0 }}>Profil bearbeiten</h2>
+            <form onSubmit={saveProfile} style={{ display: "grid", gap: 14 }}>
+              <ParameterField id="prof-name" label="Anzeigename (sichtbar in Community & Profil)">
+                <input id="prof-name" className="fnx-input" required minLength={2} maxLength={60} value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+              </ParameterField>
+              <ParameterField id="prof-bio" label="Über mich, 3D-Drucker & Filamente">
+                <textarea
+                  id="prof-bio"
+                  className="fnx-textarea"
+                  maxLength={500}
+                  value={bio}
+                  onChange={(e) => setBio(e.target.value)}
+                  placeholder="z. B. Bambu Lab P1S · Prusa MK4 · Drucke Werkstatt-Schilder & Ersatzteile in PLA/PETG/ASA"
+                />
+              </ParameterField>
+              <div className="fnx-grid fnx-grid-2">
+                <ParameterField id="prof-locale" label="Bevorzugte Sprache">
+                  <select id="prof-locale" className="fnx-select" value={prefLocale} onChange={(e) => setPrefLocale(e.target.value)}>
+                    <option value="de">Deutsch (DE)</option>
+                    <option value="en">English (EN)</option>
+                    <option value="fr">Français (FR)</option>
+                    <option value="es">Español (ES)</option>
+                    <option value="nl">Nederlands (NL)</option>
+                  </select>
+                </ParameterField>
+                <ParameterField id="prof-theme" label="Standard-Darstellung">
+                  <select id="prof-theme" className="fnx-select" value={prefTheme} onChange={(e) => setPrefTheme(e.target.value)}>
+                    <option value="dark">Dunkel (Obsidian)</option>
+                    <option value="light">Hell</option>
+                    <option value="system">System</option>
+                  </select>
+                </ParameterField>
+              </div>
+              <div>
+                <Button type="submit" variant="primary">Profil speichern</Button>
+              </div>
+            </form>
+          </Card>
+
+          <Card>
+            <h2 style={{ marginTop: 0 }}>Konto-Übersicht</h2>
+            <div style={{ display: "grid", gap: 10 }}>
+              <div className="fnx-feature-tile">
+                <strong>Gespeicherte Messobjekte</strong>
+                <div style={{ fontSize: 13.5, color: "var(--fnx-text-muted)", marginTop: 4 }}>
+                  {objectsCount} private Gegenstände mit Messdaten hinterlegt.
+                </div>
+              </div>
+              <div className="fnx-feature-tile">
+                <strong>Community-Beiträge &amp; Remixe</strong>
+                <div style={{ fontSize: 13.5, color: "var(--fnx-text-muted)", marginTop: 4 }}>
+                  {publishedStats.count} veröffentlicht · {publishedStats.likes} Likes · {publishedStats.remixes} Remixe durch andere Mitglieder.
+                </div>
+              </div>
+              <div className="fnx-feature-tile">
+                <strong>Privatsphäre beim Teilen</strong>
+                <div style={{ fontSize: 13.5, color: "var(--fnx-text-muted)", marginTop: 4 }}>
+                  Deine E-Mail-Adresse, privaten Projekte und privaten Messnotizen bleiben immer privat – selbst wenn du ein Projekt in der Community teilst.
+                </div>
+              </div>
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {/* TAB 2: PROJEKTE TEILEN (COMMUNITY MIT KOMPLETTER BESCHREIBUNG + DIREKTE SHARE-CODES) */}
+      {tab === "share" && (
+        <div style={{ display: "grid", gap: 18 }}>
+          <div className="fnx-grid fnx-grid-2">
+            {/* A) Community Veröffentlichung mit kompletter Beschreibung */}
+            <Card>
+              <h2 style={{ marginTop: 0 }}>Projekt in der Community teilen</h2>
+              <p style={{ marginTop: 0, fontSize: 14, color: "var(--fnx-text-muted)" }}>
+                Teile deinen 3D-Entwurf mit kompletter Beschreibung, Druckempfehlungen, Tags und Lizenz. Private Messnotizen &amp; E-Mail werden automatisch geschützt.
+              </p>
+
+              {projects.length === 0 ? (
+                <div style={{ display: "grid", gap: 10 }}>
+                  <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
+                    Du hast noch kein gespeichertes Projekt. Erstelle zuerst ein Schild oder Ersatzteil im Studio!
+                  </p>
+                  {onNavigate && (
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <Button size="sm" variant="primary" onClick={() => onNavigate("/app/create/labels")}>+ Neues Schild</Button>
+                      <Button size="sm" variant="primary" onClick={() => onNavigate("/app/create/spare-parts")}>+ Neues Ersatzteil</Button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <form onSubmit={submitToCommunity} style={{ display: "grid", gap: 12 }}>
+                  <ParameterField id="sh-proj" label="Welches Projekt möchtest du teilen?">
+                    <select
+                      id="sh-proj"
+                      className="fnx-select"
+                      value={shareProjectId}
+                      onChange={(e) => {
+                        const id = e.target.value;
+                        setShareProjectId(id);
+                        const found = projects.find((p) => p.id === id);
+                        if (found) setShareTitle(found.title || "");
+                      }}
+                    >
+                      {projects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.title} ({p.moduleId} · Rev #{p.revisionCounter})
+                        </option>
+                      ))}
+                    </select>
+                  </ParameterField>
+
+                  <div className="fnx-grid fnx-grid-2">
+                    <ParameterField id="sh-kind" label="Beitragsart">
+                      <select id="sh-kind" className="fnx-select" value={shareKind} onChange={(e) => setShareKind(e.target.value as any)}>
+                        <option value="model_recipe">3D-Modell-Rezept (remixbar)</option>
+                        <option value="make_photo">Gedrucktes Ergebnis (Make)</option>
+                      </select>
+                    </ParameterField>
+                    <ParameterField id="sh-cat" label="Kategorie">
+                      <select id="sh-cat" className="fnx-select" value={shareCategory} onChange={(e) => setShareCategory(e.target.value)}>
+                        <option value="Werkstatt & Schilder">Werkstatt &amp; Schilder</option>
+                        <option value="Ersatzteile & Reparatur">Ersatzteile &amp; Reparatur</option>
+                        <option value="Haushalt & Organisation">Haushalt &amp; Organisation</option>
+                        <option value="Büro & Technik">Büro &amp; Technik</option>
+                        <option value="Sonstiges">Sonstiges</option>
+                      </select>
+                    </ParameterField>
+                  </div>
+
+                  <ParameterField id="sh-title" label="Öffentlicher Titel">
+                    <input
+                      id="sh-title"
+                      className="fnx-input"
+                      required
+                      minLength={3}
+                      maxLength={100}
+                      value={shareTitle}
+                      onChange={(e) => setShareTitle(e.target.value)}
+                      placeholder="z. B. Stuhlbein-Kappe 18 mm (klapperfrei, TPU/PETG)"
+                    />
+                  </ParameterField>
+
+                  <ParameterField id="sh-desc" label="Komplette Beschreibung, Drucktipps & Hinweise">
+                    <textarea
+                      id="sh-desc"
+                      className="fnx-textarea"
+                      style={{ minHeight: 130 }}
+                      required
+                      minLength={10}
+                      maxLength={2000}
+                      value={shareDesc}
+                      onChange={(e) => setShareDesc(e.target.value)}
+                      placeholder={"Wofür ist das Modell gedacht?\n• Empfohlenes Material (z. B. PETG / PLA)\n• Schichthöhe & Infill (z. B. 0,2 mm, 3 Wände, 20 %)\n• Montage- oder Passungs-Hinweise"}
+                    />
+                  </ParameterField>
+
+                  <div className="fnx-grid fnx-grid-2">
+                    <ParameterField id="sh-tags" label="Tags (kommagetrennt)">
+                      <input id="sh-tags" className="fnx-input" value={shareTags} onChange={(e) => setShareTags(e.target.value)} placeholder="PLA, 0.2mm, Werkstatt" />
+                    </ParameterField>
+                    <ParameterField id="sh-lic" label="Lizenz">
+                      <select id="sh-lic" className="fnx-select" value={shareLicense} onChange={(e) => setShareLicense(e.target.value)}>
+                        <option value="CC-BY-4.0">CC-BY-4.0 (Namensnennung)</option>
+                        <option value="CC-BY-SA-4.0">CC-BY-SA-4.0 (Weitergabe unter gleichen Bedingungen)</option>
+                        <option value="CC0-1.0">CC0-1.0 (Gemeinfrei)</option>
+                        <option value="Privatdruck">Nur Privatdruck</option>
+                      </select>
+                    </ParameterField>
+                  </div>
+
+                  <Button type="submit" variant="primary">Mit Beschreibung zur Veröffentlichung einreichen →</Button>
+                </form>
+              )}
+            </Card>
+
+            {/* B) Direkter Share-Code / Link */}
+            <Card>
+              <h2 style={{ marginTop: 0 }}>Direkten Share-Code erzeugen</h2>
+              <p style={{ marginTop: 0, fontSize: 14, color: "var(--fnx-text-muted)" }}>
+                Gib ein einzelnes Projekt gezielt per Share-Code (<code>FF-...</code>) für Freunde, Kollegen oder Support frei – ohne es öffentlich in der Community zu listen.
+              </p>
+
+              {projects.length > 0 && (
+                <form onSubmit={createDirectShare} style={{ display: "grid", gap: 12 }}>
+                  <ParameterField id="sc-proj" label="Projekt für Share-Code">
+                    <select id="sc-proj" className="fnx-select" value={codeProjectId} onChange={(e) => setCodeProjectId(e.target.value)}>
+                      {projects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.title} ({p.moduleId})
+                        </option>
+                      ))}
+                    </select>
+                  </ParameterField>
+
+                  <ParameterField id="sc-exp" label="Gültigkeitsdauer">
+                    <select id="sc-exp" className="fnx-select" value={codeExpiryDays} onChange={(e) => setCodeExpiryDays(e.target.value)}>
+                      <option value="7">7 Tage</option>
+                      <option value="30">30 Tage</option>
+                      <option value="0">Unbegrenzt (bis Widerruf)</option>
+                    </select>
+                  </ParameterField>
+
+                  <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14 }}>
+                    <input type="checkbox" checked={codeAllowRemix} onChange={(e) => setCodeAllowRemix(e.target.checked)} />
+                    <span>Empfänger dürfen eine eigene Kopie (Remix) erstellen</span>
+                  </label>
+
+                  <Button type="submit" variant="primary">Share-Code erzeugen</Button>
+                </form>
+              )}
+
+              {lastShareCode && (
+                <div style={{ marginTop: 14, padding: 14, borderRadius: 12, background: "var(--fnx-surface-muted)", border: "1px solid var(--fnx-border-strong)", display: "grid", gap: 8 }}>
+                  <div><strong>Neuer Share-Code:</strong> <code style={{ fontSize: 15 }}>{lastShareCode.code}</code></div>
+                  <div style={{ fontSize: 12.5, wordBreak: "break-all", color: "var(--fnx-text-muted)" }}>{lastShareCode.url}</div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                    <Button size="sm" onClick={() => copyText(lastShareCode.code, "Share-Code")}>Code kopieren</Button>
+                    <Button size="sm" variant="primary" onClick={() => copyText(lastShareCode.url, "Share-Link")}>Link kopieren</Button>
+                  </div>
+                </div>
+              )}
+
+              <h3 style={{ margin: "20px 0 10px", fontSize: 16 }}>Aktive Share-Codes ({activeSharesCount})</h3>
+              <DataTable
+                rows={shares}
+                emptyText="Noch keine direkten Share-Codes erzeugt."
+                columns={[
+                  { key: "proj", header: "Projekt", render: (s) => <strong>{s.projectTitle}</strong> },
+                  { key: "code", header: "Code", render: (s) => <code>{s.shareCode}</code> },
+                  { key: "status", header: "Status", render: (s) => (s.revokedAt ? <Badge tone="error">Widerrufen</Badge> : <Badge tone="ok">Aktiv</Badge>) },
+                  {
+                    key: "act",
+                    header: "Aktion",
+                    render: (s) =>
+                      s.revokedAt ? "—" : (
+                        <div style={{ display: "flex", gap: 6 }}>
+                          <Button size="sm" onClick={() => copyText(s.shareCode, "Share-Code")}>Kopieren</Button>
+                          <Button size="sm" variant="danger" onClick={() => revokeShare(s.shareId)}>Widerrufen</Button>
+                        </div>
+                      ),
+                  },
+                ]}
+              />
+            </Card>
+          </div>
+
+          {/* C) Eigene Community-Einreichungen */}
+          <Card>
+            <h2 style={{ marginTop: 0 }}>Meine Community-Einreichungen ({submissions.length})</h2>
+            {submissions.length === 0 ? (
+              <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
+                Noch keine Projekte zur Veröffentlichung eingereicht. Nutze das Formular oben, um dein erstes Projekt mit Beschreibung zu teilen.
+              </p>
+            ) : (
+              <div className="fnx-grid fnx-grid-2">
+                {submissions.map((sub) => {
+                  const st = submissionStateBadge(sub.submissionState);
+                  return (
+                    <div key={sub.id} className="fnx-feature-tile" style={{ display: "grid", gap: 8 }}>
+                      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                          <Badge tone={st.tone}>{st.label}</Badge>
+                          <Badge>{sub.category}</Badge>
+                          <Badge tone="neutral">{sub.license}</Badge>
+                        </div>
+                        <span style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>
+                          {new Date(sub.createdAt).toLocaleDateString("de-DE")}
+                        </span>
+                      </div>
+                      <strong style={{ fontSize: 16 }}>{sub.title}</strong>
+                      <p style={{ margin: 0, fontSize: 13.5, color: "var(--fnx-text-muted)", whiteSpace: "pre-line" }}>
+                        {sub.description}
+                      </p>
+                      {Array.isArray(sub.tags) && sub.tags.length > 0 && (
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                          {sub.tags.map((t: string) => (
+                            <span key={t} style={{ fontSize: 11.5, opacity: 0.8 }}>#{t}</span>
+                          ))}
+                        </div>
+                      )}
+                      {(sub.submissionState === "submitted" || sub.submissionState === "in_review") && (
+                        <div>
+                          <Button size="sm" variant="danger" onClick={() => withdrawSubmission(sub.id)}>
+                            Einreichung zurückziehen
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* TAB 3: MEINE PROJEKTE (DIREKT AUS DEM PROFIL ÖFFNEN ODER TEILEN) */}
+      {tab === "projects" && (
         <Card>
-          <h2 style={{ marginTop: 0 }}>Profil bearbeiten</h2>
-          <form onSubmit={saveProfile} style={{ display: "grid", gap: 14, maxWidth: 680 }}>
-            <ParameterField id="prof-name" label="Anzeigename (sichtbar in Community & Studio)">
-              <input id="prof-name" className="fnx-input" required minLength={2} maxLength={60} value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
-            </ParameterField>
-            <ParameterField id="prof-bio" label="Über mich / Drucker-Setup (optional)">
-              <textarea id="prof-bio" className="fnx-textarea" maxLength={400} value={bio} onChange={(e) => setBio(e.target.value)} placeholder="z. B. Bambu Lab P1S / Prusa MK4 · PLA & PETG · Werkstatt-Teile" />
-            </ParameterField>
-            <div className="fnx-grid fnx-grid-2">
-              <ParameterField id="prof-locale" label="Bevorzugte Sprache">
-                <select id="prof-locale" className="fnx-select" value={prefLocale} onChange={(e) => setPrefLocale(e.target.value)}>
-                  <option value="de">Deutsch (DE)</option>
-                  <option value="en">English (EN)</option>
-                  <option value="fr">Français (FR)</option>
-                  <option value="es">Español (ES)</option>
-                  <option value="nl">Nederlands (NL)</option>
-                </select>
-              </ParameterField>
-              <ParameterField id="prof-theme" label="Standard-Darstellung">
-                <select id="prof-theme" className="fnx-select" value={prefTheme} onChange={(e) => setPrefTheme(e.target.value)}>
-                  <option value="dark">Dunkel (Obsidian)</option>
-                  <option value="light">Hell</option>
-                  <option value="system">System</option>
-                </select>
-              </ParameterField>
-            </div>
-            <div>
-              <Button type="submit" variant="primary">Profil speichern</Button>
-            </div>
-          </form>
+          <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 14 }}>
+            <h2 style={{ margin: 0 }}>Meine gespeicherten Projekte ({projects.length})</h2>
+            <input
+              className="fnx-input"
+              style={{ maxWidth: 300 }}
+              type="search"
+              placeholder="Projekte filtern …"
+              value={projectFilter}
+              onChange={(e) => setProjectFilter(e.target.value)}
+            />
+          </div>
+          <DataTable
+            rows={filteredProjects}
+            emptyText="Noch keine Projekte vorhanden."
+            columns={[
+              { key: "title", header: "Projekt", render: (p) => <strong>{p.title}</strong> },
+              { key: "mod", header: "Modul", render: (p) => <Badge>{p.moduleId}</Badge> },
+              { key: "rev", header: "Revision", render: (p) => <span className="fnx-tabular">#{p.revisionCounter}</span> },
+              {
+                key: "act",
+                header: "Aktionen",
+                render: (p) => (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    {onNavigate && (
+                      <Button size="sm" onClick={() => onNavigate(`/app/projects/${p.id}`)}>Im Studio öffnen</Button>
+                    )}
+                    <Button size="sm" variant="primary" onClick={() => selectProjectForSharing(p)}>Teilen →</Button>
+                  </div>
+                ),
+              },
+            ]}
+          />
         </Card>
       )}
 
+      {/* TAB 4: SICHERHEIT & MFA */}
       {tab === "security" && (
         <Card>
           <h2 style={{ marginTop: 0 }}>Zwei-Faktor-Authentifizierung (TOTP-MFA)</h2>
           <p style={{ color: "var(--fnx-text-muted)", marginTop: 0 }}>
             Schütze dein Konto mit einer Authenticator-App (z. B. Google Authenticator, Bitwarden, Ente Auth, 1Password).
             {(user.role === "admin" || user.role === "moderator") && (
-              <> <strong>Für deine Rolle ({roleLabel}) ist eine bestätigte MFA-Sitzung erforderlich, um die Bereiche Moderation &amp; Administration freizuschalten.</strong></>
+              <> <strong>Für deine Rolle ({roleLabel(user.role)}) ist eine bestätigte MFA-Sitzung erforderlich, um die Bereiche Moderation &amp; Administration freizuschalten.</strong></>
             )}
           </p>
           <p>
@@ -410,6 +1148,7 @@ export function MemberSettingsView({
         </Card>
       )}
 
+      {/* TAB 5: DATENSCHUTZ & SITZUNGEN */}
       {tab === "privacy" && (
         <div style={{ display: "grid", gap: 16 }}>
           <Card>

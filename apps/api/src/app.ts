@@ -485,6 +485,10 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     return reply.code(201).send(platform.projects.createShare(req.actor, projectId, (req.body || {}) as Record<string, unknown>));
   });
 
+  app.get("/api/v1/shares/own", async (req) => ({
+    items: platform.projects.listOwnShares(req.actor),
+  }));
+
   app.delete("/api/v1/shares/:shareId", async (req) => {
     const { shareId } = req.params as { shareId: string };
     return platform.projects.revokeShare(req.actor, shareId);
@@ -647,8 +651,15 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     return reply.code(201).send(platform.journal.addEntry(req.actor, req.body as Parameters<typeof platform.journal.addEntry>[1]));
   });
 
-  // === COMMUNITY, NOTIFICATIONS, SUPPORT ===
+  // === COMMUNITY, MEMBER PROFILES, NOTIFICATIONS, SUPPORT ===
+  app.get("/api/v1/members/:userId/profile", async (req) => {
+    const { userId } = req.params as { userId: string };
+    return platform.community.getMemberProfile(req.actor, userId);
+  });
   app.get("/api/v1/community/posts", async (req) => ({ items: platform.community.listPublishedPosts(req.actor) }));
+  app.get("/api/v1/community/submissions/own", async (req) => ({
+    items: platform.community.listOwnSubmissions(req.actor),
+  }));
   app.post("/api/v1/community/submissions", async (req, reply) => {
     return reply.code(201).send(platform.community.submitProject(req.actor, req.body as Parameters<typeof platform.community.submitProject>[1]));
   });

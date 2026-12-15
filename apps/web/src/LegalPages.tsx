@@ -12,7 +12,7 @@ export function LegalPageView({
   onNavigate: (path: string) => void;
 }) {
   return (
-    <div style={{ display: "grid", gap: 16, maxWidth: 880 }}>
+    <div style={{ display: "grid", gap: 16, width: "100%", maxWidth: 860, margin: "0 auto" }}>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
         <Button size="sm" onClick={() => onNavigate("/")}>← Zur Startseite</Button>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
