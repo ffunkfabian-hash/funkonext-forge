@@ -236,4 +236,51 @@ describe("0-€-Cloud-Stack: Supabase-Storage-Sync & Brevo/Resend-Mailversand", 
       try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
     }
   });
+
+  it("Google OAuth legt aktive Mitglieder an, behält bestehende Admin-Rolle ohne MFA-Umgehung und blockiert gesperrte Konten", () => {
+    const p = new ForgePlatform();
+    try {
+      // 1. Neuer Nutzer über Google -> direkt aktiv als 'user'
+      const g1 = p.identity.loginOrRegisterWithGoogle({
+        email: "google-new@funkonext.test",
+        displayName: "Google Maker",
+        googleSub: "109876543210",
+      });
+      expect(g1.user.role).toBe("user");
+      expect(g1.user.accountState).toBe("active");
+      expect(g1.user.mfaVerified).toBe(false);
+      const auth1 = p.identity.authenticateSession(g1.sessionToken);
+      expect(auth1?.actor.userId).toBe(g1.user.id);
+
+      // 2. Bestehender Admin meldet sich über Google an -> behält Rolle 'admin', MFA bleibt unverifiziert
+      p.identity.bootstrapInitialAdmin({
+        email: "admin-google@funkonext.test",
+        password: "StrongAdminPassword!99",
+        displayName: "Admin Boss",
+        bootstrapToken: "secret-boot",
+        expectedBootstrapToken: "secret-boot",
+      });
+      const gAdmin = p.identity.loginOrRegisterWithGoogle({
+        email: "admin-google@funkonext.test",
+        displayName: "Admin Google",
+        googleSub: "999999999999",
+      });
+      expect(gAdmin.user.role).toBe("admin");
+      expect(gAdmin.user.mfaVerified).toBe(false);
+      const authAdmin = p.identity.authenticateSession(gAdmin.sessionToken)!;
+      expect(p.policy.listCapabilities(authAdmin.actor).includes("admin.access")).toBe(false); // MFA Pflicht bleibt gewahrt!
+
+      // 3. Gesperrter Nutzer darf sich nicht über Google einschleichen
+      p.db.db.prepare("UPDATE users SET account_state = 'suspended' WHERE id = ?").run(g1.user.id);
+      expect(() =>
+        p.identity.loginOrRegisterWithGoogle({
+          email: "google-new@funkonext.test",
+          displayName: "Google Maker",
+          googleSub: "109876543210",
+        })
+      ).toThrow(/FORBIDDEN/);
+    } finally {
+      p.close();
+    }
+  });
 });

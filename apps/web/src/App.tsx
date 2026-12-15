@@ -8,6 +8,18 @@ import {
 } from "@funkonext/contracts";
 import { Badge, Button, Card, DataTable, ParameterField } from "@funkonext/ui/primitives";
 import { apiRequest, clearUserLocalRecovery, setCsrfToken } from "./api.js";
+import {
+  GoogleIcon,
+  LanguageMenu,
+  LockIcon,
+  LogInIcon,
+  LogOutIcon,
+  MonitorIcon,
+  MoonIcon,
+  ShieldIcon,
+  SunIcon,
+  UserIcon,
+} from "./Icons.js";
 
 // Code-splitting: public pages NEVER download Three.js or studio/team workspace chunks (Section 15 & 24)
 const StudioProjectView = React.lazy(() =>
@@ -50,7 +62,7 @@ export function App() {
     const saved = localStorage.getItem("fnx-locale") as LocaleCode | null;
     return saved && SUPPORTED_LOCALES.includes(saved) ? saved : "de";
   });
-  const [theme, setTheme] = React.useState<ThemeMode>(() => (localStorage.getItem("fnx-theme") as ThemeMode) || "system");
+  const [theme, setTheme] = React.useState<ThemeMode>(() => (localStorage.getItem("fnx-theme") as ThemeMode) || "dark");
   const [auth, setAuth] = React.useState<{ authenticated: boolean; user?: any; capabilities: Capability[] }>({
     authenticated: false,
     capabilities: ["public.browse"],
@@ -64,10 +76,11 @@ export function App() {
   const t = (key: string) => translate(locale, key);
 
   const navigate = React.useCallback((nextPath: string) => {
-    if (window.location.pathname !== nextPath) {
+    const cleanPath = nextPath.split("?")[0] || "/";
+    if (window.location.pathname + window.location.search !== nextPath) {
       window.history.pushState(null, "", nextPath);
     }
-    setRoute(nextPath);
+    setRoute(cleanPath);
     setNotice("");
   }, []);
 
@@ -119,6 +132,14 @@ export function App() {
   const canMod = auth.capabilities.includes("moderation.access");
   const canAdmin = auth.capabilities.includes("admin.access");
   const isMember = auth.authenticated && auth.user?.accountState === "active";
+  const hasModRole = isMember && (auth.user?.role === "moderator" || auth.user?.role === "admin");
+  const hasAdminRole = isMember && auth.user?.role === "admin";
+  const userInitials = (auth.user?.displayName || auth.user?.email || "?")
+    .split(/\s+/)
+    .map((p: string) => p[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
 
   // Guest guard on protected routes (F03)
   const isProtectedRoute = route.startsWith("/app") || route.startsWith("/moderation") || route.startsWith("/admin");
@@ -129,7 +150,13 @@ export function App() {
 
       <header className="fnx-header">
         <a className="fnx-brand" href="/" onClick={(e) => { e.preventDefault(); navigate("/"); }}>
-          <span className="fnx-brand-mark" aria-hidden="true">F</span>
+          <span className="fnx-brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 2L2 7l10 5 10-5-10-5z" />
+              <path d="M2 17l10 5 10-5" />
+              <path d="M2 12l10 5 10-5" />
+            </svg>
+          </span>
           <span>{t("brand.name")}</span>
         </a>
 
@@ -161,46 +188,87 @@ export function App() {
               <a className="fnx-nav-link" href="/app/community" aria-current={route === "/app/community" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/community"); }}>
                 {t("nav.community")}
               </a>
-              <a className="fnx-nav-link" href="/app/settings" aria-current={route === "/app/settings" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/settings"); }}>
-                {t("nav.settings")}
-              </a>
             </>
           )}
-          {canMod && (
-            <a className="fnx-nav-link" href="/moderation" aria-current={route.startsWith("/moderation") ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/moderation"); }}>
-              {t("nav.moderation")}
+          {hasModRole && (
+            <a className="fnx-nav-link" href="/moderation" aria-current={route.startsWith("/moderation") ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/moderation"); }} style={{ gap: 5 }}>
+              <span>{t("nav.moderation")}</span>
+              {!canMod && <LockIcon size={12} />}
             </a>
           )}
-          {canAdmin && (
-            <a className="fnx-nav-link" href="/admin" aria-current={route.startsWith("/admin") ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/admin"); }}>
-              {t("nav.admin")}
+          {hasAdminRole && (
+            <a className="fnx-nav-link" href="/admin" aria-current={route.startsWith("/admin") ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/admin"); }} style={{ gap: 5 }}>
+              <ShieldIcon size={14} />
+              <span>{t("nav.admin")}</span>
+              {!canAdmin && <LockIcon size={12} />}
             </a>
           )}
         </nav>
 
         <div className="fnx-header-actions">
-          <label aria-label="Sprache wählen">
-            <select className="fnx-select" style={{ minHeight: 40, width: "auto" }} value={locale} onChange={(e) => setLocale(e.target.value as LocaleCode)}>
-              {SUPPORTED_LOCALES.map((loc) => (
-                <option key={loc} value={loc}>{loc.toUpperCase()}</option>
-              ))}
-            </select>
-          </label>
+          <LanguageMenu locale={locale} onChange={setLocale} />
 
-          <div role="group" aria-label="Darstellung" style={{ display: "inline-flex", gap: 4 }}>
-            {(["system", "light", "dark"] as ThemeMode[]).map((m) => (
-              <Button key={m} size="sm" aria-pressed={theme === m} onClick={() => setTheme(m)}>
-                {t(`theme.${m}`)}
-              </Button>
+          <div role="group" aria-label="Darstellung" className="fnx-pill-group">
+            {(
+              [
+                ["light", <SunIcon key="l" />],
+                ["dark", <MoonIcon key="d" />],
+                ["system", <MonitorIcon key="s" />],
+              ] as const
+            ).map(([m, icon]) => (
+              <button
+                key={m}
+                type="button"
+                className="fnx-icon-btn"
+                data-theme-btn={m}
+                aria-pressed={theme === m}
+                aria-label={t(`theme.${m}`)}
+                title={t(`theme.${m}`)}
+                onClick={() => setTheme(m)}
+              >
+                {icon}
+              </button>
             ))}
           </div>
 
           {auth.authenticated ? (
-            <Button size="sm" onClick={handleLogout}>{t("nav.logout")} ({auth.user?.displayName})</Button>
+            <>
+              <a
+                className="fnx-profile-pill"
+                href="/app/profile"
+                aria-current={route === "/app/profile" || route === "/app/settings" ? "page" : undefined}
+                title="Mein Profil & Sicherheit"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate("/app/profile");
+                }}
+              >
+                <span className="fnx-avatar" aria-hidden="true">{userInitials}</span>
+                <span>{auth.user?.displayName}</span>
+                {auth.user?.role === "admin" && <Badge tone="warn">Admin</Badge>}
+                {auth.user?.role === "moderator" && <Badge tone="ok">Mod</Badge>}
+              </a>
+              <button
+                type="button"
+                className="fnx-icon-btn"
+                style={{ border: "1px solid var(--fnx-border-strong)", background: "var(--fnx-surface)" }}
+                aria-label={t("nav.logout")}
+                title={t("nav.logout")}
+                onClick={handleLogout}
+              >
+                <LogOutIcon />
+              </button>
+            </>
           ) : (
             <>
-              <Button size="sm" onClick={() => navigate("/auth/login")}>{t("nav.login")}</Button>
-              <Button size="sm" variant="primary" onClick={() => navigate("/auth/register")}>{t("nav.register")}</Button>
+              <Button size="sm" onClick={() => navigate("/auth/login")}>
+                <LogInIcon size={15} />
+                <span>{t("nav.login")}</span>
+              </Button>
+              <Button size="sm" variant="primary" onClick={() => navigate("/auth/register")}>
+                <UserIcon size={15} />
+                <span>{t("nav.register")}</span>
+              </Button>
             </>
           )}
         </div>
@@ -211,32 +279,59 @@ export function App() {
 
         {/* HOME */}
         {route === "/" && (
-          <div style={{ display: "grid", gap: 24 }}>
-            <Card>
-              <Badge tone="ok">{t("home.free.badge")}</Badge>
-              <h1 style={{ fontSize: "clamp(28px, 4vw, 44px)", margin: "12px 0" }}>{t("home.hero.title")}</h1>
-              <p style={{ maxWidth: "65ch", color: "var(--fnx-text-muted)", fontSize: 17 }}>{t("home.hero.subtitle")}</p>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 20 }}>
+          <div style={{ display: "grid", gap: 28 }}>
+            <section className="fnx-hero">
+              <Badge tone="ok">✨ {t("home.free.badge")}</Badge>
+              <h1 style={{ fontSize: "clamp(30px, 4.4vw, 48px)", lineHeight: 1.12, letterSpacing: "-0.03em", margin: "14px 0 12px" }}>
+                {t("home.hero.title")}
+              </h1>
+              <p style={{ maxWidth: "66ch", color: "var(--fnx-text-muted)", fontSize: 17, margin: 0 }}>{t("home.hero.subtitle")}</p>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 22 }}>
                 {isMember ? (
-                  <Button variant="primary" onClick={() => navigate("/app")}>Zum persönlichen Studio</Button>
+                  <>
+                    <Button variant="primary" onClick={() => navigate("/app/create/labels")}>🏷️ Beschriftungen &amp; Schilder</Button>
+                    <Button variant="primary" onClick={() => navigate("/app/create/spare-parts")}>⚙️ Kleine Ersatzteile</Button>
+                    <Button onClick={() => navigate("/app")}>Mein Studio</Button>
+                  </>
                 ) : (
-                  <Button variant="primary" onClick={() => navigate("/auth/register")}>{t("home.hero.ctaPrimary")}</Button>
+                  <Button variant="primary" onClick={() => navigate("/auth/register")}>✨ {t("home.hero.ctaPrimary")}</Button>
                 )}
-                <Button onClick={() => navigate("/collections")}>{t("home.hero.ctaSecondary")}</Button>
+                <Button onClick={() => navigate("/collections")}>📦 {t("home.hero.ctaSecondary")}</Button>
               </div>
-            </Card>
+              <div className="fnx-feature-grid">
+                <div className="fnx-feature-tile">
+                  <strong>🏷️ 5 Schildfamilien</strong>
+                  <div style={{ fontSize: 13, color: "var(--fnx-text-muted)", marginTop: 4 }}>Flach, Einsteckschild, Tischaufsteller, Anhänger &amp; Schablonen inkl. QR &amp; CSV-Serien.</div>
+                </div>
+                <div className="fnx-feature-tile">
+                  <strong>⚙️ 6 Ersatzteil-Familien</strong>
+                  <div style={{ fontSize: 13, color: "var(--fnx-text-muted)", marginTop: 4 }}>Kappen, Hülsen, Stopfen, Füße, Distanzstücke, D-Wellen-Knöpfe &amp; Bügelgriffe.</div>
+                </div>
+                <div className="fnx-feature-tile">
+                  <strong>📐 Echte mm-Geometrie</strong>
+                  <div style={{ fontSize: 13, color: "var(--fnx-text-muted)", marginTop: 4 }}>Wasserdichtes STL &amp; Mehrfarb-3MF direkt aus dem Studio — kein Abo, kein Wasserzeichen.</div>
+                </div>
+                <div className="fnx-feature-tile">
+                  <strong>🔒 Privat &amp; Tracking-frei</strong>
+                  <div style={{ fontSize: 13, color: "var(--fnx-text-muted)", marginTop: 4 }}>Keine Werbe-Cookies, keine externen CDNs — deine Projekte gehören dir.</div>
+                </div>
+              </div>
+            </section>
 
             <section aria-label="Öffentliche Beispiel-Kollektionen">
-              <h2>Ausgewählte öffentliche Vorschauen</h2>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 14 }}>
+                <h2 style={{ margin: 0 }}>Ausgewählte öffentliche Vorschauen</h2>
+                <Button size="sm" onClick={() => navigate("/collections")}>Alle ansehen →</Button>
+              </div>
               <div className="fnx-grid fnx-grid-3">
                 {publicCollections.map((c) => (
-                  <Card key={c.slug}>
+                  <Card key={c.slug} className="fnx-card--interactive">
                     <div className="fnx-preview-box" dangerouslySetInnerHTML={{ __html: c.previewSvg }} />
-                    <h3 style={{ margin: "12px 0 6px" }}>{c.title}</h3>
-                    <p style={{ margin: "0 0 10px", color: "var(--fnx-text-muted)", fontSize: 14 }}>{c.summary}</p>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <h3 style={{ margin: "14px 0 6px" }}>{c.title}</h3>
+                    <p style={{ margin: "0 0 12px", color: "var(--fnx-text-muted)", fontSize: 14 }}>{c.summary}</p>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                       <Badge>{c.approximateDimensionsMm}</Badge>
-                      <Button size="sm" onClick={() => navigate(`/collections/${c.slug}`)}>Details</Button>
+                      <Button size="sm" variant="primary" onClick={() => navigate(`/collections/${c.slug}`)}>Details →</Button>
                     </div>
                   </Card>
                 ))}
@@ -429,11 +524,45 @@ export function App() {
           {isMember && route === "/app/community" && (
             <MemberCommunityView onOpenProject={(id) => navigate(`/app/projects/${id}`)} />
           )}
-          {isMember && route === "/app/settings" && (
-            <MemberSettingsView user={auth.user} onRefresh={refreshAuth} />
+          {isMember && (route === "/app/settings" || route === "/app/profile") && (
+            <MemberSettingsView
+              user={auth.user}
+              onRefresh={refreshAuth}
+              initialTab={
+                new URLSearchParams(window.location.search).get("tab") === "security"
+                  ? "security"
+                  : new URLSearchParams(window.location.search).get("tab") === "privacy"
+                    ? "privacy"
+                    : "profile"
+              }
+              onLocaleChange={setLocale}
+              onThemeChange={setTheme}
+            />
           )}
           {canMod && route.startsWith("/moderation") && <ModerationWorkspace />}
+          {hasModRole && !canMod && route.startsWith("/moderation") && (
+            <Card>
+              <h1 style={{ marginTop: 0 }}>Moderation: MFA-Bestätigung erforderlich</h1>
+              <p style={{ color: "var(--fnx-text-muted)" }}>
+                Dein Konto hat die Rolle <strong>{auth.user?.role}</strong>. Aus Sicherheitsgründen ist der Moderationsbereich erst nach einmaliger Bestätigung mit Zwei-Faktor-Authentifizierung (TOTP-MFA) in dieser Sitzung zugänglich.
+              </p>
+              <Button variant="primary" onClick={() => navigate("/app/profile?tab=security")}>
+                Jetzt MFA einrichten oder bestätigen →
+              </Button>
+            </Card>
+          )}
           {canAdmin && route.startsWith("/admin") && <AdminWorkspace />}
+          {hasAdminRole && !canAdmin && route.startsWith("/admin") && (
+            <Card>
+              <h1 style={{ marginTop: 0 }}>Administration: MFA-Bestätigung erforderlich</h1>
+              <p style={{ color: "var(--fnx-text-muted)" }}>
+                Dein Konto ist als <strong>Administrator</strong> registriert. Bitte richte einmalig TOTP-MFA ein (oder gib deinen 6-stelligen Code für diese Sitzung ein), um die Admin-Konsole freizuschalten.
+              </p>
+              <Button variant="primary" onClick={() => navigate("/app/profile?tab=security")}>
+                Jetzt MFA einrichten oder bestätigen →
+              </Button>
+            </Card>
+          )}
           {(route === "/imprint" || route === "/privacy" || route === "/terms" || route === "/licenses") && (
             <LegalPageView route={route} onNavigate={navigate} />
           )}
@@ -474,7 +603,24 @@ function AuthForm({
   const [acceptedPrivacy, setAcceptedPrivacy] = React.useState(false);
   const [totpCode, setTotpCode] = React.useState("");
   const [verifyToken, setVerifyToken] = React.useState("");
-  const [status, setStatus] = React.useState("");
+  const [status, setStatus] = React.useState(() => {
+    const oauthErr = new URLSearchParams(window.location.search).get("oauthError");
+    if (!oauthErr) return "";
+    const map: Record<string, string> = {
+      google_not_configured: "Google-Anmeldung ist auf dem Server noch nicht konfiguriert (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET fehlen).",
+      google_cancelled: "Google-Anmeldung wurde abgebrochen.",
+      invalid_state: "Sicherheitsprüfung der Google-Anmeldung abgelaufen. Bitte erneut versuchen.",
+      email_unverified: "Deine Google-E-Mail-Adresse ist bei Google nicht verifiziert.",
+    };
+    return map[oauthErr] || "Google-Anmeldung fehlgeschlagen. Bitte erneut versuchen oder per E-Mail anmelden.";
+  });
+  const [googleEnabled, setGoogleEnabled] = React.useState<boolean | null>(null);
+
+  React.useEffect(() => {
+    apiRequest("/auth/providers")
+      .then((r) => setGoogleEnabled(Boolean(r.googleEnabled)))
+      .catch(() => setGoogleEnabled(false));
+  }, []);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -524,6 +670,31 @@ function AuthForm({
     <Card className="fnx-auth-card">
       <div style={{ maxWidth: 460, margin: "0 auto", display: "grid", gap: 14 }}>
         <h1 style={{ margin: 0 }}>{mode === "login" ? "Anmelden" : "Kostenlos registrieren"}</h1>
+
+        {googleEnabled ? (
+          <a
+            className="fnx-google-btn"
+            href={`/api/v1/auth/google${returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ""}`}
+          >
+            <GoogleIcon />
+            <span>{mode === "login" ? "Mit Google anmelden" : "Mit Google registrieren"}</span>
+          </a>
+        ) : (
+          <div style={{ display: "grid", gap: 4 }}>
+            <button type="button" className="fnx-google-btn" disabled>
+              <GoogleIcon />
+              <span>Mit Google anmelden</span>
+            </button>
+            {googleEnabled === false && (
+              <span style={{ fontSize: 12, color: "var(--fnx-text-muted)", textAlign: "center" }}>
+                Google-OAuth wird automatisch aktiv, sobald <code>GOOGLE_CLIENT_ID</code> &amp; <code>GOOGLE_CLIENT_SECRET</code> in Render hinterlegt sind.
+              </span>
+            )}
+          </div>
+        )}
+
+        <div className="fnx-divider">oder mit E-Mail &amp; Passwort</div>
+
         <form onSubmit={submit} style={{ display: "grid", gap: 12 }}>
           {mode === "register" && (
             <ParameterField id="auth-name" label="Anzeigename">

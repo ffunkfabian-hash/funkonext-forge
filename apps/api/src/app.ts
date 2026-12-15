@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
@@ -28,6 +28,7 @@ import {
 } from "@funkonext/module-spare-parts";
 
 const SESSION_COOKIE = "fnx_session";
+const OAUTH_STATE_COOKIE = "fnx_oauth_state";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -163,6 +164,131 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   });
 
   // === AUTH & IDENTITY ===
+  app.get("/api/v1/auth/providers", async () => ({
+    googleEnabled: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
+  }));
+
+  const resolvePublicOrigin = (req: FastifyRequest): string => {
+    if (process.env.PUBLIC_APP_URL) return process.env.PUBLIC_APP_URL.replace(/\/+$/, "");
+    const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "http").split(",")[0]!.trim();
+    const host = String(req.headers["x-forwarded-host"] || req.headers.host || "localhost:3081").split(",")[0]!.trim();
+    return `${proto}://${host}`;
+  };
+
+  app.get("/api/v1/auth/google", async (req, reply) => {
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+    if (!clientId || !clientSecret) {
+      return reply.redirect("/auth/login?oauthError=google_not_configured");
+    }
+    const { returnTo } = req.query as { returnTo?: string };
+    const safeReturnTo = sanitizeInternalReturnTarget(returnTo) || "/app";
+    const state = randomBytes(24).toString("hex");
+    const cookiePayload = JSON.stringify({ state, returnTo: safeReturnTo });
+    reply.setCookie(OAUTH_STATE_COOKIE, cookiePayload, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+      path: "/api/v1/auth/google",
+      maxAge: 600,
+    });
+    const redirectUri = `${resolvePublicOrigin(req)}/api/v1/auth/google/callback`;
+    const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+    authUrl.searchParams.set("client_id", clientId);
+    authUrl.searchParams.set("redirect_uri", redirectUri);
+    authUrl.searchParams.set("response_type", "code");
+    authUrl.searchParams.set("scope", "openid email profile");
+    authUrl.searchParams.set("state", state);
+    authUrl.searchParams.set("prompt", "select_account");
+    return reply.redirect(authUrl.toString());
+  });
+
+  app.get("/api/v1/auth/google/callback", async (req, reply) => {
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+    reply.clearCookie(OAUTH_STATE_COOKIE, { path: "/api/v1/auth/google" });
+    if (!clientId || !clientSecret) {
+      return reply.redirect("/auth/login?oauthError=google_not_configured");
+    }
+
+    const { code, state, error } = req.query as { code?: string; state?: string; error?: string };
+    if (error || !code || !state) {
+      return reply.redirect("/auth/login?oauthError=google_cancelled");
+    }
+
+    let expectedState = "";
+    let safeReturnTo = "/app";
+    try {
+      const parsed = JSON.parse(req.cookies?.[OAUTH_STATE_COOKIE] || "{}") as { state?: string; returnTo?: string };
+      expectedState = String(parsed.state || "");
+      safeReturnTo = sanitizeInternalReturnTarget(parsed.returnTo) || "/app";
+    } catch {
+      return reply.redirect("/auth/login?oauthError=invalid_state");
+    }
+
+    const a = Buffer.from(state, "utf8");
+    const b = Buffer.from(expectedState, "utf8");
+    if (!expectedState || a.length !== b.length || !timingSafeEqual(a, b)) {
+      return reply.redirect("/auth/login?oauthError=invalid_state");
+    }
+
+    try {
+      const redirectUri = `${resolvePublicOrigin(req)}/api/v1/auth/google/callback`;
+      const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          code,
+          client_id: clientId,
+          client_secret: clientSecret,
+          redirect_uri: redirectUri,
+          grant_type: "authorization_code",
+        }),
+      });
+      if (!tokenRes.ok) {
+        return reply.redirect("/auth/login?oauthError=token_exchange_failed");
+      }
+      const tokenJson = (await tokenRes.json()) as { access_token?: string };
+      if (!tokenJson.access_token) {
+        return reply.redirect("/auth/login?oauthError=token_exchange_failed");
+      }
+
+      const userRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+        headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+      });
+      if (!userRes.ok) {
+        return reply.redirect("/auth/login?oauthError=userinfo_failed");
+      }
+      const profile = (await userRes.json()) as {
+        sub?: string;
+        email?: string;
+        email_verified?: boolean;
+        name?: string;
+      };
+      if (!profile.sub || !profile.email || !profile.email_verified) {
+        return reply.redirect("/auth/login?oauthError=email_unverified");
+      }
+
+      const session = platform.identity.loginOrRegisterWithGoogle({
+        email: profile.email,
+        displayName: profile.name || profile.email.split("@")[0] || "Mitglied",
+        googleSub: profile.sub,
+        userAgent: String(req.headers["user-agent"] || ""),
+      });
+
+      reply.setCookie(SESSION_COOKIE, session.sessionToken, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: process.env.NODE_ENV === "production",
+        path: "/",
+        maxAge: 7 * 24 * 3600,
+      });
+      return reply.redirect(safeReturnTo);
+    } catch {
+      return reply.redirect("/auth/login?oauthError=oauth_failed");
+    }
+  });
+
   app.post("/api/v1/auth/bootstrap-admin", async (req) => {
     const body = req.body as { email: string; password: string; displayName: string; bootstrapToken: string };
     const expected = process.env.FORGE_ADMIN_BOOTSTRAP_TOKEN || "";

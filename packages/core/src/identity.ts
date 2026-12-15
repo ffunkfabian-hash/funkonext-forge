@@ -503,6 +503,107 @@ export class IdentityService {
     };
   }
 
+  /**
+   * Signs in or creates a verified active member account after Google OAuth 2.0 callback.
+   * Preserves existing role (never downgrades admin/moderator) and never bypasses MFA for team roles.
+   */
+  public loginOrRegisterWithGoogle(input: {
+    email: string;
+    displayName: string;
+    googleSub: string;
+    userAgent?: string;
+  }) {
+    const email = input.email.trim().toLowerCase();
+    if (!email || !email.includes("@")) {
+      throw new Error("CORE.INVALID_CREDENTIALS: Google lieferte keine gültige E-Mail-Adresse.");
+    }
+
+    const now = new Date().toISOString();
+    let user = this.db.db
+      .prepare(
+        `SELECT id, email, display_name, role, account_state, mfa_enabled
+         FROM users WHERE email = ?`
+      )
+      .get(email) as
+      | {
+          id: string;
+          email: string;
+          display_name: string;
+          role: StoredRole;
+          account_state: AccountState;
+          mfa_enabled: number;
+        }
+      | undefined;
+
+    if (user) {
+      if (user.account_state === "suspended") {
+        const err = new Error("CORE.FORBIDDEN: Dieses Konto ist derzeit gesperrt.");
+        (err as Error & { statusCode?: number }).statusCode = 403;
+        throw err;
+      }
+      if (user.account_state === "pending_verification") {
+        this.db.db
+          .prepare("UPDATE users SET account_state = 'active', updated_at = ? WHERE id = ?")
+          .run(now, user.id);
+        user = { ...user, account_state: "active" };
+      }
+    } else {
+      const userId = randomUUID();
+      const safeName = (input.displayName || email.split("@")[0] || "Mitglied").trim().slice(0, 60);
+      const randomPassHash = hashPassword(randomBytes(24).toString("hex"));
+      this.db.db
+        .prepare(
+          `INSERT INTO users (id, email, display_name, password_hash, role, account_state, locale, theme, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'user', 'active', 'de', 'dark', ?, ?)`
+        )
+        .run(userId, email, safeName, randomPassHash, now, now);
+      user = {
+        id: userId,
+        email,
+        display_name: safeName,
+        role: "user",
+        account_state: "active",
+        mfa_enabled: 0,
+      };
+    }
+
+    const sessionId = randomUUID();
+    const sessionToken = randomBytes(32).toString("hex");
+    const csrfToken = randomBytes(20).toString("hex");
+    const expiresAt = new Date(Date.now() + 7 * 24 * 3600_000).toISOString();
+
+    this.db.db
+      .prepare(
+        `INSERT INTO sessions (id, user_id, token_hash, csrf_token, mfa_verified, user_agent, created_at, expires_at)
+         VALUES (?, ?, ?, ?, 0, ?, ?, ?)`
+      )
+      .run(
+        sessionId,
+        user.id,
+        hashOpaqueToken(sessionToken),
+        csrfToken,
+        `google:${input.googleSub.slice(0, 12)} ${input.userAgent || ""}`.trim(),
+        now,
+        expiresAt
+      );
+
+    return {
+      sessionId,
+      sessionToken,
+      csrfToken,
+      expiresAt,
+      user: {
+        id: user.id,
+        email: user.email,
+        displayName: user.display_name,
+        role: user.role,
+        accountState: user.account_state,
+        mfaEnabled: Boolean(user.mfa_enabled),
+        mfaVerified: false,
+      },
+    };
+  }
+
   public authenticateSession(sessionToken: string | undefined, now = new Date()): { actor: AuthActor; sessionId: string; csrfToken: string } | null {
     if (!sessionToken) return null;
     const tokenHash = hashOpaqueToken(sessionToken);

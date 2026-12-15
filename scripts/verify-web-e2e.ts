@@ -187,11 +187,15 @@ try {
 
   // 3. Themes (dark/light/system) & 5 Languages (F42)
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
-  await evalJs(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Dunkel').click()`);
+  await evalJs(`document.querySelector('[data-theme-btn="dark"]').click()`);
   const darkTheme = await evalJs(`document.documentElement.dataset.theme`);
-  await evalJs(`(() => { const s = document.querySelector('select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'en'); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await evalJs(`document.querySelector('[data-lang-trigger="true"]').click()`);
+  await waitFor(`Boolean(document.querySelector('[data-lang-option="en"]'))`);
+  await evalJs(`document.querySelector('[data-lang-option="en"]').click()`);
   const enNav = await waitFor(`document.querySelector(".fnx-nav-link")?.textContent?.trim() === "Home" && [...document.querySelectorAll(".fnx-nav-link")][1]?.textContent?.trim() === "Collections"`);
-  await evalJs(`(() => { const s = document.querySelector('select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'de'); s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await evalJs(`document.querySelector('[data-lang-trigger="true"]').click()`);
+  await waitFor(`Boolean(document.querySelector('[data-lang-option="de"]'))`);
+  await evalJs(`document.querySelector('[data-lang-option="de"]').click()`);
   await waitFor(`[...document.querySelectorAll(".fnx-nav-link")][1]?.textContent?.trim() === "Kollektionen"`);
   console.log("4. THEME & I18N:", JSON.stringify({ darkTheme, enSwitched: Boolean(enNav) }));
   if (darkTheme !== "dark" || !enNav) throw new Error("Theme oder Sprachwechsel fehlgeschlagen");

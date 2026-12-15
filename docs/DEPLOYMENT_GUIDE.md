@@ -117,3 +117,19 @@ Fertig! GitHub Actions prüft automatisch alle Tests, und Render baut und veröf
 ## Ehrliche Grenzen der 0-€-Variante
 - **Kaltstart nach Ruhepause:** Render Free legt den Container nach 15 Minuten ohne Besuch schlafen; der erste Aufruf danach dauert ca. 20–30 Sekunden (danach sofort schnell).
 - **Einzel-Instanz:** Der Supabase-Snapshot-Sync ist genau für **1 laufende Instanz** (Render Free) ausgelegt. Wenn die Plattform später stark wächst, kann auf einen bezahlten Always-On-Container + direktes Supabase PostgreSQL aufgerüstet werden.
+
+---
+
+## Optional: „Mit Google anmelden“ (Google OAuth 2.0) aktivieren
+
+1. Öffne in der [Google Cloud Console](https://console.cloud.google.com/apis/credentials) deinen vorhandenen OAuth-2.0-Client (Typ *Webanwendung*).
+2. Füge unter **Autorisierte Weiterleitungs-URIs (Authorized redirect URIs)** genau diese URL hinzu:
+   `https://<dein-render-name>.onrender.com/api/v1/auth/google/callback`
+3. Trage in Render unter **Environment** zwei zusätzliche Variablen ein und speichere:
+
+| Name | Wert |
+|---|---|
+| `GOOGLE_CLIENT_ID` | Deine Google OAuth Client-ID (`...apps.googleusercontent.com`) |
+| `GOOGLE_CLIENT_SECRET` | Dein Google OAuth Client-Secret (`GOCSPX-...`) |
+
+Nach dem Neustart wird der Button **„Mit Google anmelden“** auf `/auth/login` und `/auth/register` automatisch aktiv. Bestehende Admin-/Moderator-Konten behalten ihre Rolle, müssen aber für Admin- & Moderationsbereiche weiterhin einmalig per TOTP-MFA bestätigt werden.
