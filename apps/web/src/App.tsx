@@ -170,6 +170,21 @@ export function App() {
     applyTheme(theme);
   }, [theme]);
 
+  // Lock background scroll and allow Escape to close when mobile drawer is open
+  React.useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [mobileMenuOpen]);
+
   React.useEffect(() => {
     if (auth.authenticated && auth.user?.accountState === "active" && route.startsWith("/app")) {
       apiRequest("/projects").then((r) => setProjects(r.items || [])).catch(() => {});
@@ -230,12 +245,21 @@ export function App() {
             </a>
             <button
               type="button"
-              className="fnx-icon-btn fnx-side-hide"
+              className="fnx-icon-btn fnx-side-hide fnx-sidebar-collapse-desktop"
               title={sidebarCollapsed ? "Navigation ausklappen" : "Navigation einklappen"}
               aria-label={sidebarCollapsed ? "Navigation ausklappen" : "Navigation einklappen"}
               onClick={() => toggleSidebarCollapsed()}
             >
               <PanelLeftIcon />
+            </button>
+            <button
+              type="button"
+              className="fnx-icon-btn fnx-mobile-drawer-close"
+              title="Menü schließen"
+              aria-label="Menü schließen"
+              onClick={() => setMobileMenuOpen(false)}
+            >
+              ✕
             </button>
           </div>
 
@@ -540,8 +564,7 @@ export function App() {
                 </div>
                 <input
                   type="search"
-                  className="fnx-input"
-                  style={{ maxWidth: 320 }}
+                  className="fnx-input fnx-search-input"
                   placeholder="Vorlagen durchsuchen (z. B. Stempel, Box, Baustein …)"
                   aria-label="Kollektionen durchsuchen"
                   value={collectionSearch}
@@ -549,7 +572,7 @@ export function App() {
                 />
               </div>
 
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+              <div className="fnx-filter-bar" role="group" aria-label="Kategorien filtern">
                 <Button
                   size="sm"
                   variant={collectionCategory === "all" ? "primary" : "default"}
@@ -933,6 +956,49 @@ export function App() {
               </nav>
             </div>
           </footer>
+
+          {/* Smartphone Bottom Navigation Bar (<= 768px only) */}
+          <nav className="fnx-mobile-bottom-nav" aria-label="Schnellnavigation Mobil">
+            {isMember ? (
+              <>
+                <a className="fnx-bottom-tab" href="/app" aria-current={route === "/app" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app"); }}>
+                  <FolderIcon size={19} />
+                  <span>Studio</span>
+                </a>
+                <a className="fnx-bottom-tab" href="/collections" aria-current={route.startsWith("/collections") ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/collections"); }}>
+                  <GridIcon size={19} />
+                  <span>Vorlagen</span>
+                </a>
+                <button type="button" className={`fnx-bottom-tab${mobileMenuOpen ? " is-active" : ""}`} onClick={() => setMobileMenuOpen((v) => !v)}>
+                  <MenuIcon size={19} />
+                  <span>Module</span>
+                </button>
+                <a className="fnx-bottom-tab" href="/app/profile" aria-current={route === "/app/profile" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/profile"); }}>
+                  <UserIcon size={19} />
+                  <span>Profil</span>
+                </a>
+              </>
+            ) : (
+              <>
+                <a className="fnx-bottom-tab" href="/" aria-current={route === "/" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/"); }}>
+                  <HomeIcon size={19} />
+                  <span>{t("nav.home")}</span>
+                </a>
+                <a className="fnx-bottom-tab" href="/collections" aria-current={route.startsWith("/collections") ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/collections"); }}>
+                  <GridIcon size={19} />
+                  <span>{t("nav.collections")}</span>
+                </a>
+                <a className="fnx-bottom-tab" href="/faq" aria-current={route === "/faq" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/faq"); }}>
+                  <HelpCircleIcon size={19} />
+                  <span>{t("nav.faq")}</span>
+                </a>
+                <a className="fnx-bottom-tab" href="/auth/login" aria-current={route.startsWith("/auth/") ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/auth/login"); }}>
+                  <LogInIcon size={19} />
+                  <span>{t("nav.login")}</span>
+                </a>
+              </>
+            )}
+          </nav>
         </div>
       </div>
     </>

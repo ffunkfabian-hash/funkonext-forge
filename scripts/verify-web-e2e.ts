@@ -185,6 +185,53 @@ try {
   }
   console.log("3. RESPONSIVE 5 BREAKPOINTS (320/390/768/1024/1440): PASS");
 
+  // 2b. Smartphone (390px) & Tablet Portrait (768px) Live Guest Customizer & Mobile Nav E2E
+  for (const bp of [
+    { name: "smartphone-390", width: 390, height: 844, mobile: true },
+    { name: "tablet-768", width: 768, height: 1024, mobile: true },
+  ]) {
+    await cdp("Emulation.setDeviceMetricsOverride", { width: bp.width, height: bp.height, deviceScaleFactor: 2, mobile: bp.mobile }, sessionId);
+    await cdp("Page.navigate", { url: `${baseUrl}/collections` }, sessionId);
+    await waitFor(`document.querySelectorAll(".fnx-card--interactive").length >= 25`, 8000);
+    const colLayout = await evalJs(`({
+      overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+      bottomNavDisplay: getComputedStyle(document.querySelector(".fnx-mobile-bottom-nav")).display,
+      hasFilterBar: Boolean(document.querySelector(".fnx-filter-bar")),
+    })`);
+    if (colLayout.overflow) throw new Error(`Überlauf auf /collections bei ${bp.name}: ${JSON.stringify(colLayout)}`);
+    if (!colLayout.hasFilterBar || colLayout.bottomNavDisplay === "none") {
+      throw new Error(`Mobile Bottom Nav oder FilterBar fehlt bei ${bp.name}: ${JSON.stringify(colLayout)}`);
+    }
+
+    // Open Live Guest Customizer on Hinge Box and verify 3D Viewport sits ABOVE parameters & has full width!
+    await cdp("Page.navigate", { url: `${baseUrl}/collections/hinge-box-klassisch` }, sessionId);
+    await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.includes("Direkt bearbeiten"))`, 8000);
+    await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Direkt bearbeiten")).click()`);
+    const custCheck = await waitFor(`(() => {
+      const vp = document.querySelector(".fnx-viewport-wrap");
+      const aside = document.querySelector(".fnx-editor-shell > aside");
+      const views = document.querySelector(".fnx-hud-views");
+      const pinBtn = document.querySelector(".fnx-hud-pin-btn");
+      if (!vp || !aside) return null;
+      const vpR = vp.getBoundingClientRect();
+      const asR = aside.getBoundingClientRect();
+      return {
+        overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+        vpWidth: Math.round(vpR.width),
+        vpAboveParams: vpR.top < asR.top,
+        viewsVisible: views ? getComputedStyle(views).display !== "none" : false,
+        pinVisible: pinBtn ? getComputedStyle(pinBtn).display !== "none" : false,
+      };
+    })()`, 12000);
+    if (!custCheck || custCheck.overflow || custCheck.vpWidth < bp.width - 60 || !custCheck.vpAboveParams || !custCheck.viewsVisible || !custCheck.pinVisible) {
+      throw new Error(`Mobile/Tablet Customizer Layout fehlerhaft bei ${bp.name}: ${JSON.stringify(custCheck)}`);
+    }
+    console.log(`3b. MOBILE/TABLET CUSTOMIZER (${bp.name}):`, JSON.stringify(custCheck));
+  }
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+  await cdp("Page.navigate", { url: `${baseUrl}/` }, sessionId);
+  await waitFor(`document.querySelectorAll(".fnx-nav-link").length === 3`);
+
   // 3. Themes (dark/light/system) & 5 Languages (F42)
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
   await evalJs(`document.querySelector('[data-theme-btn="dark"]').click()`);
@@ -353,6 +400,30 @@ try {
   })()`, 12000);
   console.log("6k. BRICK BUILDER INTERACTIVE GRID + CONNECTOR GRAPH + BOM:", JSON.stringify(brickEditorOk));
   if (!brickEditorOk) throw new Error("Klemmbaustein-Builder Grid/Connector-Graph/BOM fehlt");
+
+  // 6l. Studio EditorShell + Brick Builder on Smartphone (390px) & Tablet Landscape (1024px)
+  for (const bp of [
+    { name: "studio-phone-390", width: 390, height: 844, mobile: true },
+    { name: "studio-tablet-1024", width: 1024, height: 768, mobile: false },
+  ]) {
+    await cdp("Emulation.setDeviceMetricsOverride", { width: bp.width, height: bp.height, deviceScaleFactor: 1, mobile: bp.mobile }, sessionId);
+    await new Promise((r) => setTimeout(r, 120));
+    const st = await evalJs(`(() => {
+      const vp = document.querySelector(".fnx-viewport-wrap");
+      const grid = document.querySelector('[role="grid"]');
+      return {
+        overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+        vpWidth: vp ? Math.round(vp.getBoundingClientRect().width) : 0,
+        gridRight: grid ? Math.round(grid.getBoundingClientRect().right) : 0,
+        innerW: window.innerWidth,
+      };
+    })()`);
+    if (st.overflow || st.vpWidth < 280 || st.gridRight > st.innerW + 2) {
+      throw new Error(`Studio Mobile/Tablet Check fehlgeschlagen bei ${bp.name}: ${JSON.stringify(st)}`);
+    }
+    console.log(`6l. STUDIO RESPONSIVE (${bp.name}):`, JSON.stringify(st));
+  }
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
 
   // Trigger a draft key and verify logout purges it (F18)
   await evalJs(`localStorage.setItem("fnx-draft:e2e:test", "secret-draft")`);

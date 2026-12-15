@@ -26,10 +26,14 @@ export function Viewport3D({
   parts,
   svgTopView,
   title,
+  pinned = false,
+  onTogglePin,
 }: {
   parts: GeometryPart[];
   svgTopView?: string;
   title: string;
+  pinned?: boolean;
+  onTogglePin?: () => void;
 }) {
   const [mode, setMode] = React.useState<"3d" | "2d">("3d");
   const [preset, setPreset] = React.useState<ViewPreset>("iso");
@@ -106,6 +110,10 @@ export function Viewport3D({
     controls.zoomSpeed = 1.05;
     controls.panSpeed = 0.8;
     controls.screenSpacePanning = true;
+    controls.touches = {
+      ONE: THREE.TOUCH.ROTATE,
+      TWO: THREE.TOUCH.DOLLY_PAN,
+    };
     controlsRef.current = controls;
 
     const onUserStart = () => {
@@ -294,6 +302,18 @@ export function Viewport3D({
                 Schnitt
               </button>
             )}
+
+            {onTogglePin && (
+              <button
+                type="button"
+                className={`fnx-hud-chip fnx-hud-pin-btn${pinned ? " is-active" : ""}`}
+                aria-pressed={pinned}
+                title="3D-Vorschau beim Scrollen oben fixieren"
+                onClick={onTogglePin}
+              >
+                {pinned ? "📌 Fixiert" : "📌 Fixieren"}
+              </button>
+            )}
           </div>
 
           {mode === "3d" && (
@@ -360,7 +380,7 @@ export function Viewport3D({
 
       {/* Classic subtle status caption bar underneath canvas */}
       <figcaption className="fnx-cad-caption">
-        <span>Maßhaltige Vorschau · Ziehen = Drehen · Scroll = Zoom · Rechtsklick = Schieben</span>
+        <span>Vorschau · Ziehen / 1 Finger = Drehen · Scroll / 2 Finger = Zoom &amp; Schieben</span>
         <span className="fnx-tabular" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
           <span style={{ width: 7, height: 7, borderRadius: 99, background: "#f97316", display: "inline-block" }} />
           <strong>{dimText}</strong>

@@ -38,6 +38,7 @@ export function PublicCustomizerView({
   } | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [exporting, setExporting] = React.useState<"stl" | "3mf" | null>(null);
+  const [viewportPinned, setViewportPinned] = React.useState(false);
   const [error, setError] = React.useState("");
 
   React.useEffect(() => {
@@ -198,7 +199,7 @@ export function PublicCustomizerView({
 
       {error && <Card role="alert">{error}</Card>}
 
-      <div className="fnx-editor-shell" style={{ gridTemplateColumns: "minmax(280px, 360px) minmax(0, 1fr)" }}>
+      <div className="fnx-editor-shell fnx-editor-shell--two-col">
         <aside>
           <Card>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
@@ -344,13 +345,18 @@ export function PublicCustomizerView({
           </Card>
         </aside>
 
-        <section style={{ display: "grid", gap: 12, alignContent: "start" }}>
+        <section
+          className={viewportPinned ? "is-pinned-mobile" : undefined}
+          style={{ display: "grid", gap: 12, alignContent: "start" }}
+        >
           <Viewport3D
             parts={preview?.parts || []}
             svgTopView={preview?.svgTopView}
             title={meta.title}
+            pinned={viewportPinned}
+            onTogglePin={() => setViewportPinned((v) => !v)}
           />
-          <QualityGateBanner geometry={preview as any} filePrefix={slug} />
+          {!viewportPinned && <QualityGateBanner geometry={preview as any} filePrefix={slug} />}
         </section>
       </div>
     </div>

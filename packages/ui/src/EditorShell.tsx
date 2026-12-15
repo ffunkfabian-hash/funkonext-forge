@@ -150,6 +150,7 @@ export function EditorShell({
   extraActions?: React.ReactNode;
   conflictNotice?: React.ReactNode;
 }) {
+  const [viewportPinned, setViewportPinned] = React.useState(false);
   const hasBlockers = Boolean(geometry?.issues.some((i) => i.severity === "blocker"));
   return (
     <div>
@@ -178,9 +179,19 @@ export function EditorShell({
           {parameterSlot}
         </aside>
 
-        <section aria-label="Vorschau und Maße" style={{ display: "grid", gap: 12 }}>
-          <Viewport3D parts={geometry?.parts ?? []} svgTopView={geometry?.svgTopView} title={title} />
-          {geometry && (
+        <section
+          aria-label="Vorschau und Maße"
+          className={viewportPinned ? "is-pinned-mobile" : undefined}
+          style={{ display: "grid", gap: 12 }}
+        >
+          <Viewport3D
+            parts={geometry?.parts ?? []}
+            svgTopView={geometry?.svgTopView}
+            title={title}
+            pinned={viewportPinned}
+            onTogglePin={() => setViewportPinned((v) => !v)}
+          />
+          {geometry && !viewportPinned && (
             <MeasurementDiagram title="Tatsächliche Außenmaße (druckbare Teile)" dimensionsMm={geometry.dimensionsMm} locale={locale} />
           )}
         </section>

@@ -304,7 +304,7 @@ export function StampCraftCreateView({
         </p>
       </div>
 
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+      <div className="fnx-filter-bar" role="group" aria-label="Generator-Familie filtern">
         <Button size="sm" variant={filter === "all" ? "primary" : "default"} onClick={() => setFilter("all")}>
           Alle ({templates.length})
         </Button>
@@ -1179,12 +1179,16 @@ export function BrickBuilderParameterPanel({
             style={{
               display: "grid",
               gridTemplateColumns: `repeat(${GRID_SIZE}, 1fr)`,
-              gap: 2,
+              gap: 3,
               padding: 6,
+              width: "100%",
+              maxWidth: 380,
+              margin: "0 auto",
               borderRadius: 10,
               background: "var(--fnx-surface-muted)",
               border: "1px solid var(--fnx-border)",
               userSelect: "none",
+              touchAction: "manipulation",
             }}
             role="grid"
             aria-label={`Klemmbaustein-Raster Ebene Z=${activeLayerZ}`}
