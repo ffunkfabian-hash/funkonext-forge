@@ -9,7 +9,7 @@ import {
   type MailTransport,
 } from "@funkonext/core";
 import { createApiApp } from "./app.js";
-import { injectSeoIntoHtml, resolvePublicBaseUrl, resolveRouteSeo } from "./seo.js";
+import { injectSeoIntoHtml, parseValidHttpOrigin, resolvePublicBaseUrl, resolveRouteSeo } from "./seo.js";
 
 const port = Number(process.env.PORT || 3081);
 const host = process.env.HOST || "0.0.0.0";
@@ -56,7 +56,10 @@ if (supabaseUrl && supabaseServiceKey) {
 
 // 2. Mail Transport: Brevo Free (EU) or Resend Free -> DevCaptured in dev -> Unavailable in prod without config
 let mailTransport: MailTransport;
-const publicAppUrl = process.env.PUBLIC_APP_URL?.trim() || `http://localhost:${port}`;
+const publicAppUrl =
+  parseValidHttpOrigin(process.env.PUBLIC_APP_URL) ||
+  parseValidHttpOrigin(process.env.RENDER_EXTERNAL_URL) ||
+  `http://localhost:${port}`;
 const mailFromEmail = process.env.MAIL_FROM_EMAIL?.trim() || "noreply@funkonext.local";
 const mailFromName = process.env.MAIL_FROM_NAME?.trim() || "Funkonext Forge";
 
@@ -122,7 +125,12 @@ if (existsSync(indexHtmlPath)) {
     if (req.url.startsWith("/api/")) {
       return reply.code(404).send({ code: "CORE.NOT_FOUND", message: "API-Endpunkt nicht gefunden." });
     }
-    const cleanPath = decodeURIComponent((req.url.split("?")[0] || "/").replace(/^\/+/, ""));
+    let cleanPath = (req.url.split("?")[0] || "/").replace(/^\/+/, "");
+    try {
+      cleanPath = decodeURIComponent(cleanPath);
+    } catch {
+      // Ignore malformed percent-encoding from bots/scanners
+    }
     const candidate = path.resolve(webDistDir, cleanPath);
     const safeInsideDist = candidate.startsWith(webDistDir);
 

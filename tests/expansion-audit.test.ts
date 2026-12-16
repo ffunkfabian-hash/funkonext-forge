@@ -33,7 +33,7 @@ import {
   type StampCraftParameters,
 } from "@funkonext/module-labels";
 import { createApiApp } from "../apps/api/src/app.js";
-import { injectSeoIntoHtml, resolveRouteSeo } from "../apps/api/src/seo.js";
+import { injectSeoIntoHtml, resolvePublicBaseUrl, resolveRouteSeo } from "../apps/api/src/seo.js";
 
 function makeTempEnv() {
   const dir = mkdtempSync(join(tmpdir(), "fnx-expansion-audit-"));
@@ -999,6 +999,20 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       const injected = injectSeoIntoHtml(sampleHtml, detailSeo);
       expect(injected).toContain("application/ld+json");
       expect(injected).toContain(detailSeo.canonicalUrl);
+
+      // Resilience: placeholder PUBLIC_APP_URL (<dein-render-name>) & malformed URLs must NEVER throw ERR_INVALID_URL
+      const healedBase = resolvePublicBaseUrl(
+        { "x-forwarded-proto": "https", host: "funkonext-forge.onrender.com" },
+        "https://<dein-render-name>.onrender.com"
+      );
+      expect(healedBase).toBe("https://funkonext-forge.onrender.com");
+      const fallbackBase = resolvePublicBaseUrl({}, "https://<dein-render-name>.onrender.com");
+      expect(fallbackBase).toBe("https://funkonext-forge.onrender.com");
+      const malformedRes = resolveRouteSeo(api.platform, "/collections/%E0%A4%A", "https://<dein-render-name>.onrender.com");
+      expect(malformedRes.statusCode).toBe(404);
+      expect(malformedRes.canonicalUrl).toBe("https://funkonext-forge.onrender.com/collections");
+      const doubleSlashRes = resolveRouteSeo(api.platform, "//evil.example/collections", base);
+      expect(doubleSlashRes.canonicalUrl.startsWith(base)).toBe(true);
     });
   });
 });

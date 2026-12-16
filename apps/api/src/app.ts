@@ -572,12 +572,8 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     googleEnabled: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
   }));
 
-  const resolvePublicOrigin = (req: FastifyRequest): string => {
-    if (process.env.PUBLIC_APP_URL) return process.env.PUBLIC_APP_URL.replace(/\/+$/, "");
-    const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "http").split(",")[0]!.trim();
-    const host = String(req.headers["x-forwarded-host"] || req.headers.host || "localhost:3081").split(",")[0]!.trim();
-    return `${proto}://${host}`;
-  };
+  const resolvePublicOrigin = (req: FastifyRequest): string =>
+    resolvePublicBaseUrl(req.headers, process.env.PUBLIC_APP_URL);
 
   app.get("/api/v1/auth/google", async (req, reply) => {
     const clientId = process.env.GOOGLE_CLIENT_ID;

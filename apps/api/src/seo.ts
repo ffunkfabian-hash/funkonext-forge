@@ -36,21 +36,53 @@ function escapeXml(input: string): string {
     .replace(/'/g, "&apos;");
 }
 
+const DEFAULT_PUBLIC_BASE_URL = "https://funkonext-forge.onrender.com";
+
+export function parseValidHttpOrigin(candidate?: string | null): string | null {
+  const raw = candidate?.trim();
+  if (!raw) return null;
+  if (/[<>\s"'`]|dein-|your-/i.test(raw)) return null;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (!parsed.hostname || parsed.hostname.includes("<") || parsed.hostname.includes(">")) return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+function safeDecodeUriComponent(input: string): string {
+  try {
+    return decodeURIComponent(input);
+  } catch {
+    return input;
+  }
+}
+
 export function resolvePublicBaseUrl(
   headers: Record<string, string | string[] | undefined>,
   configuredPublicUrl?: string
 ): string {
-  const configured = configuredPublicUrl?.trim();
-  if (configured && /^https?:\/\//i.test(configured) && !configured.includes("localhost")) {
-    return configured.replace(/\/+$/, "");
+  const configuredOrigin = parseValidHttpOrigin(configuredPublicUrl);
+  if (configuredOrigin && !/localhost|127\.0\.0\.1/i.test(configuredOrigin)) {
+    return configuredOrigin;
   }
-  const protoRaw = String(headers["x-forwarded-proto"] || "https").split(",")[0]!.trim();
+  const protoRaw = String(headers["x-forwarded-proto"] || "https").split(",")[0]!.trim().toLowerCase();
   const hostRaw = String(headers["x-forwarded-host"] || headers["host"] || "").split(",")[0]!.trim();
   if (hostRaw) {
-    const proto = hostRaw.startsWith("localhost") || hostRaw.startsWith("127.0.0.1") ? "http" : protoRaw || "https";
-    return `${proto}://${hostRaw}`.replace(/\/+$/, "");
+    const proto =
+      hostRaw.startsWith("localhost") || hostRaw.startsWith("127.0.0.1")
+        ? "http"
+        : protoRaw === "http" || protoRaw === "https"
+          ? protoRaw
+          : "https";
+    const headerOrigin = parseValidHttpOrigin(`${proto}://${hostRaw}`);
+    if (headerOrigin) return headerOrigin;
   }
-  return (configured || "https://funkonext-forge.onrender.com").replace(/\/+$/, "");
+  const renderOrigin = parseValidHttpOrigin(process.env.RENDER_EXTERNAL_URL);
+  if (renderOrigin) return renderOrigin;
+  return configuredOrigin || DEFAULT_PUBLIC_BASE_URL;
 }
 
 export function buildRobotsTxt(baseUrl: string): string {
@@ -140,7 +172,17 @@ export function buildSitemapXml(platform: ForgePlatform, baseUrl: string): strin
 }
 
 export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl: string): SeoMetadata {
-  const parsed = new URL(rawUrl, baseUrl);
+  const safeBaseUrl = parseValidHttpOrigin(baseUrl) || DEFAULT_PUBLIC_BASE_URL;
+  let parsed: URL;
+  try {
+    const normalizedRaw = typeof rawUrl === "string" && rawUrl.startsWith("//")
+      ? `/${rawUrl.replace(/^\/+/, "")}`
+      : rawUrl || "/";
+    parsed = new URL(normalizedRaw, safeBaseUrl);
+  } catch {
+    parsed = new URL("/", safeBaseUrl);
+  }
+  baseUrl = safeBaseUrl;
   const pathname = parsed.pathname.replace(/\/+$/, "") || "/";
   const defaultHeroImg = `${baseUrl}/api/v1/public/collections/hinge-box-klassisch/thumbnail.png?v=${THUMBNAIL_RENDER_VERSION}&size=lg`;
 
@@ -278,7 +320,7 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
 
   // Public Collection Model Detail (/collections/:slug)
   if (pathname.startsWith("/collections/")) {
-    const slug = decodeURIComponent(pathname.slice("/collections/".length));
+    const slug = safeDecodeUriComponent(pathname.slice("/collections/".length));
     const item = platform.catalog.getPublicCollectionDetail(slug);
     if (!item) {
       return {
