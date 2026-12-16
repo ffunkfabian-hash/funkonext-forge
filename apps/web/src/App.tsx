@@ -39,8 +39,11 @@ import {
   CatalogPagination,
   CollectionCategoryView,
   DiscoveryToolbar,
+  SubcategoryRail,
   getCategoryMeta,
+  type CatalogModelItem,
 } from "./CatalogCards.js";
+import { ShareModal, type ShareTarget } from "./ShareModal.js";
 
 // Code-splitting: public pages NEVER download Three.js or studio/team workspace chunks (Section 15 & 24)
 const StudioProjectView = React.lazy(() =>
@@ -69,6 +72,12 @@ const BrickBuilderCreateView = React.lazy(() =>
 );
 const GadgetsCreateView = React.lazy(() =>
   import("./GadgetsStudioView.js").then((m) => ({ default: m.GadgetsCreateView }))
+);
+const DinSignsCreateView = React.lazy(() =>
+  import("./DinAndOrganizerStudioViews.js").then((m) => ({ default: m.DinSignsCreateView }))
+);
+const OrganizerCreateView = React.lazy(() =>
+  import("./DinAndOrganizerStudioViews.js").then((m) => ({ default: m.OrganizerCreateView }))
 );
 const MemberObjectsView = React.lazy(() =>
   import("./MemberSections.js").then((m) => ({ default: m.MemberObjectsView }))
@@ -128,7 +137,7 @@ export function App() {
   const [publicCollections, setPublicCollections] = React.useState<any[]>([]);
   const [featuredCollections, setFeaturedCollections] = React.useState<any[]>([]);
   const [collectionCategories, setCollectionCategories] = React.useState<
-    Array<{ name: string; count: number; sampleSlug?: string; sampleThumbnailUrl?: string }>
+    Array<{ name: string; count: number; sampleSlug?: string; sampleThumbnailUrl?: string; subcategories?: Array<{ name: string; count: number }> }>
   >([]);
   const [collectionTotal, setCollectionTotal] = React.useState(0);
   const [collectionTotalAll, setCollectionTotalAll] = React.useState(0);
@@ -148,6 +157,11 @@ export function App() {
     if (typeof window === "undefined") return "all";
     return new URLSearchParams(window.location.search).get("category") || "all";
   });
+  const [collectionSubcategory, setCollectionSubcategory] = React.useState(() => {
+    if (typeof window === "undefined") return "all";
+    return new URLSearchParams(window.location.search).get("subcategory") || "all";
+  });
+  const [shareTarget, setShareTarget] = React.useState<ShareTarget | null>(null);
   const [collectionSort, setCollectionSort] = React.useState<"for_you" | "top" | "popular" | "newest">("for_you");
   const [detailItem, setDetailItem] = React.useState<any | null>(null);
   const [detailLoading, setDetailLoading] = React.useState(false);
@@ -183,6 +197,7 @@ export function App() {
     if (cleanPath === "/collections") {
       const sp = new URLSearchParams(rawQuery || "");
       setCollectionCategory(sp.get("category") || "all");
+      setCollectionSubcategory(sp.get("subcategory") || "all");
       setCollectionSearch(sp.get("q") || "");
       setCollectionPage(1);
     }
@@ -192,15 +207,30 @@ export function App() {
     setNotice("");
   }, []);
 
-  const openCollectionCategory = React.useCallback((catName: string) => {
+  const openCollectionCategory = React.useCallback((catName: string, subName = "all") => {
     setCollectionCategory(catName);
+    setCollectionSubcategory(catName === "all" ? "all" : subName);
     setCollectionPage(1);
-    const nextUrl = catName === "all" ? "/collections" : `/collections?category=${encodeURIComponent(catName)}`;
+    const qs = new URLSearchParams();
+    if (catName !== "all") qs.set("category", catName);
+    if (catName !== "all" && subName && subName !== "all") qs.set("subcategory", subName);
+    const nextUrl = qs.toString() ? `/collections?${qs.toString()}` : "/collections";
     if (window.location.pathname + window.location.search !== nextUrl) {
       window.history.pushState(null, "", nextUrl);
     }
     setRoute("/collections");
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
+  const openModelShare = React.useCallback((item: CatalogModelItem | any) => {
+    setShareTarget({
+      path: `/collections/${encodeURIComponent(item.slug)}`,
+      title: item.title,
+      summary: item.summary,
+      badge: item.subcategory || item.category,
+      dimensions: item.approximateDimensionsMm,
+      thumbnailUrl: item.thumbnailUrl || `/api/v1/public/collections/${encodeURIComponent(item.slug)}/thumbnail.png?v=v5`,
+    });
   }, []);
 
   React.useEffect(() => {
@@ -209,6 +239,7 @@ export function App() {
       if (window.location.pathname === "/collections") {
         const sp = new URLSearchParams(window.location.search);
         setCollectionCategory(sp.get("category") || "all");
+        setCollectionSubcategory(sp.get("subcategory") || "all");
         setCollectionSearch(sp.get("q") || "");
       }
     };
@@ -364,6 +395,7 @@ export function App() {
       try {
         const qs = new URLSearchParams();
         if (collectionCategory && collectionCategory !== "all") qs.set("category", collectionCategory);
+        if (collectionSubcategory && collectionSubcategory !== "all") qs.set("subcategory", collectionSubcategory);
         if (collectionSearch.trim()) qs.set("q", collectionSearch.trim());
         if (excludeSlug) qs.set("exclude", excludeSlug);
         const res = await apiRequest(`/public/collections/random${qs.toString() ? `?${qs.toString()}` : ""}`);
@@ -377,10 +409,10 @@ export function App() {
         setRandomBusy(false);
       }
     },
-    [randomBusy, collectionCategory, collectionSearch, navigate]
+    [randomBusy, collectionCategory, collectionSubcategory, collectionSearch, navigate]
   );
 
-  // Server-side paginated & searchable catalog loading across ALL 5,400+ real printable models (Home + Kollektionen)
+  // Server-side paginated & searchable catalog loading across ALL 6,100+ real printable models (Home + Kollektionen)
   React.useEffect(() => {
     if (route !== "/collections" && route !== "/") return;
     let cancelled = false;
@@ -388,6 +420,7 @@ export function App() {
     const timer = setTimeout(() => {
       const qs = new URLSearchParams();
       if (collectionCategory && collectionCategory !== "all") qs.set("category", collectionCategory);
+      if (collectionSubcategory && collectionSubcategory !== "all") qs.set("subcategory", collectionSubcategory);
       if (collectionSearch.trim()) qs.set("q", collectionSearch.trim());
       qs.set("sort", collectionSort);
       qs.set("page", String(collectionPage));
@@ -410,7 +443,7 @@ export function App() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [route, collectionCategory, collectionSearch, collectionSort, collectionPage, auth.authenticated]);
+  }, [route, collectionCategory, collectionSubcategory, collectionSearch, collectionSort, collectionPage, auth.authenticated]);
 
   // Direct detail loader for any deep-linked / paginated slug out of all 4,800+ models
   React.useEffect(() => {
@@ -632,6 +665,14 @@ export function App() {
                   <a className="fnx-nav-link" href="/app/create/gadgets-3d" title="3D-Körper & Gadgets (Würfel, Schach, Gyro & mehr)" aria-current={route === "/app/create/gadgets-3d" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/create/gadgets-3d"); }}>
                     <SlidersIcon />
                     <span className="fnx-nav-text">3D-Körper &amp; Gadgets</span>
+                  </a>
+                  <a className="fnx-nav-link" href="/app/create/din-signs" title="DIN-, Gefahren- & Hinweisschilder" aria-current={route === "/app/create/din-signs" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/create/din-signs"); }}>
+                    <ShieldIcon />
+                    <span className="fnx-nav-text">DIN- &amp; Hinweisschilder</span>
+                  </a>
+                  <a className="fnx-nav-link" href="/app/create/organizer" title="Gridfinity, IKEA Skådis, Kabel- & Kisten-Clips" aria-current={route === "/app/create/organizer" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/create/organizer"); }}>
+                    <GridIcon />
+                    <span className="fnx-nav-text">Gridfinity &amp; Skådis</span>
                   </a>
                   <a className="fnx-nav-link" href="/app/objects" title={t("nav.objects")} aria-current={route === "/app/objects" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/objects"); }}>
                     <RulerIcon />
@@ -860,7 +901,7 @@ export function App() {
                   </p>
                 </div>
                 <Button size="sm" onClick={() => navigate("/collections")}>
-                  Alle {collectionCategories.length || 9} Kollektionen →
+                  Alle {collectionCategories.length || 10} Kollektionen →
                 </Button>
               </div>
 
@@ -882,10 +923,11 @@ export function App() {
                 selectedCategory={collectionCategory}
                 onCategoryChange={(next) => {
                   setCollectionCategory(next);
+                  setCollectionSubcategory("all");
                   setCollectionPage(1);
                 }}
                 categoryAriaLabel="Kategorie auf Startseite filtern"
-                allCategoryLabel={`Alle ${collectionCategories.length || 9} Kategorien`}
+                allCategoryLabel={`Alle ${collectionCategories.length || 10} Kategorien`}
                 randomBusy={randomBusy}
                 onRandomClick={() => handleOpenRandomModel()}
                 viewMode={catalogViewMode}
@@ -919,6 +961,7 @@ export function App() {
                     onOpenModel={(slug) => navigate(`/collections/${slug}`)}
                     onToggleLike={handleToggleCatalogLike}
                     onToggleSave={handleToggleCatalogSave}
+                    onShare={openModelShare}
                   />
                 );
               })()}
@@ -941,7 +984,7 @@ export function App() {
                 <div className="fnx-collection-banner">
                   <div style={{ display: "grid", gap: 6, maxWidth: "68ch" }}>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-                      <Badge tone="ok">📦 {collectionCategories.length || 9} kuratierte Kollektionen</Badge>
+                      <Badge tone="ok">📦 {collectionCategories.length || 10} kuratierte Kollektionen</Badge>
                       {collectionTotalAll > 0 && (
                         <Badge>{collectionTotalAll.toLocaleString("de-DE")} druckbare 3D-Modelle</Badge>
                       )}
@@ -986,6 +1029,11 @@ export function App() {
               /* STEP 2: MODELS INSIDE CLICKED COLLECTION (OR GLOBAL SEARCH RESULTS) — VERTICAL SCROLLABLE GRID OR LIST */
               (() => {
                 const activeMeta = collectionCategory !== "all" ? getCategoryMeta(collectionCategory) : null;
+                const activeCatObj = collectionCategories.find((c) => c.name === collectionCategory);
+                const activeSubs = activeCatObj?.subcategories || [];
+                const collectionShareQs = new URLSearchParams();
+                if (collectionCategory !== "all") collectionShareQs.set("category", collectionCategory);
+                if (collectionSubcategory !== "all") collectionShareQs.set("subcategory", collectionSubcategory);
                 return (
                   <>
                     <div
@@ -1001,13 +1049,16 @@ export function App() {
                               openCollectionCategory("all");
                             }}
                           >
-                            ← Alle {collectionCategories.length || 9} Kollektionen
+                            ← Alle {collectionCategories.length || 10} Kollektionen
                           </Button>
                           <Badge tone="ok">
                             <span className="fnx-tabular">
                               {collectionTotal.toLocaleString("de-DE")} druckbare 3D-Modelle
                             </span>
                           </Badge>
+                          {collectionSubcategory !== "all" && (
+                            <Badge>{collectionSubcategory}</Badge>
+                          )}
                         </div>
                         <h1 style={{ margin: 0, fontSize: "clamp(24px, 3.2vw, 34px)", letterSpacing: "-0.025em" }}>
                           {activeMeta ? `${activeMeta.icon} ` : "🔍 "}
@@ -1019,7 +1070,36 @@ export function App() {
                           </p>
                         )}
                       </div>
+                      {collectionCategory !== "all" && (
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            setShareTarget({
+                              path: `/collections?${collectionShareQs.toString()}`,
+                              title:
+                                collectionSubcategory !== "all"
+                                  ? `${collectionCategory} · ${collectionSubcategory}`
+                                  : collectionCategory,
+                              summary: activeMeta?.description || "Kuratierte 3D-Druck-Kollektion bei Funkonext Forge.",
+                              badge: `${collectionTotal.toLocaleString("de-DE")} 3D-Modelle`,
+                              thumbnailUrl: activeCatObj?.sampleThumbnailUrl,
+                            })
+                          }
+                        >
+                          🔗 Kollektion teilen
+                        </Button>
+                      )}
                     </div>
+
+                    {collectionCategory !== "all" && activeSubs.length > 0 && (
+                      <SubcategoryRail
+                        categoryName={collectionCategory}
+                        subcategories={activeSubs}
+                        activeSubcategory={collectionSubcategory}
+                        totalInCategory={activeCatObj?.count || collectionTotal}
+                        onSelectSubcategory={(sub) => openCollectionCategory(collectionCategory, sub)}
+                      />
+                    )}
 
                     <DiscoveryToolbar
                       showSortTabs
@@ -1079,6 +1159,7 @@ export function App() {
                         onOpenModel={(slug) => navigate(`/collections/${slug}`)}
                         onToggleLike={handleToggleCatalogLike}
                         onToggleSave={handleToggleCatalogSave}
+                        onShare={openModelShare}
                         onAddToCollection={(item) =>
                           setCatalogAddColTarget({ itemType: "catalog_model", targetId: item.slug, title: item.title })
                         }
@@ -1134,10 +1215,29 @@ export function App() {
             return (
               <Card>
                 <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                  <Button size="sm" onClick={() => navigate("/collections")}>← {t("collections.back")}</Button>
-                  <Button size="sm" disabled={randomBusy} onClick={() => handleOpenRandomModel(slug)}>
-                    {randomBusy ? "🎲 Würfle …" : "🎲 Nächstes zufälliges Modell"}
-                  </Button>
+                  <div className="fnx-breadcrumb" aria-label="Pfad">
+                    <Button size="sm" onClick={() => navigate("/collections")}>← {t("collections.back")}</Button>
+                    <span>/</span>
+                    <button type="button" onClick={() => openCollectionCategory(item.category)}>
+                      {item.category}
+                    </button>
+                    {item.subcategory && item.subcategory !== item.category && (
+                      <>
+                        <span>/</span>
+                        <button type="button" onClick={() => openCollectionCategory(item.category, item.subcategory)}>
+                          {item.subcategory}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                    <Button size="sm" onClick={() => openModelShare(item)}>
+                      🔗 Teilen
+                    </Button>
+                    <Button size="sm" disabled={randomBusy} onClick={() => handleOpenRandomModel(slug)}>
+                      {randomBusy ? "🎲 Würfle …" : "🎲 Nächstes zufälliges Modell"}
+                    </Button>
+                  </div>
                 </div>
                 <div className="fnx-grid fnx-grid-2" style={{ marginTop: 16, alignItems: "center" }}>
                   <div className="fnx-preview-box" style={{ minHeight: 260 }}>
@@ -1148,7 +1248,12 @@ export function App() {
                     />
                   </div>
                   <div style={{ display: "grid", gap: 12 }}>
-                    <Badge>{item.category}</Badge>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                      <Badge>{item.category}</Badge>
+                      {item.subcategory && item.subcategory !== item.category && (
+                        <Badge tone="ok">{item.subcategory}</Badge>
+                      )}
+                    </div>
                     <h1 style={{ margin: 0 }}>{item.title}</h1>
                     <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>{item.summary}</p>
                     <div><strong>Einsatzbereich:</strong> {item.useCase}</div>
@@ -1164,6 +1269,9 @@ export function App() {
                       </Button>
                       <Button onClick={handleSaveCopy}>
                         {t("collections.customize")} →
+                      </Button>
+                      <Button onClick={() => openModelShare(item)}>
+                        🔗 Teilen
                       </Button>
                       <Button variant={item.likedByMe ? "primary" : "default"} onClick={() => handleToggleCatalogLike(slug)}>
                         ♥ {item.likesCount || 0}
@@ -1382,6 +1490,18 @@ export function App() {
               onBack={() => navigate("/app")}
             />
           )}
+          {isMember && route === "/app/create/din-signs" && (
+            <DinSignsCreateView
+              onCreated={(id) => navigate(`/app/projects/${id}`)}
+              onBack={() => navigate("/app")}
+            />
+          )}
+          {isMember && route === "/app/create/organizer" && (
+            <OrganizerCreateView
+              onCreated={(id) => navigate(`/app/projects/${id}`)}
+              onBack={() => navigate("/app")}
+            />
+          )}
           {isMember && route.startsWith("/app/projects/") && (
             <StudioProjectView
               projectId={route.replace("/app/projects/", "")}
@@ -1421,6 +1541,7 @@ export function App() {
               onLogged={(m) => setNotice(m)}
             />
           )}
+          <ShareModal target={shareTarget} onClose={() => setShareTarget(null)} />
           {isMember && route.startsWith("/app/members/") && (
             <MemberPublicProfileView
               memberId={route.replace("/app/members/", "")}

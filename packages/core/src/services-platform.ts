@@ -144,6 +144,7 @@ export interface VirtualCatalogEntry {
 export const CANONICAL_CATALOG_CATEGORIES = [
   "3D-Körper & Gadgets",
   "Beschriftungen & Schilder",
+  "Ordnung, Gridfinity, Skådis & Kabel",
   "Kleine Ersatzteile",
   "Steck- & Wechselsysteme",
   "Stempel, Walzen & Craft",
@@ -155,7 +156,8 @@ export const CANONICAL_CATALOG_CATEGORIES = [
 
 export const CATEGORY_SAMPLE_SLUGS: Record<string, string> = {
   "3D-Körper & Gadgets": "gadget-spielwuerfel-d6-snap-kaefig",
-  "Beschriftungen & Schilder": "tuerschild-einlage-140x42",
+  "Beschriftungen & Schilder": "din-warnschild-heisse-duese-3d-drucker",
+  "Ordnung, Gridfinity, Skådis & Kabel": "gridfinity-box-2x1-4u-beschriftet",
   "Kleine Ersatzteile": "bedienknopf-d-welle-6mm",
   "Steck- & Wechselsysteme": "pilzkopf-wechselanhaenger",
   "Stempel, Walzen & Craft": "makers-mark-handstempel-rund",
@@ -169,6 +171,12 @@ export function normalizeCatalogCategory(rawCategory: string, moduleId?: string)
   const c = String(rawCategory || "").trim();
   if ((CANONICAL_CATALOG_CATEGORIES as readonly string[]).includes(c)) return c;
   const low = c.toLowerCase();
+  if (moduleId === "organizer-systems" || low.includes("gridfinity") || low.includes("skådis") || low.includes("skadis") || low.includes("kabel") || low.includes("ordnung") || low.includes("schubladen")) {
+    return "Ordnung, Gridfinity, Skådis & Kabel";
+  }
+  if (moduleId === "din-signs" || low.includes("din ") || low.includes("warnschild") || low.includes("verbot") || low.includes("hinweisschild")) {
+    return "Beschriftungen & Schilder";
+  }
   if (moduleId === "gadgets-3d" || low.includes("3d-körper") || low.includes("gadget") || low.includes("würfel") || low.includes("schach") || low.includes("pfeife") || low.includes("gyro")) {
     return "3D-Körper & Gadgets";
   }
@@ -194,6 +202,76 @@ export function normalizeCatalogCategory(rawCategory: string, moduleId?: string)
     return "Sport, Verein & Fan-Wappen";
   }
   return "Beschriftungen & Schilder";
+}
+
+/** Harmonizes flagship & virtual subcategory labels so every category presents crisp, duplicate-free subcategory filter chips. */
+export function normalizeCatalogSubcategory(rawSub: string, category: string, slug = ""): string {
+  const s = String(rawSub || "").trim();
+  const sl = slug.toLowerCase();
+  if (category === "Beschriftungen & Schilder") {
+    if (s === "QR-Schilder" || s === "QR-Schild") return "QR-Schilder";
+    if (s === "Tischschilder" || s === "Tischschild") return "Tischschilder";
+    if (s === "Anhängeschilder & Nummern" || s === "Anhängeschild") return "Anhängeschilder";
+    if (s === "Einsteckschild" || s === "Einsteckschilder") return "Einsteckschilder";
+    if (s === "Türschild") return "Türschilder";
+    if (s === "Schiebeschild" || s === "Schilder & Alltag") return "Schiebeschilder (Frei/Besetzt)";
+    if (s === "Werkstatt-Schild" || s === "Flache Schilder" || s === "Fundament-Referenz") return "Werkstatt- & Flache Schilder";
+    if (s === "Schablonen") return "Schablonen";
+    if (s.startsWith("DIN ") || s === "Hinweisschilder & Alltag") return s;
+    return "Werkstatt- & Flache Schilder";
+  }
+  if (category === "3D-Körper & Gadgets") {
+    if (s === "3D-Körper & Gadgets") {
+      if (sl.includes("wuerfel")) return "Spielwürfel D6";
+      if (sl.includes("schach")) return "3D-Schachfiguren";
+      if (sl.includes("chip")) return "Einkaufswagen-Chips";
+      if (sl.includes("pfeife")) return "3D-Signalpfeifen";
+      if (sl.includes("gyro")) return "Print-in-Place Gyro-Fidgets";
+      if (sl.includes("staender")) return "Handyständer & Kabelwickler";
+    }
+    return s || "Spielwürfel D6";
+  }
+  if (category === "Steck- & Wechselsysteme") {
+    if (s === "Steck- & Wechselsysteme" || s === "Einsteckschilder") {
+      if (sl.includes("pilzkopf")) return "Pilzkopf Dual-Lock";
+      if (sl.includes("schwalbenschwanz")) return "Schwalbenschwanz";
+      if (sl.includes("bajonett")) return "Bajonett-Klick";
+      if (sl.includes("magnet")) return "Magnet-System";
+      return "Pilzkopf Dual-Lock";
+    }
+    return s;
+  }
+  if (category === "Stempel, Walzen & Craft") {
+    if (s === "Stempel & Maker's Mark") return "Maker's Mark Stempel";
+    if (s === "Plätzchen- & Knetformen") return sl.includes("knete") ? "Knete-Klappform" : "Ausstecher & Prägestempel";
+    if (s === "Muster- & Strukturwalzen") return sl.includes("praege") ? "Prägeordner + Plotter" : "Musterwalze + Plotter";
+    return s;
+  }
+  if (category === "Garten, Pflanzen & Barista") {
+    if (s === "Barista & Schablonen") return "Barista-Schablone";
+    if (s === "Pflanzen- & Hochbeet-Schilder") return "Hochbeet-Schild";
+    return s;
+  }
+  if (category === "Hinge Boxes (Klappboxen)") {
+    if (s === "Hinge Boxes (Klappboxen)") {
+      if (sl.includes("herz")) return "Herz-Schmuckbox";
+      if (sl.includes("rund")) return "Runde Münz- & Ringdose";
+      if (sl.includes("sd")) return "SD- & microSD-Tresor";
+      if (sl.includes("pille") || sl.includes("tage")) return "7-Tage Pillenbox";
+      return "Alltags-Klappbox";
+    }
+    return s;
+  }
+  if (category === "Klemmbausteine & Sets") {
+    if (s === "Klemmbausteine & Sets") {
+      if (sl.includes("set")) return "Bauset (Mehrteilig)";
+      if (sl.includes("platte")) return "Flach-Platte";
+      if (sl.includes("fliese")) return "Glatte Fliese";
+      return "Standard-Stein";
+    }
+    return s;
+  }
+  return s || category;
 }
 
 export class CatalogService {
@@ -383,6 +461,7 @@ export class CatalogService {
    */
   public queryPublicCollections(opts?: {
     category?: string;
+    subcategory?: string;
     q?: string;
     sort?: "recommended" | "for_you" | "top" | "popular" | "newest";
     page?: number;
@@ -433,7 +512,7 @@ export class CatalogService {
         summary: String(r.summary),
         useCase: String(r.use_case),
         category: cat,
-        subcategory: String(r.category),
+        subcategory: normalizeCatalogSubcategory(String(r.category), cat, slug),
         approximateDimensionsMm: String(r.approximate_dimensions_mm),
         license: String(r.license),
         publishedAt: r.published_at ? String(r.published_at) : null,
@@ -460,7 +539,7 @@ export class CatalogService {
         summary: v.summary,
         useCase: v.useCase,
         category: cat,
-        subcategory: v.subcategory || v.category,
+        subcategory: normalizeCatalogSubcategory(v.subcategory || v.category, cat, v.slug),
         approximateDimensionsMm: v.approximateDimensionsMm,
         license: v.license,
         publishedAt: v.publishedAt,
@@ -474,28 +553,45 @@ export class CatalogService {
     }
 
     const counts = new Map<string, number>();
+    const subCountsByCat = new Map<string, Map<string, number>>();
     const firstSlugByCat = new Map<string, string>();
-    for (const cat of CANONICAL_CATALOG_CATEGORIES) counts.set(cat, 0);
+    for (const cat of CANONICAL_CATALOG_CATEGORIES) {
+      counts.set(cat, 0);
+      subCountsByCat.set(cat, new Map());
+    }
     for (const item of combined) {
       counts.set(item.category, (counts.get(item.category) || 0) + 1);
       if (!firstSlugByCat.has(item.category)) firstSlugByCat.set(item.category, item.slug);
+      let subMap = subCountsByCat.get(item.category);
+      if (!subMap) {
+        subMap = new Map();
+        subCountsByCat.set(item.category, subMap);
+      }
+      subMap.set(item.subcategory, (subMap.get(item.subcategory) || 0) + 1);
     }
     const categories = Array.from(counts.entries())
       .filter(([, c]) => c > 0)
       .map(([name, count]) => {
         const sampleSlug = CATEGORY_SAMPLE_SLUGS[name] || firstSlugByCat.get(name) || "";
+        const subMap = subCountsByCat.get(name) || new Map<string, number>();
+        const subcategories = Array.from(subMap.entries())
+          .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "de"))
+          .map(([subName, subCount]) => ({ name: subName, count: subCount }));
         return {
           name,
           count,
           sampleSlug,
           sampleThumbnailUrl: sampleSlug ? buildCatalogThumbnailUrl(sampleSlug) : "",
+          subcategories,
         };
       });
 
     const catFilter = (opts?.category || "").trim();
+    const subFilter = (opts?.subcategory || "").trim();
     const q = (opts?.q || "").trim().toLowerCase();
     const filtered = combined.filter((item) => {
       if (catFilter && catFilter !== "all" && item.category !== catFilter) return false;
+      if (subFilter && subFilter !== "all" && item.subcategory !== subFilter) return false;
       if (!q) return true;
       return (
         item.title.toLowerCase().includes(q) ||
@@ -541,36 +637,35 @@ export class CatalogService {
       // Showcase diverse flagship 3D models across ALL 9 categories on Home & Page 1
       const heroOrder = new Map<string, number>([
         ["gadget-spielwuerfel-d6-snap-kaefig", 1],
-        ["gadget-schachfigur-springer-caddy", 2],
-        ["hinge-box-klassisch", 3],
-        ["klemmbaustein-set-stiftehalter", 4],
-        ["gadget-gyro-fidget-3-ringe-clip", 5],
-        ["makers-mark-handstempel-rund", 6],
-        ["pilzkopf-wechselanhaenger", 7],
-        ["gadget-einkaufschip-1eur-quick-release", 8],
-        ["pflanzenschild-erdbeere", 9],
-        ["hinge-box-herz", 10],
-        ["verein-pokal-podest-schwarz-weiss-gruen", 11],
-        ["gadget-signalpfeife-akustik-holster", 12],
-        ["plaetzchenform-herz-mit-stempel", 13],
-        ["gadget-taschen-handystaender-kabelwickler", 14],
-        ["klemmbaustein-basis-2x4", 15],
-        ["bedienknopf-d-welle-6mm", 16],
-        ["tuerschild-einlage-140x42", 17],
-        ["gadget-schachfigur-koenig-turnier", 18],
-        ["qr-informationsschild-90x48", 19],
-        ["hinge-box-rund-motiv", 20],
-        ["einsteckstopfen-12mm-oeffnung", 21],
-        ["schwalbenschwanz-wechselanhaenger", 22],
-        ["hinge-box-sd-karten", 23],
-        ["knete-klappform-stern", 24],
-        ["schiebeschild-frei-besetzt", 25],
-        ["pflanzenschild-basilikum", 26],
-        ["barista-kakaoschablone-herz", 27],
-        ["klemmbaustein-kalibrierpaar-2x2", 28],
-        ["aufsteckfuss-rechteck-20x10", 29],
+        ["din-warnschild-heisse-duese-3d-drucker", 2],
+        ["gridfinity-box-2x1-4u-beschriftet", 3],
+        ["gadget-schachfigur-springer-caddy", 4],
+        ["hinge-box-klassisch", 5],
+        ["skadis-universal-j-haken-verstaerkt", 6],
+        ["din-verbotsschild-rauchen-verboten-p002", 7],
+        ["klemmbaustein-set-stiftehalter", 8],
+        ["gadget-gyro-fidget-3-ringe-clip", 9],
+        ["kabel-clip-4-fach-schraublaschen", 10],
+        ["makers-mark-handstempel-rund", 11],
+        ["pilzkopf-wechselanhaenger", 12],
+        ["din-rettungsschild-erste-hilfe-e003", 13],
+        ["gridfinity-grundplatte-3x3-magnet", 14],
+        ["gadget-einkaufschip-1eur-quick-release", 15],
+        ["pflanzenschild-erdbeere", 16],
+        ["hinge-box-herz", 17],
+        ["verein-pokal-podest-schwarz-weiss-gruen", 18],
+        ["hinweisschild-keine-werbung-briefkasten", 19],
+        ["skadis-ablagebox-92x52-beschriftet", 20],
+        ["gadget-signalpfeife-akustik-holster", 21],
+        ["plaetzchenform-herz-mit-stempel", 22],
+        ["kisten-labelclip-eurobox-schrauben", 23],
+        ["gadget-taschen-handystaender-kabelwickler", 24],
+        ["klemmbaustein-basis-2x4", 25],
+        ["bedienknopf-d-welle-6mm", 26],
+        ["tuerschild-einlage-140x42", 27],
+        ["din-gebotsschild-schutzbrille-tragen-m004", 28],
+        ["kabel-markierfahne-3d-drucker-kabelbinder", 29],
         ["werkstatt-beschriftung-80x28", 30],
-        ["verein-stiftehalter-schwarz-weiss-gruen", 24],
       ]);
       const catCounters = new Map<string, number>();
       const catRank = new Map<string, number>();
@@ -620,8 +715,8 @@ export class CatalogService {
     };
   }
 
-  /** Picks a genuinely random published catalog model (respects optional category, search q & excludeSlug) */
-  public getRandomPublicCollection(opts?: { category?: string; q?: string; excludeSlug?: string }) {
+  /** Picks a genuinely random published catalog model (respects optional category, subcategory, search q & excludeSlug) */
+  public getRandomPublicCollection(opts?: { category?: string; subcategory?: string; q?: string; excludeSlug?: string }) {
     const dbRows = this.db.db
       .prepare(
         `SELECT slug, module_id, title, summary, use_case, category, approximate_dimensions_mm
@@ -643,34 +738,38 @@ export class CatalogService {
     for (const r of dbRows) {
       const slug = String(r.slug);
       seen.add(slug);
+      const cat = normalizeCatalogCategory(String(r.category), String(r.module_id));
       pool.push({
         slug,
         title: String(r.title),
         summary: String(r.summary),
         useCase: String(r.use_case),
-        category: normalizeCatalogCategory(String(r.category), String(r.module_id)),
-        subcategory: String(r.category),
+        category: cat,
+        subcategory: normalizeCatalogSubcategory(String(r.category), cat, slug),
         approximateDimensionsMm: String(r.approximate_dimensions_mm),
       });
     }
     for (const v of this.virtualEntries) {
       if (seen.has(v.slug)) continue;
+      const cat = normalizeCatalogCategory(v.category, v.moduleId);
       pool.push({
         slug: v.slug,
         title: v.title,
         summary: v.summary,
         useCase: v.useCase,
-        category: normalizeCatalogCategory(v.category, v.moduleId),
-        subcategory: v.subcategory || v.category,
+        category: cat,
+        subcategory: normalizeCatalogSubcategory(v.subcategory || v.category, cat, v.slug),
         approximateDimensionsMm: v.approximateDimensionsMm,
       });
     }
 
     const catFilter = (opts?.category || "").trim();
+    const subFilter = (opts?.subcategory || "").trim();
     const q = (opts?.q || "").trim().toLowerCase();
     const excl = (opts?.excludeSlug || "").trim();
     let matching = pool.filter((it) => {
       if (catFilter && catFilter !== "all" && it.category !== catFilter) return false;
+      if (subFilter && subFilter !== "all" && it.subcategory !== subFilter) return false;
       if (!q) return true;
       return (
         it.title.toLowerCase().includes(q) ||
@@ -719,13 +818,14 @@ export class CatalogService {
       .get(slug) as Record<string, unknown> | undefined;
     if (dbRow) {
       if (String(dbRow.status) !== "published") return null;
+      const cat = normalizeCatalogCategory(String(dbRow.category), String(dbRow.module_id));
       return {
         slug: String(dbRow.slug),
         title: String(dbRow.title),
         summary: String(dbRow.summary),
         useCase: String(dbRow.use_case),
-        category: normalizeCatalogCategory(String(dbRow.category), String(dbRow.module_id)),
-        subcategory: String(dbRow.category),
+        category: cat,
+        subcategory: normalizeCatalogSubcategory(String(dbRow.category), cat, String(dbRow.slug)),
         approximateDimensionsMm: String(dbRow.approximate_dimensions_mm),
         thumbnailUrl: buildCatalogThumbnailUrl(String(dbRow.slug)),
         previewSvg: this.renderRowPreview(dbRow),
@@ -738,13 +838,14 @@ export class CatalogService {
     }
     const v = this.virtualBySlug.get(slug);
     if (!v) return null;
+    const cat = normalizeCatalogCategory(v.category, v.moduleId);
     return {
       slug: v.slug,
       title: v.title,
       summary: v.summary,
       useCase: v.useCase,
-      category: normalizeCatalogCategory(v.category, v.moduleId),
-      subcategory: v.subcategory || v.category,
+      category: cat,
+      subcategory: normalizeCatalogSubcategory(v.subcategory || v.category, cat, v.slug),
       approximateDimensionsMm: v.approximateDimensionsMm,
       thumbnailUrl: buildCatalogThumbnailUrl(v.slug),
       previewSvg: renderIsometricModelPreviewSvg(v.moduleId, v.parameters as Record<string, any>, v.approximateDimensionsMm),

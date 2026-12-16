@@ -4,6 +4,7 @@ import { apiRequest } from "./api.js";
 import { DownloadIcon } from "./Icons.js";
 import { SwapTagsParameterPanel } from "./SwapTagsStudioView.js";
 import { GadgetsParameterPanel } from "./GadgetsStudioView.js";
+import { DinSignsParameterPanel, OrganizerParameterPanel } from "./DinAndOrganizerStudioViews.js";
 import {
   BrickBuilderParameterPanel,
   HingeBoxParameterPanel,
@@ -351,6 +352,16 @@ export function PublicCustomizerView({
               {/* Module 8: 3D Gadgets & Removable Holders (Dice, Chess, Tokens, Whistles, Gyro, Stands) */}
               {meta.moduleId === "gadgets-3d" && (
                 <GadgetsParameterPanel params={params} onChange={(next) => setParams(next)} />
+              )}
+
+              {/* Module 9: DIN / ISO-7010 Warning, Prohibition, Mandatory, Rescue & Info Signs */}
+              {meta.moduleId === "din-signs" && (
+                <DinSignsParameterPanel params={params} geometry={preview as any} onChange={(next) => setParams(next)} />
+              )}
+
+              {/* Module 10: Organizer Systems (Gridfinity, IKEA Skådis, Cable Clips, Tags & Drawer Clips) */}
+              {meta.moduleId === "organizer-systems" && (
+                <OrganizerParameterPanel params={params} onChange={(next) => setParams(next)} />
               )}
 
               {/* Validation summary */}

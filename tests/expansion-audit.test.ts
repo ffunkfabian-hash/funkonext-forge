@@ -22,11 +22,16 @@ import {
   BRICK_BUILDER_MODULE_ID,
   CURATED_BRICK_TEMPLATES,
   CURATED_CRAFT_TEMPLATES,
+  CURATED_DIN_SIGN_TEMPLATES,
   CURATED_GADGET_TEMPLATES,
   CURATED_HINGE_BOX_TEMPLATES,
+  CURATED_ORGANIZER_TEMPLATES,
   CURATED_SWAP_TAG_TEMPLATES,
+  DIN_PICTOGRAM_SPECS,
+  DIN_SIGNS_MODULE_ID,
   GADGETS_3D_MODULE_ID,
   HINGE_BOX_MODULE_ID,
+  ORGANIZER_MODULE_ID,
   STAMP_CRAFT_MODULE_ID,
   SWAP_TAGS_MODULE_ID,
   analyzeBrickAssembly,
@@ -455,14 +460,15 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       expect(foundation.materials.length).toBeGreaterThanOrEqual(4);
       expect(foundation.connectors.length).toBeGreaterThanOrEqual(8);
       expect(foundation.icons.length).toBeGreaterThanOrEqual(26);
+      expect(foundation.dinPictograms.length).toBe(104);
 
       const cRes = await api.app.inject({ method: "GET", url: "/api/v1/public/collections" });
       expect(cRes.statusCode).toBe(200);
       const colJson = cRes.json();
       const items = colJson.items as Array<{ slug: string; thumbnailUrl: string; previewSvg: string; category: string }>;
       expect(items.length).toBeGreaterThanOrEqual(24);
-      expect(colJson.totalAll).toBeGreaterThanOrEqual(5300);
-      expect(colJson.categories.length).toBe(9);
+      expect(colJson.totalAll).toBeGreaterThanOrEqual(6100);
+      expect(colJson.categories.length).toBe(10);
       for (const cat of colJson.categories as Array<{ name: string; count: number; sampleThumbnailUrl?: string }>) {
         expect(cat.count, `Kategorie "${cat.name}" hat unter 500 Modelle: ${cat.count}`).toBeGreaterThanOrEqual(500);
         expect(cat.sampleThumbnailUrl, `Kategorie "${cat.name}" fehlt Beispielbild`).toContain("/thumbnail.png?v=v5");
@@ -1279,5 +1285,375 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       expect(delMk.statusCode).toBe(200);
       expect(delMk.json().deleted).toBe(true);
     });
+  });
+
+  describe("Etappe 7 — DIN-/ISO-7010 Schilder, Gridfinity/Skådis/Kabel-Organizer, Unterkategorien & Teilen-QR", () => {
+    it("generates watertight multi-color STL/3MF across all 16 curated DIN & Hinweis signs with 0 blockers", async () => {
+      for (const tpl of CURATED_DIN_SIGN_TEMPLATES) {
+        const res = await api.platform.geometry.execute({
+          revisionId: `din-test:${tpl.slug}`,
+          purpose: "export",
+          moduleId: DIN_SIGNS_MODULE_ID,
+          moduleVersion: "1.0.0",
+          qualityProfile: "standard",
+          parameters: tpl.parameters as unknown as Record<string, unknown>,
+        });
+        const blockers = res.issues.filter((i) => i.severity === "blocker");
+        expect(blockers, `Blocker in DIN-Schild ${tpl.slug}: ${JSON.stringify(blockers)}`).toHaveLength(0);
+        expect(res.parts.length, `Teile fehlen in ${tpl.slug}`).toBeGreaterThanOrEqual(2);
+        const stl = exportBinaryStl(res.parts, tpl.title);
+        expect(stl.byteLength).toBeGreaterThan(200);
+        const threemf = export3mf(res.parts, {
+          title: tpl.title,
+          engineVersion: res.engineVersion,
+          inputDigest: res.inputDigest,
+        });
+        const v3 = validate3mf(threemf);
+        expect(v3.valid, `3MF ungültig für ${tpl.slug}: ${v3.errors.join(", ")}`).toBe(true);
+      }
+    });
+
+    it("generates watertight 0-blocker 3D Manifold geometry for ALL 104 ASR A1.3 / ISO 7010 & Everyday pictograms", async () => {
+      expect(DIN_PICTOGRAM_SPECS.length).toBe(104);
+      const uniqueIds = new Set(DIN_PICTOGRAM_SPECS.map((s) => s.id));
+      expect(uniqueIds.size).toBe(104);
+
+      for (const spec of DIN_PICTOGRAM_SPECS) {
+        const res = await api.platform.geometry.execute({
+          revisionId: `din-104:${spec.code}:${spec.id}`,
+          purpose: "preview",
+          moduleId: DIN_SIGNS_MODULE_ID,
+          moduleVersion: "1.0.0",
+          qualityProfile: "preview",
+          parameters: {
+            signKind: spec.group,
+            pictogram: spec.id,
+            includeCaption: false,
+            widthMm: spec.group === "info" ? 110 : 88,
+            heightMm: spec.group === "rescue" ? 72 : spec.group === "info" ? 56 : 88,
+            plateThicknessMm: 2.4,
+            reliefHeightMm: 0.8,
+            mountingKind: "none",
+            ...(spec.rescueColorHex
+              ? { materials: { plateHex: spec.rescueColorHex, borderHex: "#F8FAFC", symbolHex: "#F8FAFC" } }
+              : {}),
+          },
+        });
+        const blockers = res.issues.filter((i) => i.severity === "blocker");
+        expect(blockers, `Blocker bei ${spec.code} (${spec.id}): ${JSON.stringify(blockers)}`).toHaveLength(0);
+        expect(res.parts.length, `Teile fehlen bei ${spec.code} (${spec.id})`).toBeGreaterThanOrEqual(2);
+        const totalTris = res.parts.reduce((acc, part) => acc + (part.mesh?.indices.length ?? 0) / 3, 0);
+        expect(totalTris, `Leeres Mesh bei ${spec.code} (${spec.id})`).toBeGreaterThan(200);
+      }
+    }, 60_000);
+
+    it("generates watertight support-free STL/3MF across all 14 curated Gridfinity, Skådis & Cable organizer models", async () => {
+      for (const tpl of CURATED_ORGANIZER_TEMPLATES) {
+        const res = await api.platform.geometry.execute({
+          revisionId: `org-test:${tpl.slug}`,
+          purpose: "export",
+          moduleId: ORGANIZER_MODULE_ID,
+          moduleVersion: "1.0.0",
+          qualityProfile: "standard",
+          parameters: tpl.parameters as unknown as Record<string, unknown>,
+        });
+        const blockers = res.issues.filter((i) => i.severity === "blocker");
+        expect(blockers, `Blocker in Organizer ${tpl.slug}: ${JSON.stringify(blockers)}`).toHaveLength(0);
+        expect(res.parts.length).toBeGreaterThanOrEqual(1);
+        const stl = exportBinaryStl(res.parts, tpl.title);
+        expect(stl.byteLength).toBeGreaterThan(200);
+        const threemf = export3mf(res.parts, {
+          title: tpl.title,
+          engineVersion: res.engineVersion,
+          inputDigest: res.inputDigest,
+        });
+        const v3 = validate3mf(threemf);
+        expect(v3.valid, `3MF ungültig für ${tpl.slug}: ${v3.errors.join(", ")}`).toBe(true);
+      }
+    });
+
+    it("exposes 10 categories (>= 500 models each), subcategory filter chips & privacy-safe Share QR SVG", async () => {
+      const colRes = await api.app.inject({ method: "GET", url: "/api/v1/public/collections?limit=24" });
+      expect(colRes.statusCode).toBe(200);
+      const body = colRes.json();
+      expect(body.categories.length).toBe(10);
+      expect(body.totalAll).toBeGreaterThanOrEqual(6100);
+      for (const cat of body.categories as Array<{ name: string; count: number; subcategories: Array<{ name: string; count: number }> }>) {
+        expect(cat.count, `Kategorie ${cat.name} hat < 500 Modelle`).toBeGreaterThanOrEqual(500);
+        expect(cat.subcategories.length, `Kategorie ${cat.name} hat keine Unterkategorien`).toBeGreaterThanOrEqual(4);
+      }
+
+      // Verify all 5 DIN & Hinweis subcategories under "Beschriftungen & Schilder"
+      for (const [subName, minExpected] of [
+        ["DIN Warnschilder", 60],
+        ["DIN Verbotsschilder", 50],
+        ["DIN Gebotsschilder", 40],
+        ["DIN Rettungs- & Brandschutzschilder", 40],
+        ["Hinweisschilder & Alltag", 24],
+      ] as const) {
+        const subRes = await api.app.inject({
+          method: "GET",
+          url: `/api/v1/public/collections?category=${encodeURIComponent("Beschriftungen & Schilder")}&subcategory=${encodeURIComponent(subName)}&limit=24`,
+        });
+        expect(subRes.statusCode, `Unterkategorie ${subName} fehlgeschlagen`).toBe(200);
+        const subBody = subRes.json();
+        expect(subBody.total, `Zu wenige Modelle in ${subName}: ${subBody.total}`).toBeGreaterThanOrEqual(minExpected);
+        expect(subBody.items.every((it: any) => it.category === "Beschriftungen & Schilder" && it.subcategory === subName)).toBe(true);
+      }
+
+      // Verify Gridfinity Boxen subcategory filter under "Ordnung, Gridfinity, Skådis & Kabel"
+      const gfRes = await api.app.inject({
+        method: "GET",
+        url: `/api/v1/public/collections?category=${encodeURIComponent("Ordnung, Gridfinity, Skådis & Kabel")}&subcategory=${encodeURIComponent("Gridfinity Boxen")}&limit=24`,
+      });
+      expect(gfRes.statusCode).toBe(200);
+      expect(gfRes.json().total).toBeGreaterThanOrEqual(100);
+      expect(gfRes.json().items.every((it: any) => it.subcategory === "Gridfinity Boxen")).toBe(true);
+
+      // Verify privacy-safe Share QR SVG endpoint works and blocks external URL injection
+      const qrOk = await api.app.inject({
+        method: "GET",
+        url: "/api/v1/public/share-qr.svg?path=%2Fcollections%2Fdin-warnschild-heisse-duese-3d-drucker",
+      });
+      expect(qrOk.statusCode).toBe(200);
+      expect(qrOk.headers["content-type"]).toContain("image/svg+xml");
+      expect(qrOk.body).toContain("<svg");
+      expect(qrOk.body).toContain("<path");
+
+      const qrSanitized = await api.app.inject({
+        method: "GET",
+        url: "/api/v1/public/share-qr.svg?path=https%3A%2F%2Fevil.example%2Fphish",
+      });
+      expect(qrSanitized.statusCode).toBe(200);
+      expect(qrSanitized.body).toContain("<svg");
+    });
+  });
+
+  describe("Etappe 8 — 3D-WLAN-QR-Code, Custom-SVG-Logo (Stempel/Ausstecher/Schilder) & CSV-Serien (Organizer/DIN)", () => {
+    const GEAR_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill-rule="evenodd"><path d="M43 6 L57 6 L60 18 L70 22 L80 15 L90 25 L83 35 L87 45 L98 48 L98 62 L87 65 L83 75 L90 85 L80 95 L70 88 L60 92 L57 100 L43 100 L40 92 L30 88 L20 95 L10 85 L17 75 L13 65 L2 62 L2 48 L13 45 L17 35 L10 25 L20 15 L30 22 L40 18 Z"/><circle cx="50" cy="53" r="18"/></svg>`;
+    const THIN_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect x="10" y="10" width="80" height="80"/><rect x="0" y="96" width="100" height="0.7"/></svg>`;
+    const UNSAFE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><script>alert(1)</script><rect x="10" y="10" width="80" height="80"/></svg>`;
+
+    it("generates a digitally verified scannable 3D WiFi QR code sign with valid STL & 3MF", async () => {
+      const res = await api.platform.geometry.execute({
+        revisionId: "din-wifi-qr-test",
+        purpose: "export",
+        moduleId: DIN_SIGNS_MODULE_ID,
+        moduleVersion: "1.0.0",
+        qualityProfile: "standard",
+        parameters: {
+          signKind: "info",
+          pictogram: "wifi",
+          widthMm: 152,
+          heightMm: 74,
+          plateThicknessMm: 2.6,
+          reliefHeightMm: 0.8,
+          mountingKind: "magnet_pockets",
+          captionText: "GÄSTE-WLAN",
+          subText: "CAFE;NORD",
+          wifiQrEnabled: true,
+          wifiSsid: "Cafe;Nord:5G",
+          wifiPassword: "Kaffee,2026!",
+          wifiSecurity: "WPA",
+          wifiHidden: false,
+          materials: { plateHex: "#F8FAFC", borderHex: "#1E293B", symbolHex: "#111827" },
+        },
+      });
+      const blockers = res.issues.filter((i) => i.severity === "blocker");
+      expect(blockers, `WiFi-QR Blocker: ${JSON.stringify(blockers)}`).toHaveLength(0);
+      const qrCheck = (res.metadata as any)?.wifiQrCheck;
+      expect(qrCheck?.digitalDecodePassed).toBe(true);
+      expect(qrCheck?.moduleWidthMm).toBeGreaterThan(0.45);
+      expect(res.parts.length).toBeGreaterThanOrEqual(2);
+
+      const stl = exportBinaryStl(res.parts, "WiFi QR Sign");
+      expect(stl.byteLength).toBeGreaterThan(1000);
+      const mf = export3mf(res.parts, {
+        title: "WiFi QR Sign",
+        engineVersion: res.engineVersion,
+        inputDigest: res.inputDigest,
+      });
+      expect(validate3mf(mf).valid).toBe(true);
+    });
+
+    it("analyzes custom SVGs (safe, thin-feature warning, unsafe blocker) & extrudes custom SVG logos across stamps, cookie cutters, stencils, plant markers, embossers & DIN signs", async () => {
+      // 1. Public SVG Analyzer: valid gear OK, thin line warns, unsafe script blocks
+      const okAn = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/public/svg/analyze",
+        payload: { svgText: GEAR_SVG, targetSizeMm: 36, nozzleMm: 0.4 },
+      });
+      expect(okAn.statusCode).toBe(200);
+      expect(okAn.json().ok).toBe(true);
+      expect(okAn.json().contourCount).toBe(2);
+      expect(okAn.json().minFeatureMm).toBeGreaterThan(0.5);
+
+      const thinAn = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/public/svg/analyze",
+        payload: { svgText: THIN_SVG, targetSizeMm: 30, nozzleMm: 0.4 },
+      });
+      expect(thinAn.statusCode).toBe(200);
+      expect(thinAn.json().ok).toBe(true);
+      expect(thinAn.json().issues.some((i: any) => i.code === "LABEL.SVG_THIN_FEATURE" && i.severity === "warning")).toBe(true);
+
+      const badAn = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/public/svg/analyze",
+        payload: { svgText: UNSAFE_SVG, targetSizeMm: 36, nozzleMm: 0.4 },
+      });
+      expect(badAn.statusCode).toBe(200);
+      expect(badAn.json().ok).toBe(false);
+      expect(badAn.json().issues.some((i: any) => i.code === "LABEL.SVG_UNSAFE_CONTENT" && i.severity === "blocker")).toBe(true);
+
+      // 2. Custom SVG on DIN Info Sign
+      const dinSvgRes = await api.platform.geometry.execute({
+        revisionId: "din-custom-svg",
+        purpose: "export",
+        moduleId: DIN_SIGNS_MODULE_ID,
+        moduleVersion: "1.0.0",
+        qualityProfile: "standard",
+        parameters: {
+          signKind: "info",
+          pictogram: "info_i",
+          widthMm: 128,
+          heightMm: 54,
+          captionText: "MEINE WERKSTATT",
+          subText: "EIGENES SVG-LOGO",
+          customSvg: GEAR_SVG,
+          customSvgName: "werkstatt-zahnrad.svg",
+        },
+      });
+      expect(dinSvgRes.issues.filter((i) => i.severity === "blocker")).toHaveLength(0);
+      expect((dinSvgRes.metadata as any)?.svgImportReport?.ok).toBe(true);
+      expect(validate3mf(export3mf(dinSvgRes.parts, { title: "DIN SVG", engineVersion: dinSvgRes.engineVersion, inputDigest: dinSvgRes.inputDigest })).valid).toBe(true);
+
+      // 3. Custom SVG across all 6 motif-bearing stamp-craft families (stamps, cookie cutters, stencils, plant markers, clay molds, embossing folders)
+      const craftCases: Array<Record<string, unknown>> = [
+        { craftKind: "makers_mark", shape: "circle", diameterOrWidthMm: 44, outputMode: "head_only", primaryText: "MAKER", secondaryText: "2026" },
+        { craftKind: "cookie_cutter", shape: "circle", diameterOrWidthMm: 64, depthOrThicknessMm: 14, includeInnerStamp: true, primaryText: "KEKS" },
+        { craftKind: "barista_stencil", diameterOrWidthMm: 86, depthOrThicknessMm: 1.4, primaryText: "CAFE" },
+        { craftKind: "plant_marker", diameterOrWidthMm: 60, lengthOrHeightMm: 34, primaryText: "MINZE", secondaryText: "2026" },
+        { craftKind: "clay_mold", diameterOrWidthMm: 52, depthOrThicknessMm: 12 },
+        { craftKind: "pattern_roller", outputMode: "embossing_folder", plotterCardWidthMm: 85, plotterCardHeightMm: 55, primaryText: "STUDIO" },
+      ];
+      for (const base of craftCases) {
+        const scRes = await api.platform.geometry.execute({
+          revisionId: `craft-svg:${String(base.craftKind)}`,
+          purpose: "export",
+          moduleId: STAMP_CRAFT_MODULE_ID,
+          moduleVersion: "1.0.0",
+          qualityProfile: "standard",
+          parameters: {
+            ...base,
+            customSvg: GEAR_SVG,
+            customSvgName: "zahnrad.svg",
+          },
+        });
+        const scBlockers = scRes.issues.filter((i) => i.severity === "blocker");
+        expect(scBlockers, `Blocker bei stamp-craft SVG (${base.craftKind}): ${JSON.stringify(scBlockers)}`).toHaveLength(0);
+        expect((scRes.metadata as any)?.svgImportReport?.ok).toBe(true);
+        expect(scRes.parts.length).toBeGreaterThanOrEqual(1);
+      }
+    });
+
+    it("runs CSV batch preview & ZIP generation with partial-error isolation for Organizer clips/tags & DIN/WiFi-QR signs", async () => {
+      const reg = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/auth/register",
+        payload: { email: "csv-batch-e8@example.test", password: "TestPassword!2026", displayName: "BatchTester" },
+      });
+      expect(reg.statusCode).toBe(201);
+      await api.app.inject({ method: "POST", url: "/api/v1/auth/verify-email", payload: { token: reg.json().devVerificationToken } });
+      const login = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/auth/login",
+        payload: { email: "csv-batch-e8@example.test", password: "TestPassword!2026" },
+      });
+      const cookie = String(login.headers["set-cookie"] || "").split(";")[0]!;
+      const csrf = login.json().csrfToken as string;
+
+      // 1. Organizer cable_tag CSV batch with 1 intentionally empty/invalid row
+      const orgProj = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/projects",
+        headers: { cookie, "x-csrf-token": csrf },
+        payload: {
+          title: "Kabel-Markierer Serie",
+          moduleId: ORGANIZER_MODULE_ID,
+          moduleVersion: "1.0.0",
+          parameters: {
+            organizerFamily: "cable_tag",
+            labelWidthMm: 46,
+            labelHeightMm: 16,
+            labelText: "HDMI 1",
+          },
+        },
+      });
+      expect(orgProj.statusCode).toBe(201);
+      const orgId = orgProj.json().projectId as string;
+
+      const orgCsv = "Nummer;Beschriftung;Menge\n01;HDMI 1;1\n02;USB-C DOCK;2\n03;;1\n04;NAS LAN;1";
+      const orgPrev = await api.app.inject({
+        method: "POST",
+        url: `/api/v1/projects/${encodeURIComponent(orgId)}/csv-batch/preview`,
+        headers: { cookie, "x-csrf-token": csrf },
+        payload: { csvText: orgCsv, format: "3mf" },
+      });
+      expect(orgPrev.statusCode).toBe(200);
+      expect(orgPrev.json().validCount).toBe(3);
+      expect(orgPrev.json().invalidCount).toBe(1);
+
+      const orgRun = await api.app.inject({
+        method: "POST",
+        url: `/api/v1/projects/${encodeURIComponent(orgId)}/csv-batch/run`,
+        headers: { cookie, "x-csrf-token": csrf },
+        payload: { title: "Kabel-Tags-ZIP", format: "3mf", csvText: orgCsv },
+      });
+      expect(orgRun.statusCode).toBe(201);
+      expect(orgRun.json().succeededCount).toBe(4); // 1 + 2 + 1 valid copies
+      expect(orgRun.json().invalidRowReports.length).toBe(1);
+
+      const dlZip = await api.app.inject({
+        method: "GET",
+        url: `/api/v1/batches/${encodeURIComponent(orgRun.json().batchId)}/download`,
+        headers: { cookie },
+      });
+      expect(dlZip.statusCode).toBe(200);
+      expect(dlZip.rawPayload.subarray(0, 2).toString("ascii")).toBe("PK");
+
+      // 2. DIN + WiFi QR CSV batch
+      const dinProj = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/projects",
+        headers: { cookie, "x-csrf-token": csrf },
+        payload: {
+          title: "DIN & WLAN Serie",
+          moduleId: DIN_SIGNS_MODULE_ID,
+          moduleVersion: "1.0.0",
+          parameters: {
+            signKind: "info",
+            pictogram: "wifi",
+            widthMm: 148,
+            heightMm: 72,
+            captionText: "GÄSTE-WLAN",
+            subText: "EINFACH SCANNEN",
+          },
+        },
+      });
+      expect(dinProj.statusCode).toBe(201);
+      const dinId = dinProj.json().projectId as string;
+
+      const dinCsv = "Nummer;DIN;Haupttext;Unterzeile;WLAN;Passwort;Menge\n01;W017;HEISSE DÜSE;3D-DRUCKER;;;\n02;H004;GÄSTE-WLAN;ZIMMER 1;Gast-Zimmer-1;Hallo2026!;1";
+      const dinRun = await api.app.inject({
+        method: "POST",
+        url: `/api/v1/projects/${encodeURIComponent(dinId)}/csv-batch/run`,
+        headers: { cookie, "x-csrf-token": csrf },
+        payload: { title: "DIN-WLAN-ZIP", format: "3mf", csvText: dinCsv },
+      });
+      expect(dinRun.statusCode).toBe(201);
+      expect(dinRun.json().succeededCount).toBe(2);
+      expect(dinRun.json().failedCount).toBe(0);
+    }, 30_000);
   });
 });

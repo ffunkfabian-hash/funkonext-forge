@@ -2,6 +2,7 @@ import React from "react";
 import type { GeometryResult } from "@funkonext/contracts";
 import { Badge, Button, Card, ParameterField } from "@funkonext/ui/primitives";
 import { apiRequest } from "./api.js";
+import { SvgUploadControl } from "./SvgUploadControl.js";
 
 const PRINTER_OPTIONS = [
   { id: "bambu-a1-mini", label: "Bambu Lab A1 mini (180×180 mm · offen)" },
@@ -487,16 +488,35 @@ export function StampCraftParameterPanel({
         </ParameterField>
       </div>
 
-      {kind !== "slide_door_sign" && kind !== "pattern_roller" && (
-        <ParameterField id="sc-icon" label="Eigenes CC0-Symbol (frei von Norm-/Markenrechten)">
-          <select id="sc-icon" className="fnx-select" value={params.iconId ?? ""} onChange={(e) => set("iconId", e.target.value)}>
-            {ICON_OPTIONS.map((ic) => (
-              <option key={ic.id} value={ic.id}>
-                {ic.label}
-              </option>
-            ))}
-          </select>
-        </ParameterField>
+      {kind !== "slide_door_sign" && (kind !== "pattern_roller" || params.outputMode === "embossing_folder") && (
+        <>
+          <ParameterField id="sc-icon" label="Eigenes CC0-Symbol (frei von Norm-/Markenrechten)">
+            <select
+              id="sc-icon"
+              className="fnx-select"
+              value={params.iconId ?? ""}
+              onChange={(e) => onChange({ ...params, iconId: e.target.value, customSvg: "", customSvgName: "" })}
+            >
+              {ICON_OPTIONS.map((ic) => (
+                <option key={ic.id} value={ic.id}>
+                  {ic.label}
+                </option>
+              ))}
+            </select>
+          </ParameterField>
+          <SvgUploadControl
+            idPrefix="stamp-craft"
+            customSvg={params.customSvg}
+            customSvgName={params.customSvgName}
+            targetSizeMm={Math.max(14, Math.min(72, Number(params.diameterOrWidthMm || 42) * 0.48))}
+            helperText={
+              kind === "makers_mark" || kind === "cookie_cutter"
+                ? "Eigenes Logo (.svg) wird für den Stempel automatisch spiegelverkehrt erzeugt und vorab auf zu dünne Linien geprüft."
+                : "Eigenes Vektor-Logo (.svg, Pfade/Formen) ersetzt das Standard-Symbol inkl. Dünnlinien-Prüfung für 0,4 mm Düsen."
+            }
+            onChange={(svg, name) => onChange({ ...params, customSvg: svg, customSvgName: name })}
+          />
+        </>
       )}
 
       <div className="fnx-grid fnx-grid-2">

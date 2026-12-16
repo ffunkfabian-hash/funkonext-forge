@@ -368,3 +368,180 @@ export function parseSafeSvgGeometry(rawSvg: string, fieldPath = "/parameters/lo
     issues,
   };
 }
+
+export interface ScaledSvgPolygonsResult {
+  ok: boolean;
+  polygons: Array<Array<[number, number]>>;
+  fillRule: "evenodd" | "nonzero";
+  contourCount: number;
+  minFeatureMm: number | null;
+  minRecommendedMm: number;
+  report: Omit<SvgImportReport, "polygons">;
+  issues: StructuredIssue[];
+}
+
+function polygonAreaAndPerimeter(poly: Array<[number, number]>): { area: number; perimeter: number; minSpan: number } {
+  let area2 = 0;
+  let perimeter = 0;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!;
+    const b = poly[(i + 1) % poly.length]!;
+    area2 += a[0] * b[1] - b[0] * a[1];
+    perimeter += Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (a[0] < minX) minX = a[0];
+    if (a[1] < minY) minY = a[1];
+    if (a[0] > maxX) maxX = a[0];
+    if (a[1] > maxY) maxY = a[1];
+  }
+  return {
+    area: Math.abs(area2) / 2,
+    perimeter,
+    minSpan: Math.min(maxX - minX, maxY - minY),
+  };
+}
+
+/**
+ * Parses, validates, scales, and optionally X-mirrors a user-supplied SVG into RH_Z_UP mm polygons
+ * centered at (cx, cy) fitting within targetBoxMm × targetBoxMm, with real thin-feature printability pre-check.
+ */
+export function scaleSafeSvgPolygonsMm(input: {
+  rawSvg: string;
+  targetBoxMm: number;
+  cx?: number;
+  cy?: number;
+  mirrorX?: boolean;
+  nozzleMm?: number;
+  fieldPath?: string;
+}): ScaledSvgPolygonsResult {
+  const fieldPath = input.fieldPath ?? "/parameters/customSvg";
+  const nozzleMm = Math.max(0.2, Math.min(1.2, input.nozzleMm ?? 0.4));
+  const minRecommendedMm = Number(Math.max(0.45, nozzleMm * 1.15).toFixed(2));
+  const raw = String(input.rawSvg ?? "").trim();
+
+  if (raw.length > 120_000) {
+    const issue: StructuredIssue = {
+      code: "LABEL.SVG_TOO_LARGE",
+      severity: "blocker",
+      fieldPaths: [fieldPath],
+      messageKey: "errors.label.svgTooLarge",
+      suggestedAction: "Bitte vereinfache das SVG auf maximal 120 KB (z. B. Pfade in Inkscape reduzieren).",
+    };
+    return {
+      ok: false,
+      polygons: [],
+      fillRule: "evenodd",
+      contourCount: 0,
+      minFeatureMm: null,
+      minRecommendedMm,
+      report: {
+        ok: false,
+        imported: [],
+        converted: [],
+        rejected: ["SVG überschreitet das Limit von 120 KB."],
+        fillRule: "evenodd",
+        viewBox: null,
+        bounds: { minX: 0, minY: 0, maxX: 0, maxY: 0, width: 0, height: 0 },
+        issues: [issue],
+      },
+      issues: [issue],
+    };
+  }
+
+  const parsed = parseSafeSvgGeometry(raw, fieldPath);
+  const { polygons: rawPolys, ...reportBase } = parsed;
+  const issues: StructuredIssue[] = [...parsed.issues];
+
+  if (!parsed.ok || rawPolys.length === 0) {
+    return {
+      ok: false,
+      polygons: [],
+      fillRule: parsed.fillRule,
+      contourCount: 0,
+      minFeatureMm: null,
+      minRecommendedMm,
+      report: reportBase,
+      issues,
+    };
+  }
+
+  const MAX_CONTOURS = 250;
+  let workingPolys = rawPolys;
+  if (workingPolys.length > MAX_CONTOURS) {
+    workingPolys = workingPolys.slice(0, MAX_CONTOURS);
+    issues.push({
+      code: "LABEL.SVG_CONTOUR_LIMIT",
+      severity: "warning",
+      fieldPaths: [fieldPath],
+      messageKey: "errors.label.svgContourLimit",
+      messageParams: { maxContours: MAX_CONTOURS, totalContours: rawPolys.length },
+      suggestedAction: `Das SVG enthält ${rawPolys.length} Konturen; nur die ersten ${MAX_CONTOURS} werden für stabilen 3D-Druck verwendet.`,
+    });
+  }
+
+  const maxDim = Math.max(parsed.bounds.width, parsed.bounds.height, 1e-3);
+  const scale = Math.max(4, input.targetBoxMm) / maxDim;
+  const cx = input.cx ?? 0;
+  const cy = input.cy ?? 0;
+  const mx = input.mirrorX ? -1 : 1;
+
+  const scaledPolys: Array<Array<[number, number]>> = [];
+  let minFeatureMm = Infinity;
+
+  for (const poly of workingPolys) {
+    const transformed = poly.map(([x, y]): [number, number] => [cx + x * scale * mx, cy + y * scale]);
+    const finalPoly = input.mirrorX ? [...transformed].reverse() : transformed;
+    const stats = polygonAreaAndPerimeter(finalPoly);
+    if (stats.area < 0.015 || stats.perimeter < 0.4) continue;
+    scaledPolys.push(finalPoly);
+    // Hydraulic stroke width estimate: for a thin bar of width w and length L, 2*Area/Perimeter ≈ w
+    const estWidthMm = Math.min(stats.minSpan, (2 * stats.area) / Math.max(stats.perimeter, 1e-4) * 2);
+    if (Number.isFinite(estWidthMm) && estWidthMm > 0 && estWidthMm < minFeatureMm) {
+      minFeatureMm = estWidthMm;
+    }
+  }
+
+  if (scaledPolys.length === 0) {
+    const issue: StructuredIssue = {
+      code: "LABEL.SVG_EMPTY",
+      severity: "blocker",
+      fieldPaths: [fieldPath],
+      messageKey: "errors.label.svgEmpty",
+      suggestedAction: "Nach der Skalierung blieben keine druckbaren Flächen im SVG übrig.",
+    };
+    issues.push(issue);
+    return {
+      ok: false,
+      polygons: [],
+      fillRule: parsed.fillRule,
+      contourCount: 0,
+      minFeatureMm: null,
+      minRecommendedMm,
+      report: { ...reportBase, ok: false, issues },
+      issues,
+    };
+  }
+
+  const roundedMinFeature = Number.isFinite(minFeatureMm) ? Number(minFeatureMm.toFixed(2)) : null;
+  if (roundedMinFeature !== null && roundedMinFeature < minRecommendedMm) {
+    issues.push({
+      code: "LABEL.SVG_THIN_FEATURE",
+      severity: "warning",
+      fieldPaths: [fieldPath],
+      messageKey: "errors.label.svgThinFeature",
+      messageParams: { minFeatureMm: roundedMinFeature, minRecommendedMm },
+      suggestedAction: `Feine SVG-Struktur erkannt (~${roundedMinFeature} mm < ${minRecommendedMm} mm für ${nozzleMm} mm Düse). Vergrößere das Motiv oder verstärke dünne Linien im SVG.`,
+    });
+  }
+
+  return {
+    ok: true,
+    polygons: scaledPolys,
+    fillRule: parsed.fillRule,
+    contourCount: scaledPolys.length,
+    minFeatureMm: roundedMinFeature,
+    minRecommendedMm,
+    report: { ...reportBase, issues },
+    issues,
+  };
+}

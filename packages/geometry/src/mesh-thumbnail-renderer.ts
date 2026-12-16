@@ -403,9 +403,14 @@ function chooseCameraDirection(size: Vec3, moduleId?: string): Vec3 {
   const flatness = sz / xyMax;
   const yTall = sy > sx * 1.25;
 
-  if (moduleId === "labels" || moduleId === "core-reference-coupon") {
+  if (moduleId === "labels" || moduleId === "din-signs" || moduleId === "core-reference-coupon") {
     if (flatness > 0.32) return norm3(0.40, -0.86, 0.44);
-    return norm3(0.22, -0.60, 0.80);
+    return norm3(0.18, -0.52, 0.84);
+  }
+  if (moduleId === "organizer-systems") {
+    // 3/4 workshop product angle showing Gridfinity bins/dividers, Skådis hooks, cable slots & embossed front labels!
+    if (flatness < 0.18) return norm3(0.28, -0.64, 0.78);
+    return norm3(0.46, -0.82, 0.56);
   }
   if (moduleId === "swap-tags") {
     // Diagonal hero angle so tall strips span across the 16:10 frame (45% bigger & crisper!)

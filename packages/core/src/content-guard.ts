@@ -328,6 +328,16 @@ const IGNORED_PARAM_KEYS = new Set([
   "bodyHex",
   "accentHex",
   "holderHex",
+  "signKind",
+  "pictogram",
+  "mountingKind",
+  "plateHex",
+  "borderHex",
+  "symbolHex",
+  "organizerFamily",
+  "hookStyle",
+  "mountStyle",
+  "labelHex",
 ]);
 
 const HEX_COLOR_RX = /^#[0-9a-f]{3,8}$/i;

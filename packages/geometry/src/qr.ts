@@ -186,3 +186,52 @@ export function buildAndVerifyQrGeometry(input: QrGeometryInput): QrGeometryBuil
     issues,
   };
 }
+
+/** Synchronous, pure-SVG QR renderer for Share Cards (zero external APIs, 100% GDPR-safe) */
+export function renderShareQrSvg(payload: string): string {
+  const qr = QRCode.create(payload, { errorCorrectionLevel: "M" });
+  const n = qr.modules.size;
+  const qz = 3;
+  const total = n + qz * 2;
+  const rects: string[] = [];
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
+      if (qr.modules.get(r, c)) {
+        rects.push(`M${c + qz},${r + qz}h1v1h-1z`);
+      }
+    }
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total} ${total}" shape-rendering="crispEdges"><rect width="${total}" height="${total}" fill="#ffffff" rx="2"/><path d="${rects.join("")}" fill="#0f172a"/></svg>`;
+}
+
+export type WifiQrSecurity = "WPA" | "WEP" | "nopass";
+
+export interface WifiQrInput {
+  ssid: string;
+  password?: string;
+  security?: WifiQrSecurity;
+  hidden?: boolean;
+}
+
+/** Escapes reserved WiFi QR characters (\ ; , " :) per ZXing / Android / iOS specification. */
+function escapeWifiQrField(raw: string): string {
+  return raw.replace(/([\\;,":])/g, "\\$1");
+}
+
+/**
+ * Builds a standard smartphone-scannable WiFi QR payload string:
+ * `WIFI:T:WPA;S:<ssid>;P:<password>;H:<hidden>;;`
+ */
+export function buildWifiQrPayload(input: WifiQrInput): string {
+  const ssid = input.ssid.trim().slice(0, 64);
+  const security: WifiQrSecurity = input.security === "WEP" || input.security === "nopass" ? input.security : "WPA";
+  const password = security === "nopass" ? "" : (input.password ?? "").slice(0, 64);
+  const parts = [`T:${security}`, `S:${escapeWifiQrField(ssid)}`];
+  if (security !== "nopass" && password.length > 0) {
+    parts.push(`P:${escapeWifiQrField(password)}`);
+  }
+  if (input.hidden) {
+    parts.push("H:true");
+  }
+  return `WIFI:${parts.join(";")};;`;
+}

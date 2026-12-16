@@ -19,9 +19,16 @@ export const CATEGORY_META: Record<string, CategoryMeta> = {
   "Beschriftungen & Schilder": {
     icon: "🏷️",
     color: "#3b82f6",
-    shortTag: "Schilder & QR",
+    shortTag: "Schilder & DIN",
     description:
-      "Türschilder, Werkstatt-Etiketten, Raumnummern, Anhänger, Einsteck- & Tischschilder sowie Schablonen mit QR-Code & Mehrfarb-Einlagen.",
+      "DIN-/ISO-7010 Gefahren-, Warn-, Verbots-, Gebots-, Rettungs- & Hinweisschilder sowie Tür-, Werkstatt-, QR-, Tisch- & Frei/Besetzt-Schilder.",
+  },
+  "Ordnung, Gridfinity, Skådis & Kabel": {
+    icon: "📐",
+    color: "#0ea5e9",
+    shortTag: "Gridfinity & Skådis",
+    description:
+      "42-mm-Gridfinity-Boxen & Grundplatten, IKEA-Skådis-Haken & Ablagen, Snap-In-Kabelkämme, Kabel-Markierer & Eurobox-/Schubladen-Labelclips.",
   },
   "Kleine Ersatzteile": {
     icon: "⚙️",
@@ -93,6 +100,7 @@ export interface CategorySummary {
   count: number;
   sampleSlug?: string;
   sampleThumbnailUrl?: string;
+  subcategories?: Array<{ name: string; count: number }>;
 }
 
 export interface CatalogModelItem {
@@ -279,6 +287,53 @@ export function DiscoveryToolbar({
   );
 }
 
+export function SubcategoryRail({
+  categoryName,
+  subcategories,
+  activeSubcategory,
+  totalInCategory,
+  onSelectSubcategory,
+}: {
+  categoryName: string;
+  subcategories: Array<{ name: string; count: number }>;
+  activeSubcategory: string;
+  totalInCategory: number;
+  onSelectSubcategory: (sub: string) => void;
+}) {
+  if (!subcategories.length) return null;
+  const meta = getCategoryMeta(categoryName);
+  return (
+    <div
+      className="fnx-subcat-rail"
+      role="group"
+      aria-label={`Unterkategorien von ${categoryName}`}
+      style={{ ["--fnx-cat-color" as string]: meta.color }}
+    >
+      <button
+        type="button"
+        className={`fnx-subcat-pill${activeSubcategory === "all" ? " is-active" : ""}`}
+        aria-pressed={activeSubcategory === "all"}
+        onClick={() => onSelectSubcategory("all")}
+      >
+        <span>Alle</span>
+        <span className="fnx-subcat-count fnx-tabular">{totalInCategory.toLocaleString("de-DE")}</span>
+      </button>
+      {subcategories.map((sub) => (
+        <button
+          key={sub.name}
+          type="button"
+          className={`fnx-subcat-pill${activeSubcategory === sub.name ? " is-active" : ""}`}
+          aria-pressed={activeSubcategory === sub.name}
+          onClick={() => onSelectSubcategory(sub.name)}
+        >
+          <span>{sub.name}</span>
+          <span className="fnx-subcat-count fnx-tabular">{sub.count.toLocaleString("de-DE")}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function CollectionCategoryView({
   categories,
   viewMode,
@@ -319,7 +374,9 @@ export function CollectionCategoryView({
                     <span>{meta.icon}</span>
                     <span className="fnx-tabular">{cat.count.toLocaleString("de-DE")} Modelle</span>
                   </span>
-                  <span className="fnx-tile-dims">STL · 3MF · Supportfrei</span>
+                  <span className="fnx-tile-dims">
+                    {cat.subcategories?.length ? `${cat.subcategories.length} Unterkategorien · ` : ""}STL · 3MF
+                  </span>
                 </div>
                 <h2 className="fnx-tile-title" style={{ fontSize: 18 }}>{cat.name}</h2>
                 <p className="fnx-tile-desc">{meta.description}</p>
@@ -380,7 +437,9 @@ export function CollectionCategoryView({
               <h2 className="fnx-tile-title">{cat.name}</h2>
               <p className="fnx-tile-desc">{meta.description}</p>
               <div className="fnx-tile-footer">
-                <span className="fnx-tile-meta-tag">Kostenlos · STL &amp; 3MF</span>
+                <span className="fnx-tile-meta-tag">
+                  {cat.subcategories?.length ? `${cat.subcategories.length} Unterkategorien` : "Kostenlos · STL & 3MF"}
+                </span>
                 <span className="fnx-tile-cta-arrow">Entdecken →</span>
               </div>
             </div>
@@ -399,6 +458,7 @@ export function CatalogModelsView({
   onOpenModel,
   onToggleLike,
   onToggleSave,
+  onShare,
   onAddToCollection,
   onReport,
 }: {
@@ -409,6 +469,7 @@ export function CatalogModelsView({
   onOpenModel: (slug: string) => void;
   onToggleLike: (slug: string) => void;
   onToggleSave: (slug: string) => void;
+  onShare?: (item: CatalogModelItem) => void;
   onAddToCollection?: (item: CatalogModelItem) => void;
   onReport?: (item: CatalogModelItem) => void;
 }) {
@@ -459,6 +520,17 @@ export function CatalogModelsView({
                   >
                     ♥ <span className="fnx-tabular">{c.likesCount || 0}</span>
                   </button>
+                  {onShare && (
+                    <button
+                      type="button"
+                      className="fnx-icon-action"
+                      title="Modell teilen & Direktlink kopieren"
+                      aria-label={`${c.title} teilen`}
+                      onClick={() => onShare(c)}
+                    >
+                      🔗
+                    </button>
+                  )}
                   {isMember && (
                     <button
                       type="button"
@@ -554,6 +626,17 @@ export function CatalogModelsView({
                   3D &amp; Anpassen
                 </Button>
                 <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  {onShare && (
+                    <button
+                      type="button"
+                      className="fnx-icon-action"
+                      title="Modell teilen & Direktlink kopieren"
+                      aria-label={`${c.title} teilen`}
+                      onClick={() => onShare(c)}
+                    >
+                      🔗
+                    </button>
+                  )}
                   {isMember ? (
                     <>
                       <button

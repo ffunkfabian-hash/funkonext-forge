@@ -1,0 +1,1315 @@
+import { createHash } from "node:crypto";
+import type {
+  GeometryPart,
+  GeometryRequest,
+  GeometryResult,
+  MaterialId,
+  ModuleManifest,
+  ModuleRelease,
+  PrinterProfileId,
+  StructuredIssue,
+} from "@funkonext/contracts";
+import {
+  CORE_CONTRACT_VERSION,
+  RISK_CLASS_NOTICES,
+  computeInputDigest,
+  evaluatePrintabilityG2,
+} from "@funkonext/contracts";
+import type { ForgePlatform, RegisteredModuleImplementation } from "@funkonext/core";
+import {
+  GEOMETRY_ENGINE_VERSION,
+  buildAndVerifyQrGeometry,
+  buildGeometryPart,
+  buildTextContoursMm,
+  buildWifiQrPayload,
+  extractSolidFromManifold,
+  getManifoldWasm,
+  scaleSafeSvgPolygonsMm,
+  validateGeometryParts,
+  type WifiQrSecurity,
+} from "@funkonext/geometry";
+import {
+  DIN_PICTOGRAM_SPECS,
+  buildDinPictogramPolygons,
+  type DinPictogramId,
+  type DinSignKind,
+} from "./din-pictograms.js";
+
+export const DIN_SIGNS_MODULE_ID = "din-signs" as const;
+export const DIN_SIGNS_MODULE_VERSION = "1.0.0" as const;
+
+export type DinSignMounting = "none" | "corner_holes" | "magnet_pockets" | "hanging_top";
+
+export interface DinSignParameters {
+  printerProfileId: PrinterProfileId;
+  materialId: MaterialId;
+  signKind: DinSignKind;
+  pictogram: DinPictogramId;
+  widthMm: number;
+  heightMm: number;
+  plateThicknessMm: number;
+  reliefHeightMm: number;
+  cornerRadiusMm: number;
+  includeCaption: boolean;
+  captionText: string;
+  subText: string;
+  mountingKind: DinSignMounting;
+  holeDiameterMm: number;
+  magnetDiameterMm: number;
+  /** Optional real scannable 3D WiFi QR code directly on the sign (especially for H004 / info signs) */
+  wifiQrEnabled?: boolean;
+  wifiSsid?: string;
+  wifiPassword?: string;
+  wifiSecurity?: WifiQrSecurity;
+  wifiHidden?: boolean;
+  /** Optional user-uploaded safe vector SVG logo replacing the standard pictogram */
+  customSvg?: string;
+  customSvgName?: string;
+  materials: {
+    plateHex: string;
+    borderHex: string;
+    symbolHex: string;
+  };
+}
+
+export interface CuratedDinSignTemplate {
+  templateId: string;
+  slug: string;
+  title: string;
+  summary: string;
+  useCase: string;
+  category: "Beschriftungen & Schilder";
+  subcategory:
+    | "DIN Warnschilder"
+    | "DIN Verbotsschilder"
+    | "DIN Gebotsschilder"
+    | "DIN Rettungs- & Brandschutzschilder"
+    | "Hinweisschilder & Alltag";
+  approximateDimensionsMm: string;
+  publishToPublicCatalog: boolean;
+  parameters: DinSignParameters;
+}
+
+export const DIN_PICTOGRAM_OPTIONS: Array<{ id: DinPictogramId; label: string; group: DinSignKind }> =
+  DIN_PICTOGRAM_SPECS.map((s) => ({ id: s.id, label: s.label, group: s.group }));
+
+export const DEFAULT_DIN_SIGN_PARAMS: DinSignParameters = {
+  printerProfileId: "bambu-a1-mini",
+  materialId: "PLA",
+  signKind: "warning",
+  pictogram: "hot_surface",
+  widthMm: 92,
+  heightMm: 108,
+  plateThicknessMm: 2.6,
+  reliefHeightMm: 0.8,
+  cornerRadiusMm: 5.0,
+  includeCaption: true,
+  captionText: "HEISSE DÜSE",
+  subText: "3D-DRUCKER LÄUFT",
+  mountingKind: "corner_holes",
+  holeDiameterMm: 4.0,
+  magnetDiameterMm: 6.2,
+  materials: {
+    plateHex: "#FACC15",
+    borderHex: "#111827",
+    symbolHex: "#111827",
+  },
+};
+
+type Pt2 = [number, number];
+type Poly2 = Pt2[];
+
+function clampNum(v: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof v === "number" ? v : Number(String(v ?? "").replace(",", "."));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function normalizeHex(raw: unknown, fallback: string): string {
+  const s = String(raw || "").trim();
+  return /^#[0-9a-f]{6}$/i.test(s) ? s.toUpperCase() : fallback;
+}
+
+function defaultMaterialsForKind(kind: DinSignKind): { plateHex: string; borderHex: string; symbolHex: string } {
+  switch (kind) {
+    case "warning":
+      return { plateHex: "#FACC15", borderHex: "#111827", symbolHex: "#111827" };
+    case "prohibition":
+      return { plateHex: "#F8FAFC", borderHex: "#DC2626", symbolHex: "#111827" };
+    case "mandatory":
+      return { plateHex: "#1D4ED8", borderHex: "#F8FAFC", symbolHex: "#F8FAFC" };
+    case "rescue":
+      return { plateHex: "#15803D", borderHex: "#F8FAFC", symbolHex: "#F8FAFC" };
+    case "info":
+      return { plateHex: "#1E293B", borderHex: "#F97316", symbolHex: "#F8FAFC" };
+  }
+}
+
+export function normalizeDinSignParams(raw: Record<string, unknown>): DinSignParameters {
+  const validKinds: DinSignKind[] = ["warning", "prohibition", "mandatory", "rescue", "info"];
+  const signKind = validKinds.includes(raw.signKind as DinSignKind) ? (raw.signKind as DinSignKind) : DEFAULT_DIN_SIGN_PARAMS.signKind;
+  const validPicto = DIN_PICTOGRAM_OPTIONS.some((p) => p.id === raw.pictogram)
+    ? (raw.pictogram as DinPictogramId)
+    : DEFAULT_DIN_SIGN_PARAMS.pictogram;
+  const validMount: DinSignMounting[] = ["none", "corner_holes", "magnet_pockets", "hanging_top"];
+  const mountingKind = validMount.includes(raw.mountingKind as DinSignMounting)
+    ? (raw.mountingKind as DinSignMounting)
+    : DEFAULT_DIN_SIGN_PARAMS.mountingKind;
+  const matDefaults = defaultMaterialsForKind(signKind);
+  const rawMat = (raw.materials && typeof raw.materials === "object" ? raw.materials : {}) as Record<string, unknown>;
+  const rawWifiSec = String(raw.wifiSecurity ?? "WPA");
+  const wifiSecurity: WifiQrSecurity = rawWifiSec === "WEP" || rawWifiSec === "nopass" ? rawWifiSec : "WPA";
+  const customSvg = typeof raw.customSvg === "string" ? raw.customSvg.trim().slice(0, 120_500) : "";
+  const customSvgName = typeof raw.customSvgName === "string" ? raw.customSvgName.trim().slice(0, 80) : "";
+
+  return {
+    printerProfileId: (raw.printerProfileId as PrinterProfileId) || "bambu-a1-mini",
+    materialId: (raw.materialId as MaterialId) || "PLA",
+    signKind,
+    pictogram: validPicto,
+    widthMm: clampNum(raw.widthMm, DEFAULT_DIN_SIGN_PARAMS.widthMm, 45, 220),
+    heightMm: clampNum(raw.heightMm, DEFAULT_DIN_SIGN_PARAMS.heightMm, 36, 220),
+    plateThicknessMm: clampNum(raw.plateThicknessMm, DEFAULT_DIN_SIGN_PARAMS.plateThicknessMm, 1.6, 8.0),
+    reliefHeightMm: clampNum(raw.reliefHeightMm, DEFAULT_DIN_SIGN_PARAMS.reliefHeightMm, 0.4, 2.5),
+    cornerRadiusMm: clampNum(raw.cornerRadiusMm, DEFAULT_DIN_SIGN_PARAMS.cornerRadiusMm, 1.5, 16.0),
+    includeCaption: raw.includeCaption === undefined ? true : Boolean(raw.includeCaption),
+    captionText: String(raw.captionText ?? "").trim().slice(0, 32),
+    subText: String(raw.subText ?? "").trim().slice(0, 36),
+    mountingKind,
+    holeDiameterMm: clampNum(raw.holeDiameterMm, 4.0, 2.5, 8.0),
+    magnetDiameterMm: clampNum(raw.magnetDiameterMm, 6.2, 4.0, 12.4),
+    wifiQrEnabled: Boolean(raw.wifiQrEnabled),
+    wifiSsid: String(raw.wifiSsid ?? "").trim().slice(0, 64),
+    wifiPassword: String(raw.wifiPassword ?? "").slice(0, 64),
+    wifiSecurity,
+    wifiHidden: Boolean(raw.wifiHidden),
+    ...(customSvg ? { customSvg, customSvgName: customSvgName || "eigenes-logo.svg" } : {}),
+    materials: {
+      plateHex: normalizeHex(rawMat.plateHex, matDefaults.plateHex),
+      borderHex: normalizeHex(rawMat.borderHex, matDefaults.borderHex),
+      symbolHex: normalizeHex(rawMat.symbolHex, matDefaults.symbolHex),
+    },
+  };
+}
+
+export function validateDinSignParameters(raw: Record<string, unknown>): StructuredIssue[] {
+  const issues: StructuredIssue[] = [];
+  const p = normalizeDinSignParams(raw);
+  if (p.mountingKind === "magnet_pockets" && p.plateThicknessMm < 2.6) {
+    issues.push({
+      code: "SIGN.MAGNET_PLATE_TOO_THIN",
+      severity: "warning",
+      fieldPaths: ["plateThicknessMm"],
+      messageKey: "errors.sign.magnetPlateTooThin",
+      suggestedAction: "Für rückseitige Magnettaschen mindestens 2,6 mm Grundplatte wählen (wird automatisch auf sichere Restwand begrenzt).",
+    });
+  }
+  if (p.widthMm < 45 || p.widthMm > 220) {
+    issues.push({
+      code: "SIGN.WIDTH_OUT_OF_RANGE",
+      severity: "blocker",
+      fieldPaths: ["widthMm"],
+      messageKey: "errors.sign.widthOutOfRange",
+      suggestedAction: "Schildbreite zwischen 45 mm und 220 mm wählen.",
+    });
+  }
+  return issues;
+}
+
+// === 2D POLYGON PRIMITIVES (ALL CCW-WOUND) ===
+
+function signedArea(poly: Poly2): number {
+  let a = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const [x1, y1] = poly[i]!;
+    const [x2, y2] = poly[(i + 1) % poly.length]!;
+    a += x1 * y2 - x2 * y1;
+  }
+  return a * 0.5;
+}
+
+function ensureCCW(poly: Poly2): Poly2 {
+  return signedArea(poly) < 0 ? [...poly].reverse() : poly;
+}
+
+function ensureCW(poly: Poly2): Poly2 {
+  return signedArea(poly) > 0 ? [...poly].reverse() : poly;
+}
+
+function rectPoly(cx: number, cy: number, w: number, h: number): Poly2 {
+  const hw = w / 2;
+  const hh = h / 2;
+  return [
+    [cx - hw, cy - hh],
+    [cx + hw, cy - hh],
+    [cx + hw, cy + hh],
+    [cx - hw, cy + hh],
+  ];
+}
+
+function roundedRectPoly(cx: number, cy: number, w: number, h: number, rRaw: number, segs = 8): Poly2 {
+  const hw = w / 2;
+  const hh = h / 2;
+  const r = Math.max(0.002, Math.min(rRaw, hw * 0.92, hh * 0.92));
+  const corners: Array<[number, number, number, number]> = [
+    [cx + hw - r, cy - hh + r, -Math.PI / 2, 0],
+    [cx + hw - r, cy + hh - r, 0, Math.PI / 2],
+    [cx - hw + r, cy + hh - r, Math.PI / 2, Math.PI],
+    [cx - hw + r, cy - hh + r, Math.PI, Math.PI * 1.5],
+  ];
+  const pts: Poly2 = [];
+  for (const [ox, oy, a0, a1] of corners) {
+    for (let i = 0; i <= segs; i++) {
+      const a = a0 + ((a1 - a0) * i) / segs;
+      pts.push([ox + Math.cos(a) * r, oy + Math.sin(a) * r]);
+    }
+  }
+  return ensureCCW(pts);
+}
+
+function circlePoly(cx: number, cy: number, r: number, segs = 40): Poly2 {
+  const pts: Poly2 = [];
+  for (let i = 0; i < segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+  }
+  return ensureCCW(pts);
+}
+
+function rotatedRectPoly(cx: number, cy: number, w: number, h: number, deg: number): Poly2 {
+  const rad = (deg * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  return rectPoly(0, 0, w, h).map(([x, y]) => [cx + x * c - y * s, cy + x * s + y * c]);
+}
+
+/** Smoothly rounded equilateral triangle centered horizontally at cx, with bottom edge at yBottom and height h */
+function roundedTrianglePoly(cx: number, yBottom: number, width: number, cornerR: number, segs = 10): Poly2 {
+  const h = (width * Math.sqrt(3)) / 2;
+  // Incircle / vertex fillet geometry: vertex center inset from corner along angle bisector by 2 * r
+  const r = Math.max(0.4, Math.min(cornerR, width * 0.14));
+  const vTop: Pt2 = [cx, yBottom + h];
+  const vLeft: Pt2 = [cx - width / 2, yBottom];
+  const vRight: Pt2 = [cx + width / 2, yBottom];
+
+  // Center of each corner fillet circle (distance from vertex along inward bisector = r / sin(30°) = 2*r)
+  const cTop: Pt2 = [vTop[0], vTop[1] - 2 * r];
+  const cLeft: Pt2 = [vLeft[0] + r * Math.sqrt(3), vLeft[1] + r];
+  const cRight: Pt2 = [vRight[0] - r * Math.sqrt(3), vRight[1] + r];
+
+  const arcs: Array<[Pt2, number, number]> = [
+    [cRight, -Math.PI / 2, Math.PI / 6],
+    [cTop, Math.PI / 6, (5 * Math.PI) / 6],
+    [cLeft, (5 * Math.PI) / 6, (3 * Math.PI) / 2],
+  ];
+  const pts: Poly2 = [];
+  for (const [[ox, oy], a0, a1] of arcs) {
+    for (let i = 0; i <= segs; i++) {
+      const a = a0 + ((a1 - a0) * i) / segs;
+      pts.push([ox + Math.cos(a) * r, oy + Math.sin(a) * r]);
+    }
+  }
+  return ensureCCW(pts);
+}
+
+export async function buildDinSignGeometry(req: GeometryRequest): Promise<GeometryResult> {
+  const started = Date.now();
+  const p = normalizeDinSignParams(req.parameters);
+  const issues = validateDinSignParameters(req.parameters);
+  const inputDigest = computeInputDigest(p as unknown as Record<string, unknown>);
+
+  const wasm = await getManifoldWasm();
+  const { Manifold, CrossSection } = wasm;
+
+  const tBase = p.plateThicknessMm;
+  const hRelief = p.reliefHeightMm;
+  const zTop = tBase + hRelief;
+
+  const toManifold = (polys: Poly2[], zStart: number, height: number): any | null => {
+    const valid = polys.filter((pl) => pl.length >= 3 && Math.abs(signedArea(pl)) > 0.01);
+    if (!valid.length) return null;
+    const cs = CrossSection.nonZero(valid.map(ensureCCW));
+    const m = cs.extrude(height, 1);
+    cs.delete();
+    if (zStart !== 0) {
+      const moved = m.translate([0, 0, zStart]);
+      m.delete();
+      return moved;
+    }
+    return m;
+  };
+
+  const subtractPolys = (posPolys: Poly2[], cutPolys: Poly2[], zStart: number, height: number): any | null => {
+    let body = toManifold(posPolys, zStart, height);
+    if (!body) return null;
+    if (cutPolys.length > 0) {
+      const cutM = toManifold(cutPolys, zStart - 0.1, height + 0.2);
+      if (cutM) {
+        const next = body.subtract(cutM);
+        body.delete();
+        cutM.delete();
+        body = next;
+      }
+    }
+    return body;
+  };
+
+  const parts: GeometryPart[] = [];
+  const platePolys: Poly2[] = [];
+  const borderRings: Array<{ outer: Poly2; inner?: Poly2 }> = [];
+  const symbolAddPolys: Poly2[] = [];
+  const symbolCutPolys: Poly2[] = [];
+  const symbolOverlayPolys: Poly2[] = [];
+  const holeCenters: Pt2[] = [];
+
+  const hasCaption = p.includeCaption && (p.captionText.length > 0 || p.subText.length > 0);
+  const captionH = hasCaption ? (p.subText.length > 0 ? 28 : 20) : 0;
+
+  let pictoCx = 0;
+  let pictoCy = 0;
+  let pictoScale = 22;
+  let captionCenterX = 0;
+  let captionCenterY = 0;
+  let captionBoxW = p.widthMm - 10;
+  let captionBoxH = captionH;
+  let totalW = p.widthMm;
+  let totalH = p.heightMm;
+
+  if (p.signKind === "warning") {
+    const triW = p.widthMm;
+    const triH = (triW * Math.sqrt(3)) / 2;
+    const triYBottom = hasCaption ? captionH - triH * 0.5 + 1.5 : -triH * 0.5;
+    const cr = Math.min(p.cornerRadiusMm, triW * 0.1);
+    platePolys.push(roundedTrianglePoly(0, triYBottom, triW, cr, 10));
+
+    const insetOuter = Math.max(1.8, triW * 0.025);
+    const bandW = Math.max(3.4, triW * 0.052);
+    const bOut = roundedTrianglePoly(0, triYBottom + insetOuter, triW - insetOuter * 2 * Math.sqrt(3), Math.max(1.2, cr * 0.72), 10);
+    const bIn = roundedTrianglePoly(
+      0,
+      triYBottom + insetOuter + bandW,
+      triW - (insetOuter + bandW) * 2 * Math.sqrt(3),
+      Math.max(0.8, cr * 0.45),
+      10
+    );
+    borderRings.push({ outer: bOut, inner: ensureCW(bIn) });
+
+    pictoCx = 0;
+    pictoCy = triYBottom + triH * 0.36;
+    pictoScale = triW * 0.215;
+
+    if (hasCaption) {
+      const capY = triYBottom - captionH * 0.5 + 1.0;
+      const capW = triW;
+      platePolys.push(roundedRectPoly(0, capY, capW, captionH + 3.0, Math.min(4.0, cr), 6));
+      borderRings.push({
+        outer: roundedRectPoly(0, capY, capW - insetOuter * 2, captionH - insetOuter * 1.4, 2.6, 5),
+        inner: ensureCW(roundedRectPoly(0, capY, capW - insetOuter * 2 - 4.4, captionH - insetOuter * 1.4 - 4.4, 1.5, 5)),
+      });
+      captionCenterX = 0;
+      captionCenterY = capY;
+      captionBoxW = capW - 14;
+      captionBoxH = captionH - 6;
+    }
+
+    totalW = triW;
+    totalH = triH + (hasCaption ? captionH : 0);
+    if (p.mountingKind === "corner_holes") {
+      if (hasCaption) {
+        holeCenters.push([-triW * 0.42, triYBottom - captionH + 5.5], [triW * 0.42, triYBottom - captionH + 5.5], [0, triYBottom + triH - 7.5]);
+      } else {
+        holeCenters.push([0, triYBottom + triH - 7.5], [-triW * 0.36, triYBottom + 5.5], [triW * 0.36, triYBottom + 5.5]);
+      }
+    } else if (p.mountingKind === "hanging_top") {
+      holeCenters.push([0, triYBottom + triH - 6.8]);
+    } else if (p.mountingKind === "magnet_pockets") {
+      holeCenters.push([-triW * 0.22, triYBottom + triH * 0.28], [triW * 0.22, triYBottom + triH * 0.28], [0, triYBottom + triH * 0.62]);
+    }
+  } else if (p.signKind === "prohibition" || p.signKind === "mandatory") {
+    const diam = p.widthMm;
+    const R = diam / 2;
+    const discCy = hasCaption ? captionH * 0.5 - 1.5 : 0;
+    platePolys.push(circlePoly(0, discCy, R, 48));
+
+    const inset = Math.max(1.8, diam * 0.025);
+    const ringW = p.signKind === "prohibition" ? Math.max(5.5, diam * 0.105) : Math.max(2.6, diam * 0.042);
+    borderRings.push({ outer: circlePoly(0, discCy, R - inset, 44), inner: ensureCW(circlePoly(0, discCy, R - inset - ringW, 44)) });
+
+    if (p.signKind === "prohibition") {
+      borderRings.push({ outer: rotatedRectPoly(0, discCy, (R - inset - ringW * 0.45) * 1.92, Math.max(4.6, ringW * 0.85), -45) });
+    }
+
+    pictoCx = 0;
+    pictoCy = discCy;
+    pictoScale = (R - inset - ringW) * 0.68;
+
+    if (hasCaption) {
+      const capY = discCy - R - captionH * 0.5 + 3.8;
+      const capW = diam;
+      platePolys.push(roundedRectPoly(0, capY, capW, captionH + 6.0, Math.min(4.5, p.cornerRadiusMm), 6));
+      borderRings.push({
+        outer: roundedRectPoly(0, capY, capW - inset * 2, captionH - 2.4, 3.0, 5),
+        inner: ensureCW(roundedRectPoly(0, capY, capW - inset * 2 - 4.0, captionH - 6.4, 1.8, 5)),
+      });
+      captionCenterX = 0;
+      captionCenterY = capY;
+      captionBoxW = capW - 14;
+      captionBoxH = captionH - 7;
+    }
+
+    totalW = diam;
+    totalH = diam + (hasCaption ? captionH - 1 : 0);
+    if (p.mountingKind === "corner_holes") {
+      if (hasCaption) {
+        holeCenters.push([0, discCy + R - 5.2], [-diam * 0.42, discCy - R - captionH + 6.8], [diam * 0.42, discCy - R - captionH + 6.8]);
+      } else {
+        holeCenters.push([0, discCy + R - 5.2], [0, discCy - R + 5.2]);
+      }
+    } else if (p.mountingKind === "hanging_top") {
+      holeCenters.push([0, discCy + R - 5.0]);
+    } else if (p.mountingKind === "magnet_pockets") {
+      holeCenters.push([-R * 0.45, discCy], [R * 0.45, discCy]);
+    }
+  } else if (p.signKind === "rescue") {
+    const w = p.widthMm;
+    const h = hasCaption ? Math.max(p.heightMm, 62) : Math.max(p.heightMm, w * 0.85);
+    const cr = Math.min(p.cornerRadiusMm, Math.min(w, h) * 0.14);
+    platePolys.push(roundedRectPoly(0, 0, w, h, cr, 8));
+
+    const inset = 2.6;
+    const frameW = 2.6;
+    borderRings.push({
+      outer: roundedRectPoly(0, 0, w - inset * 2, h - inset * 2, Math.max(1.4, cr - 1.5), 7),
+      inner: ensureCW(roundedRectPoly(0, 0, w - (inset + frameW) * 2, h - (inset + frameW) * 2, Math.max(0.8, cr - 3.0), 7)),
+    });
+
+    if (hasCaption && w >= h * 1.25) {
+      pictoCx = -w * 0.27;
+      pictoCy = 0;
+      pictoScale = Math.min(w * 0.17, h * 0.34);
+      captionCenterX = w * 0.15;
+      captionCenterY = 0;
+      captionBoxW = w * 0.56;
+      captionBoxH = h - 18;
+    } else if (hasCaption) {
+      pictoCx = 0;
+      pictoCy = h * 0.14;
+      pictoScale = Math.min(w * 0.26, h * 0.23);
+      captionCenterX = 0;
+      captionCenterY = -h * 0.28;
+      captionBoxW = w - 18;
+      captionBoxH = h * 0.28;
+    } else {
+      pictoCx = 0;
+      pictoCy = 0;
+      pictoScale = Math.min(w, h) * 0.32;
+    }
+
+    totalW = w;
+    totalH = h;
+    if (p.mountingKind === "corner_holes") {
+      const mx = w / 2 - 6.8;
+      const my = h / 2 - 6.8;
+      holeCenters.push([-mx, my], [mx, my], [-mx, -my], [mx, -my]);
+    } else if (p.mountingKind === "hanging_top") {
+      holeCenters.push([0, h / 2 - 6.0]);
+    } else if (p.mountingKind === "magnet_pockets") {
+      holeCenters.push([-w * 0.3, 0], [w * 0.3, 0]);
+    }
+  } else {
+    const w = Math.max(p.widthMm, 80);
+    const h = Math.max(p.heightMm, 42);
+    const cr = Math.min(p.cornerRadiusMm, Math.min(w, h) * 0.18);
+    platePolys.push(roundedRectPoly(0, 0, w, h, cr, 8));
+
+    const inset = 2.4;
+    const frameW = 2.4;
+    borderRings.push({
+      outer: roundedRectPoly(0, 0, w - inset * 2, h - inset * 2, Math.max(1.2, cr - 1.2), 7),
+      inner: ensureCW(roundedRectPoly(0, 0, w - (inset + frameW) * 2, h - (inset + frameW) * 2, Math.max(0.8, cr - 2.6), 7)),
+    });
+
+    const iconZoneW = p.wifiQrEnabled
+      ? Math.min(h - (inset + frameW) * 2 - 4, w * 0.42)
+      : Math.min(h * 0.72, w * 0.28);
+    pictoCx = -w / 2 + inset + frameW + iconZoneW * 0.52 + 2.5;
+    pictoCy = 0;
+    pictoScale = p.wifiQrEnabled ? iconZoneW * 0.5 : iconZoneW * 0.36;
+
+    borderRings.push({ outer: rectPoly(pictoCx + iconZoneW * 0.55, 0, 1.6, h - 18) });
+
+    captionCenterX = (pictoCx + iconZoneW * 0.60 + (w / 2 - inset - frameW - 3)) * 0.5;
+    captionCenterY = 0;
+    captionBoxW = Math.max(24, w / 2 - inset - frameW - (pictoCx + iconZoneW * 0.64) - 3);
+    captionBoxH = h - 16;
+
+    totalW = w;
+    totalH = h;
+    if (p.mountingKind === "corner_holes") {
+      const mx = w / 2 - 6.8;
+      const my = h / 2 - 6.8;
+      holeCenters.push([-mx, my], [mx, my], [-mx, -my], [mx, -my]);
+    } else if (p.mountingKind === "hanging_top") {
+      holeCenters.push([0, h / 2 - 5.8]);
+    } else if (p.mountingKind === "magnet_pockets") {
+      holeCenters.push([-w * 0.32, 0], [w * 0.32, 0]);
+    }
+  }
+
+  let wifiQrCheck: Record<string, unknown> | null = null;
+  let svgImportReport: Record<string, unknown> | null = null;
+  let customSvgPolys: Poly2[] | null = null;
+  let customSvgFillRule: "evenodd" | "nonzero" = "evenodd";
+
+  if (p.wifiQrEnabled) {
+    const ssid = p.wifiSsid?.trim() || "Gaeste-WLAN";
+    const wifiPayload = buildWifiQrPayload({
+      ssid,
+      password: p.wifiPassword ?? "",
+      security: p.wifiSecurity ?? "WPA",
+      hidden: Boolean(p.wifiHidden),
+    });
+    const qrFrameMm = Math.max(22, Number((pictoScale * 1.96).toFixed(2)));
+    const qrRes = buildAndVerifyQrGeometry({
+      id: "din-wifi-qr",
+      payloadKind: "text",
+      payload: wifiPayload,
+      errorCorrection: "M",
+      frame: { xMm: pictoCx, yMm: pictoCy, widthMm: qrFrameMm, heightMm: qrFrameMm, rotationDeg: 0 },
+      nozzleMm: 0.4,
+      fieldPathPrefix: "/parameters/wifiQr",
+    });
+    issues.push(...qrRes.issues);
+    for (const sq of qrRes.polygons) {
+      symbolAddPolys.push(ensureCCW(sq));
+    }
+    wifiQrCheck = {
+      ssid,
+      security: p.wifiSecurity ?? "WPA",
+      payloadLength: wifiPayload.length,
+      moduleCountN: qrRes.moduleCountN,
+      moduleWidthMm: qrRes.moduleWidthMm,
+      quietZoneModules: qrRes.quietZoneModules,
+      frameMm: qrFrameMm,
+      digitalDecodePassed: qrRes.digitalDecodePassed,
+    };
+  } else if (p.customSvg && p.customSvg.trim().length > 0) {
+    const svgRes = scaleSafeSvgPolygonsMm({
+      rawSvg: p.customSvg,
+      targetBoxMm: pictoScale * 1.85,
+      cx: pictoCx,
+      cy: pictoCy,
+      mirrorX: false,
+      nozzleMm: 0.4,
+      fieldPath: "/parameters/customSvg",
+    });
+    issues.push(...svgRes.issues);
+    svgImportReport = {
+      ok: svgRes.ok,
+      filename: p.customSvgName || "eigenes-logo.svg",
+      contourCount: svgRes.contourCount,
+      minFeatureMm: svgRes.minFeatureMm,
+      minRecommendedMm: svgRes.minRecommendedMm,
+      imported: svgRes.report.imported,
+      converted: svgRes.report.converted,
+      rejected: svgRes.report.rejected,
+    };
+    if (svgRes.ok && svgRes.polygons.length > 0) {
+      customSvgPolys = svgRes.polygons;
+      customSvgFillRule = svgRes.fillRule;
+      symbolAddPolys.push(...svgRes.polygons.map(ensureCCW));
+    }
+  } else {
+    const picto = buildDinPictogramPolygons(p.pictogram, pictoCx, pictoCy, pictoScale);
+    symbolAddPolys.push(...picto.add);
+    symbolCutPolys.push(...picto.cut);
+    symbolOverlayPolys.push(...picto.overlay);
+  }
+
+  // Build crisp OpenType text contours fitted cleanly into captionBoxW
+  const textPolys: Poly2[] = [];
+  const addTextLine = (txt: string, cx: number, cy: number, maxW: number, targetSizeMm: number) => {
+    const clean = txt.trim();
+    if (!clean) return;
+    const probe = buildTextContoursMm(clean, targetSizeMm);
+    if (!probe.polygons.length) return;
+    const bw = Math.max(1e-3, probe.boundsMm.maxX - probe.boundsMm.minX);
+    const bh = Math.max(1e-3, probe.boundsMm.maxY - probe.boundsMm.minY);
+    const scale = Math.min(1, Math.max(16, maxW) / bw);
+    const built = scale < 0.99 ? buildTextContoursMm(clean, Math.max(3.2, targetSizeMm * scale)) : probe;
+    const fw = built.boundsMm.maxX - built.boundsMm.minX;
+    const fh = built.boundsMm.maxY - built.boundsMm.minY;
+    const ox = cx - (built.boundsMm.minX + fw / 2);
+    const oy = cy - (built.boundsMm.minY + fh / 2);
+    void bh;
+    for (const poly of built.polygons) {
+      if (poly.length >= 3) {
+        textPolys.push(poly.map(([x, y]) => [x + ox, y + oy]));
+      }
+    }
+  };
+
+  if (hasCaption || p.signKind === "info") {
+    const mainTxt = p.captionText || (p.signKind === "info" ? "HINWEIS" : "");
+    const subTxt = p.subText;
+    if (mainTxt && subTxt) {
+      const mainSize = Math.min(10.5, captionBoxH * 0.38);
+      const subSize = Math.min(7.2, captionBoxH * 0.27);
+      const lineOffset = Math.min(captionBoxH * 0.22, mainSize * 0.82);
+      addTextLine(mainTxt, captionCenterX, captionCenterY + lineOffset, captionBoxW, mainSize);
+      addTextLine(subTxt, captionCenterX, captionCenterY - lineOffset, captionBoxW, subSize);
+    } else if (mainTxt) {
+      const mainSize = Math.min(11.5, captionBoxH * 0.54);
+      addTextLine(mainTxt, captionCenterX, captionCenterY, captionBoxW, mainSize);
+    }
+  }
+
+  let baseM = toManifold(platePolys, 0, tBase);
+  if (!baseM) {
+    throw new Error("SIGN.EMPTY_GEOMETRY: Grundplatte konnte nicht erzeugt werden.");
+  }
+
+  if (holeCenters.length > 0 && (p.mountingKind === "corner_holes" || p.mountingKind === "hanging_top")) {
+    const rHole = p.holeDiameterMm / 2;
+    const drills = holeCenters.map(([hx, hy]) => Manifold.cylinder(zTop + 2.0, rHole, rHole, 24).translate([hx, hy, -1.0]));
+    const drillUnion = Manifold.union(drills);
+    drills.forEach((d) => d.delete());
+    const nextBase = baseM.subtract(drillUnion);
+    baseM.delete();
+    drillUnion.delete();
+    baseM = nextBase;
+  } else if (holeCenters.length > 0 && p.mountingKind === "magnet_pockets") {
+    const rMag = p.magnetDiameterMm / 2;
+    const pocketDepth = Math.min(2.1, Math.max(1.2, tBase - 0.8));
+    const pockets = holeCenters.map(([hx, hy]) => Manifold.cylinder(pocketDepth + 0.2, rMag, rMag, 28).translate([hx, hy, -0.1]));
+    const pocketUnion = Manifold.union(pockets);
+    pockets.forEach((d) => d.delete());
+    const nextBase = baseM.subtract(pocketUnion);
+    baseM.delete();
+    pocketUnion.delete();
+    baseM = nextBase;
+  }
+
+  parts.push(
+    buildGeometryPart("sign_plate", "Schild-Grundplatte", "body", extractSolidFromManifold(baseM), p.materials.plateHex, ["sign_plate"])
+  );
+
+  let borderM: any | null = null;
+  if (borderRings.length > 0) {
+    const ringSolids: any[] = [];
+    for (const r of borderRings) {
+      const cs = r.inner ? CrossSection.evenOdd([r.outer, r.inner]) : CrossSection.nonZero([ensureCCW(r.outer)]);
+      ringSolids.push(cs.extrude(hRelief, 1).translate([0, 0, tBase]));
+      cs.delete();
+    }
+    borderM = ringSolids.length === 1 ? ringSolids[0]! : Manifold.union(ringSolids);
+    if (ringSolids.length > 1) ringSolids.forEach((s) => s.delete());
+    if (holeCenters.length > 0 && (p.mountingKind === "corner_holes" || p.mountingKind === "hanging_top")) {
+      const rHole = p.holeDiameterMm / 2 + 0.4;
+      const drills = holeCenters.map(([hx, hy]) => Manifold.cylinder(zTop + 2.0, rHole, rHole, 20).translate([hx, hy, -1.0]));
+      const drillUnion = Manifold.union(drills);
+      drills.forEach((d) => d.delete());
+      const trimmed = borderM.subtract(drillUnion);
+      borderM.delete();
+      drillUnion.delete();
+      borderM = trimmed;
+    }
+  }
+
+  let pictoM: any | null = null;
+  if (customSvgPolys && customSvgPolys.length > 0) {
+    const csSvg =
+      customSvgFillRule === "evenodd"
+        ? CrossSection.evenOdd(customSvgPolys)
+        : CrossSection.nonZero(customSvgPolys.map(ensureCCW));
+    pictoM = csSvg.extrude(hRelief, 1).translate([0, 0, tBase]);
+    csSvg.delete();
+  } else {
+    pictoM = subtractPolys(symbolAddPolys, symbolCutPolys, tBase, hRelief);
+    if (symbolOverlayPolys.length > 0) {
+      const ovM = toManifold(symbolOverlayPolys, tBase, hRelief);
+      if (ovM) {
+        if (pictoM) {
+          const merged = Manifold.union([pictoM, ovM]);
+          pictoM.delete();
+          ovM.delete();
+          pictoM = merged;
+        } else {
+          pictoM = ovM;
+        }
+      }
+    }
+  }
+  let textM: any | null = null;
+  if (textPolys.length > 0) {
+    const csT = CrossSection.evenOdd(textPolys);
+    textM = csT.extrude(hRelief, 1).translate([0, 0, tBase]);
+    csT.delete();
+  }
+
+  const sameBorderAndSymbol = p.materials.borderHex.toUpperCase() === p.materials.symbolHex.toUpperCase();
+  if (sameBorderAndSymbol) {
+    const toMerge = [borderM, pictoM, textM].filter(Boolean);
+    if (toMerge.length > 0) {
+      const merged = toMerge.length === 1 ? toMerge[0]! : Manifold.union(toMerge);
+      if (toMerge.length > 1) toMerge.forEach((m) => m.delete());
+      if (merged.volume() > 0.05) {
+        parts.push(
+          buildGeometryPart("sign_relief", "Rahmen, Piktogramm & Text", "insert", extractSolidFromManifold(merged), p.materials.symbolHex, ["sign_relief"])
+        );
+      }
+      merged.delete();
+    }
+  } else {
+    if (borderM && borderM.volume() > 0.05) {
+      parts.push(
+        buildGeometryPart(
+          "sign_border",
+          p.signKind === "prohibition" ? "DIN-Verbotsring & Balken" : "DIN-Rahmen",
+          "insert",
+          extractSolidFromManifold(borderM),
+          p.materials.borderHex,
+          ["sign_border"]
+        )
+      );
+    }
+    const symList = [pictoM, textM].filter(Boolean);
+    if (symList.length > 0) {
+      let symMerged = symList.length === 1 ? symList[0]! : Manifold.union(symList);
+      if (symList.length > 1) symList.forEach((m) => m.delete());
+      // Guarantee 0.000 mm³ multi-color overlap with border/prohibition slash for clean AMS/MMU 3MF slicing!
+      if (borderM) {
+        const cleanSym = symMerged.subtract(borderM);
+        symMerged.delete();
+        symMerged = cleanSym;
+      }
+      if (symMerged.volume() > 0.05) {
+        parts.push(
+          buildGeometryPart("sign_symbol", "Piktogramm & Beschriftung", "insert", extractSolidFromManifold(symMerged), p.materials.symbolHex, ["sign_symbol"])
+        );
+      }
+      symMerged.delete();
+    }
+    if (borderM) borderM.delete();
+  }
+
+  baseM.delete();
+
+  const geomIssues = validateGeometryParts(parts);
+  issues.push(...geomIssues);
+
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (const part of parts) {
+    const pos = part.mesh?.positions;
+    if (!pos) continue;
+    for (let i = 0; i < pos.length; i += 3) {
+      if (pos[i]! < minX) minX = pos[i]!;
+      if (pos[i + 1]! < minY) minY = pos[i + 1]!;
+      if (pos[i + 2]! < minZ) minZ = pos[i + 2]!;
+      if (pos[i]! > maxX) maxX = pos[i]!;
+      if (pos[i + 1]! > maxY) maxY = pos[i + 1]!;
+      if (pos[i + 2]! > maxZ) maxZ = pos[i + 2]!;
+    }
+  }
+  const dims: [number, number, number] = Number.isFinite(minX)
+    ? [Number((maxX - minX).toFixed(2)), Number((maxY - minY).toFixed(2)), Number((maxZ - minZ).toFixed(2))]
+    : [totalW, totalH, zTop];
+
+  const g2 = evaluatePrintabilityG2({
+    parts,
+    dimensionsMm: dims,
+    printerId: p.printerProfileId,
+    materialId: p.materialId,
+    minWallMm: Math.min(tBase, 1.6),
+    riskClass: "signage_non_certified",
+    calibrationFixtureAvailable: false,
+  });
+  issues.push(...g2.issues);
+
+  const svgHalfW = totalW * 0.58;
+  const svgHalfH = totalH * 0.58;
+  const polyToSvgPath = (poly: Poly2) =>
+    poly.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${(-y).toFixed(1)}`).join(" ") + " Z";
+  const svgTopView = [
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${(-svgHalfW).toFixed(1)} ${(-svgHalfH).toFixed(1)} ${(svgHalfW * 2).toFixed(1)} ${(svgHalfH * 2).toFixed(1)}">`,
+    ...platePolys.map((pl) => `<path d="${polyToSvgPath(pl)}" fill="${p.materials.plateHex}" stroke="#334155" stroke-width="0.6" />`),
+    ...borderRings.map((r) =>
+      r.inner
+        ? `<path d="${polyToSvgPath(r.outer)} ${polyToSvgPath(r.inner)}" fill="${p.materials.borderHex}" fill-rule="evenodd" />`
+        : `<path d="${polyToSvgPath(r.outer)}" fill="${p.materials.borderHex}" />`
+    ),
+    ...(customSvgPolys && customSvgPolys.length > 0
+      ? [`<path d="${customSvgPolys.map(polyToSvgPath).join(" ")}" fill="${p.materials.symbolHex}" fill-rule="${customSvgFillRule}" />`]
+      : symbolAddPolys.map((pl) => `<path d="${polyToSvgPath(pl)}" fill="${p.materials.symbolHex}" />`)),
+    ...symbolCutPolys.map((pl) => `<path d="${polyToSvgPath(pl)}" fill="${p.materials.plateHex}" />`),
+    ...symbolOverlayPolys.map((pl) => `<path d="${polyToSvgPath(pl)}" fill="${p.materials.symbolHex}" />`),
+    textPolys.length ? `<path d="${textPolys.map(polyToSvgPath).join(" ")}" fill="${p.materials.symbolHex}" fill-rule="evenodd" />` : "",
+    "</svg>",
+  ].join("");
+
+  return {
+    requestId: req.requestId,
+    revisionId: req.revisionId,
+    inputDigest,
+    engineVersion: GEOMETRY_ENGINE_VERSION,
+    parts,
+    dimensionsMm: dims,
+    issues,
+    svgTopView,
+    metadata: {
+      signKind: p.signKind,
+      pictogram: p.pictogram,
+      wifiQrEnabled: Boolean(p.wifiQrEnabled),
+      ...(wifiQrCheck ? { wifiQrCheck } : {}),
+      ...(svgImportReport ? { svgImportReport } : {}),
+      colorCount: parts.length,
+      supportFree: true,
+      qualityGates: g2.gate,
+      riskNotice: RISK_CLASS_NOTICES.signage_non_certified,
+    },
+    checks: {
+      schema: { area: "schema", status: "passed", notes: "DIN-/Hinweisschild-Parameter gültig." },
+      geometry: {
+        area: "geometry",
+        status: g2.gate.g1Geometry === "passed" && g2.gate.g2Printability !== "failed" ? "passed" : "failed",
+        notes: `G1: ${g2.gate.g1Geometry} · G2 (${p.printerProfileId}): ${g2.gate.g2Printability} · Maße ${dims[0]}×${dims[1]}×${dims[2]} mm.`,
+      },
+      slicer: { area: "slicer", status: "not_run", notes: "G3: Noch nicht geslict." },
+      physical_print: { area: "physical_print", status: "not_run", notes: "G4: Realdruck-Probe noch offen." },
+    },
+    durationMs: Date.now() - started,
+  };
+}
+
+// === 16 CURATED FLAGSHIP DIN / ISO-7010 & HINWEISSCHILDER TEMPLATES ===
+
+export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
+  // DIN Warnschilder (Gelb/Schwarz Dreieck)
+  {
+    templateId: "tpl-din-warn-heisse-duese",
+    slug: "din-warnschild-heisse-duese-3d-drucker",
+    title: "DIN Warnschild „Heiße Düse · 3D-Drucker“ (W017)",
+    summary: "Klassisches gelb-schwarzes ISO-7010 Warndreieck mit Hitze-Piktogramm und Textleiste für 3D-Drucker-Einhausungen.",
+    useCase: "Werkstatt, 3D-Drucker-Regal & Maker-Space",
+    category: "Beschriftungen & Schilder",
+    subcategory: "DIN Warnschilder",
+    approximateDimensionsMm: "92 × 108 × 3,4 mm",
+    publishToPublicCatalog: true,
+    parameters: { ...DEFAULT_DIN_SIGN_PARAMS },
+  },
+  {
+    templateId: "tpl-din-warn-spannung",
+    slug: "din-warnschild-elektrische-spannung-w012",
+    title: "DIN Warnschild „Elektrische Spannung“ (W012)",
+    summary: "Gelbes Warndreieck mit Blitz-Piktogramm und Beschriftungsfeld für Sicherungskasten, Netzteil oder Schaltschrank.",
+    useCase: "Elektroverteilung, Schaltschrank & Werkstatt",
+    category: "Beschriftungen & Schilder",
+    subcategory: "DIN Warnschilder",
+    approximateDimensionsMm: "92 × 108 × 3,4 mm",
+    publishToPublicCatalog: true,
+    parameters: {
+      ...DEFAULT_DIN_SIGN_PARAMS,
+      pictogram: "electricity",
+      captionText: "HOCHSPANNUNG",
+      subText: "LEBENSGEFAHR",
+    },
+  },
+  {
+    templateId: "tpl-din-warn-laser",
+    slug: "din-warnschild-laserstrahl-w004",
+    title: "DIN Warnschild „Warnung vor Laserstrahl“ (W004)",
+    summary: "Laser-Warnschild mit klarem 3D-Strahlen-Piktogramm für Lasergravierer & Werkstatt-Türen.",
+    useCase: "Lasergravierer, CNC & Maker-Werkstatt",
+    category: "Beschriftungen & Schilder",
+    subcategory: "DIN Warnschilder",
+    approximateDimensionsMm: "92 × 108 × 3,4 mm",
+    publishToPublicCatalog: true,
+    parameters: {
+      ...DEFAULT_DIN_SIGN_PARAMS,
+      pictogram: "laser",
+      captionText: "LASERSTRAHL",
+      subText: "SCHUTZBRILLE PFLICHT",
+    },
+  },
+  {
+    templateId: "tpl-din-warn-lipo-akku",
+    slug: "din-warnschild-akku-ladestation-w026",
+    title: "DIN Warnschild „LiPo / Akku-Ladestation“ (W026)",
+    summary: "Kompaktes Warndreieck mit Akku-Piktogramm für RC-LiPo-Koffer, Werkzeug-Ladestationen und E-Bike-Ecken.",
+    useCase: "Akku-Schrank, Garage & RC-Werkstatt",
+    category: "Beschriftungen & Schilder",
+    subcategory: "DIN Warnschilder",
+    approximateDimensionsMm: "86 × 98 × 3,4 mm",
+    publishToPublicCatalog: true,
+    parameters: {
+      ...DEFAULT_DIN_SIGN_PARAMS,
+      widthMm: 86,
+      pictogram: "battery",
+      captionText: "AKKU-LADEPLATZ",
+      subText: "NICHT UNBEAUFSICHTIGT",
+      mountingKind: "magnet_pockets",
+    },
+  },
+  {
+    templateId: "tpl-din-warn-allgemein",
+    slug: "din-warnschild-achtung-allgemein-w001",
+    title: "DIN Warnschild „Achtung Gefahr!“ (W001 Pur)",
+    summary: "Reines ISO-7010 Warndreieck mit Ausrufezeichen ohne Textleiste — ideal für Maschinen, Kisten & Türen.",
+    useCase: "Universal-Warnung, Maschinen & Lager",
+    category: "Beschriftungen & Schilder",
+    subcategory: "DIN Warnschilder",
+    approximateDimensionsMm: "88 × 76 × 3,4 mm",
+    publishToPublicCatalog: true,
+    parameters: {
+      ...DEFAULT_DIN_SIGN_PARAMS,
+      widthMm: 88,
+      pictogram: "exclamation",
+      includeCaption: false,
+      captionText: "",
+      subText: "",
+    },
+  },
+
+  // DIN Verbots- & Gebotsschilder (Roter Kreis + Blauer Kreis)
+  {
+    templateId: "tpl-din-verbot-rauchen",
+    slug: "din-verbotsschild-rauchen-verboten-p002",
+    title: "DIN Verbotsschild „Rauchen verboten“ (P002)",
+    summary: "Runder ISO-7010 Verbotskreis mit rotem Schrägbalken, schwarzem Zigaretten-Piktogramm und optionaler Textleiste.",
+    useCase: "Eingang, Werkstatt, Garage & Balkon",
+    category: "Beschriftungen & Schilder",
+    subcategory: "DIN Verbotsschilder",
+    approximateDimensionsMm: "90 × 110 × 3,4 mm",
+    publishToPublicCatalog: true,
+    parameters: {
+      ...DEFAULT_DIN_SIGN_PARAMS,
+      signKind: "prohibition",
+      pictogram: "no_smoking",
+      widthMm: 90,
+      captionText: "RAUCHEN VERBOTEN",
+      subText: "",
+      materials: { plateHex: "#F8FAFC", borderHex: "#DC2626", symbolHex: "#111827" },
+    },
+  },
+  {
+    templateId: "tpl-din-verbot-zutritt",
+    slug: "din-verbotsschild-zutritt-verboten-p006",
+    title: "DIN Verbotsschild „Zutritt verboten“ (P006)",
+    summary: "Klares Stopp-Hand-Verbotsschild für Technikräume, Lager und Privatbereiche.",
+    useCase: "Technikraum, Lager & Privatbereich",
+    category: "Beschriftungen & Schilder",
+    subcategory: "DIN Verbotsschilder",
+    approximateDimensionsMm: "90 × 114 × 3,4 mm",
+    publishToPublicCatalog: true,
+    parameters: {
+      ...DEFAULT_DIN_SIGN_PARAMS,
+      signKind: "prohibition",
+      pictogram: "no_entry",
+      widthMm: 90,
+      captionText: "ZUTRITT VERBOTEN",
+      subText: "NUR FÜR BEFUGTE",
+      materials: { plateHex: "#F8FAFC", borderHex: "#DC2626", symbolHex: "#111827" },
+    },
+  },
+  {
+    templateId: "tpl-din-verbot-nicht-beruehren",
+    slug: "din-verbotsschild-nicht-beruehren-p010",
+    title: "DIN Verbotsschild „Nicht berühren“ (P010)",
+    summary: "Schützt 3D-Druckbett, frisch lackierte Teile oder Messen-Exponate vor versehentlichem Anfassen.",
+    useCase: "3D-Drucker, Ausstellung & Messe",
+    category: "Beschriftungen & Schilder",
+    subcategory: "DIN Verbotsschilder",
+    approximateDimensionsMm: "84 × 104 × 3,4 mm",
+    publishToPublicCatalog: true,
+    parameters: {
+      ...DEFAULT_DIN_SIGN_PARAMS,
+      signKind: "prohibition",
+      pictogram: "no_touch",
+      widthMm: 84,
+      captionText: "NICHT BERÜHREN",
+      subText: "",
+      materials: { plateHex: "#F8FAFC", borderHex: "#DC2626", symbolHex: "#111827" },
+    },
+  },
+  {
+    templateId: "tpl-din-gebot-schutzbrille",
+    slug: "din-gebotsschild-schutzbrille-tragen-m004",
+    title: "DIN Gebotsschild „Schutzbrille tragen“ (M004)",
+    summary: "Klassisches blau-weißes ISO-7010 Gebotsschild mit 3D-Brillen-Piktogramm für Fräse, Säge & Schleifplatz.",
+    useCase: "Holz-, Metall- & Laser-Werkstatt",
+    category: "Beschriftungen & Schilder",
+    subcategory: "DIN Gebotsschilder",
+    approximateDimensionsMm: "90 × 110 × 3,4 mm",
+    publishToPublicCatalog: true,
+    parameters: {
+      ...DEFAULT_DIN_SIGN_PARAMS,
+      signKind: "mandatory",
+      pictogram: "goggles",
+      widthMm: 90,
+      captionText: "SCHUTZBRILLE",
+      subText: "IN DER WERKSTATT",
+      materials: { plateHex: "#1D4ED8", borderHex: "#F8FAFC", symbolHex: "#F8FAFC" },
+    },
+  },
+  {
+    templateId: "tpl-din-gebot-gehoerschutz",
+    slug: "din-gebotsschild-gehoerschutz-m003",
+    title: "DIN Gebotsschild „Gehörschutz tragen“ (M003)",
+    summary: "Rundes blaues Sicherheitsgebot mit Kopfhörer-Piktogramm für Kreissäge, Kompressor oder CNC-Fräse.",
+    useCase: "Werkstatt, Garage & Maschinenraum",
+    category: "Beschriftungen & Schilder",
+    subcategory: "DIN Gebotsschilder",
+    approximateDimensionsMm: "90 × 110 × 3,4 mm",
+    publishToPublicCatalog: true,
+    parameters: {
+      ...DEFAULT_DIN_SIGN_PARAMS,
+      signKind: "mandatory",
+      pictogram: "ear_protection",
+      widthMm: 90,
+      captionText: "GEHÖRSCHUTZ",
+      subText: "TRAGEN",
+      materials: { plateHex: "#1D4ED8", borderHex: "#F8FAFC", symbolHex: "#F8FAFC" },
+    },
+  },
+
+  // DIN Rettungs- & Brandschutzschilder (Grün & Feuerwehrrot)
+  {
+    templateId: "tpl-din-rettung-erste-hilfe",
+    slug: "din-rettungsschild-erste-hilfe-e003",
+    title: "DIN Rettungsschild „Erste Hilfe“ (E003)",
+    summary: "Grünes Erste-Hilfe-Schild mit weißem Schweizer Kreuz & Rahmen für Verbandskasten und Werkstatt.",
+    useCase: "Verbandskasten, Büro & Werkstatt",
+    category: "Beschriftungen & Schilder",
+    subcategory: "DIN Rettungs- & Brandschutzschilder",
+    approximateDimensionsMm: "110 × 68 × 3,4 mm",
+    publishToPublicCatalog: true,
+    parameters: {
+      ...DEFAULT_DIN_SIGN_PARAMS,
+      signKind: "rescue",
+      pictogram: "first_aid",
+      widthMm: 110,
+      heightMm: 68,
+      captionText: "ERSTE HILFE",
+      subText: "VERBANDSKASTEN",
+      materials: { plateHex: "#15803D", borderHex: "#F8FAFC", symbolHex: "#F8FAFC" },
+    },
+  },
+  {
+    templateId: "tpl-din-rettung-notausgang",
+    slug: "din-rettungsschild-notausgang-pfeil-e001",
+    title: "DIN Rettungsschild „Notausgang →“ (E001)",
+    summary: "Querformatiges grünes Fluchtwegschild mit Richtungspfeil und klarer 3D-Beschriftung.",
+    useCase: "Flur, Keller, Vereinsheim & Werkstatt",
+    category: "Beschriftungen & Schilder",
+    subcategory: "DIN Rettungs- & Brandschutzschilder",
+    approximateDimensionsMm: "130 × 64 × 3,4 mm",
+    publishToPublicCatalog: true,
+    parameters: {
+      ...DEFAULT_DIN_SIGN_PARAMS,
+      signKind: "rescue",
+      pictogram: "exit_arrow",
+      widthMm: 130,
+      heightMm: 64,
+      captionText: "NOTAUSGANG",
+      subText: "FLUCHTWEG FREIHALTEN",
+      materials: { plateHex: "#15803D", borderHex: "#F8FAFC", symbolHex: "#F8FAFC" },
+    },
+  },
+  {
+    templateId: "tpl-din-brandschutz-feuerloescher",
+    slug: "din-brandschutzschild-feuerloescher-f001",
+    title: "DIN Brandschutzschild „Feuerlöscher“ (F001)",
+    summary: "Signalrotes Brandschutzschild mit weißem Feuerlöscher-Piktogramm für Garage, Heizungskeller & Werkstatt.",
+    useCase: "Garage, Werkstatt & Treppenhaus",
+    category: "Beschriftungen & Schilder",
+    subcategory: "DIN Rettungs- & Brandschutzschilder",
+    approximateDimensionsMm: "110 × 68 × 3,4 mm",
+    publishToPublicCatalog: true,
+    parameters: {
+      ...DEFAULT_DIN_SIGN_PARAMS,
+      signKind: "rescue",
+      pictogram: "fire_extinguisher",
+      widthMm: 110,
+      heightMm: 68,
+      captionText: "FEUERLÖSCHER",
+      subText: "STANDORT",
+      materials: { plateHex: "#DC2626", borderHex: "#F8FAFC", symbolHex: "#F8FAFC" },
+    },
+  },
+
+  // Hinweisschilder & Alltag (Rechteckig Mehrfarbig)
+  {
+    templateId: "tpl-hinweis-keine-werbung",
+    slug: "hinweisschild-keine-werbung-briefkasten",
+    title: "Hinweisschild „Keine Werbung & Zeitungen“",
+    summary: "Wetterfestes Briefkastenschild mit durchgestrichenem Umschlag-Piktogramm — flache Rückseite zum Aufkleben.",
+    useCase: "Briefkasten & Haustür",
+    category: "Beschriftungen & Schilder",
+    subcategory: "Hinweisschilder & Alltag",
+    approximateDimensionsMm: "110 × 44 × 3,2 mm",
+    publishToPublicCatalog: true,
+    parameters: {
+      ...DEFAULT_DIN_SIGN_PARAMS,
+      signKind: "info",
+      pictogram: "no_ads",
+      widthMm: 110,
+      heightMm: 44,
+      plateThicknessMm: 2.4,
+      mountingKind: "none",
+      captionText: "KEINE WERBUNG",
+      subText: "UND KOSTENLOSE ZEITUNGEN",
+      materials: { plateHex: "#1E293B", borderHex: "#F97316", symbolHex: "#F8FAFC" },
+    },
+  },
+  {
+    templateId: "tpl-hinweis-videoueberwachung",
+    slug: "hinweisschild-videoueberwachung-grundstueck",
+    title: "Hinweisschild „Videoüberwachung“",
+    summary: "Rechteckiges Hinweisschild mit Kamera-Piktogramm und 4 Eckbohrungen für Hofeinfahrt, Garten oder Lager.",
+    useCase: "Hofeinfahrt, Haustür & Gewerbe",
+    category: "Beschriftungen & Schilder",
+    subcategory: "Hinweisschilder & Alltag",
+    approximateDimensionsMm: "130 × 56 × 3,4 mm",
+    publishToPublicCatalog: true,
+    parameters: {
+      ...DEFAULT_DIN_SIGN_PARAMS,
+      signKind: "info",
+      pictogram: "camera",
+      widthMm: 130,
+      heightMm: 56,
+      captionText: "VIDEOÜBERWACHUNG",
+      subText: "PRIVATGRUNDSTÜCK",
+      materials: { plateHex: "#1E3A8A", borderHex: "#F8FAFC", symbolHex: "#F8FAFC" },
+    },
+  },
+  {
+    templateId: "tpl-hinweis-bitte-nicht-stoeren",
+    slug: "hinweisschild-bitte-nicht-stoeren-homeoffice",
+    title: "Hinweisschild „Bitte nicht stören · Meeting“",
+    summary: "Schickes Türschild mit Mond-Piktogramm für Homeoffice, Video-Calls oder Kinderzimmer — mit Aufhängeloch.",
+    useCase: "Homeoffice, Büro & Zimmertür",
+    category: "Beschriftungen & Schilder",
+    subcategory: "Hinweisschilder & Alltag",
+    approximateDimensionsMm: "126 × 52 × 3,4 mm",
+    publishToPublicCatalog: true,
+    parameters: {
+      ...DEFAULT_DIN_SIGN_PARAMS,
+      signKind: "info",
+      pictogram: "moon",
+      widthMm: 126,
+      heightMm: 52,
+      mountingKind: "hanging_top",
+      captionText: "BITTE NICHT STÖREN",
+      subText: "MEETING / AUFNAHME LÄUFT",
+      materials: { plateHex: "#1E293B", borderHex: "#F97316", symbolHex: "#F8FAFC" },
+    },
+  },
+  {
+    templateId: "tpl-hinweis-wlan-3d-qr",
+    slug: "hinweisschild-wlan-gaeste-3d-qr-code",
+    title: "WLAN-Hinweisschild mit echtem 3D-QR-Code (H004)",
+    summary: "Direkt scannbares Gäste-WLAN-Schild: SSID & Passwort eingeben → erzeugt geprüften 3D-WiFi-QR-Code inkl. Ruhezone & Rücklesetest.",
+    useCase: "Gästezimmer, Ferienwohnung, Büro, Café & Werkstatt",
+    category: "Beschriftungen & Schilder",
+    subcategory: "Hinweisschilder & Alltag",
+    approximateDimensionsMm: "148 × 72 × 3,4 mm",
+    publishToPublicCatalog: true,
+    parameters: {
+      ...DEFAULT_DIN_SIGN_PARAMS,
+      signKind: "info",
+      pictogram: "wifi",
+      widthMm: 148,
+      heightMm: 72,
+      mountingKind: "magnet_pockets",
+      captionText: "GÄSTE-WLAN",
+      subText: "EINFACH SCANNEN",
+      wifiQrEnabled: true,
+      wifiSsid: "Gaeste-WLAN",
+      wifiPassword: "Willkommen2026",
+      wifiSecurity: "WPA",
+      wifiHidden: false,
+      materials: { plateHex: "#F8FAFC", borderHex: "#1E293B", symbolHex: "#111827" },
+    },
+  },
+];
+
+export const DIN_SIGNS_MANIFEST: ModuleManifest = {
+  moduleId: DIN_SIGNS_MODULE_ID,
+  moduleVersion: DIN_SIGNS_MODULE_VERSION,
+  compatibleCoreRange: ">=1.0.0 <2.0.0",
+  schemaVersion: "1.0.0",
+  parameterSchemaRef: "internal://schemas/din-signs/1.0.0/parameters.json",
+  editorEntry: "internal://modules/din-signs/editor",
+  validateEntry: "internal://modules/din-signs/validate",
+  buildEntry: "internal://modules/din-signs/build",
+  templateProvider: "internal://modules/din-signs/templates",
+  moderationChecklistRef: "internal://checklists/din-signs/v1",
+  supportedExports: ["stl", "3mf", "stl-zip", "forge-project-json", "forge-project-zip"],
+  internalOnly: false,
+};
+
+export const DIN_SIGNS_RELEASE: ModuleRelease = {
+  releaseId: "din-signs-1.0.0-r1",
+  moduleId: DIN_SIGNS_MODULE_ID,
+  moduleVersion: DIN_SIGNS_MODULE_VERSION,
+  coreContractVersion: CORE_CONTRACT_VERSION,
+  schemaVersion: "1.0.0",
+  buildHash: createHash("sha256").update("funkonext-din-signs-1.0.0-iso7010-warning-prohibition-mandatory-rescue-info").digest("hex"),
+  engineVersion: GEOMETRY_ENGINE_VERSION,
+  libraryVersions: { "manifold-3d": "4.0.0", "opentype.js": "2.0.2", "dejavu-fonts-ttf": "2.37.3" },
+  qualityProfiles: {
+    preview: { circularSegments: 24, curveToleranceMm: 0.25 },
+    standard: { circularSegments: 36, curveToleranceMm: 0.12 },
+    export: { circularSegments: 48, curveToleranceMm: 0.06 },
+  },
+  enabled: true,
+  publishedAt: "2026-12-16T19:00:00.000Z",
+};
+
+export function registerDinSignsModule(platform: ForgePlatform): void {
+  const impl: RegisteredModuleImplementation = {
+    manifest: DIN_SIGNS_MANIFEST,
+    release: DIN_SIGNS_RELEASE,
+    defaultParameters: DEFAULT_DIN_SIGN_PARAMS as unknown as Record<string, unknown>,
+    validateParameters: validateDinSignParameters,
+    buildGeometry: buildDinSignGeometry,
+    moderationChecklist: [
+      { id: "sign-clear", label: "Piktogramm & Beschriftung gut lesbar und ohne Überlappung", required: true },
+      { id: "sign-legal", label: "Keine irreführende amtliche Kennzeichnung / kein Verstoß gegen Nutzungsbedingungen", required: true },
+    ],
+  };
+  platform.registry.register(impl);
+
+  const now = "2026-12-16T19:00:00.000Z";
+  let sort = 18;
+  for (const tpl of CURATED_DIN_SIGN_TEMPLATES) {
+    if (!tpl.publishToPublicCatalog) continue;
+    const existing = platform.db.db.prepare("SELECT 1 FROM public_catalog_entries WHERE slug = ?").get(tpl.slug);
+    if (existing) continue;
+    platform.db.db
+      .prepare(
+        `INSERT INTO public_catalog_entries
+         (slug, template_id, template_revision_id, module_id, module_version, title, summary, use_case, category, approximate_dimensions_mm, preview_svg, recipe_snapshot_json, license, status, sort_order, published_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CC0 1.0 (Frei nutzbar)', 'published', ?, ?, ?, ?)`
+      )
+      .run(
+        tpl.slug,
+        tpl.templateId,
+        `tpl-rev-${tpl.templateId}-1`,
+        DIN_SIGNS_MODULE_ID,
+        DIN_SIGNS_MODULE_VERSION,
+        tpl.title,
+        tpl.summary,
+        tpl.useCase,
+        tpl.subcategory,
+        tpl.approximateDimensionsMm,
+        "",
+        JSON.stringify({ parameters: tpl.parameters }),
+        sort++,
+        now,
+        now,
+        now
+      );
+  }
+}

@@ -13,6 +13,7 @@ const REPORT_REASONS = [
 const CATEGORIES = [
   "3D-Körper & Gadgets",
   "Beschriftungen & Schilder",
+  "Ordnung, Gridfinity, Skådis & Kabel",
   "Kleine Ersatzteile",
   "Steck- & Wechselsysteme",
   "Stempel, Walzen & Craft",

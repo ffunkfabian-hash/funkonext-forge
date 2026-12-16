@@ -6,6 +6,7 @@ import { LabelsCsvBatchPanel, LabelsParameterPanel } from "./LabelsStudioView.js
 import { SparePartsFitTestPanel, SparePartsParameterPanel } from "./SparePartsStudioView.js";
 import { SwapTagsParameterPanel } from "./SwapTagsStudioView.js";
 import { GadgetsParameterPanel } from "./GadgetsStudioView.js";
+import { DinSignsParameterPanel, ModuleCsvBatchPanel, OrganizerParameterPanel } from "./DinAndOrganizerStudioViews.js";
 import {
   BrickBuilderParameterPanel,
   HingeBoxParameterPanel,
@@ -278,6 +279,10 @@ export function StudioProjectView({
             <BrickBuilderParameterPanel params={params} geometry={geometry} onChange={replaceParams} />
           ) : project.moduleId === "gadgets-3d" ? (
             <GadgetsParameterPanel params={params} onChange={replaceParams} />
+          ) : project.moduleId === "din-signs" ? (
+            <DinSignsParameterPanel params={params} geometry={geometry} onChange={replaceParams} />
+          ) : project.moduleId === "organizer-systems" ? (
+            <OrganizerParameterPanel params={params} onChange={replaceParams} />
           ) : project.moduleId === "spare-parts" ? (
             <SparePartsParameterPanel
               params={params}
@@ -316,6 +321,10 @@ export function StudioProjectView({
 
       {project.moduleId === "labels" && (
         <LabelsCsvBatchPanel projectId={projectId} textBlockId={params.textBlocks?.[0]?.id || "text-main"} />
+      )}
+
+      {(project.moduleId === "organizer-systems" || project.moduleId === "din-signs") && (
+        <ModuleCsvBatchPanel projectId={projectId} moduleId={project.moduleId} params={params} />
       )}
 
       {project.moduleId === "spare-parts" && (

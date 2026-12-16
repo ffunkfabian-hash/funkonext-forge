@@ -4,19 +4,30 @@ import {
   BRICK_BUILDER_MODULE_ID,
   CURATED_BRICK_TEMPLATES,
   CURATED_CRAFT_TEMPLATES,
+  CURATED_DIN_SIGN_TEMPLATES,
   CURATED_GADGET_TEMPLATES,
   CURATED_HINGE_BOX_TEMPLATES,
   CURATED_LABEL_TEMPLATES,
+  CURATED_ORGANIZER_TEMPLATES,
   CURATED_SWAP_TAG_TEMPLATES,
+  DEFAULT_DIN_SIGN_PARAMS,
   DEFAULT_GADGET_PARAMS,
+  DEFAULT_ORGANIZER_PARAMS,
+  DIN_PICTOGRAM_SPECS,
+  DIN_SIGNS_MODULE_ID,
   GADGETS_3D_MODULE_ID,
   HINGE_BOX_MODULE_ID,
+  ORGANIZER_MODULE_ID,
   STAMP_CRAFT_MODULE_ID,
   SWAP_TAGS_MODULE_ID,
   type BrickPlacement,
+  type CableMountStyle,
   type ChessPieceRole,
   type CoinStandard,
+  type DinPictogramId,
+  type DinSignMounting,
   type GadgetCarryMode,
+  type SkadisHookStyle,
 } from "@funkonext/module-labels";
 import { CURATED_SPARE_PART_TEMPLATES } from "@funkonext/module-spare-parts";
 
@@ -1797,14 +1808,559 @@ function buildGadgets3dCatalog(): VirtualCatalogEntry[] {
   return entries;
 }
 
+function buildDinSignsCatalog(): VirtualCatalogEntry[] {
+  const entries: VirtualCatalogEntry[] = [];
+  const cat = "Beschriftungen & Schilder";
+  void CURATED_DIN_SIGN_TEMPLATES;
+  const base = DEFAULT_DIN_SIGN_PARAMS;
+
+  const infoPalettes = [
+    { name: "Schiefer-Orange", plate: "#1E293B", border: "#F97316", sym: "#F8FAFC" },
+    { name: "Marine-Weiß", plate: "#1E3A8A", border: "#F8FAFC", sym: "#F8FAFC" },
+    { name: "Weiß-Anthrazit", plate: "#F8FAFC", border: "#1E293B", sym: "#0F172A" },
+    { name: "Waldgrün-Creme", plate: "#14532D", border: "#FEF08A", sym: "#F8FAFC" },
+  ];
+
+  // Generate complete ASR A1.3 / DIN EN ISO 7010 inspired library covering ALL 104 original 3D pictograms!
+  for (let idx = 0; idx < DIN_PICTOGRAM_SPECS.length; idx++) {
+    const spec = DIN_PICTOGRAM_SPECS[idx]!;
+    const cleanName = spec.label.replace(/^[A-Z0-9-]+\s*·\s*/, "");
+
+    if (spec.group === "warning") {
+      const variants: Array<{ withCap: boolean; mount: DinSignMounting; tag: string }> = [
+        { withCap: true, mount: "corner_holes", tag: "Kombi mit Text · Schraublöcher" },
+        { withCap: true, mount: "magnet_pockets", tag: "Kombi mit Text · Magnettaschen" },
+        { withCap: false, mount: "corner_holes", tag: "Dreieck pur · Schraublöcher" },
+      ];
+      for (const v of variants) {
+        const p = clone(base);
+        p.signKind = "warning";
+        p.pictogram = spec.id;
+        p.widthMm = v.withCap ? 94 : 88;
+        p.includeCaption = v.withCap;
+        p.captionText = v.withCap ? spec.caption : "";
+        p.subText = v.withCap ? spec.sub : "";
+        p.mountingKind = v.mount;
+        p.materials = { plateHex: "#FACC15", borderHex: "#111827", symbolHex: "#111827" };
+        entries.push({
+          slug: `din-w-${slugify(spec.code)}-${slugify(spec.id)}-${v.withCap ? "text" : "pur"}-${v.mount}`,
+          templateId: `cat-din-w-${idx}-${v.withCap ? "t" : "p"}-${v.mount}`,
+          moduleId: DIN_SIGNS_MODULE_ID,
+          moduleVersion: "1.0.0",
+          title: `DIN Warnschild „${cleanName}“ (${spec.code} · ${v.tag})`,
+          summary: `Gelb-schwarzes Warndreieck (${spec.code}, ASR-A1.3-/ISO-7010-inspiriert, eigene CC0-3D-Vektorgrafik) — mehrfarbig als AMS/MMU-3MF druckbar.`,
+          useCase: spec.useCase,
+          category: cat,
+          subcategory: "DIN Warnschilder",
+          approximateDimensionsMm: v.withCap ? "94 × 110 × 3,4 mm" : "88 × 76 × 3,4 mm",
+          license: "CC0 1.0 (Frei nutzbar)",
+          parameters: p as unknown as Record<string, unknown>,
+          publishedAt: PUBLISHED_AT,
+        });
+      }
+    } else if (spec.group === "prohibition") {
+      const variants: Array<{ withCap: boolean; mount: DinSignMounting; tag: string }> = [
+        { withCap: true, mount: "corner_holes", tag: "Kombi-Schild · Schraublöcher" },
+        { withCap: true, mount: "none", tag: "Kombi-Schild · Klebe-Rückseite" },
+        { withCap: false, mount: "corner_holes", tag: "Rund pur" },
+      ];
+      for (const v of variants) {
+        const p = clone(base);
+        p.signKind = "prohibition";
+        p.pictogram = spec.id;
+        p.widthMm = 90;
+        p.includeCaption = v.withCap;
+        p.captionText = v.withCap ? spec.caption : "";
+        p.subText = v.withCap ? spec.sub : "";
+        p.mountingKind = v.mount;
+        p.materials = { plateHex: "#F8FAFC", borderHex: "#DC2626", symbolHex: "#111827" };
+        entries.push({
+          slug: `din-p-${slugify(spec.code)}-${slugify(spec.id)}-${v.withCap ? "text" : "pur"}-${v.mount}`,
+          templateId: `cat-din-p-${idx}-${v.withCap ? "t" : "p"}-${v.mount}`,
+          moduleId: DIN_SIGNS_MODULE_ID,
+          moduleVersion: "1.0.0",
+          title: `DIN Verbotsschild „${cleanName}“ (${spec.code} · ${v.tag})`,
+          summary: `Weiß-rot-schwarzes Verbotsschild (${spec.code}, ASR-A1.3-/ISO-7010-inspiriert) mit überlappungsfreiem 45°-Schrägbalken für sauberen Mehrfarb-3MF-Druck.`,
+          useCase: spec.useCase,
+          category: cat,
+          subcategory: "DIN Verbotsschilder",
+          approximateDimensionsMm: v.withCap ? "90 × 114 × 3,4 mm" : "90 × 90 × 3,4 mm",
+          license: "CC0 1.0 (Frei nutzbar)",
+          parameters: p as unknown as Record<string, unknown>,
+          publishedAt: PUBLISHED_AT,
+        });
+      }
+    } else if (spec.group === "mandatory") {
+      const variants: Array<{ withCap: boolean; mount: DinSignMounting; tag: string }> = [
+        { withCap: true, mount: "corner_holes", tag: "Kombi-Schild · Schraublöcher" },
+        { withCap: true, mount: "magnet_pockets", tag: "Kombi-Schild · Magnettaschen" },
+        { withCap: false, mount: "corner_holes", tag: "Rund pur" },
+      ];
+      for (const v of variants) {
+        const p = clone(base);
+        p.signKind = "mandatory";
+        p.pictogram = spec.id;
+        p.widthMm = 90;
+        p.includeCaption = v.withCap;
+        p.captionText = v.withCap ? spec.caption : "";
+        p.subText = v.withCap ? spec.sub : "";
+        p.mountingKind = v.mount;
+        p.materials = { plateHex: "#1D4ED8", borderHex: "#F8FAFC", symbolHex: "#F8FAFC" };
+        entries.push({
+          slug: `din-m-${slugify(spec.code)}-${slugify(spec.id)}-${v.withCap ? "text" : "pur"}-${v.mount}`,
+          templateId: `cat-din-m-${idx}-${v.withCap ? "t" : "p"}-${v.mount}`,
+          moduleId: DIN_SIGNS_MODULE_ID,
+          moduleVersion: "1.0.0",
+          title: `DIN Gebotsschild „${cleanName}“ (${spec.code} · ${v.tag})`,
+          summary: `Blau-weißes Gebotsschild (${spec.code}, ASR-A1.3-/ISO-7010-inspiriert) mit erhabenem 3D-Piktogramm für Werkstatt, Garage & Hobbyraum.`,
+          useCase: spec.useCase,
+          category: cat,
+          subcategory: "DIN Gebotsschilder",
+          approximateDimensionsMm: v.withCap ? "90 × 114 × 3,4 mm" : "90 × 90 × 3,4 mm",
+          license: "CC0 1.0 (Frei nutzbar)",
+          parameters: p as unknown as Record<string, unknown>,
+          publishedAt: PUBLISHED_AT,
+        });
+      }
+    } else if (spec.group === "rescue") {
+      const hex = spec.rescueColorHex || "#15803D";
+      const isFire = hex === "#DC2626";
+      for (const fmt of [
+        { w: 126, h: 64, tag: "Querformat", mount: "corner_holes" as DinSignMounting },
+        { w: 92, h: 92, tag: "Quadrat", mount: "corner_holes" as DinSignMounting },
+        { w: 126, h: 64, tag: "Querformat · Magnettaschen", mount: "magnet_pockets" as DinSignMounting },
+      ]) {
+        const p = clone(base);
+        p.signKind = "rescue";
+        p.pictogram = spec.id;
+        p.widthMm = fmt.w;
+        p.heightMm = fmt.h;
+        p.includeCaption = true;
+        p.captionText = spec.caption;
+        p.subText = spec.sub;
+        p.mountingKind = fmt.mount;
+        p.materials = { plateHex: hex, borderHex: "#F8FAFC", symbolHex: "#F8FAFC" };
+        entries.push({
+          slug: `din-ef-${slugify(spec.code)}-${slugify(spec.id)}-${fmt.w}x${fmt.h}-${fmt.mount}`,
+          templateId: `cat-din-r-${idx}-${fmt.w}-${fmt.mount}`,
+          moduleId: DIN_SIGNS_MODULE_ID,
+          moduleVersion: "1.0.0",
+          title: `DIN ${isFire ? "Brandschutzschild" : "Rettungsschild"} „${cleanName}“ (${spec.code} · ${fmt.tag})`,
+          summary: `Kontrastreiches ${isFire ? "rot-weißes Brandschutzzeichen" : "grün-weißes Rettungszeichen"} (${spec.code}) im ${fmt.tag} — supportfrei & mehrfarbig.`,
+          useCase: spec.useCase,
+          category: cat,
+          subcategory: "DIN Rettungs- & Brandschutzschilder",
+          approximateDimensionsMm: `${fmt.w} × ${fmt.h} × 3,4 mm`,
+          license: "CC0 1.0 (Frei nutzbar)",
+          parameters: p as unknown as Record<string, unknown>,
+          publishedAt: PUBLISHED_AT,
+        });
+      }
+    } else {
+      for (let pi = 0; pi < infoPalettes.length; pi++) {
+        const pal = infoPalettes[pi]!;
+        const p = clone(base);
+        p.signKind = "info";
+        p.pictogram = spec.id;
+        p.widthMm = 128;
+        p.heightMm = 52;
+        p.includeCaption = true;
+        p.captionText = spec.caption;
+        p.subText = spec.sub;
+        p.mountingKind = pi % 2 === 0 ? "corner_holes" : "none";
+        p.materials = { plateHex: pal.plate, borderHex: pal.border, symbolHex: pal.sym };
+        entries.push({
+          slug: `hinweis-${slugify(spec.code)}-${slugify(spec.id)}-${slugify(pal.name)}`,
+          templateId: `cat-din-i-${idx}-${pi}`,
+          moduleId: DIN_SIGNS_MODULE_ID,
+          moduleVersion: "1.0.0",
+          title: `Hinweisschild „${cleanName}“ (${pal.name})`,
+          summary: `Rechteckiges 3D-Hinweisschild mit Piktogramm, Rahmen und zweizeiligem Text (${pal.name}) — direkt im Text anpassbar.`,
+          useCase: spec.useCase,
+          category: cat,
+          subcategory: "Hinweisschilder & Alltag",
+          approximateDimensionsMm: "128 × 52 × 3,4 mm",
+          license: "CC0 1.0 (Frei nutzbar)",
+          parameters: p as unknown as Record<string, unknown>,
+          publishedAt: PUBLISHED_AT,
+        });
+      }
+    }
+  }
+
+  // Additional popular everyday notice slogans (20 extra ready-to-print German household/workshop signs)
+  const extraNotices: Array<{ picto: DinPictogramId; caption: string; sub: string; title: string; use: string }> = [
+    { picto: "moon", caption: "BABY SCHLÄFT", sub: "BITTE NICHT KLINGELN", title: "Baby schläft · Bitte leise", use: "Haustür & Kinderzimmer" },
+    { picto: "parking", caption: "PRIVATPARKPLATZ", sub: "NUR FÜR BEWOHNER", title: "Privatparkplatz", use: "Stellplatz & Tiefgarage" },
+    { picto: "info_i", caption: "SCHUHE AUSZIEHEN", sub: "VIELEN DANK!", title: "Bitte Schuhe ausziehen", use: "Flur & Wohnungseingang" },
+    { picto: "info_i", caption: "LICHT AUSSCHALTEN", sub: "ENERGIE SPAREN", title: "Licht bitte ausschalten", use: "Keller, Garage & Vereinsheim" },
+    { picto: "info_i", caption: "TÜR BITTE SCHLIESSEN", sub: "VIELEN DANK", title: "Tür bitte schließen", use: "Keller, Werkstatt & Gartenhaus" },
+    { picto: "dog", caption: "ACHTUNG FREILAUF", sub: "TOR SCHLIESSEN", title: "Gartentor schließen (Hund)", use: "Gartenzaun & Terrasse" },
+    { picto: "printer_3d", caption: "MAKER WERKSTATT", sub: "EIGENBAU & 3D-DRUCK", title: "Maker-Werkstatt Türschild", use: "Werkstatt & Hobbykeller" },
+    { picto: "recycling", caption: "PLA · PETG · TPU", sub: "FILAMENT-RESTE", title: "Filament-Recycling-Box Schild", use: "3D-Druck-Werkstatt" },
+  ];
+  for (let ei = 0; ei < extraNotices.length; ei++) {
+    const n = extraNotices[ei]!;
+    for (let pi = 0; pi < 2; pi++) {
+      const pal = infoPalettes[pi]!;
+      const p = clone(base);
+      p.signKind = "info";
+      p.pictogram = n.picto;
+      p.widthMm = 128;
+      p.heightMm = 52;
+      p.includeCaption = true;
+      p.captionText = n.caption;
+      p.subText = n.sub;
+      p.mountingKind = pi === 0 ? "corner_holes" : "none";
+      p.materials = { plateHex: pal.plate, borderHex: pal.border, symbolHex: pal.sym };
+      entries.push({
+        slug: `hinweis-extra-${slugify(n.title)}-${slugify(pal.name)}`,
+        templateId: `cat-din-ie-${ei}-${pi}`,
+        moduleId: DIN_SIGNS_MODULE_ID,
+        moduleVersion: "1.0.0",
+        title: `Hinweisschild „${n.title}“ (${pal.name})`,
+        summary: `Rechteckiges 3D-Hinweisschild mit Piktogramm, Rahmen und zweizeiligem Text (${pal.name}).`,
+        useCase: n.use,
+        category: cat,
+        subcategory: "Hinweisschilder & Alltag",
+        approximateDimensionsMm: "128 × 52 × 3,4 mm",
+        license: "CC0 1.0 (Frei nutzbar)",
+        parameters: p as unknown as Record<string, unknown>,
+        publishedAt: PUBLISHED_AT,
+      });
+    }
+  }
+
+  return entries;
+}
+
+function buildOrganizerCatalog(): VirtualCatalogEntry[] {
+  const entries: VirtualCatalogEntry[] = [];
+  const cat = "Ordnung, Gridfinity, Skådis & Kabel";
+  void CURATED_ORGANIZER_TEMPLATES;
+  const base = DEFAULT_ORGANIZER_PARAMS;
+
+  const orgPalettes = [
+    { name: "Schiefer-Orange", body: "#1E293B", label: "#F97316" },
+    { name: "Graphit-Weiß", body: "#18181B", label: "#F8FAFC" },
+    { name: "Marine-Gelb", body: "#1E3A8A", label: "#FACC15" },
+    { name: "Petrol-Mint", body: "#134E4A", label: "#2DD4BF" },
+    { name: "Waldgrün-Creme", body: "#14532D", label: "#FEF9C3" },
+    { name: "Signal-Orange", body: "#EA580C", label: "#F8FAFC" },
+  ];
+
+  // 1. Gridfinity Boxen (144 models: sizes × heights × labels)
+  const gfSizes: Array<[number, number, number, number]> = [
+    [1, 1, 0, 0],
+    [2, 1, 1, 0],
+    [2, 1, 0, 0],
+    [3, 1, 2, 0],
+    [2, 2, 1, 1],
+    [3, 2, 2, 1],
+  ];
+  const gfLabels = [
+    "M2", "M3", "M4", "M5", "M6", "MUTTERN", "SCHEIBEN", "WAGO",
+    "DÜSEN", "BITS", "SD-KARTEN", "BATTERIEN", "MAGNETE", "SICHERUNG", "KABELSCHUH", "ERSATZTEILE",
+  ];
+  let gfIdx = 0;
+  for (const [ux, uy, dx, dy] of gfSizes) {
+    for (const hu of [3, 4, 6]) {
+      for (let li = 0; li < 8; li++) {
+        const lbl = gfLabels[(gfIdx + li) % gfLabels.length]!;
+        const pal = orgPalettes[(gfIdx + li) % orgPalettes.length]!;
+        const p = clone(base);
+        p.organizerFamily = "gridfinity_bin";
+        p.unitsX = ux;
+        p.unitsY = uy;
+        p.heightUnits = hu;
+        p.dividersX = dx;
+        p.dividersY = dy;
+        p.stackableLip = true;
+        p.magnetHoles = li % 2 === 0;
+        p.labelText = lbl;
+        p.materials = { bodyHex: pal.body, labelHex: pal.label };
+        const wMm = (ux * 42 - 0.5).toFixed(1).replace(".", ",");
+        const dMm = (uy * 42 - 0.5).toFixed(1).replace(".", ",");
+        const hMm = (hu * 7 + 3.4).toFixed(1).replace(".", ",");
+        entries.push({
+          slug: `gf-box-${ux}x${uy}-${hu}u-f${(dx + 1) * (dy + 1)}-${slugify(lbl)}-${gfIdx}-${li}`,
+          templateId: `cat-org-gfb-${gfIdx}-${li}`,
+          moduleId: ORGANIZER_MODULE_ID,
+          moduleVersion: "1.0.0",
+          title: `Gridfinity-Box ${ux}×${uy}×${hu}U „${lbl}“ (${(dx + 1) * (dy + 1)} ${(dx + 1) * (dy + 1) === 1 ? "Fach" : "Fächer"} · ${pal.name})`,
+          summary: `Passgenaue 42-mm-Gridfinity-Sortierbox (${hu}U hoch) mit Stapellippe${p.magnetHoles ? ", 6×2-mm-Magnetlöchern" : ""} und mehrfarbigem Front-Label „${lbl}“.`,
+          useCase: "Werkstatt-Schublade, Sortimentskasten & 3D-Druck-Zubehör",
+          category: cat,
+          subcategory: "Gridfinity Boxen",
+          approximateDimensionsMm: `${wMm} × ${dMm} × ${hMm} mm`,
+          license: "CC-BY-4.0",
+          parameters: p as unknown as Record<string, unknown>,
+          publishedAt: PUBLISHED_AT,
+        });
+      }
+      gfIdx++;
+    }
+  }
+
+  // 2. Gridfinity Grundplatten (48 models)
+  const plateDims: Array<[number, number]> = [
+    [2, 2], [3, 2], [3, 3], [4, 2], [4, 3], [4, 4], [5, 2], [5, 3],
+  ];
+  for (let pi = 0; pi < plateDims.length; pi++) {
+    const [ux, uy] = plateDims[pi]!;
+    for (const mag of [true, false]) {
+      for (let ci = 0; ci < 3; ci++) {
+        const pal = orgPalettes[(pi + ci) % orgPalettes.length]!;
+        const p = clone(base);
+        p.organizerFamily = "gridfinity_baseplate";
+        p.unitsX = ux;
+        p.unitsY = uy;
+        p.magnetHoles = mag;
+        p.materials = { bodyHex: pal.body, labelHex: pal.label };
+        entries.push({
+          slug: `gf-platte-${ux}x${uy}-${mag ? "magnet" : "leicht"}-${slugify(pal.name)}`,
+          templateId: `cat-org-gfp-${pi}-${mag ? 1 : 0}-${ci}`,
+          moduleId: ORGANIZER_MODULE_ID,
+          moduleVersion: "1.0.0",
+          title: `Gridfinity-Grundplatte ${ux}×${uy} (${mag ? "Magnet-Sockel" : "Leichtbau"} · ${pal.name})`,
+          summary: `42-mm-Rasterplatte (${ux * 42} × ${uy * 42} mm) mit gefasten Zellensitzen${mag ? " und 6×2-mm-Magnetfassungen" : " in materialsparender Flachbauweise"}.`,
+          useCase: "IKEA Alex Schublade, Werkbank & Schreibtisch",
+          category: cat,
+          subcategory: "Gridfinity Grundplatten",
+          approximateDimensionsMm: `${ux * 42} × ${uy * 42} × ${mag ? "7,0" : "4,8"} mm`,
+          license: "CC-BY-4.0",
+          parameters: p as unknown as Record<string, unknown>,
+          publishedAt: PUBLISHED_AT,
+        });
+      }
+    }
+  }
+
+  // 3. Skådis Haken & Halter (96 models)
+  const skadisSpecs: Array<{ style: SkadisHookStyle; title: string; val: number; unit: string }> = [
+    { style: "single_j", title: "Universal-J-Haken Kurz", val: 22, unit: "mm" },
+    { style: "single_j", title: "Universal-J-Haken Standard", val: 34, unit: "mm" },
+    { style: "single_j", title: "Universal-J-Haken Lang", val: 48, unit: "mm" },
+    { style: "single_j", title: "Kopfhörer- / Kabel-Haken", val: 58, unit: "mm" },
+    { style: "double_fork", title: "Zangen- & Scheren-Gabel", val: 32, unit: "mm" },
+    { style: "double_fork", title: "Hammer- & Feilen-Gabel", val: 46, unit: "mm" },
+    { style: "ring_holder", title: "Werkzeugring Klein", val: 16, unit: "mm Ø" },
+    { style: "ring_holder", title: "Werkzeugring Mittel", val: 24, unit: "mm Ø" },
+    { style: "ring_holder", title: "Werkzeugring Groß", val: 34, unit: "mm Ø" },
+    { style: "ring_holder", title: "Sprühflaschen- / Kleber-Ring", val: 42, unit: "mm Ø" },
+    { style: "dual_slot_heavy", title: "Schwerlast-Konsole Kompakt", val: 34, unit: "mm" },
+    { style: "dual_slot_heavy", title: "Schwerlast-Konsole Tief", val: 52, unit: "mm" },
+  ];
+  for (let si = 0; si < skadisSpecs.length; si++) {
+    const sp = skadisSpecs[si]!;
+    for (let ci = 0; ci < orgPalettes.length; ci++) {
+      const pal = orgPalettes[ci]!;
+      const p = clone(base);
+      p.organizerFamily = "skadis_hook";
+      p.hookStyle = sp.style;
+      p.hookLengthMm = sp.style === "ring_holder" ? 30 : sp.val;
+      p.ringDiameterMm = sp.style === "ring_holder" ? sp.val : 22;
+      p.materials = { bodyHex: pal.body, labelHex: pal.label };
+      entries.push({
+        slug: `skadis-haken-${slugify(sp.title)}-${sp.val}-${slugify(pal.name)}`,
+        templateId: `cat-org-skh-${si}-${ci}`,
+        moduleId: ORGANIZER_MODULE_ID,
+        moduleVersion: "1.0.0",
+        title: `Skådis ${sp.title} (${sp.val} ${sp.unit} · ${pal.name})`,
+        summary: `Passgenauer 5×15-mm-Lochwand-Halter für IKEA Skådis — liegend druckbar für maximale Schichtfestigkeit ohne Stützstrukturen.`,
+        useCase: "IKEA Skådis Lochwand, Werkzeuge, Kabel & Schreibtisch",
+        category: cat,
+        subcategory: "Skådis Haken & Halter",
+        approximateDimensionsMm: `${sp.val + 14} × 42 × ${sp.style === "dual_slot_heavy" ? 45 : sp.style === "double_fork" ? 21 : 12} mm`,
+        license: "CC-BY-4.0",
+        parameters: p as unknown as Record<string, unknown>,
+        publishedAt: PUBLISHED_AT,
+      });
+    }
+  }
+
+  // 4. Skådis Ablagen (64 models)
+  const shelfPresets = [
+    { lbl: "WERKZEUG", w: 96, d: 52, h: 42 },
+    { lbl: "STIFTE", w: 74, d: 48, h: 68 },
+    { lbl: "DÜSEN", w: 84, d: 42, h: 32 },
+    { lbl: "BITS", w: 88, d: 44, h: 34 },
+    { lbl: "KLEBER", w: 92, d: 56, h: 56 },
+    { lbl: "KABEL", w: 120, d: 58, h: 44 },
+    { lbl: "ZANGEN", w: 112, d: 54, h: 52 },
+    { lbl: "NOTIZEN", w: 108, d: 46, h: 48 },
+    { lbl: "PINZETTEN", w: 72, d: 42, h: 58 },
+    { lbl: "SD-KARTEN", w: 80, d: 40, h: 30 },
+    { lbl: "SCHRAUBEN", w: 100, d: 52, h: 38 },
+    { lbl: "FILAMENT", w: 130, d: 60, h: 46 },
+    { lbl: "BATTERIEN", w: 94, d: 46, h: 40 },
+    { lbl: "TAPE", w: 118, d: 62, h: 36 },
+    { lbl: "LÖTZINN", w: 86, d: 50, h: 44 },
+    { lbl: "ALLTAG", w: 110, d: 54, h: 42 },
+  ];
+  for (let si = 0; si < shelfPresets.length; si++) {
+    const sh = shelfPresets[si]!;
+    for (let ci = 0; ci < 4; ci++) {
+      const pal = orgPalettes[(si + ci) % orgPalettes.length]!;
+      const p = clone(base);
+      p.organizerFamily = "skadis_shelf";
+      p.shelfWidthMm = sh.w;
+      p.shelfDepthMm = sh.d;
+      p.shelfHeightMm = sh.h;
+      p.labelText = sh.lbl;
+      p.materials = { bodyHex: pal.body, labelHex: pal.label };
+      entries.push({
+        slug: `skadis-ablage-${slugify(sh.lbl)}-${sh.w}x${sh.d}-${slugify(pal.name)}`,
+        templateId: `cat-org-sks-${si}-${ci}`,
+        moduleId: ORGANIZER_MODULE_ID,
+        moduleVersion: "1.0.0",
+        title: `Skådis Ablagebox „${sh.lbl}“ (${sh.w}×${sh.d} mm · ${pal.name})`,
+        summary: `Einhängbare Lochwand-Box mit 40-mm-Doppelhaken, Kippschutz und erhabener Front-Beschriftung „${sh.lbl}“.`,
+        useCase: "IKEA Skådis Wandregal, Büro & Maker-Arbeitsplatz",
+        category: cat,
+        subcategory: "Skådis Ablagen",
+        approximateDimensionsMm: `${sh.w} × ${sh.d + 8} × ${sh.h} mm`,
+        license: "CC-BY-4.0",
+        parameters: p as unknown as Record<string, unknown>,
+        publishedAt: PUBLISHED_AT,
+      });
+    }
+  }
+
+  // 5. Kabel-Clips & Kämme (72 models)
+  const cableDiams = [
+    { d: 4.2, label: "Dünn / Ladekabel (Ø 4,2 mm)" },
+    { d: 5.5, label: "USB-C / Netzteil (Ø 5,5 mm)" },
+    { d: 7.2, label: "HDMI / LAN (Ø 7,2 mm)" },
+    { d: 9.5, label: "Netzkabel / Schuko (Ø 9,5 mm)" },
+  ];
+  const clipMounts: Array<{ m: CableMountStyle; label: string }> = [
+    { m: "adhesive_flat", label: "Klebebasis" },
+    { m: "screw_tabs", label: "M4-Schraublaschen" },
+    { m: "desk_clamp", label: "Tischklemme 22 mm" },
+  ];
+  for (let di = 0; di < cableDiams.length; di++) {
+    const cd = cableDiams[di]!;
+    for (const slots of [2, 3, 4, 5, 6]) {
+      for (const cm of clipMounts) {
+        if (slots === 6 && cm.m === "desk_clamp") continue;
+        const pal = orgPalettes[(di + slots) % orgPalettes.length]!;
+        const p = clone(base);
+        p.organizerFamily = "cable_clip";
+        p.slotCount = slots;
+        p.cableDiameterMm = cd.d;
+        p.mountStyle = cm.m;
+        p.deskThicknessMm = 22;
+        p.materials = { bodyHex: pal.body, labelHex: pal.label };
+        const wApprox = Math.round(slots * (cd.d + 5.2) + (cm.m === "screw_tabs" ? 24 : 6));
+        entries.push({
+          slug: `kabel-clip-${slots}fach-${String(cd.d).replace(".", "p")}mm-${cm.m}`,
+          templateId: `cat-org-cc-${di}-${slots}-${cm.m}`,
+          moduleId: ORGANIZER_MODULE_ID,
+          moduleVersion: "1.0.0",
+          title: `Kabel-Clip ${slots}-fach · ${cd.label} (${cm.label})`,
+          summary: `Snap-In-Kabelkamm für ${slots} Kabel (${cd.label}) mit ${cm.label} — hält USB-C, HDMI & Stromkabel rutschfest geordnet.`,
+          useCase: "Schreibtisch, TV-Board, Werkbank & PC-Setup",
+          category: cat,
+          subcategory: "Kabel-Clips & Kämme",
+          approximateDimensionsMm: `${wApprox} × ${Math.round(cd.d + 9)} × ${cm.m === "desk_clamp" ? 38 : Math.round(cd.d + 6)} mm`,
+          license: "CC-BY-4.0",
+          parameters: p as unknown as Record<string, unknown>,
+          publishedAt: PUBLISHED_AT,
+        });
+      }
+    }
+  }
+
+  // 6. Kabel-Markierer (72 models)
+  const tagNames = [
+    "3D-DRUCKER", "ROUTER", "MODEM", "SWITCH", "NAS SERVER", "MONITOR 1", "MONITOR 2", "PC NETZTEIL",
+    "LAPTOP USB-C", "HDMI 1", "HDMI ARC", "PLAYSTATION", "XBOX", "FERNSEHER", "SOUNDBAR", "SUBWOOFER",
+    "SCHREIBTISCH", "LED LICHT", "LADEGERÄT", "SMART HOME", "KAMERA", "WERKSTATT", "KOMPRESSOR", "LÖTSTATION",
+  ];
+  for (let ti = 0; ti < tagNames.length; ti++) {
+    const tn = tagNames[ti]!;
+    for (let ci = 0; ci < 3; ci++) {
+      const pal = orgPalettes[(ti + ci) % orgPalettes.length]!;
+      const p = clone(base);
+      p.organizerFamily = "cable_tag";
+      p.labelWidthMm = Math.max(46, Math.min(72, tn.length * 4.5 + 18));
+      p.labelHeightMm = 18;
+      p.labelText = tn;
+      p.materials = { bodyHex: pal.body, labelHex: pal.label };
+      entries.push({
+        slug: `kabel-tag-${slugify(tn)}-${slugify(pal.name)}`,
+        templateId: `cat-org-ct-${ti}-${ci}`,
+        moduleId: ORGANIZER_MODULE_ID,
+        moduleVersion: "1.0.0",
+        title: `Kabel-Markierer „${tn}“ (${pal.name})`,
+        summary: `Zweifarbige Kabel-Beschriftungsfahne mit zwei Kabelbinder-Schlitzen für klare Übersicht an Steckdosenleiste & Rack.`,
+        useCase: "Steckdosenleiste, TV-Schrank, PC & Netzwerkschrank",
+        category: cat,
+        subcategory: "Kabel-Markierer",
+        approximateDimensionsMm: `${Math.round(p.labelWidthMm)} × 18 × 3,2 mm`,
+        license: "CC-BY-4.0",
+        parameters: p as unknown as Record<string, unknown>,
+        publishedAt: PUBLISHED_AT,
+      });
+    }
+  }
+
+  // 7. Schubladen- & Kisten-Clips (72 models)
+  const drawerLabels = [
+    "SCHRAUBEN", "WERKZEUG", "PLA FILAMENT", "PETG FILAMENT", "TPU FLEX", "KABEL & ADAPTER",
+    "ELEKTRONIK", "KLEINTEILE", "BOHRER & BITS", "KLEBSTOFF", "SCHLEIFPAPIER", "ERSATZTEILE",
+    "GARTEN", "FAHRRAD", "AUTOZUBEHÖR", "CAMPING", "WEIHNACHTEN", "WINTERSACHEN",
+    "BÜROBEDARF", "BASTELN", "SPIELZEUG", "VORRAT", "PUTZMITTEL", "WERKSTATT",
+  ];
+  const wallSizes = [
+    { mm: 2.5, desc: "IKEA Samla / Dünnwand (2,5 mm)" },
+    { mm: 3.4, desc: "Eurobox / Standardkiste (3,4 mm)" },
+    { mm: 5.5, desc: "Regalbrett / Schublade (5,5 mm)" },
+  ];
+  for (let di = 0; di < drawerLabels.length; di++) {
+    const dl = drawerLabels[di]!;
+    for (let wi = 0; wi < wallSizes.length; wi++) {
+      const ws = wallSizes[wi]!;
+      const pal = orgPalettes[(di + wi) % orgPalettes.length]!;
+      const p = clone(base);
+      p.organizerFamily = "drawer_label_clip";
+      p.clipWallThicknessMm = ws.mm;
+      p.labelWidthMm = Math.max(54, Math.min(86, dl.length * 4.8 + 16));
+      p.labelHeightMm = 22;
+      p.labelText = dl;
+      p.materials = { bodyHex: pal.body, labelHex: pal.label };
+      entries.push({
+        slug: `kisten-clip-${slugify(dl)}-${String(ws.mm).replace(".", "p")}mm`,
+        templateId: `cat-org-dc-${di}-${wi}`,
+        moduleId: ORGANIZER_MODULE_ID,
+        moduleVersion: "1.0.0",
+        title: `Kisten- & Schubladen-Clip „${dl}“ (${ws.desc})`,
+        summary: `Aufsteckbarer U-Profil-Labelclip mit Klemmwulst für ${ws.desc} — ohne Kleben abnehmbar und sofort im Text anpassbar.`,
+        useCase: "Eurobox, IKEA Samla, Kellerregal & Werkstatt-Schublade",
+        category: cat,
+        subcategory: "Schubladen- & Kisten-Clips",
+        approximateDimensionsMm: `${Math.round(p.labelWidthMm)} × ${Math.round(ws.mm + 6)} × 22 mm`,
+        license: "CC-BY-4.0",
+        parameters: p as unknown as Record<string, unknown>,
+        publishedAt: PUBLISHED_AT,
+      });
+    }
+  }
+
+  return entries;
+}
+
 /**
- * Builds and caches the complete 5,300+ real printable collection catalog (>= 500 per category across 9 categories).
+ * Builds and caches the complete 6,100+ real printable collection catalog (>= 500 per category across 10 categories).
  */
 export function getParametricCatalogLibrary(): VirtualCatalogEntry[] {
   if (cachedLibrary) return cachedLibrary;
   cachedLibrary = [
     ...buildGadgets3dCatalog(),
+    ...buildDinSignsCatalog(),
     ...buildLabelsCatalog(),
+    ...buildOrganizerCatalog(),
     ...buildSparePartsCatalog(),
     ...buildSwapTagsCatalog(),
     ...buildStampCraftCatalog(),

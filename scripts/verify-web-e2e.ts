@@ -223,7 +223,7 @@ try {
   ]) {
     await cdp("Emulation.setDeviceMetricsOverride", { width: bp.width, height: bp.height, deviceScaleFactor: 2, mobile: bp.mobile }, sessionId);
     await cdp("Page.navigate", { url: `${baseUrl}/collections` }, sessionId);
-    await waitFor(`document.querySelectorAll(".fnx-collection-card").length === 9`, 8000);
+    await waitFor(`document.querySelectorAll(".fnx-collection-card").length === 10`, 8000);
     const colLayout = await evalJs(`({
       overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
       bottomNavDisplay: getComputedStyle(document.querySelector(".fnx-mobile-bottom-nav")).display,
@@ -380,24 +380,27 @@ try {
   console.log("6f. SPARE-PARTS EDITOR SHELL + DERIVED DIMS + FIT-TEST PANEL:", JSON.stringify(spareEditorLoaded));
   if (!spareEditorLoaded) throw new Error("Spare-Parts-EditorShell wurde nicht korrekt geladen");
 
-  // 6g. Vertical Collection Category Tiles -> Click Tile -> Models of Collection (Kacheln/Liste + Sort + Pagination)
+  // 6g. Vertical Collection Category Tiles (10 Collections) -> Click Tile -> Subcategory Chips + Share Modal!
   await cdp("Page.navigate", { url: `${baseUrl}/collections` }, sessionId);
   const colOverviewCount = await waitFor(`(() => {
     const cards = document.querySelectorAll(".fnx-collection-card");
     const imgs = document.querySelectorAll(".fnx-collection-card img").length;
-    return cards.length === 9 && imgs === 9 ? cards.length : null;
+    return cards.length === 10 && imgs === 10 ? cards.length : null;
   })()`, 8000);
-  console.log("6g-1. VERTICAL COLLECTION CATEGORY TILES (WITH 3D SAMPLE IMAGES):", colOverviewCount);
-  if (!colOverviewCount) throw new Error("Vertikale Kollektions-Kacheln fehlen");
+  console.log("6g-1. VERTICAL COLLECTION CATEGORY TILES (10 COLLECTIONS WITH 3D SAMPLE IMAGES):", colOverviewCount);
+  if (!colOverviewCount) throw new Error("Vertikale 10 Kollektions-Kacheln fehlen");
 
-  // Click first collection tile (3D-Körper & Gadgets) -> should reveal its models!
-  await evalJs(`document.querySelector(".fnx-collection-card").click()`);
+  // Click "Beschriftungen & Schilder" -> verify Subcategory Chips incl. "DIN Warnschilder" & filter works!
+  await evalJs(`[...document.querySelectorAll(".fnx-collection-card")].find(c => c.innerText.includes("Beschriftungen & Schilder")).click()`);
   const collectionsOk = await waitFor(`(() => {
     const cards = document.querySelectorAll(".fnx-card--interactive").length;
+    const subChips = document.querySelectorAll(".fnx-subcat-pill").length;
     const search = document.querySelector('input[type="search"]');
     const t = document.body.innerText;
     const hasAll =
-      t.includes("Alle 9 Kollektionen") &&
+      t.includes("Alle 10 Kollektionen") &&
+      t.includes("DIN Warnschilder") &&
+      t.includes("Hinweisschilder & Alltag") &&
       t.includes("druckbare 3D-Modelle") &&
       t.includes("Seite 1 von") &&
       t.includes("Für dich") &&
@@ -406,10 +409,32 @@ try {
       t.includes("Neuste") &&
       t.includes("Zufällig") &&
       t.includes("Liste");
-    return cards >= 24 && Boolean(search) && hasAll ? cards : null;
+    return cards >= 24 && subChips >= 8 && Boolean(search) && hasAll ? { cards, subChips } : null;
   })()`, 8000);
-  console.log("6g-2. CLICKED COLLECTION MODELS (PAGE 1 + SORT + FILTER + LISTE):", collectionsOk);
-  if (!collectionsOk) throw new Error("Angeklickte Kollektion zeigt < 24 Modelle oder Werkzeuge fehlen");
+  console.log("6g-2. CLICKED COLLECTION MODELS + SUBCATEGORY CHIPS:", JSON.stringify(collectionsOk));
+  if (!collectionsOk) throw new Error("Angeklickte Kollektion zeigt < 24 Modelle oder Unterkategorien fehlen");
+
+  // Click "DIN Warnschilder" subcategory pill and confirm filtered results + URL sync!
+  await evalJs(`[...document.querySelectorAll(".fnx-subcat-pill")].find(b => b.textContent.includes("DIN Warnschilder")).click()`);
+  const dinFiltered = await waitFor(`(() => {
+    const urlOk = location.search.includes("subcategory=DIN");
+    const firstTitle = document.querySelector(".fnx-tile-title")?.textContent || "";
+    return urlOk && firstTitle.includes("DIN") ? firstTitle : null;
+  })()`, 8000);
+  console.log("6g-3. SUBCATEGORY FILTER (DIN WARNSCHILDER):", dinFiltered);
+  if (!dinFiltered) throw new Error("Unterkategorie-Filter DIN Warnschilder fehlgeschlagen");
+
+  // Click "🔗 Kollektion teilen" and verify Share Modal with live OG preview card + QR SVG!
+  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Kollektion teilen")).click()`);
+  const shareModalOk = await waitFor(`(() => {
+    const dlg = document.querySelector(".fnx-share-dialog");
+    const qr = document.querySelector(".fnx-share-qr-box img");
+    const input = document.querySelector("#fnx-share-url-input");
+    return dlg && qr && input && input.value.includes("/collections?") ? { qrSrc: qr.getAttribute("src"), url: input.value } : null;
+  })()`, 6000);
+  console.log("6g-4. SHARE MODAL + LIVE PREVIEW + QR SVG:", JSON.stringify(shareModalOk));
+  if (!shareModalOk) throw new Error("Share-Modal öffnet nicht korrekt");
+  await evalJs(`document.querySelector('[aria-label="Teilen-Dialog schließen"]').click()`);
 
   // 6h. Stamp & Craft Studio (/app/create/stamp-craft -> QualityGateBanner G1/G2/G3/G4)
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/stamp-craft` }, sessionId);
@@ -423,9 +448,9 @@ try {
   const craftEditorOk = await waitFor(`(() => {
     if (!location.pathname.startsWith("/app/projects/")) return null;
     const t = document.body.innerText;
-    return Boolean(document.querySelector("#sc-kind")) && t.includes("G1 Geometrie") && t.includes("G3 Slicer: Offen") ? true : null;
+    return Boolean(document.querySelector("#sc-kind")) && t.includes("Eigenes SVG-Logo") && t.includes("G1 Geometrie") && t.includes("G3 Slicer: Offen") ? true : null;
   })()`, 12000);
-  if (!craftEditorOk) throw new Error("Stamp-Craft-Editor oder QualityGateBanner fehlt");
+  if (!craftEditorOk) throw new Error("Stamp-Craft-Editor, SVG-Logo-Upload oder QualityGateBanner fehlt");
 
   // 6i. Hinge Box Studio (/app/create/hinge-box -> live 3D + G2 gate)
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/hinge-box` }, sessionId);
@@ -492,7 +517,7 @@ try {
   }
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
 
-  // 6m. 3D Gadgets Create Route (/app/create/gadgets-3d -> all 14 curated 3D gadgets)
+  // 6m. 3D Gadgets, DIN Signs & Organizer Create Routes
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/gadgets-3d` }, sessionId);
   const g3dCards = await waitFor(`(() => {
     const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("In 3D anpassen"));
@@ -500,6 +525,44 @@ try {
   })()`, 10000);
   console.log("6m. GADGETS-3D CREATE ROUTE TEMPLATES:", g3dCards);
   if (!g3dCards) throw new Error("Gadgets-3D Create Route Vorlagen fehlen");
+
+  await cdp("Page.navigate", { url: `${baseUrl}/app/create/din-signs` }, sessionId);
+  const dinCards = await waitFor(`(() => {
+    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Schild im Studio öffnen"));
+    return btns.length >= 17 ? btns.length : null;
+  })()`, 10000);
+  console.log("6m-2. DIN-SIGNS CREATE ROUTE TEMPLATES:", dinCards);
+  if (!dinCards) throw new Error("DIN-Signs Create Route Vorlagen fehlen");
+  await evalJs(`(() => {
+    const cards = [...document.querySelectorAll(".fnx-tile")];
+    const wifiCard = cards.find(c => c.innerText.includes("3D-QR-Code"));
+    (wifiCard || cards[0]).querySelector("button").click();
+  })()`);
+  const dinWifiStudio = await waitFor(`(() => {
+    if (!location.pathname.startsWith("/app/projects/")) return null;
+    const t = document.body.innerText;
+    const hasQrPass = t.includes("Digitaler QR-Rücklesetest bestanden");
+    const hasCsv = t.includes("CSV-Serienerstellung");
+    return hasQrPass && hasCsv ? { hasQrPass, hasCsv } : null;
+  })()`, 12000);
+  console.log("6m-2b. DIN WIFI-QR STUDIO + DIGITAL READBACK + CSV BATCH:", JSON.stringify(dinWifiStudio));
+  if (!dinWifiStudio) throw new Error("DIN WiFi-QR Studio oder CSV-Batch fehlt");
+
+  await cdp("Page.navigate", { url: `${baseUrl}/app/create/organizer` }, sessionId);
+  const orgCards = await waitFor(`(() => {
+    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Im Studio öffnen"));
+    return btns.length >= 14 ? btns.length : null;
+  })()`, 10000);
+  console.log("6m-3. ORGANIZER (GRIDFINITY/SKADIS/KABEL) CREATE ROUTE TEMPLATES:", orgCards);
+  if (!orgCards) throw new Error("Organizer Create Route Vorlagen fehlen");
+  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Im Studio öffnen")).click()`);
+  const orgCsvOk = await waitFor(`(() => {
+    if (!location.pathname.startsWith("/app/projects/")) return null;
+    const t = document.body.innerText;
+    return t.includes("CSV-Serienerstellung") && t.includes("Kabel-Markierer") ? true : null;
+  })()`, 12000);
+  console.log("6m-3b. ORGANIZER STUDIO CSV BATCH PANEL:", Boolean(orgCsvOk));
+  if (!orgCsvOk) throw new Error("Organizer Studio CSV-Serienpanel fehlt");
 
   // 6n. Community Hub (/app/community -> Für dich / Gefolgt / Top / Druck-Galerie / Empfehlungen / Kollektionen / Gespeichert)
   await cdp("Page.navigate", { url: `${baseUrl}/app/community` }, sessionId);

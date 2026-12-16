@@ -30,24 +30,34 @@ import {
   listCuratedFonts,
   parseSafeSvgGeometry,
   renderMeshStudioThumbnailPng,
+  renderShareQrSvg,
+  scaleSafeSvgPolygonsMm,
 } from "@funkonext/geometry";
 import {
   CURATED_BRICK_TEMPLATES,
   CURATED_CRAFT_TEMPLATES,
+  CURATED_DIN_SIGN_TEMPLATES,
   CURATED_GADGET_TEMPLATES,
   CURATED_HINGE_BOX_TEMPLATES,
   CURATED_LABEL_TEMPLATES,
+  CURATED_ORGANIZER_TEMPLATES,
   CURATED_SWAP_TAG_TEMPLATES,
+  DIN_PICTOGRAM_SPECS,
+  previewGenericCsvBatch,
   previewLabelsCsvBatch,
   registerBrickBuilderModule,
+  registerDinSignsModule,
   registerGadgets3dModule,
   registerHingeBoxModule,
   registerLabelsModule,
+  registerOrganizerModule,
   registerStampCraftModule,
   registerSwapTagsModule,
+  runGenericCsvBatch,
   runLabelsCsvBatch,
   type CsvBatchMapping,
   type CsvManualOverride,
+  type GenericCsvModuleId,
   type LabelParameters,
 } from "@funkonext/module-labels";
 import {
@@ -84,6 +94,8 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   registerHingeBoxModule(platform);
   registerBrickBuilderModule(platform);
   registerGadgets3dModule(platform);
+  registerDinSignsModule(platform);
+  registerOrganizerModule(platform);
   platform.catalog.registerVirtualCatalogEntries(getParametricCatalogLibrary());
   const app = Fastify({ logger: false, bodyLimit: 12 * 1024 * 1024 });
 
@@ -134,7 +146,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
 
   app.setErrorHandler((err: Error & { statusCode?: number; code?: string; issues?: unknown; serverState?: unknown }, req, reply) => {
     const rawMsg = err.message || "Unbekannter Fehler";
-    const codeMatch = rawMsg.match(/^((?:CORE|LABEL|SPARE|BOX|CRAFT|BRICK|SWAP)\.[A-Z0-9_]+):\s*(.*)$/);
+    const codeMatch = rawMsg.match(/^((?:CORE|LABEL|SPARE|BOX|CRAFT|BRICK|SWAP|GADGET|SIGN|ORG)\.[A-Z0-9_]+):\s*(.*)$/);
     const code = err.code || codeMatch?.[1] || "CORE.INTERNAL_ERROR";
     const message = codeMatch?.[2] || rawMsg;
     const status =
@@ -210,7 +222,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   });
 
   app.get("/api/v1/public/collections", async (req, reply) => {
-    const query = (req.query || {}) as { category?: string; q?: string; sort?: string; page?: string; limit?: string };
+    const query = (req.query || {}) as { category?: string; subcategory?: string; q?: string; sort?: string; page?: string; limit?: string };
     const viewerUserId = req.actor.userId || undefined;
     if (viewerUserId) reply.header("Cache-Control", "private, no-store");
     const sort =
@@ -223,6 +235,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
         : "recommended";
     return platform.catalog.queryPublicCollections({
       category: query.category,
+      subcategory: query.subcategory,
       q: query.q,
       sort,
       page: query.page ? Number(query.page) : 1,
@@ -232,10 +245,11 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   });
 
   app.get("/api/v1/public/collections/random", async (req, reply) => {
-    const query = (req.query || {}) as { category?: string; q?: string; exclude?: string };
+    const query = (req.query || {}) as { category?: string; subcategory?: string; q?: string; exclude?: string };
     reply.header("Cache-Control", "no-store");
     const picked = platform.catalog.getRandomPublicCollection({
       category: query.category,
+      subcategory: query.subcategory,
       q: query.q,
       excludeSlug: query.exclude,
     });
@@ -247,6 +261,20 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       });
     }
     return { item: picked };
+  });
+
+  /** Privacy-safe same-origin QR SVG endpoint for the Share Modal (never allows arbitrary external URLs!) */
+  app.get("/api/v1/public/share-qr.svg", async (req, reply) => {
+    const query = (req.query || {}) as { path?: string };
+    const rawPath = String(query.path || "/").trim();
+    const safePath = rawPath.startsWith("/") && !rawPath.startsWith("//") && !rawPath.includes("://") ? rawPath.slice(0, 260) : "/";
+    const baseUrl = resolvePublicBaseUrl(req.headers as Record<string, string | string[] | undefined>);
+    const fullUrl = `${baseUrl}${safePath}`;
+    const svg = renderShareQrSvg(fullUrl);
+    return reply
+      .header("Content-Type", "image/svg+xml; charset=utf-8")
+      .header("Cache-Control", "public, max-age=86400")
+      .send(svg);
   });
 
   app.get("/api/v1/public/collections/:slug", async (req, reply) => {
@@ -357,6 +385,8 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   for (const t of CURATED_HINGE_BOX_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "hinge-box", parameters: t.parameters as unknown as Record<string, unknown> });
   for (const t of CURATED_BRICK_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "brick-builder", parameters: t.parameters as unknown as Record<string, unknown> });
   for (const t of CURATED_GADGET_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "gadgets-3d", parameters: t.parameters as unknown as Record<string, unknown> });
+  for (const t of CURATED_DIN_SIGN_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "din-signs", parameters: t.parameters as unknown as Record<string, unknown> });
+  for (const t of CURATED_ORGANIZER_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "organizer-systems", parameters: t.parameters as unknown as Record<string, unknown> });
 
   app.get("/api/v1/studio/templates/:slug/thumbnail.png", async (req, reply) => {
     if (!req.actor.userId) {
@@ -533,12 +563,40 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     return { locale: loc, items: platform.listFaq(loc) };
   });
 
+  app.post("/api/v1/public/svg/analyze", async (req) => {
+    const body = (req.body || {}) as { svgText?: string; targetSizeMm?: number; nozzleMm?: number };
+    const targetSizeMm =
+      typeof body.targetSizeMm === "number" && Number.isFinite(body.targetSizeMm)
+        ? Math.max(8, Math.min(200, body.targetSizeMm))
+        : 36;
+    const nozzleMm =
+      typeof body.nozzleMm === "number" && Number.isFinite(body.nozzleMm)
+        ? Math.max(0.2, Math.min(1.2, body.nozzleMm))
+        : 0.4;
+    const res = scaleSafeSvgPolygonsMm({
+      rawSvg: String(body.svgText ?? ""),
+      targetBoxMm: targetSizeMm,
+      nozzleMm,
+      fieldPath: "/parameters/customSvg",
+    });
+    return {
+      ok: res.ok,
+      contourCount: res.contourCount,
+      minFeatureMm: res.minFeatureMm,
+      minRecommendedMm: res.minRecommendedMm,
+      fillRule: res.fillRule,
+      report: res.report,
+      issues: res.issues,
+    };
+  });
+
   app.get("/api/v1/public/foundation", async () => ({
     printers: Object.values(PRINTER_PROFILES),
     materials: Object.values(MATERIAL_SPECS),
     connectors: listConnectorSpecs(),
     riskClasses: RISK_CLASS_NOTICES,
     icons: CURATED_VECTOR_ICONS.map(({ polygons: _polys, ...meta }) => meta),
+    dinPictograms: DIN_PICTOGRAM_SPECS,
   }));
 
   app.post("/api/v1/public/collections/:slug/plotter", async (req, reply) => {
@@ -1113,6 +1171,16 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     return { items: CURATED_GADGET_TEMPLATES };
   });
 
+  app.get("/api/v1/din-signs/templates", async (req) => {
+    platform.policy.assert(req.actor, "project.read.own");
+    return { items: CURATED_DIN_SIGN_TEMPLATES };
+  });
+
+  app.get("/api/v1/organizer-systems/templates", async (req) => {
+    platform.policy.assert(req.actor, "project.read.own");
+    return { items: CURATED_ORGANIZER_TEMPLATES };
+  });
+
   app.post("/api/v1/labels/svg-report", async (req) => {
     platform.policy.assert(req.actor, "library.manage.own");
     const body = req.body as { assetId?: string; svgText?: string };
@@ -1152,6 +1220,55 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     platform.policy.assert(req.actor, "batches.manage.own");
     const body = req.body as Parameters<typeof runLabelsCsvBatch>[2];
     return reply.code(201).send(await runLabelsCsvBatch(platform, req.actor, body));
+  });
+
+  app.post("/api/v1/projects/:id/csv-batch/preview", async (req, reply) => {
+    platform.policy.assert(req.actor, "batches.manage.own");
+    const { id } = req.params as { id: string };
+    const body = (req.body || {}) as {
+      baseRevisionId?: string;
+      csvText: string;
+      format?: "stl" | "3mf";
+      mapping?: Record<string, string>;
+    };
+    const proj = platform.projects.getProject(req.actor, id);
+    const rev = platform.projects.getRevisionRow(body.baseRevisionId || proj.currentRevisionId);
+    if (rev.moduleId !== "organizer-systems" && rev.moduleId !== "din-signs") {
+      return reply.code(400).send({
+        code: "CORE.BATCH_MODULE_UNSUPPORTED",
+        message: "CSV-Serien werden für Beschriftungen, DIN-/Hinweisschilder sowie Organizer-Clips unterstützt.",
+        requestId: req.requestId,
+      });
+    }
+    return previewGenericCsvBatch({
+      moduleId: rev.moduleId as GenericCsvModuleId,
+      baseParameters: rev.parameters,
+      csvText: String(body.csvText ?? ""),
+      format: body.format === "3mf" ? "3mf" : "stl",
+      mapping: body.mapping,
+    });
+  });
+
+  app.post("/api/v1/projects/:id/csv-batch/run", async (req, reply) => {
+    platform.policy.assert(req.actor, "batches.manage.own");
+    const { id } = req.params as { id: string };
+    const body = (req.body || {}) as {
+      baseRevisionId?: string;
+      title?: string;
+      format?: "stl" | "3mf";
+      csvText: string;
+      mapping?: Record<string, string>;
+    };
+    return reply.code(201).send(
+      await runGenericCsvBatch(platform, req.actor, {
+        projectId: id,
+        baseRevisionId: body.baseRevisionId,
+        title: String(body.title || "CSV-Serie").trim().slice(0, 64),
+        format: body.format === "3mf" ? "3mf" : "stl",
+        csvText: String(body.csvText ?? ""),
+        mapping: body.mapping,
+      })
+    );
   });
 
   app.get("/api/v1/moderation/checklist/:moduleId", async (req) => {

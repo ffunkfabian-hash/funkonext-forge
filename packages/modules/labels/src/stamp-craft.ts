@@ -29,6 +29,7 @@ import {
   getCuratedVectorIcon,
   getManifoldWasm,
   scaleIconPolygonsMm,
+  scaleSafeSvgPolygonsMm,
   validateGeometryParts,
 } from "@funkonext/geometry";
 
@@ -67,6 +68,9 @@ export interface StampCraftParameters {
   secondaryText: string;
   /** CC0 icon ID from CURATED_VECTOR_ICONS */
   iconId: string;
+  /** Optional user-uploaded safe vector SVG logo (takes precedence over iconId with thin-line check) */
+  customSvg?: string;
+  customSvgName?: string;
   /** For pattern_roller */
   rollerPattern: RollerPattern;
   /** For plant_marker */
@@ -480,6 +484,15 @@ export function normalizeStampCraftParameters(raw: Record<string, unknown>): Sta
     primaryText: typeof raw.primaryText === "string" ? raw.primaryText.slice(0, 32) : d.primaryText,
     secondaryText: typeof raw.secondaryText === "string" ? raw.secondaryText.slice(0, 32) : d.secondaryText,
     iconId: typeof raw.iconId === "string" ? raw.iconId : d.iconId,
+    ...(typeof raw.customSvg === "string" && raw.customSvg.trim().length > 0
+      ? {
+          customSvg: raw.customSvg.trim().slice(0, 120_500),
+          customSvgName:
+            typeof raw.customSvgName === "string" && raw.customSvgName.trim().length > 0
+              ? raw.customSvgName.trim().slice(0, 80)
+              : "eigenes-logo.svg",
+        }
+      : {}),
     rollerPattern: (patterns.includes(String(raw.rollerPattern) as RollerPattern) ? String(raw.rollerPattern) : d.rollerPattern) as RollerPattern,
     stakeLengthMm: safeNum(raw.stakeLengthMm, d.stakeLengthMm),
     includeInnerStamp: typeof raw.includeInnerStamp === "boolean" ? raw.includeInnerStamp : d.includeInnerStamp,
@@ -675,6 +688,60 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
   let minWallObserved = p.depthOrThicknessMm;
   let plotterSvg: string | undefined;
   let plotterDxf: string | undefined;
+  let svgImportReport: Record<string, unknown> | null = null;
+  let svgIssuesRecorded = false;
+
+  /**
+   * Resolves either the user-uploaded safe SVG logo (with thin-feature printability check)
+   * or the chosen CC0 vector icon into a Manifold CrossSection ready for extrusion/carving.
+   */
+  const buildMotifCrossSection = (
+    radiusMm: number,
+    cx: number,
+    cy: number,
+    mirrorX: boolean,
+    fallbackStar = false,
+    mirrorY = false
+  ): { cs: any; label: string } | null => {
+    if (p.customSvg && p.customSvg.trim().length > 0) {
+      const scaled = scaleSafeSvgPolygonsMm({
+        rawSvg: p.customSvg,
+        targetBoxMm: radiusMm * 2,
+        cx,
+        cy,
+        mirrorX,
+        nozzleMm: 0.4,
+        fieldPath: "/parameters/customSvg",
+      });
+      if (!svgIssuesRecorded) {
+        svgIssuesRecorded = true;
+        issues.push(...scaled.issues);
+        svgImportReport = {
+          ok: scaled.ok,
+          filename: p.customSvgName || "eigenes-logo.svg",
+          contourCount: scaled.contourCount,
+          minFeatureMm: scaled.minFeatureMm,
+          minRecommendedMm: scaled.minRecommendedMm,
+          imported: scaled.report.imported,
+          converted: scaled.report.converted,
+          rejected: scaled.report.rejected,
+        };
+      }
+      if (!scaled.ok || scaled.polygons.length === 0) return null;
+      const polys = mirrorY
+        ? scaled.polygons.map((pl) => pl.map(([x, y]): [number, number] => [x, cy - (y - cy)]).reverse())
+        : scaled.polygons;
+      const cs = scaled.fillRule === "evenodd" ? CrossSection.evenOdd(polys) : CrossSection.nonZero(polys);
+      return { cs, label: p.customSvgName || "Eigenes SVG-Logo" };
+    }
+    const icon = getCuratedVectorIcon(p.iconId) ?? (fallbackStar ? getCuratedVectorIcon("star") : undefined);
+    if (!icon) return null;
+    const rawPolys = scaleIconPolygonsMm(icon, radiusMm, cx, cy, mirrorX);
+    const polys = mirrorY
+      ? rawPolys.map((pl) => pl.map(([x, y]): [number, number] => [x, cy - (y - cy)]).reverse())
+      : rawPolys;
+    return { cs: CrossSection.evenOdd(polys), label: icon.labelDe };
+  };
 
   if (p.craftKind === "makers_mark") {
     const d = p.diameterOrWidthMm;
@@ -759,13 +826,11 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
           }
         }
 
-        // Center CC0 icon
-        const icon = getCuratedVectorIcon(p.iconId);
-        if (icon) {
-          const iconPolys = scaleIconPolygonsMm(icon, d * 0.19, 0, 0, mirror);
-          const cs = CrossSection.evenOdd(iconPolys);
-          reliefPieces.push(Manifold.extrude(cs, reliefH + 0.1, 1).translate([0, 0, baseH - 0.1]));
-          cs.delete?.();
+        // Center motif (custom SVG logo or CC0 icon — automatically mirrored on stamp face!)
+        const motif = buildMotifCrossSection(d * 0.20, 0, 0, mirror);
+        if (motif) {
+          reliefPieces.push(Manifold.extrude(motif.cs, reliefH + 0.1, 1).translate([0, 0, baseH - 0.1]));
+          motif.cs.delete?.();
         }
 
         const reliefUnion = Manifold.union(reliefPieces);
@@ -872,17 +937,15 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
     parts.push(buildGeometryPart("plant_marker_body", "Pflanzenschild-Körper mit Erdspieß", "body", extractSolidFromManifold(body), p.materials.primaryHex, ["plant_marker_body"]));
     body.delete?.();
 
-    const icon = getCuratedVectorIcon(p.iconId);
-    const hasIcon = Boolean(icon);
     const iconRadius = Math.min(headH * 0.34, headW * 0.19);
     const iconX = -headW / 2 + iconRadius + 4.5;
-    if (icon) {
-      const iconPolys = scaleIconPolygonsMm(icon, iconRadius, iconX, stakeL / 2, false);
-      const cs = CrossSection.evenOdd(iconPolys);
-      const iconSolid = Manifold.extrude(cs, p.reliefDepthMm + 0.1, 1).translate([0, 0, thick - 0.08]);
-      cs.delete?.();
+    const motif = buildMotifCrossSection(iconRadius, iconX, stakeL / 2, false);
+    const hasIcon = Boolean(motif);
+    if (motif) {
+      const iconSolid = Manifold.extrude(motif.cs, p.reliefDepthMm + 0.1, 1).translate([0, 0, thick - 0.08]);
+      motif.cs.delete?.();
       parts.push(
-        buildGeometryPart("plant_marker_icon", `Pflanzensymbol (${icon.labelDe})`, "insert", extractSolidFromManifold(iconSolid), p.materials.secondaryHex, ["plant_marker_icon"])
+        buildGeometryPart("plant_marker_icon", `Pflanzensymbol (${motif.label})`, "insert", extractSolidFromManifold(iconSolid), p.materials.secondaryHex, ["plant_marker_icon"])
       );
       iconSolid.delete?.();
     }
@@ -919,18 +982,16 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
     tab.delete?.();
     hangHole.delete?.();
 
-    // Cutout motif + automatic bridge bars so inner islands stay attached!
+    // Cutout motif (custom SVG or CC0 icon) + automatic bridge bars so inner islands stay attached!
     const cutPieces: any[] = [];
-    const icon = getCuratedVectorIcon(p.iconId);
-    if (icon) {
-      const iconPolys = scaleIconPolygonsMm(icon, d * 0.28, 0, 0, false);
-      const cs = CrossSection.evenOdd(iconPolys);
-      cutPieces.push(Manifold.extrude(cs, thick + 2, 1).translate([0, 0, -1]));
-      cs.delete?.();
+    const motif = buildMotifCrossSection(d * 0.28, 0, 0, false);
+    if (motif) {
+      cutPieces.push(Manifold.extrude(motif.cs, thick + 2, 1).translate([0, 0, -1]));
+      motif.cs.delete?.();
     }
     if (p.primaryText.trim()) {
       const ts = extrudeTextCentered(Manifold, CrossSection, p.primaryText, d * 0.65, d * 0.14, thick + 2);
-      if (ts) cutPieces.push(ts.translate([0, icon ? -d * 0.34 : 0, -1]));
+      if (ts) cutPieces.push(ts.translate([0, motif ? -d * 0.34 : 0, -1]));
     }
     if (cutPieces.length > 0) {
       const cutAll = cutPieces.length === 1 ? cutPieces[0]! : Manifold.union(cutPieces);
@@ -983,15 +1044,20 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
       let stamp = Manifold.extrude(stampBaseCs, 3.0, 1);
       stampBaseCs.delete?.();
       const reliefParts: any[] = [];
-      const icon = getCuratedVectorIcon(p.iconId);
-      if (icon) {
-        const cs = CrossSection.evenOdd(scaleIconPolygonsMm(icon, Math.min(w, h) * 0.24, 0, 0, true));
-        reliefParts.push(Manifold.extrude(cs, p.reliefDepthMm + 0.1, 1).translate([0, 0, 2.9]));
-        cs.delete?.();
+      const hasCookieText = Boolean(p.primaryText.trim());
+      const motif = buildMotifCrossSection(
+        Math.min(w, h) * (hasCookieText ? 0.19 : 0.26),
+        0,
+        hasCookieText ? h * 0.11 : 0,
+        true
+      );
+      if (motif) {
+        reliefParts.push(Manifold.extrude(motif.cs, p.reliefDepthMm + 0.1, 1).translate([0, 0, 2.9]));
+        motif.cs.delete?.();
       }
-      if (p.primaryText.trim()) {
-        const ts = extrudeTextCentered(Manifold, CrossSection, p.primaryText, w * 0.56, Math.min(9, w * 0.14), p.reliefDepthMm + 0.1, true);
-        if (ts) reliefParts.push(ts.translate([0, icon ? -h * 0.2 : 0, 2.9]));
+      if (hasCookieText) {
+        const ts = extrudeTextCentered(Manifold, CrossSection, p.primaryText, w * 0.56, Math.min(8.5, w * 0.13), p.reliefDepthMm + 0.1, true);
+        if (ts) reliefParts.push(ts.translate([0, motif ? -h * 0.22 : 0, 2.9]));
       }
       if (reliefParts.length > 0) {
         const merged = Manifold.union([stamp, ...reliefParts]);
@@ -1019,11 +1085,12 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
     const halfB = Manifold.extrude(blockCs, halfH, 1);
     blockCs.delete?.();
 
-    const icon = getCuratedVectorIcon(p.iconId) ?? getCuratedVectorIcon("star")!;
-    const cavPolysA = scaleIconPolygonsMm(icon, sz * 0.31, 0, 0, false);
-    const cavPolysB = scaleIconPolygonsMm(icon, sz * 0.31, 0, 0, true);
-    const cavA = Manifold.extrude(CrossSection.evenOdd(cavPolysA), cavityDepth + 0.5, 1).translate([0, 0, halfH - cavityDepth]);
-    const cavB = Manifold.extrude(CrossSection.evenOdd(cavPolysB), cavityDepth + 0.5, 1).translate([0, 0, halfH - cavityDepth]);
+    const motifA = buildMotifCrossSection(sz * 0.31, 0, 0, false, true);
+    const motifB = buildMotifCrossSection(sz * 0.31, 0, 0, true, true);
+    const cavA = motifA ? Manifold.extrude(motifA.cs, cavityDepth + 0.5, 1).translate([0, 0, halfH - cavityDepth]) : Manifold.cylinder(cavityDepth, 6, 6, 16).translate([0, 0, halfH - cavityDepth]);
+    const cavB = motifB ? Manifold.extrude(motifB.cs, cavityDepth + 0.5, 1).translate([0, 0, halfH - cavityDepth]) : Manifold.cylinder(cavityDepth, 6, 6, 16).translate([0, 0, halfH - cavityDepth]);
+    motifA?.cs.delete?.();
+    motifB?.cs.delete?.();
 
     // Thin perimeter flash relief channel around the cavity so excess clay squeezes out cleanly
     const flashOuter = CrossSection.evenOdd([shapeOutlinePoly("circle", sz * 0.72, sz * 0.72, 36)]);
@@ -1102,15 +1169,14 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
       const femaleBase = Manifold.extrude(CrossSection.evenOdd([basePoly]), thick, 1);
 
       const embossPieces: any[] = [];
-      const icon = getCuratedVectorIcon(p.iconId);
-      if (icon) {
-        const cs = CrossSection.evenOdd(scaleIconPolygonsMm(icon, Math.min(cw, ch) * 0.24, 0, ch * 0.14, false));
-        embossPieces.push(Manifold.extrude(cs, relief + 0.1, 1).translate([0, 0, thick - 0.08]));
-        cs.delete?.();
+      const motifMale = buildMotifCrossSection(Math.min(cw, ch) * 0.24, 0, ch * 0.14, false);
+      if (motifMale) {
+        embossPieces.push(Manifold.extrude(motifMale.cs, relief + 0.1, 1).translate([0, 0, thick - 0.08]));
+        motifMale.cs.delete?.();
       }
       if (p.primaryText.trim()) {
         const ts = extrudeTextCentered(Manifold, CrossSection, p.primaryText, cw * 0.72, Math.min(10, ch * 0.22), relief + 0.1, false);
-        if (ts) embossPieces.push(ts.translate([0, icon ? -ch * 0.2 : 0, thick - 0.08]));
+        if (ts) embossPieces.push(ts.translate([0, motifMale ? -ch * 0.2 : 0, thick - 0.08]));
       }
       const maleMergedBase = embossPieces.length > 0 ? Manifold.union([maleBase, ...embossPieces]) : maleBase;
       if (embossPieces.length > 0) maleBase.delete?.();
@@ -1129,14 +1195,14 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
         Manifold.cylinder(2.2, 1.5 + p.clearanceMm, 1.5 + p.clearanceMm, 16).translate([-regX, -regY, thick - 1.9]),
         Manifold.cylinder(2.2, 1.5 + p.clearanceMm, 1.5 + p.clearanceMm, 16).translate([regX, -regY, thick - 1.9]),
       ];
-      if (icon) {
-        const cs = CrossSection.evenOdd(scaleIconPolygonsMm(icon, Math.min(cw, ch) * 0.25, 0, -ch * 0.14, false));
-        negPieces.push(Manifold.extrude(cs, relief + 0.35, 1).translate([0, 0, thick - relief - 0.1]));
-        cs.delete?.();
+      const motifFemale = buildMotifCrossSection(Math.min(cw, ch) * 0.25, 0, -ch * 0.14, false, false, true);
+      if (motifFemale) {
+        negPieces.push(Manifold.extrude(motifFemale.cs, relief + 0.35, 1).translate([0, 0, thick - relief - 0.1]));
+        motifFemale.cs.delete?.();
       }
       if (p.primaryText.trim()) {
         const ts = extrudeTextCentered(Manifold, CrossSection, p.primaryText, cw * 0.74, Math.min(10, ch * 0.22), relief + 0.35, false);
-        if (ts) negPieces.push(ts.scale([1, -1, 1]).translate([0, icon ? ch * 0.2 : 0, thick - relief - 0.1]));
+        if (ts) negPieces.push(ts.scale([1, -1, 1]).translate([0, motifFemale ? ch * 0.2 : 0, thick - relief - 0.1]));
       }
       const femaleCarved = negPieces.length > 0 ? femaleBase.subtract(Manifold.union(negPieces)) : femaleBase;
       for (const np of negPieces) np.delete?.();
@@ -1348,6 +1414,7 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
     svgTopView: buildStampCraftPreviewSvg(p),
     metadata: {
       craftKind: p.craftKind,
+      ...(svgImportReport ? { svgImportReport } : {}),
       qualityGates: g2.gate,
       riskNotice,
       plotterSvg,
