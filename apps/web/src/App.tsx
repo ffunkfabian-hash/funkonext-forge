@@ -103,6 +103,27 @@ function applyTheme(mode: ThemeMode) {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
 }
 
+const CATEGORY_DESCRIPTIONS: Record<string, string> = {
+  "3D-Körper & Gadgets":
+    "Spielwürfel D6, alle 6 Staunton-Schachfiguren, Einkaufs-Chips, Signalpfeifen, Print-in-Place Gyro-Fidgets & Handyständer — optional mit herausnehmbarem Halter.",
+  "Beschriftungen & Schilder":
+    "Türschilder, Werkstatt-Etiketten, Raumnummern, Anhänger, Einsteck- & Tischschilder sowie Schablonen mit QR-Code & Mehrfarb-Einlagen.",
+  "Kleine Ersatzteile":
+    "Maßhaltige Kappen, Hülsen, Stopfen, Möbelfüße, Distanzstücke, D-Wellen-Drehknöpfe & Bügelgriffe mit Passproben-System.",
+  "Steck- & Wechselsysteme":
+    "Pilzkopfverschluss (Dual-Lock), 45°-Schwalbenschwanz, Schlüsselloch-Bajonett & Neodym-Magnet — ein Träger, unzählige Wechselmotive.",
+  "Stempel, Walzen & Craft":
+    "Maker's Mark Handstempel, Struktur- & Musterwalzen, Prägeordner inkl. 2D-Plotter-SVG/DXF, Plätzchen- & Knet-Klappformen sowie Frei/Besetzt-Schiebeschilder.",
+  "Garten, Pflanzen & Barista":
+    "Wetterfeste Kräuter-, Gemüse- & Hochbeet-Steckschilder mit Symbolen sowie Kakaopulver- & Cappuccino-Schablonen.",
+  "Hinge Boxes (Klappboxen)":
+    "Supportfreie Print-in-Place Klappboxen in 6 Formen (Klassik, Herz, Rund, Sechseck, Puzzle, Bonbon) mit Fächern, SD-Einsatz & 7-Tage-Box.",
+  "Klemmbausteine & Sets":
+    "Parametrisches 8-mm-Noppenstein-System: Basissteine, Platten, Fliesen, Dachschrägen, Technic-Steine, 2×2-Kalibrierpaar & komplette Bausets.",
+  "Sport, Verein & Fan-Wappen":
+    "Vereinsfarben-Podeste, Fan-Stiftehalter, Trikotnummern-Fliesen, Kapitäns-Tags & freie Sport-Wappen (CC0-Symbole, frei anpassbar).",
+};
+
 export function App() {
   const [route, setRoute] = React.useState(() => window.location.pathname);
   const [locale, setLocale] = React.useState<LocaleCode>(() => {
@@ -168,14 +189,32 @@ export function App() {
   }, []);
 
   const navigate = React.useCallback((nextPath: string) => {
-    const cleanPath = nextPath.split("?")[0] || "/";
+    const [rawPath, rawQuery] = nextPath.split("?");
+    const cleanPath = rawPath || "/";
     if (window.location.pathname + window.location.search !== nextPath) {
       window.history.pushState(null, "", nextPath);
+    }
+    if (cleanPath === "/collections") {
+      const sp = new URLSearchParams(rawQuery || "");
+      setCollectionCategory(sp.get("category") || "all");
+      setCollectionSearch(sp.get("q") || "");
+      setCollectionPage(1);
     }
     setRoute(cleanPath);
     setMobileMenuOpen(false);
     if (!cleanPath.startsWith("/collections/")) setActiveCustomizerSlug(null);
     setNotice("");
+  }, []);
+
+  const openCollectionCategory = React.useCallback((catName: string) => {
+    setCollectionCategory(catName);
+    setCollectionPage(1);
+    const nextUrl = catName === "all" ? "/collections" : `/collections?category=${encodeURIComponent(catName)}`;
+    if (window.location.pathname + window.location.search !== nextUrl) {
+      window.history.pushState(null, "", nextUrl);
+    }
+    setRoute("/collections");
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }, []);
 
   React.useEffect(() => {
@@ -818,7 +857,7 @@ export function App() {
               </div>
             </section>
 
-            {/* HOME DISCOVERY HUB: Für dich / Top / Beliebt / Neuste + Suche + Kategorie-Beispielbilder + Kacheln/Liste + Zufällig */}
+            {/* HOME DISCOVERY HUB: Für dich / Top / Beliebt / Neuste + Suche + Kategorie-Filter + Kacheln/Liste + Zufällig */}
             <section aria-label="Entdecken auf der Startseite" style={{ display: "grid", gap: 14, minWidth: 0 }}>
               <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 12 }}>
                 <div>
@@ -826,20 +865,39 @@ export function App() {
                     Entdecken {collectionTotalAll > 0 ? `(${collectionTotalAll.toLocaleString("de-DE")} druckfertige 3D-Modelle)` : ""}
                   </h2>
                   <p style={{ margin: 0, fontSize: 13.5, color: "var(--fnx-text-muted)" }}>
-                    Für dich, Top, Beliebt &amp; Neuste — direkt durchsuchbar, filterbar als Kacheln oder Liste.
+                    Für dich, Top, Beliebt &amp; Neuste — direkt durchsuchbar, filterbar und als Kacheln oder Liste scrollbar.
                   </p>
                 </div>
-                <input
-                  type="search"
-                  className="fnx-input fnx-search-input"
-                  placeholder="5.400+ Modelle durchsuchen (Würfel, Schach, Erdbeere, Wappen …)"
-                  aria-label="Startseite durchsuchen"
-                  value={collectionSearch}
-                  onChange={(e) => {
-                    setCollectionSearch(e.target.value);
-                    setCollectionPage(1);
-                  }}
-                />
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                  <input
+                    type="search"
+                    className="fnx-input fnx-search-input"
+                    placeholder="5.400+ Modelle durchsuchen (Würfel, Schach, Erdbeere …)"
+                    aria-label="Startseite durchsuchen"
+                    value={collectionSearch}
+                    onChange={(e) => {
+                      setCollectionSearch(e.target.value);
+                      setCollectionPage(1);
+                    }}
+                  />
+                  <select
+                    className="fnx-select"
+                    style={{ width: "auto", minWidth: 185 }}
+                    aria-label="Kategorie auf Startseite filtern"
+                    value={collectionCategory}
+                    onChange={(e) => {
+                      setCollectionCategory(e.target.value);
+                      setCollectionPage(1);
+                    }}
+                  >
+                    <option value="all">Alle {collectionCategories.length || 9} Kategorien</option>
+                    {collectionCategories.map((cat) => (
+                      <option key={cat.name} value={cat.name}>
+                        {cat.name} ({cat.count})
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div className="fnx-filter-bar" role="group" aria-label="Sortierung auf Startseite">
@@ -886,56 +944,6 @@ export function App() {
                 </div>
               </div>
 
-              {/* Scrollable Category Cards with real 3D sample images */}
-              <div className="fnx-cat-strip-wrap">
-                <div className="fnx-cat-strip" role="group" aria-label="Kategorien mit Beispielbild">
-                  <button
-                    type="button"
-                    className={`fnx-cat-tile${collectionCategory === "all" ? " is-active" : ""}`}
-                    onClick={() => {
-                      setCollectionCategory("all");
-                      setCollectionPage(1);
-                    }}
-                  >
-                    <div className="fnx-cat-tile-img">
-                      <img
-                        src={
-                          collectionCategories[0]?.sampleThumbnailUrl ||
-                          "/api/v1/public/collections/gadget-spielwuerfel-d6-snap-kaefig/thumbnail.png?v=v5"
-                        }
-                        alt="Alle Kategorien"
-                        loading="lazy"
-                        decoding="async"
-                      />
-                    </div>
-                    <span className="fnx-cat-tile-title">Alle Kollektionen</span>
-                    <span className="fnx-cat-tile-count">{collectionTotalAll.toLocaleString("de-DE")} Modelle</span>
-                  </button>
-                  {collectionCategories.map((cat) => (
-                    <button
-                      type="button"
-                      key={cat.name}
-                      className={`fnx-cat-tile${collectionCategory === cat.name ? " is-active" : ""}`}
-                      onClick={() => {
-                        setCollectionCategory(cat.name);
-                        setCollectionPage(1);
-                      }}
-                    >
-                      <div className="fnx-cat-tile-img">
-                        <img
-                          src={cat.sampleThumbnailUrl || "/api/v1/public/collections/hinge-box-klassisch/thumbnail.png?v=v5"}
-                          alt={`Beispielbild ${cat.name}`}
-                          loading="lazy"
-                          decoding="async"
-                        />
-                      </div>
-                      <span className="fnx-cat-tile-title">{cat.name}</span>
-                      <span className="fnx-cat-tile-count">{cat.count.toLocaleString("de-DE")} Modelle</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
               <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 13.5, color: "var(--fnx-text-muted)" }}>
                 <span>
                   {collectionBusy
@@ -945,11 +953,11 @@ export function App() {
                 <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
                   {collectionTotalPages > 1 && (
                     <>
-                      <Button size="sm" disabled={collectionPage <= 1} onClick={() => setCollectionPage((p) => Math.max(1, p - 1))}>←</Button>
-                      <Button size="sm" disabled={collectionPage >= collectionTotalPages} onClick={() => setCollectionPage((p) => Math.min(collectionTotalPages, p + 1))}>→</Button>
+                      <Button size="sm" disabled={collectionPage <= 1} onClick={() => { setCollectionPage((p) => Math.max(1, p - 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>←</Button>
+                      <Button size="sm" disabled={collectionPage >= collectionTotalPages} onClick={() => { setCollectionPage((p) => Math.min(collectionTotalPages, p + 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>→</Button>
                     </>
                   )}
-                  <Button size="sm" onClick={() => navigate("/collections")}>Alle Kollektionen →</Button>
+                  <Button size="sm" onClick={() => navigate("/collections")}>Alle {collectionCategories.length || 9} Kollektionen →</Button>
                 </div>
               </div>
 
@@ -958,234 +966,362 @@ export function App() {
                 if (!collectionBusy && homeItems.length === 0) {
                   return <Card>Keine passende Vorlage für „{collectionSearch}“ gefunden.</Card>;
                 }
-                return (
-                  <div className="fnx-catalog-scroll">
-                    {catalogViewMode === "list" ? (
-                      <div className="fnx-model-list">
-                        {homeItems.map((c) => (
-                          <div key={c.slug} className="fnx-model-row fnx-card--interactive">
-                            <div className="fnx-model-row-thumb" onClick={() => navigate(`/collections/${c.slug}`)}>
-                              <img
-                                src={c.thumbnailUrl || `/api/v1/public/collections/${encodeURIComponent(c.slug)}/thumbnail.png?v=v5`}
-                                alt={`3D-Vorschau: ${c.title}`}
-                                loading="lazy"
-                                decoding="async"
-                              />
-                            </div>
-                            <div className="fnx-model-row-body">
-                              <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                                <Badge>{c.subcategory || c.category}</Badge>
-                                <Badge tone="ok">{c.approximateDimensionsMm}</Badge>
-                              </div>
-                              <strong style={{ fontSize: 15.5, cursor: "pointer" }} onClick={() => navigate(`/collections/${c.slug}`)}>
-                                {c.title}
-                              </strong>
-                              <span style={{ fontSize: 13, color: "var(--fnx-text-muted)" }}>{c.summary}</span>
-                            </div>
-                            <div className="fnx-model-row-actions">
-                              <Button size="sm" variant="primary" onClick={() => navigate(`/collections/${c.slug}`)}>3D &amp; Anpassen</Button>
-                              <Button size="sm" variant={c.likedByMe ? "primary" : "default"} onClick={() => handleToggleCatalogLike(c.slug)}>
-                                ♥ {c.likesCount || 0}
-                              </Button>
-                              {isMember && (
-                                <Button size="sm" variant={c.savedByMe ? "primary" : "default"} onClick={() => handleToggleCatalogSave(c.slug)}>
-                                  {c.savedByMe ? "🔖" : "☆"}
-                                </Button>
-                              )}
-                            </div>
+                return catalogViewMode === "list" ? (
+                  <div className="fnx-model-list">
+                    {homeItems.map((c) => (
+                      <div key={c.slug} className="fnx-model-row fnx-card--interactive">
+                        <div className="fnx-model-row-thumb" onClick={() => navigate(`/collections/${c.slug}`)}>
+                          <img
+                            src={c.thumbnailUrl || `/api/v1/public/collections/${encodeURIComponent(c.slug)}/thumbnail.png?v=v5`}
+                            alt={`3D-Vorschau: ${c.title}`}
+                            loading="lazy"
+                            decoding="async"
+                          />
+                        </div>
+                        <div className="fnx-model-row-body">
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                            <Badge>{c.subcategory || c.category}</Badge>
+                            <Badge tone="ok">{c.approximateDimensionsMm}</Badge>
                           </div>
-                        ))}
+                          <strong style={{ fontSize: 15.5, cursor: "pointer" }} onClick={() => navigate(`/collections/${c.slug}`)}>
+                            {c.title}
+                          </strong>
+                          <span style={{ fontSize: 13, color: "var(--fnx-text-muted)" }}>{c.summary}</span>
+                        </div>
+                        <div className="fnx-model-row-actions">
+                          <Button size="sm" variant="primary" onClick={() => navigate(`/collections/${c.slug}`)}>3D &amp; Anpassen</Button>
+                          <Button size="sm" variant={c.likedByMe ? "primary" : "default"} onClick={() => handleToggleCatalogLike(c.slug)}>
+                            ♥ {c.likesCount || 0}
+                          </Button>
+                          {isMember && (
+                            <Button size="sm" variant={c.savedByMe ? "primary" : "default"} onClick={() => handleToggleCatalogSave(c.slug)}>
+                              {c.savedByMe ? "🔖" : "☆"}
+                            </Button>
+                          )}
+                        </div>
                       </div>
-                    ) : (
-                      <div className="fnx-grid fnx-grid-3">
-                        {homeItems.map((c) => (
-                          <Card key={c.slug} className="fnx-card--interactive">
-                            <div
-                              className="fnx-preview-box"
-                              style={{ cursor: "pointer" }}
-                              onClick={() => navigate(`/collections/${c.slug}`)}
-                            >
-                              <img
-                                src={c.thumbnailUrl || `/api/v1/public/collections/${encodeURIComponent(c.slug)}/thumbnail.png?v=v5`}
-                                alt={`3D-Vorschau: ${c.title}`}
-                                loading="lazy"
-                                decoding="async"
-                              />
-                            </div>
-                            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
-                              <Badge>{c.subcategory || c.category}</Badge>
-                              <Badge tone="ok">{c.approximateDimensionsMm}</Badge>
-                            </div>
-                            <h3 style={{ margin: "10px 0 6px" }}>{c.title}</h3>
-                            <p style={{ margin: "0 0 12px", color: "var(--fnx-text-muted)", fontSize: 13.5 }}>{c.summary}</p>
-                            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-                              <Button size="sm" variant="primary" onClick={() => navigate(`/collections/${c.slug}`)}>3D &amp; Anpassen</Button>
-                              <Button size="sm" variant={c.likedByMe ? "primary" : "default"} onClick={() => handleToggleCatalogLike(c.slug)}>
-                                ♥ {c.likesCount || 0}
-                              </Button>
-                              {isMember && (
-                                <Button size="sm" variant={c.savedByMe ? "primary" : "default"} onClick={() => handleToggleCatalogSave(c.slug)}>
-                                  {c.savedByMe ? "🔖" : "☆"}
-                                </Button>
-                              )}
-                            </div>
-                          </Card>
-                        ))}
-                      </div>
-                    )}
+                    ))}
+                  </div>
+                ) : (
+                  <div className="fnx-grid fnx-grid-3">
+                    {homeItems.map((c) => (
+                      <Card key={c.slug} className="fnx-card--interactive">
+                        <div
+                          className="fnx-preview-box"
+                          style={{ cursor: "pointer" }}
+                          onClick={() => navigate(`/collections/${c.slug}`)}
+                        >
+                          <img
+                            src={c.thumbnailUrl || `/api/v1/public/collections/${encodeURIComponent(c.slug)}/thumbnail.png?v=v5`}
+                            alt={`3D-Vorschau: ${c.title}`}
+                            loading="lazy"
+                            decoding="async"
+                          />
+                        </div>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+                          <Badge>{c.subcategory || c.category}</Badge>
+                          <Badge tone="ok">{c.approximateDimensionsMm}</Badge>
+                        </div>
+                        <h3 style={{ margin: "10px 0 6px" }}>{c.title}</h3>
+                        <p style={{ margin: "0 0 12px", color: "var(--fnx-text-muted)", fontSize: 13.5 }}>{c.summary}</p>
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                          <Button size="sm" variant="primary" onClick={() => navigate(`/collections/${c.slug}`)}>3D &amp; Anpassen</Button>
+                          <Button size="sm" variant={c.likedByMe ? "primary" : "default"} onClick={() => handleToggleCatalogLike(c.slug)}>
+                            ♥ {c.likesCount || 0}
+                          </Button>
+                          {isMember && (
+                            <Button size="sm" variant={c.savedByMe ? "primary" : "default"} onClick={() => handleToggleCatalogSave(c.slug)}>
+                              {c.savedByMe ? "🔖" : "☆"}
+                            </Button>
+                          )}
+                        </div>
+                      </Card>
+                    ))}
                   </div>
                 );
               })()}
+
+              {collectionTotalPages > 1 && (
+                <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: 10, paddingTop: 6 }}>
+                  <Button size="sm" disabled={collectionPage <= 1} onClick={() => { setCollectionPage((p) => Math.max(1, p - 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
+                    ← Vorherige Seite
+                  </Button>
+                  <span className="fnx-tabular" style={{ fontSize: 13.5, fontWeight: 700 }}>
+                    Seite {collectionPage} / {collectionTotalPages}
+                  </span>
+                  <Button size="sm" variant="primary" disabled={collectionPage >= collectionTotalPages} onClick={() => { setCollectionPage((p) => Math.min(collectionTotalPages, p + 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
+                    Nächste Seite →
+                  </Button>
+                </div>
+              )}
             </section>
           </div>
         )}
 
-        {/* PUBLIC COLLECTIONS LIST (Server-Side Searchable & Paginated 5,400+ Curated Hub — Kacheln oder Liste scrollbar!) */}
+        {/* PUBLIC COLLECTIONS: Vertical Category Tiles/List with 3D Sample Image -> Click Tile to open Models! */}
         {route === "/collections" && (
           <div style={{ display: "grid", gap: 16, minWidth: 0 }}>
-            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 12 }}>
-              <div>
-                <h1 style={{ margin: "0 0 4px" }}>{t("collections.title")}</h1>
-                <p style={{ color: "var(--fnx-text-muted)", margin: 0 }}>
-                  {t("collections.subtitle")} ·{" "}
-                  <strong>{collectionTotalAll.toLocaleString("de-DE")} druckbare 3D-Modelle</strong> (kostenlos direkt anpassbar)
-                </p>
-              </div>
-              <input
-                type="search"
-                className="fnx-input fnx-search-input"
-                placeholder="5.400+ Modelle durchsuchen (Würfel, Schach, Erdbeere, Wappen, M4 …)"
-                aria-label="Kollektionen durchsuchen"
-                value={collectionSearch}
-                onChange={(e) => {
-                  setCollectionSearch(e.target.value);
-                  setCollectionPage(1);
-                }}
-              />
-            </div>
-
-            <div className="fnx-filter-bar" role="group" aria-label="Sortierung und Entdecken">
-              {(
-                [
-                  ["for_you", "✨ Für dich"],
-                  ["top", "🔥 Top"],
-                  ["popular", "⭐ Beliebt"],
-                  ["newest", "🆕 Neuste"],
-                ] as const
-              ).map(([sKey, sLabel]) => (
-                <Button
-                  key={sKey}
-                  size="sm"
-                  variant={collectionSort === sKey ? "primary" : "default"}
-                  onClick={() => {
-                    setCollectionSort(sKey);
-                    setCollectionPage(1);
-                  }}
-                >
-                  {sLabel}
-                </Button>
-              ))}
-              <Button size="sm" disabled={randomBusy} onClick={() => handleOpenRandomModel()}>
-                {randomBusy ? "🎲 Würfle …" : "🎲 Zufällig"}
-              </Button>
-              {isMember && (
-                <Button size="sm" onClick={() => navigate("/app/community")}>
-                  📚 Community &amp; Merkliste →
-                </Button>
-              )}
-              <div className="fnx-view-toggle" role="group" aria-label="Darstellung wechseln" style={{ marginLeft: "auto" }}>
-                <button
-                  type="button"
-                  className={`fnx-view-btn${catalogViewMode === "grid" ? " is-active" : ""}`}
-                  aria-pressed={catalogViewMode === "grid"}
-                  onClick={() => toggleCatalogViewMode("grid")}
-                >
-                  ⊞ Kacheln
-                </button>
-                <button
-                  type="button"
-                  className={`fnx-view-btn${catalogViewMode === "list" ? " is-active" : ""}`}
-                  aria-pressed={catalogViewMode === "list"}
-                  onClick={() => toggleCatalogViewMode("list")}
-                >
-                  ☰ Liste
-                </button>
-              </div>
-            </div>
-
-            {/* Scrollable Category Cards with real 3D sample image per category */}
-            <div className="fnx-cat-strip-wrap">
-              <div className="fnx-cat-strip" role="group" aria-label="Kategorien filtern">
-                <button
-                  type="button"
-                  className={`fnx-cat-tile${collectionCategory === "all" ? " is-active" : ""}`}
-                  onClick={() => {
-                    setCollectionCategory("all");
-                    setCollectionPage(1);
-                  }}
-                >
-                  <div className="fnx-cat-tile-img">
-                    <img
-                      src={
-                        collectionCategories[0]?.sampleThumbnailUrl ||
-                        "/api/v1/public/collections/gadget-spielwuerfel-d6-snap-kaefig/thumbnail.png?v=v5"
-                      }
-                      alt="Alle Kollektionen"
-                      loading="lazy"
-                      decoding="async"
-                    />
+            {collectionCategory === "all" && !collectionSearch.trim() ? (
+              /* STEP 1: VERTICAL SCROLLABLE COLLECTION CATEGORY TILES OR LIST */
+              <>
+                <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 12 }}>
+                  <div>
+                    <h1 style={{ margin: "0 0 4px" }}>{t("collections.title")}</h1>
+                    <p style={{ color: "var(--fnx-text-muted)", margin: 0 }}>
+                      Wähle eine der <strong>{collectionCategories.length || 9} Kollektionen</strong> (insgesamt{" "}
+                      <strong>{collectionTotalAll.toLocaleString("de-DE")} druckbare 3D-Modelle</strong>) — klicke eine Kachel an, um die enthaltenen Modelle zu sehen.
+                    </p>
                   </div>
-                  <span className="fnx-cat-tile-title">Alle Kategorien</span>
-                  <span className="fnx-cat-tile-count">{collectionTotalAll.toLocaleString("de-DE")} Modelle</span>
-                </button>
-                {collectionCategories.map((cat) => (
-                  <button
-                    type="button"
-                    key={cat.name}
-                    className={`fnx-cat-tile${collectionCategory === cat.name ? " is-active" : ""}`}
-                    onClick={() => {
-                      setCollectionCategory(cat.name);
+                  <input
+                    type="search"
+                    className="fnx-input fnx-search-input"
+                    placeholder="Alle 5.400+ Modelle durchsuchen (Würfel, Schach, Erdbeere, M4 …)"
+                    aria-label="Kollektionen durchsuchen"
+                    value={collectionSearch}
+                    onChange={(e) => {
+                      setCollectionSearch(e.target.value);
                       setCollectionPage(1);
                     }}
-                  >
-                    <div className="fnx-cat-tile-img">
-                      <img
-                        src={cat.sampleThumbnailUrl || "/api/v1/public/collections/hinge-box-klassisch/thumbnail.png?v=v5"}
-                        alt={`Beispielbild ${cat.name}`}
-                        loading="lazy"
-                        decoding="async"
-                      />
-                    </div>
-                    <span className="fnx-cat-tile-title">{cat.name}</span>
-                    <span className="fnx-cat-tile-count">{cat.count.toLocaleString("de-DE")} Modelle</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 13.5, color: "var(--fnx-text-muted)" }}>
-              <span>
-                {collectionBusy
-                  ? "Lade 3D-Vorschauen …"
-                  : `${collectionTotal.toLocaleString("de-DE")} Treffer · Seite ${collectionPage} von ${collectionTotalPages}`}
-              </span>
-              {collectionTotalPages > 1 && (
-                <div style={{ display: "flex", gap: 6 }}>
-                  <Button size="sm" disabled={collectionPage <= 1} onClick={() => { setCollectionPage((p) => Math.max(1, p - 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
-                    ← Zurück
-                  </Button>
-                  <Button size="sm" disabled={collectionPage >= collectionTotalPages} onClick={() => { setCollectionPage((p) => Math.min(collectionTotalPages, p + 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
-                    Weiter →
-                  </Button>
+                  />
                 </div>
-              )}
-            </div>
 
-            {!collectionBusy && publicCollections.length === 0 ? (
-              <Card>Keine passende Vorlage für „{collectionSearch}“ gefunden.</Card>
-            ) : (
-              <div className="fnx-catalog-scroll">
+                <div className="fnx-filter-bar" role="group" aria-label="Kollektions-Werkzeuge">
+                  <Button size="sm" disabled={randomBusy} onClick={() => handleOpenRandomModel()}>
+                    {randomBusy ? "🎲 Würfle …" : "🎲 Zufälliges Modell"}
+                  </Button>
+                  {isMember && (
+                    <Button size="sm" onClick={() => navigate("/app/community")}>
+                      📚 Community &amp; User-Kollektionen →
+                    </Button>
+                  )}
+                  <div className="fnx-view-toggle" role="group" aria-label="Kollektionen als Kacheln oder Liste anzeigen" style={{ marginLeft: "auto" }}>
+                    <button
+                      type="button"
+                      className={`fnx-view-btn${catalogViewMode === "grid" ? " is-active" : ""}`}
+                      aria-pressed={catalogViewMode === "grid"}
+                      onClick={() => toggleCatalogViewMode("grid")}
+                    >
+                      ⊞ Kacheln
+                    </button>
+                    <button
+                      type="button"
+                      className={`fnx-view-btn${catalogViewMode === "list" ? " is-active" : ""}`}
+                      aria-pressed={catalogViewMode === "list"}
+                      onClick={() => toggleCatalogViewMode("list")}
+                    >
+                      ☰ Liste
+                    </button>
+                  </div>
+                </div>
+
                 {catalogViewMode === "list" ? (
+                  <div className="fnx-model-list" aria-label="Kollektionen als Liste">
+                    {collectionCategories.map((cat) => (
+                      <div
+                        key={cat.name}
+                        className="fnx-model-row fnx-card--interactive fnx-collection-card"
+                        style={{ cursor: "pointer" }}
+                        onClick={() => openCollectionCategory(cat.name)}
+                      >
+                        <div className="fnx-model-row-thumb">
+                          <img
+                            src={cat.sampleThumbnailUrl || "/api/v1/public/collections/hinge-box-klassisch/thumbnail.png?v=v5"}
+                            alt={`Beispielbild ${cat.name}`}
+                            loading="lazy"
+                            decoding="async"
+                          />
+                        </div>
+                        <div className="fnx-model-row-body">
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                            <Badge tone="ok">{cat.count.toLocaleString("de-DE")} Modelle</Badge>
+                            <Badge>Kostenlos STL / 3MF</Badge>
+                          </div>
+                          <strong className="fnx-cat-tile-title">{cat.name}</strong>
+                          <span style={{ fontSize: 13.5, color: "var(--fnx-text-muted)" }}>
+                            {CATEGORY_DESCRIPTIONS[cat.name] || "Parametrische 3D-Druck-Vorlagen direkt im Browser anpassbar."}
+                          </span>
+                        </div>
+                        <div className="fnx-model-row-actions">
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openCollectionCategory(cat.name);
+                            }}
+                          >
+                            Modelle öffnen →
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="fnx-grid fnx-grid-3" aria-label="Kollektionen als Kacheln">
+                    {collectionCategories.map((cat) => (
+                      <Card
+                        key={cat.name}
+                        className="fnx-card--interactive fnx-collection-card"
+                        style={{ cursor: "pointer", display: "grid", gap: 10, alignContent: "start" }}
+                        onClick={() => openCollectionCategory(cat.name)}
+                      >
+                        <div className="fnx-preview-box">
+                          <img
+                            src={cat.sampleThumbnailUrl || "/api/v1/public/collections/hinge-box-klassisch/thumbnail.png?v=v5"}
+                            alt={`Beispielbild ${cat.name}`}
+                            loading="lazy"
+                            decoding="async"
+                          />
+                        </div>
+                        <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                          <Badge tone="ok">{cat.count.toLocaleString("de-DE")} Modelle</Badge>
+                          <Badge>3D-Beispiel</Badge>
+                        </div>
+                        <h2 style={{ margin: 0, fontSize: 19 }}>{cat.name}</h2>
+                        <p style={{ margin: 0, fontSize: 13.5, color: "var(--fnx-text-muted)", lineHeight: 1.5 }}>
+                          {CATEGORY_DESCRIPTIONS[cat.name] || "Parametrische 3D-Druck-Vorlagen direkt im Browser anpassbar."}
+                        </p>
+                        <div style={{ paddingTop: 4 }}>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openCollectionCategory(cat.name);
+                            }}
+                          >
+                            Kollektion öffnen ({cat.count.toLocaleString("de-DE")}) →
+                          </Button>
+                        </div>
+                      </Card>
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : (
+              /* STEP 2: MODELS INSIDE CLICKED COLLECTION (OR GLOBAL SEARCH RESULTS) — VERTICAL SCROLLABLE GRID OR LIST */
+              <>
+                <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 12 }}>
+                  <div style={{ display: "grid", gap: 6 }}>
+                    <div>
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setCollectionSearch("");
+                          openCollectionCategory("all");
+                        }}
+                      >
+                        ← Alle {collectionCategories.length || 9} Kollektionen
+                      </Button>
+                    </div>
+                    <h1 style={{ margin: 0 }}>
+                      {collectionCategory !== "all" ? collectionCategory : `Suchergebnisse: „${collectionSearch}“`}
+                    </h1>
+                    <p style={{ color: "var(--fnx-text-muted)", margin: 0 }}>
+                      {collectionCategory !== "all" && CATEGORY_DESCRIPTIONS[collectionCategory]
+                        ? `${CATEGORY_DESCRIPTIONS[collectionCategory]} · `
+                        : ""}
+                      <strong>{collectionTotal.toLocaleString("de-DE")} druckbare 3D-Modelle</strong>
+                    </p>
+                  </div>
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+                    <input
+                      type="search"
+                      className="fnx-input fnx-search-input"
+                      placeholder={
+                        collectionCategory !== "all"
+                          ? `In „${collectionCategory}“ suchen …`
+                          : "Alle 5.400+ Modelle durchsuchen …"
+                      }
+                      aria-label="Modelle in Kollektion durchsuchen"
+                      value={collectionSearch}
+                      onChange={(e) => {
+                        setCollectionSearch(e.target.value);
+                        setCollectionPage(1);
+                      }}
+                    />
+                    <select
+                      className="fnx-select"
+                      style={{ width: "auto", minWidth: 185 }}
+                      aria-label="Kollektion wechseln"
+                      value={collectionCategory}
+                      onChange={(e) => openCollectionCategory(e.target.value)}
+                    >
+                      <option value="all">Alle Kollektionen</option>
+                      {collectionCategories.map((cat) => (
+                        <option key={cat.name} value={cat.name}>
+                          {cat.name} ({cat.count})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="fnx-filter-bar" role="group" aria-label="Sortierung und Entdecken">
+                  {(
+                    [
+                      ["for_you", "✨ Für dich"],
+                      ["top", "🔥 Top"],
+                      ["popular", "⭐ Beliebt"],
+                      ["newest", "🆕 Neuste"],
+                    ] as const
+                  ).map(([sKey, sLabel]) => (
+                    <Button
+                      key={sKey}
+                      size="sm"
+                      variant={collectionSort === sKey ? "primary" : "default"}
+                      onClick={() => {
+                        setCollectionSort(sKey);
+                        setCollectionPage(1);
+                      }}
+                    >
+                      {sLabel}
+                    </Button>
+                  ))}
+                  <Button size="sm" disabled={randomBusy} onClick={() => handleOpenRandomModel()}>
+                    {randomBusy ? "🎲 Würfle …" : "🎲 Zufällig"}
+                  </Button>
+                  <div className="fnx-view-toggle" role="group" aria-label="Darstellung wechseln" style={{ marginLeft: "auto" }}>
+                    <button
+                      type="button"
+                      className={`fnx-view-btn${catalogViewMode === "grid" ? " is-active" : ""}`}
+                      aria-pressed={catalogViewMode === "grid"}
+                      onClick={() => toggleCatalogViewMode("grid")}
+                    >
+                      ⊞ Kacheln
+                    </button>
+                    <button
+                      type="button"
+                      className={`fnx-view-btn${catalogViewMode === "list" ? " is-active" : ""}`}
+                      aria-pressed={catalogViewMode === "list"}
+                      onClick={() => toggleCatalogViewMode("list")}
+                    >
+                      ☰ Liste
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 13.5, color: "var(--fnx-text-muted)" }}>
+                  <span>
+                    {collectionBusy
+                      ? "Lade 3D-Vorschauen …"
+                      : `${collectionTotal.toLocaleString("de-DE")} Treffer · Seite ${collectionPage} von ${collectionTotalPages}`}
+                  </span>
+                  {collectionTotalPages > 1 && (
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <Button size="sm" disabled={collectionPage <= 1} onClick={() => { setCollectionPage((p) => Math.max(1, p - 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
+                        ← Zurück
+                      </Button>
+                      <Button size="sm" disabled={collectionPage >= collectionTotalPages} onClick={() => { setCollectionPage((p) => Math.min(collectionTotalPages, p + 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
+                        Weiter →
+                      </Button>
+                    </div>
+                  )}
+                </div>
+
+                {!collectionBusy && publicCollections.length === 0 ? (
+                  <Card>Keine passende Vorlage für „{collectionSearch}“ gefunden.</Card>
+                ) : catalogViewMode === "list" ? (
                   <div className="fnx-model-list">
                     {publicCollections.map((c) => (
                       <div key={c.slug} className="fnx-model-row fnx-card--interactive">
@@ -1274,21 +1410,21 @@ export function App() {
                     ))}
                   </div>
                 )}
-              </div>
-            )}
 
-            {collectionTotalPages > 1 && (
-              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: 10, paddingTop: 6 }}>
-                <Button size="sm" disabled={collectionPage <= 1} onClick={() => { setCollectionPage((p) => Math.max(1, p - 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
-                  ← Vorherige Seite
-                </Button>
-                <span className="fnx-tabular" style={{ fontSize: 13.5, fontWeight: 700 }}>
-                  Seite {collectionPage} / {collectionTotalPages}
-                </span>
-                <Button size="sm" variant="primary" disabled={collectionPage >= collectionTotalPages} onClick={() => { setCollectionPage((p) => Math.min(collectionTotalPages, p + 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
-                  Nächste Seite →
-                </Button>
-              </div>
+                {collectionTotalPages > 1 && (
+                  <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: 10, paddingTop: 6 }}>
+                    <Button size="sm" disabled={collectionPage <= 1} onClick={() => { setCollectionPage((p) => Math.max(1, p - 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
+                      ← Vorherige Seite
+                    </Button>
+                    <span className="fnx-tabular" style={{ fontSize: 13.5, fontWeight: 700 }}>
+                      Seite {collectionPage} / {collectionTotalPages}
+                    </span>
+                    <Button size="sm" variant="primary" disabled={collectionPage >= collectionTotalPages} onClick={() => { setCollectionPage((p) => Math.min(collectionTotalPages, p + 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
+                      Nächste Seite →
+                    </Button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}

@@ -171,18 +171,19 @@ try {
   await cdp("Page.navigate", { url: `${baseUrl}/` }, sessionId);
   await waitFor(`document.querySelectorAll(".fnx-nav-link").length === 3`);
 
-  // 1c. Verify Home Discovery Hub (Für dich / Top / Beliebt / Neuste + Suche + Kategorie-Beispielbilder + Kacheln/Liste + Zufällig)
+  // 1c. Verify Home Discovery Hub (Für dich / Top / Beliebt / Neuste + Suche + Kategorie-Filter + Kacheln/Liste + Zufällig)
   const homeDiscovery = await waitFor(`(() => {
     const t = document.body.innerText;
-    const catImgs = document.querySelectorAll(".fnx-cat-tile-img img").length;
+    const catSelect = document.querySelector('select[aria-label="Kategorie auf Startseite filtern"]');
     const hasSearch = Boolean(document.querySelector('input[aria-label="Startseite durchsuchen"]'));
     const hasListBtn = [...document.querySelectorAll(".fnx-view-btn")].some(b => b.textContent.includes("Liste"));
     const hasRandomBtn = [...document.querySelectorAll("button")].some(b => b.textContent.includes("Zufällig"));
-    return t.includes("Für dich") && t.includes("Top") && t.includes("Beliebt") && t.includes("Neuste") && catImgs >= 9 && hasSearch && hasListBtn && hasRandomBtn
-      ? { catImgs, hasSearch, hasListBtn, hasRandomBtn }
+    const catOpts = catSelect ? catSelect.querySelectorAll("option").length : 0;
+    return t.includes("Für dich") && t.includes("Top") && t.includes("Beliebt") && t.includes("Neuste") && catOpts >= 10 && hasSearch && hasListBtn && hasRandomBtn
+      ? { catOpts, hasSearch, hasListBtn, hasRandomBtn }
       : null;
   })()`, 10000);
-  console.log("1c. HOME DISCOVERY (FÜR DICH/TOP/BELIEBT/NEUSTE + SUCHE + KATEGORIEN + LISTE + ZUFÄLLIG):", JSON.stringify(homeDiscovery));
+  console.log("1c. HOME DISCOVERY (FÜR DICH/TOP/BELIEBT/NEUSTE + SUCHE + KATEGORIE-FILTER + LISTE + ZUFÄLLIG):", JSON.stringify(homeDiscovery));
   if (!homeDiscovery) throw new Error("Home-Discovery-Elemente fehlen");
 
   // Toggle Kacheln -> Liste -> Kacheln on Home and verify List rows render cleanly
@@ -198,7 +199,7 @@ try {
   console.log("1e. RANDOM BUTTON OPENED MODEL:", randPath);
   if (!randPath) throw new Error("Zufällig-Button hat kein Modell geöffnet");
   await cdp("Page.navigate", { url: `${baseUrl}/` }, sessionId);
-  await waitFor(`document.querySelectorAll(".fnx-cat-tile").length >= 9`, 8000);
+  await waitFor(`document.querySelectorAll(".fnx-card--interactive").length >= 12`, 8000);
 
   // 2. Responsive checks across ALL 5 required widths (320, 390, 768, 1024, 1440) + Sticky Footer (F42)
   for (const width of [320, 390, 768, 1024, 1440]) {
@@ -222,7 +223,7 @@ try {
   ]) {
     await cdp("Emulation.setDeviceMetricsOverride", { width: bp.width, height: bp.height, deviceScaleFactor: 2, mobile: bp.mobile }, sessionId);
     await cdp("Page.navigate", { url: `${baseUrl}/collections` }, sessionId);
-    await waitFor(`document.querySelectorAll(".fnx-card--interactive").length >= 24`, 8000);
+    await waitFor(`document.querySelectorAll(".fnx-collection-card").length === 9`, 8000);
     const colLayout = await evalJs(`({
       overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
       bottomNavDisplay: getComputedStyle(document.querySelector(".fnx-mobile-bottom-nav")).display,
@@ -379,13 +380,24 @@ try {
   console.log("6f. SPARE-PARTS EDITOR SHELL + DERIVED DIMS + FIT-TEST PANEL:", JSON.stringify(spareEditorLoaded));
   if (!spareEditorLoaded) throw new Error("Spare-Parts-EditorShell wurde nicht korrekt geladen");
 
-  // 6g. Searchable & Paginated 3,600+ Public Collections Hub (24 cards/page + sort tabs)
+  // 6g. Vertical Collection Category Tiles -> Click Tile -> Models of Collection (Kacheln/Liste + Sort + Pagination)
   await cdp("Page.navigate", { url: `${baseUrl}/collections` }, sessionId);
+  const colOverviewCount = await waitFor(`(() => {
+    const cards = document.querySelectorAll(".fnx-collection-card");
+    const imgs = document.querySelectorAll(".fnx-collection-card img").length;
+    return cards.length === 9 && imgs === 9 ? cards.length : null;
+  })()`, 8000);
+  console.log("6g-1. VERTICAL COLLECTION CATEGORY TILES (WITH 3D SAMPLE IMAGES):", colOverviewCount);
+  if (!colOverviewCount) throw new Error("Vertikale Kollektions-Kacheln fehlen");
+
+  // Click first collection tile (3D-Körper & Gadgets) -> should reveal its models!
+  await evalJs(`document.querySelector(".fnx-collection-card").click()`);
   const collectionsOk = await waitFor(`(() => {
     const cards = document.querySelectorAll(".fnx-card--interactive").length;
     const search = document.querySelector('input[type="search"]');
     const t = document.body.innerText;
     const hasAll =
+      t.includes("Alle 9 Kollektionen") &&
       t.includes("druckbare 3D-Modelle") &&
       t.includes("Seite 1 von") &&
       t.includes("Für dich") &&
@@ -393,12 +405,11 @@ try {
       t.includes("Beliebt") &&
       t.includes("Neuste") &&
       t.includes("Zufällig") &&
-      t.includes("Liste") &&
-      document.querySelectorAll(".fnx-cat-tile-img img").length >= 9;
+      t.includes("Liste");
     return cards >= 24 && Boolean(search) && hasAll ? cards : null;
   })()`, 8000);
-  console.log("6g. COLLECTIONS HUB SEARCH, SORT, PAGINATION & 3D ISO CARDS (PAGE 1):", collectionsOk);
-  if (!collectionsOk) throw new Error("Kollektionen-Hub zeigt < 24 Vorlagen oder Sortierung/Pagination fehlt");
+  console.log("6g-2. CLICKED COLLECTION MODELS (PAGE 1 + SORT + FILTER + LISTE):", collectionsOk);
+  if (!collectionsOk) throw new Error("Angeklickte Kollektion zeigt < 24 Modelle oder Werkzeuge fehlen");
 
   // 6h. Stamp & Craft Studio (/app/create/stamp-craft -> QualityGateBanner G1/G2/G3/G4)
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/stamp-craft` }, sessionId);
