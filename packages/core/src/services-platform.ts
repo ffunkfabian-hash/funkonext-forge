@@ -16,6 +16,7 @@ import {
 } from "@funkonext/contracts";
 import { renderIsometricModelPreviewSvg } from "@funkonext/geometry";
 import type { ForgeDatabase } from "./db.js";
+import { extractUserTextFromParameters, type SafetyService } from "./content-guard.js";
 import type { IdentityService } from "./identity.js";
 import type { AuthActor, PolicyService } from "./policy.js";
 import type { ModuleRegistry } from "./registry.js";
@@ -138,6 +139,7 @@ export const CANONICAL_CATALOG_CATEGORIES = [
   "Garten, Pflanzen & Barista",
   "Hinge Boxes (Klappboxen)",
   "Klemmbausteine & Sets",
+  "Sport, Verein & Fan-Wappen",
 ] as const;
 
 export function normalizeCatalogCategory(rawCategory: string, moduleId?: string): string {
@@ -161,6 +163,9 @@ export function normalizeCatalogCategory(rawCategory: string, moduleId?: string)
   }
   if (low.includes("stempel") || low.includes("walze") || low.includes("plätzchen") || low.includes("knet") || low.includes("craft")) {
     return "Stempel, Walzen & Craft";
+  }
+  if (low.includes("sport") || low.includes("verein") || low.includes("wappen") || low.includes("fan")) {
+    return "Sport, Verein & Fan-Wappen";
   }
   return "Beschriftungen & Schilder";
 }
@@ -720,7 +725,8 @@ export class CommunityService {
     private readonly policy: PolicyService,
     private readonly projects: ProjectService,
     private readonly refObjects: ReferenceObjectService,
-    private readonly store: ObjectStore
+    private readonly store: ObjectStore,
+    private readonly safety?: SafetyService
   ) {}
 
   /**
@@ -739,9 +745,14 @@ export class CommunityService {
       tags?: string[];
       license: string;
       coverImageUrl?: string;
+      rightsConfirmed?: boolean;
+      requireRightsConfirmation?: boolean;
     }
   ) {
     this.policy.assert(actor, "submission.create.own", { restrictionScope: "community_submit" });
+    if (this.safety && (input.requireRightsConfirmation || input.rightsConfirmed === false)) {
+      this.safety.assertRightsConfirmed(input.rightsConfirmed, "die Community-Veröffentlichung");
+    }
     const proj = this.projects.getProject(actor, input.projectId);
     if (proj.ownerId !== actor.userId) {
       throw new Error("CORE.FORBIDDEN_OWNERSHIP: Nur eigene Projekte dürfen eingereicht werden.");
@@ -815,6 +826,18 @@ export class CommunityService {
     const caseId = randomUUID();
     const now = new Date().toISOString();
 
+    const safetyResult = this.safety?.checkAndLog(
+      actor,
+      "community_submit",
+      [input.title, input.description, ...(input.tags ?? []), ...extractUserTextFromParameters(scrubbedParameters)],
+      { targetId: submissionId, logTrademark: true }
+    );
+    const casePriority = safetyResult?.requiresReview
+      ? "urgent"
+      : safetyResult?.hasTrademarkNotice
+        ? "high"
+        : "normal";
+
     this.db.transaction(() => {
       this.db.db
         .prepare(
@@ -843,12 +866,24 @@ export class CommunityService {
       this.db.db
         .prepare(
           `INSERT INTO moderation_cases (id, case_type, target_id, subject_author_id, module_id, language, category, priority, case_state, created_at, updated_at)
-           VALUES (?, 'submission', ?, ?, ?, 'de', ?, 'normal', 'open', ?, ?)`
+           VALUES (?, 'submission', ?, ?, ?, 'de', ?, ?, 'open', ?, ?)`
         )
-        .run(caseId, submissionId, actor.userId!, rev.moduleId, input.category, now, now);
+        .run(caseId, submissionId, actor.userId!, rev.moduleId, input.category, casePriority, now, now);
+
+      if (this.safety && input.rightsConfirmed === true) {
+        this.safety.recordRightsConfirmation(actor, "community_submit", submissionId);
+      }
     });
 
-    return { submissionId, caseId, publicationRevisionId, snapshotDigest, submissionState: "submitted" as SubmissionState };
+    return {
+      submissionId,
+      caseId,
+      publicationRevisionId,
+      snapshotDigest,
+      submissionState: "submitted" as SubmissionState,
+      priority: casePriority,
+      safetyNotices: safetyResult?.issues || [],
+    };
   }
 
   public withdrawSubmission(actor: AuthActor, submissionId: string) {
@@ -1247,14 +1282,41 @@ export class CommunityService {
 
   public createUserCollection(
     actor: AuthActor,
-    input: { title: string; description?: string; category?: string; tags?: string[]; visibility?: "private" | "public" }
+    input: {
+      title: string;
+      description?: string;
+      category?: string;
+      tags?: string[];
+      visibility?: "private" | "public";
+      rightsConfirmed?: boolean;
+      requireRightsConfirmation?: boolean;
+    }
   ) {
     this.policy.assert(actor, "community.contribute");
     const title = String(input.title || "").trim();
     if (title.length < 2 || title.length > 90) {
       throw new Error("CORE.COLLECTION_TITLE_INVALID: Titel der Kollektion muss zwischen 2 und 90 Zeichen lang sein.");
     }
+    const visibility = input.visibility === "private" ? "private" : "public";
+    if (visibility === "public" && this.safety && (input.requireRightsConfirmation || input.rightsConfirmed === false)) {
+      this.safety.assertRightsConfirmed(input.rightsConfirmed, "die Veröffentlichung deiner Kollektion");
+    }
+
     const id = randomUUID();
+    const desc = String(input.description || "").trim().slice(0, 1200);
+    const safetyResult = this.safety?.checkAndLog(
+      actor,
+      "user_collection",
+      [title, desc, ...(input.tags || [])],
+      { targetId: id, logTrademark: visibility === "public" }
+    );
+    const needsModReview =
+      visibility === "public" && Boolean(safetyResult?.requiresReview || safetyResult?.hasTrademarkNotice);
+    const moderationStatus = needsModReview ? "under_review" : "approved";
+    const moderationReason = needsModReview
+      ? (safetyResult?.issues || []).map((i) => i.messageKey).join(" ").slice(0, 500)
+      : "";
+
     const baseSlug = title
       .toLowerCase()
       .replace(/ä/g, "ae")
@@ -1266,31 +1328,65 @@ export class CommunityService {
       .slice(0, 42);
     const slug = `${baseSlug || "kollektion"}-${id.slice(0, 6)}`;
     const now = new Date().toISOString();
-    const visibility = input.visibility === "private" ? "private" : "public";
-    this.db.db
-      .prepare(
-        `INSERT INTO user_collections (id, owner_id, slug, title, description, category, tags_json, visibility, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        id,
-        actor.userId!,
-        slug,
-        title,
-        String(input.description || "").trim().slice(0, 1200),
-        String(input.category || "Allgemein").trim() || "Allgemein",
-        JSON.stringify((input.tags || []).slice(0, 10)),
-        visibility,
-        now,
-        now
-      );
-    return { id, slug, title, visibility, createdAt: now };
+
+    this.db.transaction(() => {
+      this.db.db
+        .prepare(
+          `INSERT INTO user_collections (id, owner_id, slug, title, description, category, tags_json, visibility, moderation_status, moderation_reason, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(
+          id,
+          actor.userId!,
+          slug,
+          title,
+          desc,
+          String(input.category || "Allgemein").trim() || "Allgemein",
+          JSON.stringify((input.tags || []).slice(0, 10)),
+          visibility,
+          moderationStatus,
+          moderationReason,
+          now,
+          now
+        );
+
+      if (visibility === "public" && this.safety && input.rightsConfirmed === true) {
+        this.safety.recordRightsConfirmation(actor, "user_collection_publish", id);
+      }
+
+      if (needsModReview) {
+        this.db.db
+          .prepare(
+            `INSERT INTO moderation_cases (id, case_type, target_id, subject_author_id, category, priority, case_state, created_at, updated_at)
+             VALUES (?, 'report', ?, ?, 'user_collection_review', ?, 'open', ?, ?)`
+          )
+          .run(randomUUID(), id, actor.userId!, safetyResult?.requiresReview ? "urgent" : "high", now, now);
+      }
+    });
+
+    return {
+      id,
+      slug,
+      title,
+      visibility,
+      moderationStatus,
+      moderationReason,
+      safetyNotices: safetyResult?.issues || [],
+      createdAt: now,
+    };
   }
 
   public updateUserCollection(
     actor: AuthActor,
     collectionId: string,
-    input: { title?: string; description?: string; category?: string; visibility?: "private" | "public" }
+    input: {
+      title?: string;
+      description?: string;
+      category?: string;
+      visibility?: "private" | "public";
+      rightsConfirmed?: boolean;
+      requireRightsConfirmation?: boolean;
+    }
   ) {
     this.policy.assert(actor, "community.contribute");
     const row = this.db.db
@@ -1304,10 +1400,44 @@ export class CommunityService {
     const nextDesc = input.description !== undefined ? input.description.trim().slice(0, 1200) : String(row.description);
     const nextCat = input.category !== undefined ? input.category.trim() : String(row.category);
     const nextVis = input.visibility === "private" || input.visibility === "public" ? input.visibility : String(row.visibility);
+
+    if (nextVis === "public" && String(row.visibility) !== "public" && this.safety && (input.requireRightsConfirmation || input.rightsConfirmed === false)) {
+      this.safety.assertRightsConfirmed(input.rightsConfirmed, "die Veröffentlichung deiner Kollektion");
+    }
+
+    const safetyResult = this.safety?.checkAndLog(actor, "user_collection", [nextTitle, nextDesc], {
+      targetId: collectionId,
+      logTrademark: nextVis === "public",
+    });
+    const prevModStatus = String(row.moderation_status || "approved");
+    const nextModStatus =
+      prevModStatus === "hidden"
+        ? "hidden"
+        : nextVis === "public" && (safetyResult?.requiresReview || safetyResult?.hasTrademarkNotice)
+          ? "under_review"
+          : "approved";
+    const nextModReason =
+      nextModStatus === "under_review"
+        ? (safetyResult?.issues || []).map((i) => i.messageKey).join(" ").slice(0, 500)
+        : String(row.moderation_reason || "");
+
     this.db.db
-      .prepare("UPDATE user_collections SET title = ?, description = ?, category = ?, visibility = ?, updated_at = ? WHERE id = ?")
-      .run(nextTitle, nextDesc, nextCat, nextVis, new Date().toISOString(), collectionId);
-    return { id: collectionId, title: nextTitle, description: nextDesc, category: nextCat, visibility: nextVis };
+      .prepare(
+        "UPDATE user_collections SET title = ?, description = ?, category = ?, visibility = ?, moderation_status = ?, moderation_reason = ?, updated_at = ? WHERE id = ?"
+      )
+      .run(nextTitle, nextDesc, nextCat, nextVis, nextModStatus, nextModReason, new Date().toISOString(), collectionId);
+    if (nextVis === "public" && this.safety && input.rightsConfirmed === true) {
+      this.safety.recordRightsConfirmation(actor, "user_collection_publish", collectionId);
+    }
+    return {
+      id: collectionId,
+      title: nextTitle,
+      description: nextDesc,
+      category: nextCat,
+      visibility: nextVis,
+      moderationStatus: nextModStatus,
+      safetyNotices: safetyResult?.issues || [],
+    };
   }
 
   public deleteUserCollection(actor: AuthActor, collectionId: string) {
@@ -1473,7 +1603,7 @@ export class CommunityService {
             .all(actor.userId!) as Array<Record<string, unknown>>)
         : (this.db.db
             .prepare(
-              `SELECT c.*, u.display_name as owner_name FROM user_collections c JOIN users u ON u.id = c.owner_id WHERE c.visibility = 'public' OR c.owner_id = ? ORDER BY c.updated_at DESC`
+              `SELECT c.*, u.display_name as owner_name FROM user_collections c JOIN users u ON u.id = c.owner_id WHERE (c.visibility = 'public' AND COALESCE(c.moderation_status, 'approved') = 'approved') OR c.owner_id = ? ORDER BY c.updated_at DESC`
             )
             .all(actor.userId!) as Array<Record<string, unknown>>);
 
@@ -1513,6 +1643,8 @@ export class CommunityService {
           category: String(r.category),
           tags: JSON.parse(String(r.tags_json || "[]")) as string[],
           visibility: String(r.visibility) as "private" | "public",
+          moderationStatus: String(r.moderation_status || "approved") as "approved" | "under_review" | "hidden",
+          moderationReason: String(r.moderation_reason || ""),
           likesCount: Number(r.likes_count),
           savesCount: Number(r.saves_count),
           likedByMe: likedSet.has(id),
@@ -1555,7 +1687,12 @@ export class CommunityService {
         `SELECT c.*, u.display_name as owner_name FROM user_collections c JOIN users u ON u.id = c.owner_id WHERE c.id = ? OR c.slug = ?`
       )
       .get(collectionId, collectionId) as Record<string, unknown> | undefined;
-    if (!r || (String(r.visibility) !== "public" && String(r.owner_id) !== actor.userId)) {
+    const isStaff = actor.role === "admin" || actor.role === "moderator";
+    const modStatus = String(r?.moderation_status || "approved");
+    if (
+      !r ||
+      ((String(r.visibility) !== "public" || modStatus !== "approved") && String(r.owner_id) !== actor.userId && !isStaff)
+    ) {
       throw new Error("CORE.COLLECTION_NOT_FOUND: Nutzer-Kollektion nicht gefunden.");
     }
     const id = String(r.id);
@@ -1581,6 +1718,8 @@ export class CommunityService {
       category: String(r.category),
       tags: JSON.parse(String(r.tags_json || "[]")) as string[],
       visibility: String(r.visibility) as "private" | "public",
+      moderationStatus: modStatus as "approved" | "under_review" | "hidden",
+      moderationReason: String(r.moderation_reason || ""),
       likesCount: Number(r.likes_count),
       savesCount: Number(r.saves_count),
       likedByMe,
@@ -1996,6 +2135,69 @@ export class ModerationService {
          FROM moderation_decisions WHERE id = ?`
       )
       .get(decisionId);
+  }
+
+  public listUserCollectionsForModeration(actor: AuthActor) {
+    this.policy.assert(actor, "moderation.access");
+    return this.db.db
+      .prepare(
+        `SELECT c.id, c.slug, c.owner_id, u.display_name as owner_name, u.email as owner_email, c.title, c.description, c.category, c.visibility,
+                COALESCE(c.moderation_status, 'approved') as moderation_status, COALESCE(c.moderation_reason, '') as moderation_reason,
+                c.likes_count, c.saves_count, c.created_at, c.updated_at
+         FROM user_collections c
+         JOIN users u ON u.id = c.owner_id
+         ORDER BY CASE COALESCE(c.moderation_status, 'approved') WHEN 'under_review' THEN 0 WHEN 'hidden' THEN 1 ELSE 2 END, c.updated_at DESC
+         LIMIT 200`
+      )
+      .all();
+  }
+
+  public moderateUserCollection(
+    actor: AuthActor,
+    collectionId: string,
+    input: { status: "approved" | "hidden" | "under_review"; reason?: string }
+  ) {
+    this.policy.assert(actor, "moderation.access");
+    const row = this.db.db
+      .prepare("SELECT id, owner_id, title FROM user_collections WHERE id = ?")
+      .get(collectionId) as { id: string; owner_id: string; title: string } | undefined;
+    if (!row) throw new Error("CORE.COLLECTION_NOT_FOUND: Nutzer-Kollektion nicht gefunden.");
+    const nextStatus =
+      input.status === "hidden" || input.status === "under_review" ? input.status : "approved";
+    const reason = String(input.reason || "").trim().slice(0, 500);
+    const now = new Date().toISOString();
+
+    this.db.transaction(() => {
+      this.db.db
+        .prepare("UPDATE user_collections SET moderation_status = ?, moderation_reason = ?, updated_at = ? WHERE id = ?")
+        .run(nextStatus, reason, now, collectionId);
+
+      this.db.db
+        .prepare(
+          "UPDATE moderation_cases SET case_state = 'decided', updated_at = ? WHERE target_id = ? AND category = 'user_collection_review' AND case_state != 'decided'"
+        )
+        .run(now, collectionId);
+
+      this.notifications.notify(row.owner_id, {
+        kind: "collection_moderation",
+        title: `Kollektion „${row.title}“: ${nextStatus === "approved" ? "Freigegeben" : nextStatus === "hidden" ? "Ausgeblendet" : "Zur Prüfung markiert"}`,
+        body:
+          reason ||
+          (nextStatus === "approved"
+            ? "Deine Kollektion wurde geprüft und ist öffentlich sichtbar."
+            : "Deine Kollektion wurde durch die Moderation ausgeblendet."),
+        link: "/app/community",
+      });
+
+      this.audit.record(actor, {
+        action: `moderation.user_collection.${nextStatus}`,
+        resourceType: "user_collection",
+        resourceId: collectionId,
+        summary: `Nutzer-Kollektion '${row.title}' -> ${nextStatus}${reason ? ` (${reason})` : ""}`,
+      });
+    });
+
+    return { id: collectionId, moderationStatus: nextStatus, reason };
   }
 }
 

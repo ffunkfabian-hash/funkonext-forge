@@ -33,6 +33,8 @@ export function StudioProjectView({
   const [exportBusy, setExportBusy] = React.useState(false);
   const [message, setMessage] = React.useState("");
   const [conflictState, setConflictState] = React.useState<any>(null);
+  const [submitOpen, setSubmitOpen] = React.useState(false);
+  const [submitRightsConfirmed, setSubmitRightsConfirmed] = React.useState(false);
   const previewAbort = React.useRef<AbortController | null>(null);
 
   const draftKey = `fnx-draft:${userId}:${projectId}`;
@@ -159,6 +161,10 @@ export function StudioProjectView({
 
   const handleSubmitCommunity = async () => {
     if (!project) return;
+    if (!submitRightsConfirmed) {
+      setMessage("Bitte bestätige zuerst per Checkbox, dass du über alle erforderlichen Rechte für die Veröffentlichung verfügst.");
+      return;
+    }
     try {
       const res = await apiRequest("/community/submissions", {
         method: "POST",
@@ -168,9 +174,16 @@ export function StudioProjectView({
           description: "Aus dem persönlichen Studio eingereichte geprüfte Revision.",
           category: "referenz",
           license: "CC-BY-4.0",
+          rightsConfirmed: true,
         }),
       });
-      setMessage(`Einreichung ${res.submissionId.slice(0, 8)} zur unabhängigen Moderation übermittelt.`);
+      const notices =
+        Array.isArray(res.safetyNotices) && res.safetyNotices.length > 0
+          ? ` Hinweis: ${res.safetyNotices.map((n: any) => n.messageKey || n.message || "").join(" ")}`
+          : "";
+      setSubmitOpen(false);
+      setSubmitRightsConfirmed(false);
+      setMessage(`Einreichung ${res.submissionId.slice(0, 8)} zur unabhängigen Moderation übermittelt.${notices}`);
     } catch (err: any) {
       setMessage(err.message);
     }
@@ -185,9 +198,35 @@ export function StudioProjectView({
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
         <Button size="sm" onClick={onBack}>← Zurück zu Projekten</Button>
         <div style={{ display: "flex", gap: 8 }}>
-          <Button size="sm" onClick={handleSubmitCommunity}>Zur Community einreichen</Button>
+          <Button size="sm" onClick={() => setSubmitOpen((v) => !v)}>Zur Community einreichen</Button>
         </div>
       </div>
+
+      {submitOpen && (
+        <Card>
+          <div style={{ display: "grid", gap: 10 }}>
+            <strong>Veröffentlichung in der Community · Rechtebestätigung</strong>
+            <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 13.5, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={submitRightsConfirmed}
+                onChange={(e) => setSubmitRightsConfirmed(e.target.checked)}
+                style={{ marginTop: 3 }}
+              />
+              <span>
+                Ich bestätige, dass ich über alle erforderlichen Rechte an Texten, Logos, SVGs und Design verfüge, keine
+                fremden Marken-/Vereinsrechte verletze und die Nutzungsbedingungen einhalte.
+              </span>
+            </label>
+            <div style={{ display: "flex", gap: 8 }}>
+              <Button size="sm" variant="primary" disabled={!submitRightsConfirmed} onClick={handleSubmitCommunity}>
+                Verbindlich zur Moderation einreichen →
+              </Button>
+              <Button size="sm" onClick={() => setSubmitOpen(false)}>Abbrechen</Button>
+            </div>
+          </div>
+        </Card>
+      )}
 
       {message && (
         <div className="fnx-card" role="status" style={{ padding: 12, borderColor: "var(--fnx-accent)" }}>

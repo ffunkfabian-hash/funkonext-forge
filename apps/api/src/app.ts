@@ -16,6 +16,7 @@ import {
 import {
   ForgePlatform,
   GUEST_ACTOR,
+  extractUserTextFromParameters,
   sanitizeInternalReturnTarget,
   uploadExternalImage,
   type AuthActor,
@@ -234,7 +235,13 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     }
     const body = (req.body || {}) as { parameters?: Record<string, unknown> };
     const mergedParams = body.parameters ? { ...recipe.parameters, ...body.parameters } : recipe.parameters;
-    return platform.geometry.execute({
+    const safety = platform.safety.checkAndLog(
+      req.actor,
+      "public_preview",
+      extractUserTextFromParameters(mergedParams),
+      { targetId: slug, ip: req.ip, logTrademark: false }
+    );
+    const geom = await platform.geometry.execute({
       revisionId: `public-sandbox:${slug}`,
       purpose: "preview",
       moduleId: recipe.moduleId,
@@ -242,6 +249,10 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       qualityProfile: "preview",
       parameters: mergedParams,
     });
+    if (safety.issues.length > 0) {
+      return { ...geom, issues: [...safety.issues, ...geom.issues] };
+    }
+    return geom;
   });
 
   app.post("/api/v1/public/collections/:slug/export", async (req, reply) => {
@@ -257,6 +268,12 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     const body = (req.body || {}) as { format?: "stl" | "3mf"; parameters?: Record<string, unknown> };
     const format = body.format === "3mf" ? "3mf" : "stl";
     const mergedParams = body.parameters ? { ...recipe.parameters, ...body.parameters } : recipe.parameters;
+    platform.safety.checkAndLog(
+      req.actor,
+      "public_export",
+      extractUserTextFromParameters(mergedParams),
+      { targetId: slug, ip: req.ip, logTrademark: false }
+    );
     const geom = await platform.geometry.execute({
       revisionId: `public-sandbox:${slug}`,
       purpose: "export",
@@ -315,6 +332,12 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     const body = (req.body || {}) as { format?: "svg" | "dxf"; parameters?: Record<string, unknown> };
     const format = body.format === "dxf" ? "dxf" : "svg";
     const mergedParams = body.parameters ? { ...recipe.parameters, ...body.parameters } : recipe.parameters;
+    platform.safety.checkAndLog(
+      req.actor,
+      "public_export",
+      extractUserTextFromParameters(mergedParams),
+      { targetId: slug, ip: req.ip, logTrademark: false }
+    );
     const geom = await platform.geometry.execute({
       revisionId: `public-plotter:${slug}`,
       purpose: "export",
@@ -335,6 +358,17 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     reply.header("Content-Disposition", `attachment; filename="${safeFilename}"`);
     reply.type(format === "dxf" ? "application/dxf" : "image/svg+xml; charset=utf-8");
     return reply.send(content);
+  });
+
+  // Public DSA Notice-and-Takedown endpoint (no login required — rights holders, clubs, citizens)
+  app.post("/api/v1/public/takedown-reports", async (req, reply) => {
+    const body = (req.body || {}) as Parameters<typeof platform.safety.submitPublicTakedownReport>[0];
+    return reply.code(201).send(
+      platform.safety.submitPublicTakedownReport(body, {
+        ip: req.ip,
+        actorUserId: req.actor.userId,
+      })
+    );
   });
 
   // === AUTH & IDENTITY ===
@@ -638,15 +672,26 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     const proj = platform.projects.getProject(req.actor, projectId);
     const body = (req.body || {}) as { parameters?: Record<string, unknown>; revisionId?: string; qualityProfile?: "preview" | "standard" };
     const rev = platform.projects.getRevisionRow(body.revisionId || proj.currentRevisionId);
-    return platform.geometry.execute({
+    const paramsToUse = body.parameters ?? rev.parameters;
+    const safety = platform.safety.checkAndLog(
+      req.actor,
+      "project_save",
+      extractUserTextFromParameters(paramsToUse),
+      { targetId: projectId, ip: req.ip, logTrademark: false }
+    );
+    const geom = await platform.geometry.execute({
       revisionId: rev.revisionId,
       actorUserId: req.actor.userId ?? undefined,
       purpose: "preview",
       moduleId: rev.moduleId,
       moduleVersion: rev.moduleVersion,
       qualityProfile: body.qualityProfile ?? "preview",
-      parameters: body.parameters ?? rev.parameters,
+      parameters: paramsToUse,
     });
+    if (safety.issues.length > 0) {
+      return { ...geom, issues: [...safety.issues, ...geom.issues] };
+    }
+    return geom;
   });
 
   app.post("/api/v1/projects/:projectId/exports", async (req, reply) => {
@@ -747,11 +792,18 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     const file = await req.file();
     if (!file) throw new Error("CORE.ASSET_MISSING: Keine Datei im Upload enthalten.");
     const buf = await file.toBuffer();
+    const fieldVal = (file.fields as Record<string, { value?: string } | undefined> | undefined)?.rightsConfirmed?.value;
+    const rightsConfirmed =
+      String(req.headers["x-rights-confirmed"] || "").toLowerCase() === "true" ||
+      String(fieldVal || "").toLowerCase() === "true";
     return reply.code(201).send(
       platform.assets.upload(req.actor, {
         bytes: new Uint8Array(buf),
         originalFilename: file.filename,
         declaredMediaType: file.mimetype,
+        rightsConfirmed,
+        requireRightsConfirmation: true,
+        ip: req.ip,
       })
     );
   });
@@ -947,20 +999,21 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     return { collection: platform.community.getUserCollectionDetail(req.actor, collectionId, platform.catalog) };
   });
   app.post("/api/v1/community/collections", async (req, reply) => {
+    const body = (req.body || {}) as Parameters<typeof platform.community.createUserCollection>[1];
     return reply.code(201).send(
-      platform.community.createUserCollection(
-        req.actor,
-        req.body as Parameters<typeof platform.community.createUserCollection>[1]
-      )
+      platform.community.createUserCollection(req.actor, {
+        ...body,
+        requireRightsConfirmation: true,
+      })
     );
   });
   app.patch("/api/v1/community/collections/:collectionId", async (req) => {
     const { collectionId } = req.params as { collectionId: string };
-    return platform.community.updateUserCollection(
-      req.actor,
-      collectionId,
-      req.body as Parameters<typeof platform.community.updateUserCollection>[2]
-    );
+    const body = (req.body || {}) as Parameters<typeof platform.community.updateUserCollection>[2];
+    return platform.community.updateUserCollection(req.actor, collectionId, {
+      ...body,
+      requireRightsConfirmation: true,
+    });
   });
   app.delete("/api/v1/community/collections/:collectionId", async (req) => {
     const { collectionId } = req.params as { collectionId: string };
@@ -992,7 +1045,13 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     items: platform.community.listOwnSubmissions(req.actor),
   }));
   app.post("/api/v1/community/submissions", async (req, reply) => {
-    return reply.code(201).send(platform.community.submitProject(req.actor, req.body as Parameters<typeof platform.community.submitProject>[1]));
+    const body = (req.body || {}) as Parameters<typeof platform.community.submitProject>[1];
+    return reply.code(201).send(
+      platform.community.submitProject(req.actor, {
+        ...body,
+        requireRightsConfirmation: true,
+      })
+    );
   });
   app.post("/api/v1/community/submissions/:submissionId/withdraw", async (req) => {
     const { submissionId } = req.params as { submissionId: string };
@@ -1048,6 +1107,30 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   app.post("/api/v1/moderation/appeals/:appealId/decide", async (req) => {
     const { appealId } = req.params as { appealId: string };
     return platform.moderation.decideAppeal(req.actor, appealId, req.body as Parameters<typeof platform.moderation.decideAppeal>[2]);
+  });
+  app.get("/api/v1/moderation/safety-events", async (req) => ({
+    items: platform.safety.listSafetyEvents(req.actor),
+  }));
+  app.post("/api/v1/moderation/safety-events/:eventId/review", async (req) => {
+    const { eventId } = req.params as { eventId: string };
+    const { status } = (req.body || {}) as { status: "reviewed" | "dismissed" };
+    return platform.safety.reviewSafetyEvent(req.actor, eventId, status);
+  });
+  app.get("/api/v1/moderation/takedown-reports", async (req) => ({
+    items: platform.safety.listTakedownReports(req.actor),
+  }));
+  app.post("/api/v1/moderation/takedown-reports/:reportId/resolve", async (req) => {
+    const { reportId } = req.params as { reportId: string };
+    const body = (req.body || {}) as { status: "resolved" | "rejected"; resolutionNote?: string };
+    return platform.safety.resolveTakedownReport(req.actor, reportId, body);
+  });
+  app.get("/api/v1/moderation/user-collections", async (req) => ({
+    items: platform.moderation.listUserCollectionsForModeration(req.actor),
+  }));
+  app.post("/api/v1/moderation/user-collections/:collectionId/moderate", async (req) => {
+    const { collectionId } = req.params as { collectionId: string };
+    const body = (req.body || {}) as { status: "approved" | "hidden" | "under_review"; reason?: string };
+    return platform.moderation.moderateUserCollection(req.actor, collectionId, body);
   });
 
   // === ADMINISTRATION (Requires admin + MFA) ===
@@ -1110,6 +1193,9 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   });
   app.get("/api/v1/admin/audit", async (req) => ({
     items: platform.audit.query(req.actor, req.query as Record<string, string>),
+  }));
+  app.get("/api/v1/admin/rights-confirmations", async (req) => ({
+    items: platform.safety.listRightsConfirmations(req.actor),
   }));
 
   return { app, platform };

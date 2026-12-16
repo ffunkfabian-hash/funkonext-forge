@@ -632,6 +632,58 @@ export const CORE_MIGRATIONS: Migration[] = [
       ALTER TABLE community_reports_v2 RENAME TO community_reports;
     `,
   },
+  {
+    id: "007_content_safety_rights_takedown",
+    sql: `
+      CREATE TABLE IF NOT EXISTS safety_events (
+        id TEXT PRIMARY KEY,
+        actor_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+        ip_hash TEXT NOT NULL DEFAULT '',
+        surface TEXT NOT NULL,
+        severity TEXT NOT NULL CHECK (severity IN ('blocked','review_flag','trademark_notice')),
+        category TEXT NOT NULL,
+        matched_rule TEXT NOT NULL,
+        snippet TEXT NOT NULL DEFAULT '',
+        target_id TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL CHECK (status IN ('logged','reviewed','dismissed')) DEFAULT 'logged',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_safety_events_created ON safety_events(created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS rights_confirmations (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        action_type TEXT NOT NULL CHECK (action_type IN ('svg_upload','community_submit','user_collection_publish')),
+        target_id TEXT NOT NULL,
+        rights_statement_version TEXT NOT NULL,
+        confirmed_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_rights_conf_user ON rights_confirmations(user_id, confirmed_at DESC);
+
+      CREATE TABLE IF NOT EXISTS takedown_reports (
+        id TEXT PRIMARY KEY,
+        reference_code TEXT NOT NULL UNIQUE,
+        reporter_name TEXT NOT NULL,
+        reporter_email TEXT NOT NULL,
+        reporter_role TEXT NOT NULL CHECK (reporter_role IN ('rights_holder','authorized_rep','citizen')) DEFAULT 'citizen',
+        target_url_or_slug TEXT NOT NULL,
+        reason_category TEXT NOT NULL,
+        description TEXT NOT NULL,
+        good_faith_confirmed INTEGER NOT NULL DEFAULT 1,
+        moderation_case_id TEXT REFERENCES moderation_cases(id) ON DELETE SET NULL,
+        status TEXT NOT NULL CHECK (status IN ('open','resolved','rejected')) DEFAULT 'open',
+        resolution_note TEXT NOT NULL DEFAULT '',
+        ip_hash TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      ALTER TABLE user_collections ADD COLUMN moderation_status TEXT NOT NULL DEFAULT 'approved';
+      ALTER TABLE user_collections ADD COLUMN moderation_reason TEXT NOT NULL DEFAULT '';
+    `,
+  },
 ];
 
 export class ForgeDatabase {

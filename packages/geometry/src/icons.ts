@@ -1,6 +1,6 @@
 import { getBundledDefaultFont } from "./text.js";
 
-export type VectorIconCategory = "garden" | "barista_craft" | "everyday_hobby";
+export type VectorIconCategory = "garden" | "barista_craft" | "everyday_hobby" | "sports_clubs";
 
 export interface VectorIconSpec {
   id: string;
@@ -398,6 +398,131 @@ function footballLoops(): Array<Array<[number, number]>> {
   ];
 }
 
+function shieldCrestLoops(): Array<Array<[number, number]>> {
+  const outer: Array<[number, number]> = [
+    [-0.78, 0.88], [0.78, 0.88], [0.78, 0.12], [0.56, -0.46], [0, -0.94], [-0.56, -0.46], [-0.78, 0.12],
+  ];
+  const inner: Array<[number, number]> = [
+    [-0.58, 0.68], [0.58, 0.68], [0.58, 0.12], [0.40, -0.34], [0, -0.70], [-0.40, -0.34], [-0.58, 0.12],
+  ];
+  return [outer, inner, starLoop(5, 0.32, 0.14)];
+}
+
+function diamondCrestLoops(): Array<Array<[number, number]>> {
+  const outer: Array<[number, number]> = [[0, 0.96], [0.74, 0], [0, -0.96], [-0.74, 0]];
+  const inner: Array<[number, number]> = [[0, 0.72], [0.52, 0], [0, -0.72], [-0.52, 0]];
+  const center: Array<[number, number]> = [[0, 0.38], [0.28, 0], [0, -0.38], [-0.28, 0]];
+  return [outer, inner, center];
+}
+
+function trophyCupLoops(): Array<Array<[number, number]>> {
+  const cup: Array<[number, number]> = [
+    [-0.64, 0.88], [0.64, 0.88], [0.52, 0.18], [0.16, -0.18], [0.16, -0.62],
+    [0.48, -0.68], [0.54, -0.90], [-0.54, -0.90], [-0.48, -0.68], [-0.16, -0.62],
+    [-0.16, -0.18], [-0.52, 0.18],
+  ];
+  const leftHandle = rectLoop(-0.74, 0.52, 0.24, 0.44);
+  const rightHandle = rectLoop(0.74, 0.52, 0.24, 0.44);
+  return [cup, leftHandle, rightHandle];
+}
+
+function laurelWreathLoops(): Array<Array<[number, number]>> {
+  return [
+    circleLoop(0, -0.04, 0.90, 28),
+    circleLoop(0, -0.04, 0.62, 24),
+    starLoop(5, 0.42, 0.19, Math.PI / 2),
+  ];
+}
+
+function whistleLoops(): Array<Array<[number, number]>> {
+  const body: Array<[number, number]> = [
+    [-0.86, 0.34], [0.22, 0.34], [0.68, 0.12], [0.76, -0.34], [0.44, -0.76],
+    [-0.12, -0.78], [-0.42, -0.38], [-0.42, -0.02], [-0.86, -0.02],
+  ];
+  return [body, circleLoop(0.18, -0.26, 0.24, 16)];
+}
+
+function basketballLoops(): Array<Array<[number, number]>> {
+  return [
+    circleLoop(0, 0, 0.92, 28),
+    rectLoop(0, 0, 1.72, 0.10),
+    rectLoop(0, 0, 0.10, 1.72),
+  ];
+}
+
+function tennisBallLoops(): Array<Array<[number, number]>> {
+  return [
+    circleLoop(0, 0, 0.92, 28),
+    circleLoop(-0.72, 0, 0.44, 16),
+    circleLoop(0.72, 0, 0.44, 16),
+  ];
+}
+
+function dumbbellLoops(): Array<Array<[number, number]>> {
+  return [
+    rectLoop(0, 0, 1.36, 0.22),
+    rectLoop(-0.62, 0, 0.24, 0.92),
+    rectLoop(-0.84, 0, 0.16, 0.62),
+    rectLoop(0.62, 0, 0.24, 0.92),
+    rectLoop(0.84, 0, 0.16, 0.62),
+  ];
+}
+
+function bicycleLoops(): Array<Array<[number, number]>> {
+  return [
+    circleLoop(-0.56, -0.32, 0.36, 18),
+    circleLoop(-0.56, -0.32, 0.20, 14),
+    circleLoop(0.56, -0.32, 0.36, 18),
+    circleLoop(0.56, -0.32, 0.20, 14),
+    [[-0.56, -0.32], [-0.14, 0.28], [0.34, 0.28], [0.56, -0.32], [0.42, -0.32], [0.24, 0.14], [-0.08, 0.14], [-0.42, -0.32]],
+  ];
+}
+
+function sailboatLoops(): Array<Array<[number, number]>> {
+  const hull: Array<[number, number]> = [[-0.86, -0.36], [0.86, -0.36], [0.62, -0.82], [-0.62, -0.82]];
+  const mainSail: Array<[number, number]> = [[-0.04, 0.92], [0.74, -0.22], [-0.04, -0.22]];
+  const jibSail: Array<[number, number]> = [[-0.14, 0.68], [-0.14, -0.22], [-0.72, -0.22]];
+  return [hull, mainSail, jibSail];
+}
+
+function gamepadLoops(): Array<Array<[number, number]>> {
+  const body: Array<[number, number]> = [
+    [-0.58, 0.44], [0.58, 0.44], [0.88, -0.36], [0.64, -0.66], [0.32, -0.24],
+    [-0.32, -0.24], [-0.64, -0.66], [-0.88, -0.36],
+  ];
+  return [body, circleLoop(-0.42, 0.08, 0.14, 12), circleLoop(0.38, 0.16, 0.10, 10), circleLoop(0.54, -0.02, 0.10, 10)];
+}
+
+function musicNoteLoops(): Array<Array<[number, number]>> {
+  const stem: Array<[number, number]> = [
+    [-0.28, -0.58], [-0.28, 0.66], [0.62, 0.88], [0.62, -0.36], [0.46, -0.36],
+    [0.46, 0.56], [-0.12, 0.42], [-0.12, -0.58],
+  ];
+  return [stem, circleLoop(-0.46, -0.58, 0.24, 16), circleLoop(0.40, -0.36, 0.24, 16)];
+}
+
+function flameFireLoops(): Array<Array<[number, number]>> {
+  const outer: Array<[number, number]> = [
+    [0, 0.96], [0.44, 0.42], [0.68, -0.14], [0.46, -0.74], [0, -0.92],
+    [-0.46, -0.74], [-0.68, -0.14], [-0.44, 0.42],
+  ];
+  const inner: Array<[number, number]> = [
+    [0, 0.24], [0.24, -0.22], [0.16, -0.62], [0, -0.72], [-0.16, -0.62], [-0.24, -0.22],
+  ];
+  return [outer, inner];
+}
+
+function anchorLoops(): Array<Array<[number, number]>> {
+  const shank = rectLoop(0, -0.02, 0.20, 1.44);
+  const cross = rectLoop(0, 0.36, 0.84, 0.16);
+  const ring = circleLoop(0, 0.72, 0.22, 14);
+  const fluke: Array<[number, number]> = [
+    [-0.78, -0.22], [-0.56, -0.22], [-0.46, -0.56], [0, -0.72], [0.46, -0.56], [0.56, -0.22],
+    [0.78, -0.22], [0.62, -0.74], [0, -0.94], [-0.62, -0.74],
+  ];
+  return [shank, cross, ring, fluke];
+}
+
 export const CURATED_VECTOR_ICONS: VectorIconSpec[] = [
   // Garden & Herbs
   { id: "strawberry", labelDe: "Erdbeere", labelEn: "Strawberry", category: "garden", license: "CC0-1.0 (Funkonext Forge Original)", isOfficialNormSign: false, polygons: strawberryLoops() },
@@ -430,6 +555,22 @@ export const CURATED_VECTOR_ICONS: VectorIconSpec[] = [
   { id: "check_circle", labelDe: "Häkchen / OK", labelEn: "Checkmark", category: "everyday_hobby", license: "CC0-1.0 (Funkonext Forge Original)", isOfficialNormSign: false, polygons: checkCircleLoops() },
   { id: "warning_hobby", labelDe: "Achtung (Alltagssymbol)", labelEn: "Attention (Hobby)", category: "everyday_hobby", license: "CC0-1.0 (Funkonext Forge Original)", isOfficialNormSign: false, polygons: warningHobbyLoops() },
   { id: "no_entry_hobby", labelDe: "Stopp / Bitte nicht (Alltag)", labelEn: "No / Do Not (Hobby)", category: "everyday_hobby", license: "CC0-1.0 (Funkonext Forge Original)", isOfficialNormSign: false, polygons: noEntryHobbyLoops() },
+
+  // Sports, Clubs & Heraldic Crests (100 % Original CC0-1.0 — zero trademarked club logos!)
+  { id: "shield_crest", labelDe: "Vereins-Wappen (Schild)", labelEn: "Club Shield Crest", category: "sports_clubs", license: "CC0-1.0 (Funkonext Forge Original)", isOfficialNormSign: false, polygons: shieldCrestLoops() },
+  { id: "diamond_crest", labelDe: "Rauten-Wappen", labelEn: "Diamond Crest", category: "sports_clubs", license: "CC0-1.0 (Funkonext Forge Original)", isOfficialNormSign: false, polygons: diamondCrestLoops() },
+  { id: "trophy_cup", labelDe: "Pokal / Sieger-Trophäe", labelEn: "Trophy Cup", category: "sports_clubs", license: "CC0-1.0 (Funkonext Forge Original)", isOfficialNormSign: false, polygons: trophyCupLoops() },
+  { id: "laurel_wreath", labelDe: "Meister- & Siegerkranz", labelEn: "Laurel Wreath", category: "sports_clubs", license: "CC0-1.0 (Funkonext Forge Original)", isOfficialNormSign: false, polygons: laurelWreathLoops() },
+  { id: "whistle", labelDe: "Schiedsrichter-Pfeife", labelEn: "Referee Whistle", category: "sports_clubs", license: "CC0-1.0 (Funkonext Forge Original)", isOfficialNormSign: false, polygons: whistleLoops() },
+  { id: "basketball", labelDe: "Basketball", labelEn: "Basketball", category: "sports_clubs", license: "CC0-1.0 (Funkonext Forge Original)", isOfficialNormSign: false, polygons: basketballLoops() },
+  { id: "tennis_ball", labelDe: "Tennisball", labelEn: "Tennis Ball", category: "sports_clubs", license: "CC0-1.0 (Funkonext Forge Original)", isOfficialNormSign: false, polygons: tennisBallLoops() },
+  { id: "dumbbell", labelDe: "Fitness / Hantel", labelEn: "Dumbbell", category: "sports_clubs", license: "CC0-1.0 (Funkonext Forge Original)", isOfficialNormSign: false, polygons: dumbbellLoops() },
+  { id: "bicycle", labelDe: "Radsport / Fahrrad", labelEn: "Bicycle", category: "sports_clubs", license: "CC0-1.0 (Funkonext Forge Original)", isOfficialNormSign: false, polygons: bicycleLoops() },
+  { id: "sailboat", labelDe: "Segelclub / Boot", labelEn: "Sailboat", category: "sports_clubs", license: "CC0-1.0 (Funkonext Forge Original)", isOfficialNormSign: false, polygons: sailboatLoops() },
+  { id: "gamepad", labelDe: "E-Sports / Gaming", labelEn: "Gamepad", category: "sports_clubs", license: "CC0-1.0 (Funkonext Forge Original)", isOfficialNormSign: false, polygons: gamepadLoops() },
+  { id: "music_note", labelDe: "Musikverein / Note", labelEn: "Music Note", category: "sports_clubs", license: "CC0-1.0 (Funkonext Forge Original)", isOfficialNormSign: false, polygons: musicNoteLoops() },
+  { id: "flame_fire", labelDe: "Feuerwehr / Flamme", labelEn: "Flame", category: "sports_clubs", license: "CC0-1.0 (Funkonext Forge Original)", isOfficialNormSign: false, polygons: flameFireLoops() },
+  { id: "anchor", labelDe: "Anker / Hafenclub", labelEn: "Anchor", category: "sports_clubs", license: "CC0-1.0 (Funkonext Forge Original)", isOfficialNormSign: false, polygons: anchorLoops() },
 ];
 
 export function getCuratedVectorIcon(id: string): VectorIconSpec | null {

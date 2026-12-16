@@ -45,6 +45,20 @@ const ICON_OPTIONS: Array<{ id: string; label: string; group: string }> = [
   { id: "check_circle", label: "✅ Häkchen / OK", group: "Alltag & Hobby" },
   { id: "warning_hobby", label: "⚠️ Achtung (Alltag)", group: "Alltag & Hobby" },
   { id: "no_entry_hobby", label: "🚫 Stopp (Alltag)", group: "Alltag & Hobby" },
+  { id: "shield_crest", label: "🛡️ Vereins-Wappen (Schild)", group: "Sport & Verein (CC0)" },
+  { id: "diamond_crest", label: "💠 Rauten-Wappen", group: "Sport & Verein (CC0)" },
+  { id: "trophy_cup", label: "🏆 Pokal / Trophäe", group: "Sport & Verein (CC0)" },
+  { id: "laurel_wreath", label: "🏅 Meister- & Siegerkranz", group: "Sport & Verein (CC0)" },
+  { id: "whistle", label: "📣 Schiedsrichter-Pfeife", group: "Sport & Verein (CC0)" },
+  { id: "basketball", label: "🏀 Basketball", group: "Sport & Verein (CC0)" },
+  { id: "tennis_ball", label: "🎾 Tennisball", group: "Sport & Verein (CC0)" },
+  { id: "dumbbell", label: "🏋️ Fitness / Hantel", group: "Sport & Verein (CC0)" },
+  { id: "bicycle", label: "🚴 Radsport / Fahrrad", group: "Sport & Verein (CC0)" },
+  { id: "sailboat", label: "⛵ Segelclub / Boot", group: "Sport & Verein (CC0)" },
+  { id: "gamepad", label: "🎮 E-Sports / Gaming", group: "Sport & Verein (CC0)" },
+  { id: "music_note", label: "🎵 Musikverein / Note", group: "Sport & Verein (CC0)" },
+  { id: "flame_fire", label: "🔥 Feuerwehr / Flamme", group: "Sport & Verein (CC0)" },
+  { id: "anchor", label: "⚓ Anker / Hafenclub", group: "Sport & Verein (CC0)" },
 ];
 
 const BRICK_SWATCHES = [

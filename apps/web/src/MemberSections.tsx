@@ -440,6 +440,7 @@ export function MemberSettingsView({
   const [shareTags, setShareTags] = React.useState("PLA, 0.2mm");
   const [shareLicense, setShareLicense] = React.useState("CC-BY-4.0");
   const [shareCoverUrl, setShareCoverUrl] = React.useState("");
+  const [shareRightsConfirmed, setShareRightsConfirmed] = React.useState(false);
   const [uploadingAvatar, setUploadingAvatar] = React.useState(false);
   const [uploadingCover, setUploadingCover] = React.useState(false);
   const [mediaProvider, setMediaProvider] = React.useState<"cloudinary" | "supabase_storage">("supabase_storage");
@@ -588,6 +589,10 @@ export function MemberSettingsView({
       setMsg("Bitte wähle zuerst ein Projekt aus.");
       return;
     }
+    if (!shareRightsConfirmed) {
+      setMsg("Bitte bestätige zuerst per Checkbox deine Rechte an Texten, Logos, SVGs und Fotos.");
+      return;
+    }
     try {
       const tags = shareTags
         .split(",")
@@ -604,12 +609,18 @@ export function MemberSettingsView({
           tags,
           license: shareLicense,
           coverImageUrl: shareCoverUrl || undefined,
+          rightsConfirmed: true,
         }),
       });
       setShareDesc("");
       setShareCoverUrl("");
+      setShareRightsConfirmed(false);
+      const notices =
+        Array.isArray(res.safetyNotices) && res.safetyNotices.length > 0
+          ? ` Hinweis: ${res.safetyNotices.map((n: any) => n.messageKey || n.message || "").join(" ")}`
+          : "";
       setMsg(
-        `Projekt „${shareTitle.trim()}“ erfolgreich eingereicht (Status: ${res.submissionState}). Sobald die Moderation den Snapshot freigibt, erscheint es in der Community und auf deinem öffentlichen Profil.`
+        `Projekt „${shareTitle.trim()}“ erfolgreich eingereicht (Status: ${res.submissionState}). Sobald die Moderation den Snapshot freigibt, erscheint es in der Community und auf deinem öffentlichen Profil.${notices}`
       );
       await loadAll();
     } catch (err: any) {
@@ -1015,7 +1026,23 @@ export function MemberSettingsView({
                     )}
                   </div>
 
-                  <Button type="submit" variant="primary">Mit Beschreibung zur Veröffentlichung einreichen →</Button>
+                  <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 13.5, cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={shareRightsConfirmed}
+                      onChange={(e) => setShareRightsConfirmed(e.target.checked)}
+                      style={{ marginTop: 3 }}
+                    />
+                    <span>
+                      Ich bestätige verbindlich, dass ich über alle erforderlichen Rechte an Texten, Logos, SVGs und Fotos
+                      verfüge, keine geschützten Marken-/Vereinsrechte Dritter verletze und keine verbotenen Inhalte (§ 86a StGB)
+                      einreiche.
+                    </span>
+                  </label>
+
+                  <Button type="submit" variant="primary" disabled={!shareRightsConfirmed}>
+                    Mit Beschreibung zur Veröffentlichung einreichen →
+                  </Button>
                 </form>
               )}
             </Card>

@@ -9,6 +9,7 @@ import {
   validateReferenceCouponDomain,
 } from "@funkonext/geometry";
 import { ForgeDatabase } from "./db.js";
+import { SafetyService } from "./content-guard.js";
 import { DevCapturedMailTransport, IdentityService, type MailTransport } from "./identity.js";
 import { PolicyService } from "./policy.js";
 import { ModuleRegistry } from "./registry.js";
@@ -49,6 +50,7 @@ export class ForgePlatform {
   public readonly policy: PolicyService;
   public readonly identity: IdentityService;
   public readonly audit: AuditService;
+  public readonly safety: SafetyService;
   public readonly notifications: NotificationService;
   public readonly assets: AssetService;
   public readonly referenceObjects: ReferenceObjectService;
@@ -76,19 +78,20 @@ export class ForgePlatform {
     this.policy = new PolicyService(this.db);
     this.identity = new IdentityService(this.db, options.mailTransport ?? new DevCapturedMailTransport());
     this.audit = new AuditService(this.db, this.policy);
+    this.safety = new SafetyService(this.db, this.policy, this.audit);
     this.notifications = new NotificationService(this.db, this.policy);
-    this.assets = new AssetService(this.db, this.policy, this.store);
+    this.assets = new AssetService(this.db, this.policy, this.store, this.safety);
     this.referenceObjects = new ReferenceObjectService(this.db, this.policy);
     this.printProfiles = new PrintProfileService(this.db, this.policy);
     this.styles = new StyleService(this.db, this.policy);
     this.geometry = new GeometryService(this.registry);
-    this.projects = new ProjectService(this.db, this.policy, this.registry, this.store);
+    this.projects = new ProjectService(this.db, this.policy, this.registry, this.store, this.safety);
     this.exports = new ExportService(this.db, this.policy, this.projects, this.geometry, this.registry, this.store);
     this.fitTests = new FitTestService(this.db, this.policy, this.projects, this.geometry);
     this.batches = new BatchService(this.db, this.policy, this.projects, this.geometry, this.store);
     this.journal = new PrintJournalService(this.db, this.policy);
     this.catalog = new CatalogService(this.db, this.policy, this.audit);
-    this.community = new CommunityService(this.db, this.policy, this.projects, this.referenceObjects, this.store);
+    this.community = new CommunityService(this.db, this.policy, this.projects, this.referenceObjects, this.store, this.safety);
     this.moderation = new ModerationService(this.db, this.policy, this.notifications, this.audit);
     this.support = new SupportService(this.db, this.policy, this.projects, this.notifications);
     this.admin = new AdminService(this.db, this.policy, this.identity, this.registry, this.audit);

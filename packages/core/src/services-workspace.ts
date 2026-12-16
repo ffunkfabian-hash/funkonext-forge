@@ -33,6 +33,7 @@ import {
   resolveCuratedFont,
 } from "@funkonext/geometry";
 import type { ForgeDatabase } from "./db.js";
+import { extractTextFromSvgBytes, extractUserTextFromParameters, type SafetyService } from "./content-guard.js";
 import type { AuthActor, PolicyService } from "./policy.js";
 import type { ModuleRegistry } from "./registry.js";
 import { sha256Hex, validateUploadedAsset, type ObjectStore } from "./storage.js";
@@ -50,14 +51,27 @@ export class AssetService {
   constructor(
     private readonly db: ForgeDatabase,
     private readonly policy: PolicyService,
-    private readonly store: ObjectStore
+    private readonly store: ObjectStore,
+    private readonly safety?: SafetyService
   ) {}
 
   public upload(
     actor: AuthActor,
-    input: { bytes: Uint8Array; originalFilename: string; declaredMediaType?: string; licenseNote?: string; origin?: string }
+    input: {
+      bytes: Uint8Array;
+      originalFilename: string;
+      declaredMediaType?: string;
+      licenseNote?: string;
+      origin?: string;
+      rightsConfirmed?: boolean;
+      requireRightsConfirmation?: boolean;
+      ip?: string;
+    }
   ) {
     this.policy.assert(actor, "library.manage.own");
+    if (this.safety && (input.requireRightsConfirmation || input.rightsConfirmed === false)) {
+      this.safety.assertRightsConfirmed(input.rightsConfirmed, "den Datei-/SVG-Upload");
+    }
     if (!this.store.available) {
       throw new Error("CORE.STORAGE_UNAVAILABLE: Objektspeicher nicht verfügbar.");
     }
@@ -68,6 +82,12 @@ export class AssetService {
       (err as Error & { statusCode?: number }).statusCode = 400;
       throw err;
     }
+
+    const svgTexts =
+      validation.detectedMediaType === "image/svg+xml"
+        ? extractTextFromSvgBytes(validation.sanitizedBytes, input.originalFilename)
+        : [input.originalFilename];
+    const safetyResult = this.safety?.checkAndLog(actor, "svg_upload", svgTexts, { ip: input.ip, logTrademark: false });
 
     const stored = this.store.put("assets", validation.sanitizedBytes);
     const id = randomUUID();
@@ -90,6 +110,10 @@ export class AssetService {
         now
       );
 
+    if (this.safety && input.rightsConfirmed === true) {
+      this.safety.recordRightsConfirmation(actor, "svg_upload", id);
+    }
+
     return {
       assetId: id,
       mediaType: validation.detectedMediaType,
@@ -97,6 +121,7 @@ export class AssetService {
       sha256: stored.sha256,
       originalFilename: input.originalFilename,
       createdAt: now,
+      safetyNotices: safetyResult?.issues || [],
     };
   }
 
@@ -484,7 +509,8 @@ export class ProjectService {
     private readonly db: ForgeDatabase,
     private readonly policy: PolicyService,
     private readonly registry: ModuleRegistry,
-    private readonly store: ObjectStore
+    private readonly store: ObjectStore,
+    private readonly safety?: SafetyService
   ) {}
 
   private buildDependencyManifest(
@@ -707,6 +733,12 @@ export class ProjectService {
     }
 
     const params = input.parameters ?? impl.defaultParameters;
+    const safetyResult = this.safety?.checkAndLog(
+      actor,
+      "project_create",
+      [input.title, ...(input.tags ?? []), ...extractUserTextFromParameters(params)],
+      { logTrademark: false }
+    );
     const issues = impl.validateParameters(params);
     if (issues.some((i) => i.severity === "blocker")) {
       const err = new Error("CORE.VALIDATION_FAILED: Ungültige Parameter beim Anlegen des Projekts.");
@@ -782,7 +814,7 @@ export class ProjectService {
       emitEvent(this.db, "ProjectRevisionCreated", projectId, { projectId, revisionId, revisionNumber: 1, ownerId: actor.userId });
     });
 
-    return { projectId, revisionId, revisionCounter: 1, inputDigest: digest };
+    return { projectId, revisionId, revisionCounter: 1, inputDigest: digest, safetyNotices: safetyResult?.issues || [] };
   }
 
   /**
@@ -828,6 +860,13 @@ export class ProjectService {
     const targetVersion = input.moduleVersion ?? parentRev.moduleVersion;
     const impl = this.registry.get(String(project.module_id), targetVersion);
     if (!impl) throw new Error(`CORE.ENGINE_UNAVAILABLE: Modul ${project.module_id}@${targetVersion} nicht verfügbar.`);
+
+    const safetyResult = this.safety?.checkAndLog(
+      actor,
+      "project_save",
+      [input.milestoneLabel, ...extractUserTextFromParameters(input.parameters)],
+      { targetId: projectId, logTrademark: false }
+    );
 
     const issues = impl.validateParameters(input.parameters);
     if (issues.some((i) => i.severity === "blocker")) {
@@ -906,7 +945,7 @@ export class ProjectService {
       });
     });
 
-    return { projectId, revisionId, revisionCounter: nextCounter, inputDigest: digest };
+    return { projectId, revisionId, revisionCounter: nextCounter, inputDigest: digest, safetyNotices: safetyResult?.issues || [] };
   }
 
   /**

@@ -1175,8 +1175,299 @@ function buildBrickCatalog(): VirtualCatalogEntry[] {
   return entries;
 }
 
+function buildSportsClubsCatalog(): VirtualCatalogEntry[] {
+  const entries: VirtualCatalogEntry[] = [];
+  const cat = "Sport, Verein & Fan-Wappen";
+  const baseSwap = CURATED_SWAP_TAG_TEMPLATES[0]!.parameters;
+  const baseBox = CURATED_HINGE_BOX_TEMPLATES[0]!.parameters;
+  const baseStamp = CURATED_CRAFT_TEMPLATES.find((t) => t.parameters.craftKind === "makers_mark")!.parameters;
+  const baseSlideSign = CURATED_CRAFT_TEMPLATES.find((t) => t.parameters.craftKind === "slide_door_sign")!.parameters;
+  const baseDoor = CURATED_LABEL_TEMPLATES[1]!.parameters;
+  const baseQr = CURATED_LABEL_TEMPLATES[5]!.parameters;
+  const baseBrick = CURATED_BRICK_TEMPLATES[0]!.parameters;
+
+  // Neutral fan & club color combinations (100 % trademark-free generic color worlds!)
+  const fanPalettes = [
+    { name: "Schwarz-Weiß-Grün", a: "#111827", b: "#16A34A", c: "#F8FAFC" },
+    { name: "Rot-Weiß", a: "#B91C1C", b: "#F8FAFC", c: "#111827" },
+    { name: "Schwarz-Gelb", a: "#18181B", b: "#EAB308", c: "#18181B" },
+    { name: "Königsblau-Weiß", a: "#1D4ED8", b: "#F8FAFC", c: "#1E3A8A" },
+    { name: "Grün-Weiß", a: "#15803D", b: "#F8FAFC", c: "#14532D" },
+    { name: "Rot-Schwarz", a: "#18181B", b: "#DC2626", c: "#F8FAFC" },
+    { name: "Blau-Gelb", a: "#1E3A8A", b: "#FACC15", c: "#F8FAFC" },
+    { name: "Weinrot-Gold", a: "#7F1D1D", b: "#D97706", c: "#FEF3C7" },
+    { name: "Eisblau-Marine", a: "#0F172A", b: "#38BDF8", c: "#F8FAFC" },
+    { name: "Schwarz-Rot-Gold", a: "#18181B", b: "#DC2626", c: "#FACC15" },
+  ];
+
+  const sportIcons = CURATED_VECTOR_ICONS.filter((ic) => ic.category === "sports_clubs" || ic.id === "football" || ic.id === "crown" || ic.id === "star");
+
+  // 1. Club & Fan Interlocking Bag/Jersey Tags (180 items: numbers #1..#30 + roles/positions × connectors & fan colors)
+  const fanLabels = [
+    "KAPITÄN", "TORWART", "TRAINER", "CO-TRAINER", "STÜRMER", "ABWEHR", "MITTELFELD", "SCHIRI",
+    "JUGEND", "HERREN", "DAMEN", "ALT-HERREN", "HEIMSPIEL", "AUSWÄRTS", "FANBLOCK", "STADION",
+    "MEISTER", "POKALSIEGER", "TEAMGEIST", "FAIRPLAY", "VEREINSHEIM", "KREISLIGA", "E-SPORTS", "FITNESS",
+    "RADSPORT", "TENNIS", "HANDBALL", "BASKETBALL", "VOLLEYBALL", "SCHWIMMEN", "LAUFTREFF", "SEGELCLUB",
+    "MUSIKVEREIN", "FEUERWEHR", "SCHÜTZEN", "WANDERCLUB", "MOTORSPORT", "ANGELSPAß", "DART-CLUB", "SCHACH",
+    "#1", "#2", "#3", "#4", "#5", "#6", "#7", "#8", "#9", "#10",
+    "#11", "#12", "#13", "#14", "#15", "#17", "#18", "#19", "#20", "#21",
+  ];
+  const connKinds: Array<["mushroom_lock" | "dovetail_slide" | "snap_pin" | "magnet_swap", string]> = [
+    ["mushroom_lock", "Pilzkopf-Taschenanhänger"],
+    ["dovetail_slide", "Schwalbenschwanz-Tag"],
+    ["magnet_swap", "Magnet-Spindtag"],
+  ];
+  for (let i = 0; i < fanLabels.length; i++) {
+    const txt = fanLabels[i]!;
+    for (let c = 0; c < connKinds.length; c++) {
+      const [ck, cLabel] = connKinds[c]!;
+      const pal = fanPalettes[(i + c * 3) % fanPalettes.length]!;
+      const p = clone(baseSwap);
+      p.connectorKind = ck;
+      p.labelText = txt;
+      p.holeKind = c === 2 ? "none" : "slot";
+      p.textVertical = txt.length > 4;
+      p.materials = { carrierHex: pal.a, plateHex: pal.b, textHex: pal.c };
+      entries.push({
+        slug: `verein-tag-${slugify(txt)}-${slugify(ck)}`,
+        templateId: `cat-spclub-sw-${i}-${c}`,
+        moduleId: SWAP_TAGS_MODULE_ID,
+        moduleVersion: "1.0.0",
+        title: `${cLabel} „${txt}“ (${pal.name})`,
+        summary: `Wechsel-Anhänger „${txt}“ in ${pal.name} für Sporttasche, Kabinenspind oder Schlüsselbund – beliebig mit Vereinsnamen anpassbar.`,
+        useCase: "Sporttasche, Vereins-Rucksack, Kabinenspind & Fan-Zubehör",
+        category: cat,
+        subcategory: "Fan- & Vereins-Wechselschild",
+        approximateDimensionsMm: `${p.widthMm} × ${p.lengthMm} mm`,
+        license: "CC-BY-4.0",
+        parameters: p as unknown as Record<string, unknown>,
+        publishedAt: PUBLISHED_AT,
+      });
+    }
+  }
+
+  // 2. Club & Fan Print-in-Place Hinge Boxes with CC0 Heraldic Crests & Sport Icons (150 items)
+  const boxUses: Array<[string, "rounded_rect" | "hexagon" | "circle", "open" | "grid_2x1" | "grid_2x2", "snap_clip" | "magnet" | "keychain_loop"]> = [
+    ["Vereins-Münz- & Chipbox", "circle", "open", "keychain_loop"],
+    ["Schiedsrichter-Pfeifenbox", "rounded_rect", "grid_2x1", "snap_clip"],
+    ["Sieger-Medaillenbox", "hexagon", "open", "magnet"],
+    ["Fan-Klappbox (Stadion-Set)", "rounded_rect", "open", "snap_clip"],
+    ["Vereins-Kleinteilebox (4-Fach)", "rounded_rect", "grid_2x2", "snap_clip"],
+  ];
+  for (let icIdx = 0; icIdx < sportIcons.length; icIdx++) {
+    const icon = sportIcons[icIdx]!;
+    for (let u = 0; u < boxUses.length; u++) {
+      const [bName, shape, div, latch] = boxUses[u]!;
+      for (let pi = 0; pi < 2; pi++) {
+        const pal = fanPalettes[(icIdx + u * 2 + pi * 5) % fanPalettes.length]!;
+        const p = clone(baseBox);
+        p.boxShape = shape;
+        p.dividerLayout = div;
+        p.latchKind = latch;
+        p.lidIconId = icon.id;
+        p.materials = { boxHex: pal.a, lidAccentHex: pal.b, motifHex: pal.c };
+        entries.push({
+          slug: `verein-box-${slugify(bName)}-${slugify(icon.id)}-${pi + 1}`,
+          templateId: `cat-spclub-hb-${icIdx}-${u}-${pi}`,
+          moduleId: HINGE_BOX_MODULE_ID,
+          moduleVersion: "1.0.0",
+          title: `${bName} „${icon.labelDe}“ · ${pal.name}`,
+          summary: `Print-in-Place Klappbox in ${pal.name} mit lizenzfreiem CC0-Wappen/Sportmotiv „${icon.labelDe}“ (Face-Down-Deckel).`,
+          useCase: "Vereinsfest, Kabine, Medaillen, Einkaufschips & Fan-Geschenk",
+          category: cat,
+          subcategory: "Vereins-Klappbox",
+          approximateDimensionsMm: `${p.widthMm} × ${p.depthMm * 2 + 10} × ${p.baseHeightMm} mm`,
+          license: "CC-BY-4.0",
+          parameters: p as unknown as Record<string, unknown>,
+          publishedAt: PUBLISHED_AT,
+        });
+      }
+    }
+  }
+
+  // 3. Club & Clubhouse Signs, Locker Doors, QR Schedules & Status Slide Signs (120 items)
+  const clubRooms = [
+    "HEIMKABINE", "GASTKABINE", "SCHIEDSRICHTER", "VEREINSHEIM", "VORSTAND", "PLATZWART",
+    "GERÄTERAUM", "BALLRAUM", "KRAFTTRAINING", "JUGENDRAUM", "KIOSK", "EINGANG NORD",
+    "EINGANG SÜD", "FAN-SHOP", "ERSTE HILFE", "PRESSE", "TRIKOT-LAGER", "POKALSCHRANK",
+    "KABINE 1", "KABINE 2", "KABINE 3", "KABINE 4", "TENNISPLATZ 1", "TENNISPLATZ 2",
+  ];
+  for (let i = 0; i < clubRooms.length; i++) {
+    const room = clubRooms[i]!;
+    for (let v = 0; v < 3; v++) {
+      const pal = fanPalettes[(i + v * 3) % fanPalettes.length]!;
+      const p = clone(v === 2 ? baseQr : baseDoor);
+      p.textBlocks[0]!.text = room;
+      p.materials = { baseHex: pal.a, markingHex: pal.c, holderHex: pal.b };
+      entries.push({
+        slug: `verein-schild-${slugify(room)}-${v === 2 ? "qr" : `v${v + 1}`}`,
+        templateId: `cat-spclub-lb-${i}-${v}`,
+        moduleId: "labels",
+        moduleVersion: "1.0.0",
+        title: `${v === 2 ? "Vereins-QR-Schild" : "Vereins-Türschild"} „${room}“ (${pal.name})`,
+        summary: `Robustes Vereinsheim- & Kabinenschild „${room}“ in ${pal.name} – Namen & Vereins-SVG frei anpassbar.`,
+        useCase: "Sportheim, Kabinen, Sporthalle, Tennisanlage & Clubhaus",
+        category: cat,
+        subcategory: v === 2 ? "Vereins-QR-Schild" : "Vereins-Schild",
+        approximateDimensionsMm: v === 2 ? "90 × 52 × 3,0 mm" : "140 × 42 × 4,0 mm",
+        license: "CC-BY-4.0",
+        parameters: p as unknown as Record<string, unknown>,
+        publishedAt: PUBLISHED_AT,
+      });
+    }
+  }
+
+  const clubSlides: Array<[string, string]> = [
+    ["HEIMSPIEL", "SPIELFREI"], ["TRAINING", "KEIN TRAINING"], ["KABINE FREI", "BELEGT"],
+    ["PLATZ BESPIELBAR", "GESPERRT"], ["KIOSK OFFEN", "GESCHLOSSEN"], ["VEREINSHEIM AUF", "ZU"],
+    ["ANPFIFF", "HALBZEIT"], ["SIEG", "REMIS"], ["SAUBER", "TRIKOTWÄSCHE"],
+    ["HALLE FREI", "BELEGT"], ["ANMELDUNG OFFEN", "VOLL"], ["TURNIR LÄUFT", "PAUSE"],
+  ];
+  for (let i = 0; i < clubSlides.length; i++) {
+    const [a, b] = clubSlides[i]!;
+    for (let c = 0; c < 4; c++) {
+      const pal = fanPalettes[(i + c * 2) % fanPalettes.length]!;
+      const p = clone(baseSlideSign);
+      p.primaryText = a;
+      p.secondaryText = b;
+      p.materials = { primaryHex: pal.a, secondaryHex: "#16A34A", accentHex: "#DC2626" };
+      entries.push({
+        slug: `verein-schiebeschild-${slugify(a)}-${slugify(b)}-${c + 1}`,
+        templateId: `cat-spclub-sl-${i}-${c}`,
+        moduleId: STAMP_CRAFT_MODULE_ID,
+        moduleVersion: "1.0.0",
+        title: `Vereins-Schiebeschild „${a} / ${b}“ (${pal.name})`,
+        summary: `Zweiteiliges Vereins-Statusschild mit Schwalbenschwanz-Schieber für ${a} / ${b}.`,
+        useCase: "Kabine, Sportplatz, Vereinsheim & Gerätehaus",
+        category: cat,
+        subcategory: "Vereins-Schiebeschild",
+        approximateDimensionsMm: "136 × 42 × 6,4 mm",
+        license: "CC-BY-4.0",
+        parameters: p as unknown as Record<string, unknown>,
+        publishedAt: PUBLISHED_AT,
+      });
+    }
+  }
+
+  // 4. Club Heraldic Stamps + Fan Brick Trophy Pedestals & Jersey Number Tiles (110 items)
+  for (let i = 0; i < sportIcons.length; i++) {
+    const icon = sportIcons[i]!;
+    for (const [t1, t2, shape] of [
+      ["VEREIN", "EST 2026", "circle"],
+      ["CHAMPION", "TEAM", "hexagon"],
+    ] as const) {
+      const pal = fanPalettes[(i + t1.length) % fanPalettes.length]!;
+      const p = clone(baseStamp);
+      p.shape = shape;
+      p.iconId = icon.id;
+      p.primaryText = t1;
+      p.secondaryText = t2;
+      p.materials = { primaryHex: pal.a, secondaryHex: pal.b, accentHex: pal.c };
+      entries.push({
+        slug: `verein-stempel-${slugify(icon.id)}-${slugify(t1)}`,
+        templateId: `cat-spclub-st-${i}-${t1}`,
+        moduleId: STAMP_CRAFT_MODULE_ID,
+        moduleVersion: "1.0.0",
+        title: `Vereins- & Wappen-Stempel „${icon.labelDe}“ (${t1})`,
+        summary: `Handstempel mit Bogenschrift „${t1} / ${t2}“ & eigenem CC0-Wappen „${icon.labelDe}“ für Vereinsfeste, Kekse & Urkunden.`,
+        useCase: "Vereinsfest, Backen, Urkunden, Einladungen & Fan-Deko",
+        category: cat,
+        subcategory: "Vereins-Stempel",
+        approximateDimensionsMm: "Ø 42 mm + Griff",
+        license: "CC-BY-4.0",
+        parameters: p as unknown as Record<string, unknown>,
+        publishedAt: PUBLISHED_AT,
+      });
+    }
+  }
+
+  // Fan Brick Trophy Pedestals (10 fan color worlds × 4 set types = 40 sets) + Jersey Number Tiles #1..#36 (36 items)
+  for (let i = 0; i < fanPalettes.length; i++) {
+    const pal = fanPalettes[i]!;
+    const pPod = clone(baseBrick);
+    pPod.mode = "assembly_set";
+    pPod.layoutMode = "assembled";
+    pPod.bricks = [
+      { id: "p0", kind: "plate", studsX: 8, studsY: 6, platesH: 1, x: 0, y: 0, z: 0, rotationDeg: 0, colorHex: pal.a },
+      { id: "p1", kind: "brick", studsX: 6, studsY: 4, platesH: 3, x: 1, y: 1, z: 1, rotationDeg: 0, colorHex: pal.b },
+      { id: "p2", kind: "brick", studsX: 4, studsY: 2, platesH: 3, x: 2, y: 2, z: 4, rotationDeg: 0, colorHex: pal.a },
+      { id: "p3", kind: "tile", studsX: 4, studsY: 2, platesH: 1, x: 2, y: 2, z: 7, rotationDeg: 0, colorHex: "#EAB308" },
+      { id: "p4", kind: "labeled_tile", studsX: 4, studsY: 1, platesH: 1, x: 2, y: 0, z: 1, rotationDeg: 0, colorHex: pal.c, labelText: "MEISTER" },
+    ];
+    entries.push({
+      slug: `verein-pokal-podest-${slugify(pal.name)}`,
+      templateId: `cat-spclub-br-pod-${i}`,
+      moduleId: BRICK_BUILDER_MODULE_ID,
+      moduleVersion: "1.0.0",
+      title: `Klemmbaustein Pokal- & Trophäenpodest (${pal.name})`,
+      summary: `5-teiliges Fan-Podest in ${pal.name} mit beschrifteter Meister-Fliese – im 3D-Builder beliebig mit Vereinsnamen anpassbar.`,
+      useCase: "Pokal-Sockel, Fan-Regal, Schreibtisch & Vereins-Geschenk",
+      category: cat,
+      subcategory: "Fan-Klemmbaustein-Set",
+      approximateDimensionsMm: "64 × 48 × 26 mm (5 Steine)",
+      license: "CC-BY-4.0",
+      parameters: pPod as unknown as Record<string, unknown>,
+      publishedAt: PUBLISHED_AT,
+    });
+
+    const pHolder = clone(baseBrick);
+    pHolder.mode = "assembly_set";
+    pHolder.layoutMode = "assembled";
+    pHolder.bricks = [
+      { id: "b0", kind: "plate", studsX: 6, studsY: 6, platesH: 1, x: 0, y: 0, z: 0, rotationDeg: 0, colorHex: pal.a },
+      { id: "n1", kind: "brick", studsX: 6, studsY: 1, platesH: 3, x: 0, y: 0, z: 1, rotationDeg: 0, colorHex: pal.b },
+      { id: "s1", kind: "brick", studsX: 6, studsY: 1, platesH: 3, x: 0, y: 5, z: 1, rotationDeg: 0, colorHex: pal.b },
+      { id: "w1", kind: "brick", studsX: 1, studsY: 4, platesH: 3, x: 0, y: 1, z: 1, rotationDeg: 0, colorHex: pal.b },
+      { id: "e1", kind: "brick", studsX: 1, studsY: 4, platesH: 3, x: 5, y: 1, z: 1, rotationDeg: 0, colorHex: pal.b },
+      { id: "n2", kind: "brick", studsX: 6, studsY: 1, platesH: 3, x: 0, y: 0, z: 4, rotationDeg: 0, colorHex: pal.c },
+      { id: "s2", kind: "brick", studsX: 6, studsY: 1, platesH: 3, x: 0, y: 5, z: 4, rotationDeg: 0, colorHex: pal.c },
+      { id: "w2", kind: "brick", studsX: 1, studsY: 4, platesH: 3, x: 0, y: 1, z: 4, rotationDeg: 0, colorHex: pal.c },
+      { id: "e2", kind: "brick", studsX: 1, studsY: 4, platesH: 3, x: 5, y: 1, z: 4, rotationDeg: 0, colorHex: pal.c },
+    ];
+    entries.push({
+      slug: `verein-stiftehalter-${slugify(pal.name)}`,
+      templateId: `cat-spclub-br-pen-${i}`,
+      moduleId: BRICK_BUILDER_MODULE_ID,
+      moduleVersion: "1.0.0",
+      title: `Fan-Farben Stiftehalter-Set (${pal.name})`,
+      summary: `9-teiliges Klemmbaustein-Set im zweifarbigen Streifen-Look (${pal.name}) inkl. Druckplatten-Export & BOM.`,
+      useCase: "Fan-Schreibtisch, Vereinsbüro & Kinderzimmer",
+      category: cat,
+      subcategory: "Fan-Klemmbaustein-Set",
+      approximateDimensionsMm: "48 × 48 × 24 mm (9 Steine)",
+      license: "CC-BY-4.0",
+      parameters: pHolder as unknown as Record<string, unknown>,
+      publishedAt: PUBLISHED_AT,
+    });
+  }
+
+  for (let num = 1; num <= 36; num++) {
+    const pal = fanPalettes[num % fanPalettes.length]!;
+    const pTile = clone(baseBrick);
+    pTile.mode = "single_brick";
+    pTile.singleBrick = { kind: "labeled_tile", studsX: 2, studsY: 2, platesH: 1, colorHex: pal.a, labelText: `#${num}` };
+    entries.push({
+      slug: `verein-trikotfliese-nr-${num}`,
+      templateId: `cat-spclub-br-nr-${num}`,
+      moduleId: BRICK_BUILDER_MODULE_ID,
+      moduleVersion: "1.0.0",
+      title: `Trikotnummern-Fliese #${num} (2×2 · ${pal.name})`,
+      summary: `Mehrfarbige 8-mm-Fliese mit Rückennummer #${num} für Fan-Mosaike, Podeste & Mannschafts-Aufstellungen.`,
+      useCase: "Trikotnummer, Taktiktafel, Mannschafts-Mosaik & Sockel",
+      category: cat,
+      subcategory: "Trikotnummern-Fliese",
+      approximateDimensionsMm: "16 × 16 × 3,8 mm",
+      license: "CC-BY-4.0",
+      parameters: pTile as unknown as Record<string, unknown>,
+      publishedAt: PUBLISHED_AT,
+    });
+  }
+
+  return entries;
+}
+
 /**
- * Builds and caches the complete 3,600+ real printable collection catalog (>= 500 per category).
+ * Builds and caches the complete 4,700+ real printable collection catalog (>= 500 per category across 8 categories).
  */
 export function getParametricCatalogLibrary(): VirtualCatalogEntry[] {
   if (cachedLibrary) return cachedLibrary;
@@ -1188,6 +1479,7 @@ export function getParametricCatalogLibrary(): VirtualCatalogEntry[] {
     ...buildGardenBaristaCatalog(),
     ...buildHingeBoxesCatalog(),
     ...buildBrickCatalog(),
+    ...buildSportsClubsCatalog(),
   ];
   return cachedLibrary;
 }

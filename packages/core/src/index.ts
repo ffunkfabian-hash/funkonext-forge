@@ -5,6 +5,7 @@ export * from "./csv.js";
 export * from "./policy.js";
 export * from "./identity.js";
 export * from "./registry.js";
+export * from "./content-guard.js";
 export * from "./services-workspace.js";
 export * from "./services-platform.js";
 export * from "./platform.js";

@@ -152,6 +152,7 @@ export function LabelsParameterPanel({
   const [fonts, setFonts] = React.useState<any[]>([]);
   const [svgReport, setSvgReport] = React.useState<any>(null);
   const [uploadStatus, setUploadStatus] = React.useState("");
+  const [svgRightsConfirmed, setSvgRightsConfirmed] = React.useState(false);
 
   React.useEffect(() => {
     apiRequest("/labels/fonts")
@@ -215,11 +216,20 @@ export function LabelsParameterPanel({
   };
 
   const handleSvgUpload = async (file: File, target: "logo" | "outline") => {
+    if (!svgRightsConfirmed) {
+      setUploadStatus("Bitte bestätige zuerst per Checkbox deine Rechte an der SVG-Datei.");
+      return;
+    }
     setUploadStatus("SVG wird geprüft & hochgeladen …");
     try {
       const form = new FormData();
+      form.append("rightsConfirmed", "true");
       form.append("file", file);
-      const uploaded = await apiRequest("/assets", { method: "POST", body: form });
+      const uploaded = await apiRequest("/assets", {
+        method: "POST",
+        headers: { "X-Rights-Confirmed": "true" },
+        body: form,
+      });
       const repRes = await apiRequest("/labels/svg-report", {
         method: "POST",
         body: JSON.stringify({ assetId: uploaded.assetId }),
@@ -237,7 +247,11 @@ export function LabelsParameterPanel({
             });
           }
         });
-        setUploadStatus(`SVG übernommen (${uploaded.originalFilename}).`);
+        const noticeText =
+          Array.isArray(uploaded.safetyNotices) && uploaded.safetyNotices.length > 0
+            ? ` · Hinweis: ${uploaded.safetyNotices.map((n: any) => n.messageKey || n.message || "").join(" ")}`
+            : "";
+        setUploadStatus(`SVG übernommen (${uploaded.originalFilename}).${noticeText}`);
       } else {
         setUploadStatus("SVG abgelehnt — Details im Importbericht.");
       }
@@ -608,14 +622,44 @@ export function LabelsParameterPanel({
       {advancedMode && (
         <div style={{ padding: 10, border: "1px solid var(--fnx-border)", borderRadius: 10, display: "grid", gap: 8 }}>
           <strong>SVG-Logo oder eigene Kontur (geprüfte Teilmenge)</strong>
+          <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12.5, color: "var(--fnx-text-muted)", cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={svgRightsConfirmed}
+              onChange={(e) => setSvgRightsConfirmed(e.target.checked)}
+              style={{ marginTop: 2 }}
+            />
+            <span>
+              Ich bestätige, dass ich über die erforderlichen Rechte an der SVG-Datei verfüge (z. B. Eigenwerk oder
+              Vereinsfreigabe) und keine verbotenen Symbole (§ 86a StGB) hochlade.
+            </span>
+          </label>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-            <label className="fnx-btn fnx-btn--sm" style={{ cursor: "pointer" }}>
+            <label
+              className="fnx-btn fnx-btn--sm"
+              style={{ cursor: svgRightsConfirmed ? "pointer" : "not-allowed", opacity: svgRightsConfirmed ? 1 : 0.55 }}
+            >
               SVG als Logo hochladen
-              <input type="file" accept=".svg,image/svg+xml" hidden onChange={(e) => e.target.files?.[0] && handleSvgUpload(e.target.files[0], "logo")} />
+              <input
+                type="file"
+                accept=".svg,image/svg+xml"
+                hidden
+                disabled={!svgRightsConfirmed}
+                onChange={(e) => e.target.files?.[0] && handleSvgUpload(e.target.files[0], "logo")}
+              />
             </label>
-            <label className="fnx-btn fnx-btn--sm" style={{ cursor: "pointer" }}>
+            <label
+              className="fnx-btn fnx-btn--sm"
+              style={{ cursor: svgRightsConfirmed ? "pointer" : "not-allowed", opacity: svgRightsConfirmed ? 1 : 0.55 }}
+            >
               SVG als Schildkontur
-              <input type="file" accept=".svg,image/svg+xml" hidden onChange={(e) => e.target.files?.[0] && handleSvgUpload(e.target.files[0], "outline")} />
+              <input
+                type="file"
+                accept=".svg,image/svg+xml"
+                hidden
+                disabled={!svgRightsConfirmed}
+                onChange={(e) => e.target.files?.[0] && handleSvgUpload(e.target.files[0], "outline")}
+              />
             </label>
           </div>
           {uploadStatus && <div style={{ fontSize: 12 }}>{uploadStatus}</div>}

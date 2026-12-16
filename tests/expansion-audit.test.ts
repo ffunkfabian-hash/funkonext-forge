@@ -86,8 +86,8 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       }
     });
 
-    it("provides >= 26 original CC0-1.0 vector icons without any copyrighted official norm signs", () => {
-      expect(CURATED_VECTOR_ICONS.length).toBeGreaterThanOrEqual(26);
+    it("provides >= 40 original CC0-1.0 vector icons (incl. sports & crests) without any copyrighted official norm signs", () => {
+      expect(CURATED_VECTOR_ICONS.length).toBeGreaterThanOrEqual(40);
       for (const icon of CURATED_VECTOR_ICONS) {
         expect(icon.license).toBe("CC0-1.0 (Funkonext Forge Original)");
         expect(icon.isOfficialNormSign).toBe(false);
@@ -437,8 +437,8 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       const colJson = cRes.json();
       const items = colJson.items as Array<{ slug: string; previewSvg: string; category: string }>;
       expect(items.length).toBeGreaterThanOrEqual(24);
-      expect(colJson.totalAll).toBeGreaterThanOrEqual(3500);
-      expect(colJson.categories.length).toBe(7);
+      expect(colJson.totalAll).toBeGreaterThanOrEqual(4500);
+      expect(colJson.categories.length).toBe(8);
       for (const cat of colJson.categories as Array<{ name: string; count: number }>) {
         expect(cat.count, `Kategorie "${cat.name}" hat unter 500 Modelle: ${cat.count}`).toBeGreaterThanOrEqual(500);
       }
@@ -619,6 +619,7 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
           description: "Die besten Boxen & Halter für den A1 mini.",
           category: "Hinge Boxes (Klappboxen)",
           visibility: "public",
+          rightsConfirmed: true,
         },
       });
       expect(createCol.statusCode).toBe(201);
@@ -720,6 +721,188 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       });
       expect(repCat.statusCode).toBe(201);
       expect(repCat.json().caseId).toBeTruthy();
+    });
+
+    it("enforces Content & Extremism Guard (incl. Leetspeak/spaced evasion + zero false positives), Rights Confirmation, Collection Moderation & Public DSA Notice-and-Takedown", async () => {
+      // 1. Register & verify two members + bootstrap an admin with MFA to inspect Safety Log, DSA Reports & Rights Log
+      const regUser = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/auth/register",
+        payload: { email: "safety-user@funkonext.test", password: "StrongPassword123!", displayName: "Safety Tester" },
+      });
+      expect(regUser.statusCode).toBe(201);
+      await api.app.inject({
+        method: "POST",
+        url: "/api/v1/auth/verify-email",
+        payload: { token: regUser.json().devVerificationToken },
+      });
+      const loginUser = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/auth/login",
+        payload: { email: "safety-user@funkonext.test", password: "StrongPassword123!" },
+      });
+      const userCookie = loginUser.headers["set-cookie"] as string;
+      const userCsrf = loginUser.json().csrfToken as string;
+
+      const regPeer = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/auth/register",
+        payload: { email: "safety-peer@funkonext.test", password: "StrongPassword123!", displayName: "Peer Viewer" },
+      });
+      await api.app.inject({
+        method: "POST",
+        url: "/api/v1/auth/verify-email",
+        payload: { token: regPeer.json().devVerificationToken },
+      });
+      const loginPeer = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/auth/login",
+        payload: { email: "safety-peer@funkonext.test", password: "StrongPassword123!" },
+      });
+      const peerCookie = loginPeer.headers["set-cookie"] as string;
+
+      // 2. Hard-Block extremist/terrorist terms + Leetspeak + spaced evasion + Unicode symbol on public customizer & projects
+      for (const badText of ["Hakenkreuz", "H4k3nkr3uz", "S.i.e.g H.e.i.l", "Hisbollah", "H1sb0ll4h", "I.S.I.S.", "14/88", "卐"]) {
+        const blockedPreview = await api.app.inject({
+          method: "POST",
+          url: "/api/v1/public/collections/hinge-box-klassisch/preview",
+          payload: { parameters: { lidText: badText } },
+        });
+        expect(blockedPreview.statusCode, `Expected block for '${badText}'`).toBe(400);
+        expect(blockedPreview.json().code).toBe("CORE.CONTENT_BLOCKED");
+      }
+
+      // 3. Zero false positives on benign German/English words & jersey numbers
+      for (const safeText of ["Basis", "Krisis", "Passung", "Wasser", "Kraft", "Trikot #88", "Baujahr 1988"]) {
+        const safePreview = await api.app.inject({
+          method: "POST",
+          url: "/api/v1/public/collections/hinge-box-klassisch/preview",
+          payload: { parameters: { lidText: safeText } },
+        });
+        expect(safePreview.statusCode, `Unexpected block for safe text '${safeText}'`).toBe(200);
+      }
+
+      // 4. Trademark terms ALLOWED privately with friendly notice, never blocked privately!
+      const tmPreview = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/public/collections/hinge-box-klassisch/preview",
+        payload: { parameters: { lidText: "Borussia Mönchengladbach" } },
+      });
+      expect(tmPreview.statusCode).toBe(200);
+      expect((tmPreview.json().issues || []).some((i: any) => i.code === "CORE.TRADEMARK_PRIVATE_ONLY_NOTICE")).toBe(true);
+
+      // 5. Mandatory Rights Confirmation checkbox enforced on public collections & SVG upload
+      const colNoRights = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/community/collections",
+        headers: { cookie: userCookie, "x-csrf-token": userCsrf },
+        payload: { title: "Werkstatt Sammlung", visibility: "public" },
+      });
+      expect(colNoRights.statusCode).toBe(400);
+      expect(colNoRights.json().code).toBe("CORE.RIGHTS_CONFIRMATION_REQUIRED");
+
+      // Private collection does NOT require public rights confirmation
+      const colPrivate = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/community/collections",
+        headers: { cookie: userCookie, "x-csrf-token": userCsrf },
+        payload: { title: "Nur für mich privat", visibility: "private" },
+      });
+      expect(colPrivate.statusCode).toBe(201);
+
+      // Public collection containing a trademark name -> automatically put into 'under_review' & hidden from peers!
+      const tmCol = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/community/collections",
+        headers: { cookie: userCookie, "x-csrf-token": userCsrf },
+        payload: {
+          title: "FC Bayern Fan-Anhänger",
+          description: "Test für automatische Markenprüfung.",
+          category: "Sport, Verein & Fan-Wappen",
+          visibility: "public",
+          rightsConfirmed: true,
+        },
+      });
+      expect(tmCol.statusCode).toBe(201);
+      expect(tmCol.json().moderationStatus).toBe("under_review");
+      const tmColId = tmCol.json().id as string;
+
+      const peerSeeCols = await api.app.inject({
+        method: "GET",
+        url: "/api/v1/community/collections?scope=all",
+        headers: { cookie: peerCookie },
+      });
+      expect(peerSeeCols.json().items.some((c: any) => c.id === tmColId)).toBe(false);
+
+      // 6. Public DSA Notice-and-Takedown works WITHOUT login for rights holders!
+      const badTd = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/public/takedown-reports",
+        payload: {
+          reporterName: "Musterverein e. V.",
+          reporterEmail: "recht@musterverein.de",
+          reporterRole: "rights_holder",
+          targetUrlOrSlug: `/collections/${tmColId}`,
+          reasonCategory: "trademark",
+          description: "Unbefugte Nutzung einer eingetragenen Vereinsmarke in einer öffentlichen Sammlung.",
+          goodFaithConfirmed: false,
+        },
+      });
+      expect(badTd.statusCode).toBe(400);
+
+      const okTd = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/public/takedown-reports",
+        payload: {
+          reporterName: "Musterverein e. V.",
+          reporterEmail: "recht@musterverein.de",
+          reporterRole: "rights_holder",
+          targetUrlOrSlug: `/collections/${tmColId}`,
+          reasonCategory: "trademark",
+          description: "Unbefugte Nutzung einer eingetragenen Vereinsmarke in einer öffentlichen Sammlung.",
+          goodFaithConfirmed: true,
+        },
+      });
+      expect(okTd.statusCode).toBe(201);
+      expect(String(okTd.json().referenceCode)).toMatch(/^TD-[A-F0-9]{8}$/);
+      expect(okTd.json().priority).toBe("high");
+
+      // 7. Verify Admin/Mod safety logs, DSA takedown queue, rights audit & 1-click user collection hide (real DB-backed admin+MFA)
+      const adminRow = api.platform.identity.register({
+        email: "admin-safety@funkonext.test",
+        password: "StrongPassword123!",
+        displayName: "Safety Admin",
+      });
+      api.platform.identity.verifyEmail(adminRow.devVerificationToken!);
+      api.platform.db.db
+        .prepare("UPDATE users SET role = 'admin', mfa_enabled = 1 WHERE id = ?")
+        .run(adminRow.userId);
+      const adminActor = {
+        userId: adminRow.userId,
+        email: "admin-safety@funkonext.test",
+        role: "admin" as const,
+        accountState: "active" as const,
+        mfaEnabled: true,
+        mfaVerified: true,
+        moderatorScopes: { modules: ["*"], languages: ["de"], categories: ["*"] },
+        sessionId: "sess-admin-safety",
+      };
+      const safetyEvents = api.platform.safety.listSafetyEvents(adminActor) as Array<any>;
+      expect(safetyEvents.length).toBeGreaterThanOrEqual(8);
+      expect(safetyEvents.some((e) => e.severity === "blocked" && e.matched_rule === "EXT.HAKENKREUZ")).toBe(true);
+      expect(safetyEvents.some((e) => e.severity === "blocked" && e.matched_rule === "TER.HISBOLLAH")).toBe(true);
+
+      const tdList = api.platform.safety.listTakedownReports(adminActor) as Array<any>;
+      expect(tdList.some((r) => r.reference_code === okTd.json().referenceCode)).toBe(true);
+
+      const rightsList = api.platform.safety.listRightsConfirmations(adminActor) as Array<any>;
+      expect(rightsList.some((r) => r.action_type === "user_collection_publish" && r.target_id === tmColId)).toBe(true);
+
+      const modHide = api.platform.moderation.moderateUserCollection(adminActor, tmColId, {
+        status: "hidden",
+        reason: "Markenverstoß gemäß DSA-Meldung bestätigt.",
+      });
+      expect(modHide.moderationStatus).toBe("hidden");
     });
   });
 });

@@ -678,7 +678,7 @@ export function App() {
               <input
                 type="search"
                 className="fnx-input fnx-search-input"
-                placeholder="3.600+ Modelle durchsuchen (z. B. Erdbeere, M4, Herz, Leuchtturm …)"
+                placeholder="4.800+ Modelle durchsuchen (z. B. Erdbeere, Wappen, Pokal, M4 …)"
                 aria-label="Kollektionen durchsuchen"
                 value={collectionSearch}
                 onChange={(e) => {
@@ -1169,7 +1169,7 @@ export function App() {
               </Button>
             </Card>
           )}
-          {(route === "/imprint" || route === "/privacy" || route === "/terms" || route === "/licenses") && (
+          {(route === "/imprint" || route === "/privacy" || route === "/terms" || route === "/licenses" || route === "/report-abuse") && (
             <LegalPageView route={route} onNavigate={navigate} />
           )}
         </React.Suspense>
@@ -1184,6 +1184,7 @@ export function App() {
                 <a href="/privacy" onClick={(e) => { e.preventDefault(); navigate("/privacy"); }}>{t("footer.privacy")}</a>
                 <a href="/terms" onClick={(e) => { e.preventDefault(); navigate("/terms"); }}>Nutzungsbedingungen</a>
                 <a href="/licenses" onClick={(e) => { e.preventDefault(); navigate("/licenses"); }}>{t("footer.licenses")}</a>
+                <a href="/report-abuse" onClick={(e) => { e.preventDefault(); navigate("/report-abuse"); }}>Rechtsverstoß melden</a>
                 <a href="/auth/login" onClick={(e) => { e.preventDefault(); navigate("/auth/login"); }}>{t("footer.support")}</a>
               </nav>
             </div>

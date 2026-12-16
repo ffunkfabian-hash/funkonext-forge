@@ -18,6 +18,7 @@ const CATEGORIES = [
   "Garten, Pflanzen & Barista",
   "Hinge Boxes (Klappboxen)",
   "Klemmbausteine & Sets",
+  "Sport, Verein & Fan-Wappen",
   "Allgemein",
 ];
 
@@ -127,6 +128,7 @@ export function AddToCollectionModal({
   const [newTitle, setNewTitle] = React.useState("");
   const [newCat, setNewCat] = React.useState(CATEGORIES[0]!);
   const [newVis, setNewVis] = React.useState<"public" | "private">("public");
+  const [newRightsConfirmed, setNewRightsConfirmed] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
 
@@ -159,19 +161,33 @@ export function AddToCollectionModal({
   const createAndAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
+    if (newVis === "public" && !newRightsConfirmed) {
+      setError("Bitte bestätige zuerst per Checkbox die Rechte für öffentliche Kollektionen.");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
       const created = await apiRequest("/community/collections", {
         method: "POST",
-        body: JSON.stringify({ title: newTitle.trim(), category: newCat, visibility: newVis }),
+        body: JSON.stringify({
+          title: newTitle.trim(),
+          category: newCat,
+          visibility: newVis,
+          rightsConfirmed: newVis === "public" ? true : undefined,
+        }),
       });
       await apiRequest(`/community/collections/${encodeURIComponent(created.id)}/items`, {
         method: "POST",
         body: JSON.stringify({ itemType: target.itemType, targetId: target.targetId }),
       });
-      onAdded?.(`Neue Kollektion „${created.title}“ erstellt und „${target.title}“ gespeichert.`);
+      const reviewNote =
+        created.moderationStatus === "under_review"
+          ? " (Hinweis: Wird vor öffentlicher Anzeige kurz durch die Moderation geprüft.)"
+          : "";
+      onAdded?.(`Neue Kollektion „${created.title}“ erstellt und „${target.title}“ gespeichert.${reviewNote}`);
       setNewTitle("");
+      setNewRightsConfirmed(false);
       onClose();
     } catch (err: any) {
       setError(err.message);
@@ -227,7 +243,18 @@ export function AddToCollectionModal({
               <option value="private">Privat (nur ich)</option>
             </select>
           </div>
-          <Button type="submit" variant="primary" disabled={busy || !newTitle.trim()}>
+          {newVis === "public" && (
+            <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 12.5, color: "var(--fnx-text-muted)", cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={newRightsConfirmed}
+                onChange={(e) => setNewRightsConfirmed(e.target.checked)}
+                style={{ marginTop: 2 }}
+              />
+              <span>Ich bestätige, dass Titel &amp; Inhalte keine Marken-, Urheber- oder gesetzlichen Rechte verletzen.</span>
+            </label>
+          )}
+          <Button type="submit" variant="primary" disabled={busy || !newTitle.trim() || (newVis === "public" && !newRightsConfirmed)}>
             {busy ? "Speichere …" : "Kollektion erstellen & Modell hinzufügen"}
           </Button>
         </form>
@@ -270,6 +297,7 @@ export function CommunityHubView({
   const [colDesc, setColDesc] = React.useState("");
   const [colCat, setColCat] = React.useState(CATEGORIES[0]!);
   const [colVis, setColVis] = React.useState<"public" | "private">("public");
+  const [colRightsConfirmed, setColRightsConfirmed] = React.useState(false);
   const [reportTarget, setReportTarget] = React.useState<ReportTarget | null>(null);
   const [addColTarget, setAddColTarget] = React.useState<AddToCollectionTarget | null>(null);
   const [msg, setMsg] = React.useState("");
@@ -347,15 +375,30 @@ export function CommunityHubView({
   const handleCreateCollection = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!colTitle.trim()) return;
+    if (colVis === "public" && !colRightsConfirmed) {
+      setMsg("Bitte bestätige zuerst per Checkbox die Rechte für öffentliche Kollektionen.");
+      return;
+    }
     try {
       const res = await apiRequest("/community/collections", {
         method: "POST",
-        body: JSON.stringify({ title: colTitle.trim(), description: colDesc.trim(), category: colCat, visibility: colVis }),
+        body: JSON.stringify({
+          title: colTitle.trim(),
+          description: colDesc.trim(),
+          category: colCat,
+          visibility: colVis,
+          rightsConfirmed: colVis === "public" ? true : undefined,
+        }),
       });
       setColTitle("");
       setColDesc("");
+      setColRightsConfirmed(false);
       setCreateColOpen(false);
-      setMsg(`Kollektion „${res.title}“ veröffentlicht! Du kannst jetzt beliebige Modelle über „➕ Kollektion“ hinzufügen.`);
+      const reviewNote =
+        res.moderationStatus === "under_review"
+          ? " Hinweis: Wegen eines Marken- oder Prüfbegriffs wird die Kollektion vor der öffentlichen Anzeige kurz durch die Moderation geprüft."
+          : "";
+      setMsg(`Kollektion „${res.title}“ erstellt! Du kannst jetzt beliebige Modelle über „➕ Kollektion“ hinzufügen.${reviewNote}`);
       await load();
     } catch (err: any) {
       setMsg(err.message);
@@ -416,8 +459,24 @@ export function CommunityHubView({
                 </select>
               </ParameterField>
             </div>
+            {colVis === "public" && (
+              <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 13.5, cursor: "pointer" }}>
+                <input
+                  type="checkbox"
+                  checked={colRightsConfirmed}
+                  onChange={(e) => setColRightsConfirmed(e.target.checked)}
+                  style={{ marginTop: 3 }}
+                />
+                <span>
+                  Ich bestätige, dass Titel, Beschreibung und Tags keine fremden Marken-, Vereins- oder Urheberrechte sowie
+                  keine gesetzlichen Verbote (§ 86a StGB) verletzen.
+                </span>
+              </label>
+            )}
             <div style={{ display: "flex", gap: 8 }}>
-              <Button type="submit" variant="primary">Kollektion veröffentlichen</Button>
+              <Button type="submit" variant="primary" disabled={colVis === "public" && !colRightsConfirmed}>
+                {colVis === "public" ? "Kollektion veröffentlichen" : "Private Kollektion speichern"}
+              </Button>
               <Button onClick={() => setCreateColOpen(false)}>Abbrechen</Button>
             </div>
           </form>
@@ -750,9 +809,11 @@ export function CommunityHubView({
               <div className="fnx-grid fnx-grid-3">
                 {ownCols.map((c) => (
                   <Card key={c.id}>
-                    <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
                       <Badge>{c.visibility === "public" ? "Öffentlich" : "Privat"}</Badge>
                       <Badge tone="ok">{c.itemCount} Modelle</Badge>
+                      {c.moderationStatus === "under_review" && <Badge tone="warn">⏳ In Moderationsprüfung</Badge>}
+                      {c.moderationStatus === "hidden" && <Badge tone="error">🚫 Ausgeblendet</Badge>}
                     </div>
                     <h3 style={{ margin: "0 0 6px" }}>{c.title}</h3>
                     <div style={{ display: "flex", gap: 6 }}>

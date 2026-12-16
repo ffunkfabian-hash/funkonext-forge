@@ -153,12 +153,13 @@ try {
   console.log("2. THREE.JS LOADED ON PUBLIC:", threeLoadedOnPublic);
   if (threeLoadedOnPublic) throw new Error("Three.js wurde auf öffentlicher Gastseite geladen!");
 
-  // 1b. Public Legal Pages (/imprint, /privacy, /terms, /licenses) without Three.js
+  // 1b. Public Legal Pages (/imprint, /privacy, /terms, /licenses, /report-abuse) without Three.js
   for (const [pathUrl, heading] of [
     ["/imprint", "Impressum"],
     ["/privacy", "Datenschutzerklärung"],
     ["/terms", "Nutzungsbedingungen"],
     ["/licenses", "Schriftlizenzen"],
+    ["/report-abuse", "Rechtsverstoß"],
   ] as const) {
     await cdp("Page.navigate", { url: `${baseUrl}${pathUrl}` }, sessionId);
     const ok = await waitFor(`document.querySelector("h1")?.textContent?.includes(${JSON.stringify(heading)})`, 6000);
@@ -166,7 +167,7 @@ try {
   }
   const threeAfterLegal = [...loadedAssets].some((a) => a.includes("vendor-three"));
   if (threeAfterLegal) throw new Error("Three.js wurde auf einer Rechtsseite geladen!");
-  console.log("2b. LEGAL PAGES (/imprint, /privacy, /terms, /licenses): PASS (no Three.js)");
+  console.log("2b. LEGAL PAGES (/imprint, /privacy, /terms, /licenses, /report-abuse): PASS (no Three.js)");
   await cdp("Page.navigate", { url: `${baseUrl}/` }, sessionId);
   await waitFor(`document.querySelectorAll(".fnx-nav-link").length === 3`);
 
