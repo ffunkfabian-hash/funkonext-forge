@@ -142,6 +142,7 @@ export interface VirtualCatalogEntry {
 }
 
 export const CANONICAL_CATALOG_CATEGORIES = [
+  "3D-Körper & Gadgets",
   "Beschriftungen & Schilder",
   "Kleine Ersatzteile",
   "Steck- & Wechselsysteme",
@@ -152,10 +153,25 @@ export const CANONICAL_CATALOG_CATEGORIES = [
   "Sport, Verein & Fan-Wappen",
 ] as const;
 
+export const CATEGORY_SAMPLE_SLUGS: Record<string, string> = {
+  "3D-Körper & Gadgets": "gadget-spielwuerfel-d6-snap-kaefig",
+  "Beschriftungen & Schilder": "tuerschild-einlage-140x42",
+  "Kleine Ersatzteile": "bedienknopf-d-welle-6mm",
+  "Steck- & Wechselsysteme": "pilzkopf-wechselanhaenger",
+  "Stempel, Walzen & Craft": "makers-mark-handstempel-rund",
+  "Garten, Pflanzen & Barista": "pflanzenschild-erdbeere",
+  "Hinge Boxes (Klappboxen)": "hinge-box-klassisch",
+  "Klemmbausteine & Sets": "klemmbaustein-set-stiftehalter",
+  "Sport, Verein & Fan-Wappen": "verein-pokal-podest-schwarz-weiss-gruen",
+};
+
 export function normalizeCatalogCategory(rawCategory: string, moduleId?: string): string {
   const c = String(rawCategory || "").trim();
   if ((CANONICAL_CATALOG_CATEGORIES as readonly string[]).includes(c)) return c;
   const low = c.toLowerCase();
+  if (moduleId === "gadgets-3d" || low.includes("3d-körper") || low.includes("gadget") || low.includes("würfel") || low.includes("schach") || low.includes("pfeife") || low.includes("gyro")) {
+    return "3D-Körper & Gadgets";
+  }
   if (moduleId === "spare-parts" || low.includes("kappen") || low.includes("stopfen") || low.includes("füße") || low.includes("distanz") || low.includes("knöpf") || low.includes("griff")) {
     return "Kleine Ersatzteile";
   }
@@ -331,6 +347,12 @@ export class CatalogService {
       .all() as Array<{ slug: string; cnt: number }>) {
       saveCounts.set(r.slug, Number(r.cnt));
     }
+    const makeCounts = new Map<string, number>();
+    for (const r of this.db.db
+      .prepare("SELECT target_id as slug, COUNT(*) as cnt FROM community_makes WHERE target_type = 'catalog_model' AND moderation_status = 'approved' GROUP BY target_id")
+      .all() as Array<{ slug: string; cnt: number }>) {
+      makeCounts.set(r.slug, Number(r.cnt));
+    }
     const likedByMe = new Set<string>();
     const savedByMe = new Set<string>();
     const preferredCategories = new Map<string, number>();
@@ -352,17 +374,17 @@ export class CatalogService {
         preferredCategories.set(cat, (preferredCategories.get(cat) || 0) + Number(r.cnt) * 3);
       }
     }
-    return { likeCounts, saveCounts, likedByMe, savedByMe, preferredCategories };
+    return { likeCounts, saveCounts, makeCounts, likedByMe, savedByMe, preferredCategories };
   }
 
   /**
-   * High-performance paginated & searchable public catalog spanning both DB flagship entries and 4,800+ virtual parametric models.
-   * Supports sort modes: recommended (category-interleaved flagship showcase), for_you (personalized), top (most liked/saved), newest.
+   * High-performance paginated & searchable public catalog spanning both DB flagship entries and 5,300+ virtual parametric models.
+   * Supports sort modes: for_you (personalized), top (highest score), popular (beliebt), recommended (flagship showcase), newest.
    */
   public queryPublicCollections(opts?: {
     category?: string;
     q?: string;
-    sort?: "recommended" | "for_you" | "top" | "newest";
+    sort?: "recommended" | "for_you" | "top" | "popular" | "newest";
     page?: number;
     limit?: number;
     viewerUserId?: string;
@@ -390,6 +412,7 @@ export class CatalogService {
       baseIndex: number;
       likesCount: number;
       savesCount: number;
+      makesCount: number;
       renderSvg: () => string;
     }> = [];
 
@@ -401,6 +424,7 @@ export class CatalogService {
       const cat = normalizeCatalogCategory(String(r.category), String(r.module_id));
       const likesCount = eng.likeCounts.get(slug) || 0;
       const savesCount = eng.saveCounts.get(slug) || 0;
+      const makesCount = eng.makeCounts.get(slug) || 0;
       if (eng.likedByMe.has(slug)) eng.preferredCategories.set(cat, (eng.preferredCategories.get(cat) || 0) + 5);
       if (eng.savedByMe.has(slug)) eng.preferredCategories.set(cat, (eng.preferredCategories.get(cat) || 0) + 4);
       combined.push({
@@ -417,6 +441,7 @@ export class CatalogService {
         baseIndex: idxCounter++,
         likesCount,
         savesCount,
+        makesCount,
         renderSvg: () => this.renderRowPreview(r),
       });
     }
@@ -426,6 +451,7 @@ export class CatalogService {
       const cat = normalizeCatalogCategory(v.category, v.moduleId);
       const likesCount = eng.likeCounts.get(v.slug) || 0;
       const savesCount = eng.saveCounts.get(v.slug) || 0;
+      const makesCount = eng.makeCounts.get(v.slug) || 0;
       if (eng.likedByMe.has(v.slug)) eng.preferredCategories.set(cat, (eng.preferredCategories.get(cat) || 0) + 5);
       if (eng.savedByMe.has(v.slug)) eng.preferredCategories.set(cat, (eng.preferredCategories.get(cat) || 0) + 4);
       combined.push({
@@ -442,18 +468,29 @@ export class CatalogService {
         baseIndex: idxCounter++,
         likesCount,
         savesCount,
+        makesCount,
         renderSvg: () => renderIsometricModelPreviewSvg(v.moduleId, v.parameters as Record<string, any>, v.approximateDimensionsMm),
       });
     }
 
     const counts = new Map<string, number>();
+    const firstSlugByCat = new Map<string, string>();
     for (const cat of CANONICAL_CATALOG_CATEGORIES) counts.set(cat, 0);
     for (const item of combined) {
       counts.set(item.category, (counts.get(item.category) || 0) + 1);
+      if (!firstSlugByCat.has(item.category)) firstSlugByCat.set(item.category, item.slug);
     }
     const categories = Array.from(counts.entries())
       .filter(([, c]) => c > 0)
-      .map(([name, count]) => ({ name, count }));
+      .map(([name, count]) => {
+        const sampleSlug = CATEGORY_SAMPLE_SLUGS[name] || firstSlugByCat.get(name) || "";
+        return {
+          name,
+          count,
+          sampleSlug,
+          sampleThumbnailUrl: sampleSlug ? buildCatalogThumbnailUrl(sampleSlug) : "",
+        };
+      });
 
     const catFilter = (opts?.category || "").trim();
     const q = (opts?.q || "").trim().toLowerCase();
@@ -473,19 +510,27 @@ export class CatalogService {
     const sort = opts?.sort || "recommended";
     if (sort === "top") {
       filtered.sort((a, b) => {
-        const sa = a.likesCount * 3 + a.savesCount * 2 + (a.isFlagship ? 1 : 0);
-        const sb = b.likesCount * 3 + b.savesCount * 2 + (b.isFlagship ? 1 : 0);
+        const sa = a.likesCount * 4 + a.savesCount * 3 + a.makesCount * 5 + (a.isFlagship ? 2 : 0);
+        const sb = b.likesCount * 4 + b.savesCount * 3 + b.makesCount * 5 + (b.isFlagship ? 2 : 0);
         if (sb !== sa) return sb - sa;
         return a.baseIndex - b.baseIndex;
+      });
+    } else if (sort === "popular") {
+      filtered.sort((a, b) => {
+        const sa = a.savesCount * 4 + a.makesCount * 6 + a.likesCount * 3 + (a.isFlagship ? 14 : 0);
+        const sb = b.savesCount * 4 + b.makesCount * 6 + b.likesCount * 3 + (b.isFlagship ? 14 : 0);
+        if (sb !== sa) return sb - sa;
+        const cA = CANONICAL_CATALOG_CATEGORIES.indexOf(a.category as any);
+        const cB = CANONICAL_CATALOG_CATEGORIES.indexOf(b.category as any);
+        return ((a.baseIndex * 7) % 53) * 10 + cA - (((b.baseIndex * 7) % 53) * 10 + cB);
       });
     } else if (sort === "for_you") {
       filtered.sort((a, b) => {
         const affA = eng.preferredCategories.get(a.category) || 0;
         const affB = eng.preferredCategories.get(b.category) || 0;
-        const scoreA = affA * 10 + a.likesCount * 3 + a.savesCount * 2 + (a.isFlagship ? 12 : 0);
-        const scoreB = affB * 10 + b.likesCount * 3 + b.savesCount * 2 + (b.isFlagship ? 12 : 0);
+        const scoreA = affA * 10 + a.likesCount * 3 + a.savesCount * 2 + a.makesCount * 4 + (a.isFlagship ? 12 : 0);
+        const scoreB = affB * 10 + b.likesCount * 3 + b.savesCount * 2 + b.makesCount * 4 + (b.isFlagship ? 12 : 0);
         if (scoreB !== scoreA) return scoreB - scoreA;
-        // Interleave across categories when scores tie so "Für dich" is rich & varied!
         const catIdxA = CANONICAL_CATALOG_CATEGORIES.indexOf(a.category as any);
         const catIdxB = CANONICAL_CATALOG_CATEGORIES.indexOf(b.category as any);
         return (a.baseIndex % 40) * 10 + catIdxA - ((b.baseIndex % 40) * 10 + catIdxB);
@@ -493,31 +538,38 @@ export class CatalogService {
     } else if (sort === "newest") {
       filtered.sort((a, b) => (b.publishedAt || "").localeCompare(a.publishedAt || "") || b.baseIndex - a.baseIndex);
     } else if (sort === "recommended" && (!catFilter || catFilter === "all") && !q) {
-      // Showcase diverse flagship 3D models across ALL 8 categories on Home & Page 1 (never 8 flat rectangles in a row!)
+      // Showcase diverse flagship 3D models across ALL 9 categories on Home & Page 1
       const heroOrder = new Map<string, number>([
-        ["hinge-box-klassisch", 1],
-        ["klemmbaustein-set-stiftehalter", 2],
-        ["makers-mark-handstempel-rund", 3],
-        ["pilzkopf-wechselanhaenger", 4],
-        ["pflanzenschild-erdbeere", 5],
-        ["hinge-box-herz", 6],
-        ["verein-pokal-podest-schwarz-weiss-gruen", 7],
-        ["plaetzchenform-herz-mit-stempel", 8],
-        ["klemmbaustein-basis-2x4", 9],
-        ["bedienknopf-d-welle-6mm", 10],
-        ["tuerschild-einlage-140x42", 11],
-        ["qr-informationsschild-90x48", 12],
-        ["hinge-box-rund-motiv", 13],
-        ["einsteckstopfen-12mm-oeffnung", 14],
-        ["schwalbenschwanz-wechselanhaenger", 15],
-        ["hinge-box-sd-karten", 16],
-        ["knete-klappform-stern", 17],
-        ["schiebeschild-frei-besetzt", 18],
-        ["pflanzenschild-basilikum", 19],
-        ["barista-kakaoschablone-herz", 20],
-        ["klemmbaustein-kalibrierpaar-2x2", 21],
-        ["aufsteckfuss-rechteck-20x10", 22],
-        ["werkstatt-beschriftung-80x28", 23],
+        ["gadget-spielwuerfel-d6-snap-kaefig", 1],
+        ["gadget-schachfigur-springer-caddy", 2],
+        ["hinge-box-klassisch", 3],
+        ["klemmbaustein-set-stiftehalter", 4],
+        ["gadget-gyro-fidget-3-ringe-clip", 5],
+        ["makers-mark-handstempel-rund", 6],
+        ["pilzkopf-wechselanhaenger", 7],
+        ["gadget-einkaufschip-1eur-quick-release", 8],
+        ["pflanzenschild-erdbeere", 9],
+        ["hinge-box-herz", 10],
+        ["verein-pokal-podest-schwarz-weiss-gruen", 11],
+        ["gadget-signalpfeife-akustik-holster", 12],
+        ["plaetzchenform-herz-mit-stempel", 13],
+        ["gadget-taschen-handystaender-kabelwickler", 14],
+        ["klemmbaustein-basis-2x4", 15],
+        ["bedienknopf-d-welle-6mm", 16],
+        ["tuerschild-einlage-140x42", 17],
+        ["gadget-schachfigur-koenig-turnier", 18],
+        ["qr-informationsschild-90x48", 19],
+        ["hinge-box-rund-motiv", 20],
+        ["einsteckstopfen-12mm-oeffnung", 21],
+        ["schwalbenschwanz-wechselanhaenger", 22],
+        ["hinge-box-sd-karten", 23],
+        ["knete-klappform-stern", 24],
+        ["schiebeschild-frei-besetzt", 25],
+        ["pflanzenschild-basilikum", 26],
+        ["barista-kakaoschablone-herz", 27],
+        ["klemmbaustein-kalibrierpaar-2x2", 28],
+        ["aufsteckfuss-rechteck-20x10", 29],
+        ["werkstatt-beschriftung-80x28", 30],
         ["verein-stiftehalter-schwarz-weiss-gruen", 24],
       ]);
       const catCounters = new Map<string, number>();
@@ -565,6 +617,77 @@ export class CatalogService {
       totalPages,
       categories,
       sort,
+    };
+  }
+
+  /** Picks a genuinely random published catalog model (respects optional category, search q & excludeSlug) */
+  public getRandomPublicCollection(opts?: { category?: string; q?: string; excludeSlug?: string }) {
+    const dbRows = this.db.db
+      .prepare(
+        `SELECT slug, module_id, title, summary, use_case, category, approximate_dimensions_mm
+         FROM public_catalog_entries WHERE status = 'published'`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const seen = new Set<string>();
+    const pool: Array<{
+      slug: string;
+      title: string;
+      summary: string;
+      useCase: string;
+      category: string;
+      subcategory: string;
+      approximateDimensionsMm: string;
+    }> = [];
+
+    for (const r of dbRows) {
+      const slug = String(r.slug);
+      seen.add(slug);
+      pool.push({
+        slug,
+        title: String(r.title),
+        summary: String(r.summary),
+        useCase: String(r.use_case),
+        category: normalizeCatalogCategory(String(r.category), String(r.module_id)),
+        subcategory: String(r.category),
+        approximateDimensionsMm: String(r.approximate_dimensions_mm),
+      });
+    }
+    for (const v of this.virtualEntries) {
+      if (seen.has(v.slug)) continue;
+      pool.push({
+        slug: v.slug,
+        title: v.title,
+        summary: v.summary,
+        useCase: v.useCase,
+        category: normalizeCatalogCategory(v.category, v.moduleId),
+        subcategory: v.subcategory || v.category,
+        approximateDimensionsMm: v.approximateDimensionsMm,
+      });
+    }
+
+    const catFilter = (opts?.category || "").trim();
+    const q = (opts?.q || "").trim().toLowerCase();
+    const excl = (opts?.excludeSlug || "").trim();
+    let matching = pool.filter((it) => {
+      if (catFilter && catFilter !== "all" && it.category !== catFilter) return false;
+      if (!q) return true;
+      return (
+        it.title.toLowerCase().includes(q) ||
+        it.summary.toLowerCase().includes(q) ||
+        it.useCase.toLowerCase().includes(q) ||
+        it.category.toLowerCase().includes(q) ||
+        it.subcategory.toLowerCase().includes(q)
+      );
+    });
+    if (matching.length > 1 && excl) {
+      matching = matching.filter((it) => it.slug !== excl);
+    }
+    if (matching.length === 0) return null;
+    const picked = matching[Math.floor(Math.random() * matching.length)]!;
+    return {
+      ...picked,
+      thumbnailUrl: buildCatalogThumbnailUrl(picked.slug),
     };
   }
 
@@ -994,9 +1117,9 @@ export class CommunityService {
   }
 
   /**
-   * Privacy-safe member profile view (only published community posts + public bio; NEVER private email or private projects).
+   * Privacy-safe member profile view (only published community posts, public collections, print makes & public bio; NEVER private email or private projects).
    */
-  public getMemberProfile(actor: AuthActor, targetUserId: string) {
+  public getMemberProfile(actor: AuthActor, targetUserId: string, catalog?: CatalogService) {
     this.policy.assert(actor, "community.read");
     const u = this.db.db
       .prepare("SELECT id, display_name, role, profile_bio, avatar_url, created_at, account_state FROM users WHERE id = ?")
@@ -1005,8 +1128,30 @@ export class CommunityService {
       throw new Error("CORE.ACCOUNT_NOT_FOUND: Mitgliederprofil nicht gefunden.");
     }
     const posts = this.listPublishedPosts(actor).filter((p) => p.authorId === targetUserId);
-    const totalLikes = posts.reduce((acc, p) => acc + p.likesCount, 0);
+    const collections = this.listUserCollections(actor, { scope: "all" }, catalog).filter(
+      (c) => c.ownerId === targetUserId && (c.visibility === "public" || targetUserId === actor.userId)
+    );
+    const makes = this.listMakes(actor, catalog, { authorId: targetUserId, limit: 30 }).items;
+    const totalLikes =
+      posts.reduce((acc, p) => acc + p.likesCount, 0) + collections.reduce((acc, c) => acc + c.likesCount, 0);
     const totalRemixes = posts.reduce((acc, p) => acc + p.remixesCount, 0);
+    const followersCount = (
+      this.db.db.prepare("SELECT COUNT(*) as cnt FROM user_follows WHERE followee_id = ?").get(targetUserId) as {
+        cnt: number;
+      }
+    ).cnt;
+    const followingCount = (
+      this.db.db.prepare("SELECT COUNT(*) as cnt FROM user_follows WHERE follower_id = ?").get(targetUserId) as {
+        cnt: number;
+      }
+    ).cnt;
+    const followedByMe = Boolean(
+      actor.userId &&
+        actor.userId !== targetUserId &&
+        this.db.db
+          .prepare("SELECT 1 FROM user_follows WHERE follower_id = ? AND followee_id = ?")
+          .get(actor.userId, targetUserId)
+    );
     return {
       member: {
         id: String(u.id),
@@ -1016,18 +1161,326 @@ export class CommunityService {
         avatarUrl: String(u.avatar_url || ""),
         createdAt: String(u.created_at),
       },
+      followedByMe,
       stats: {
         publishedCount: posts.length,
+        collectionsCount: collections.length,
+        makesCount: makes.length,
         totalLikes,
         totalRemixes,
+        followersCount: Number(followersCount),
+        followingCount: Number(followingCount),
       },
       posts,
+      collections,
+      makes,
     };
+  }
+
+  public toggleFollowMaker(actor: AuthActor, targetUserId: string) {
+    this.policy.assert(actor, "community.react");
+    if (actor.userId === targetUserId) {
+      throw new Error("CORE.FOLLOW_SELF_FORBIDDEN: Du kannst dir nicht selbst folgen.");
+    }
+    const target = this.db.db
+      .prepare("SELECT id, display_name, account_state FROM users WHERE id = ?")
+      .get(targetUserId) as { id: string; display_name: string; account_state: string } | undefined;
+    if (!target || target.account_state !== "active") {
+      throw new Error("CORE.ACCOUNT_NOT_FOUND: Maker-Profil nicht gefunden.");
+    }
+    const existing = this.db.db
+      .prepare("SELECT 1 FROM user_follows WHERE follower_id = ? AND followee_id = ?")
+      .get(actor.userId!, targetUserId);
+    let following = false;
+    this.db.transaction(() => {
+      if (existing) {
+        this.db.db
+          .prepare("DELETE FROM user_follows WHERE follower_id = ? AND followee_id = ?")
+          .run(actor.userId!, targetUserId);
+        following = false;
+      } else {
+        this.db.db
+          .prepare("INSERT INTO user_follows (follower_id, followee_id, created_at) VALUES (?, ?, ?)")
+          .run(actor.userId!, targetUserId, new Date().toISOString());
+        following = true;
+      }
+    });
+    if (following) {
+      const actorRow = this.db.db.prepare("SELECT display_name FROM users WHERE id = ?").get(actor.userId!) as { display_name: string } | undefined;
+      const actorName = actorRow?.display_name || "Ein Maker";
+      this.db.db
+        .prepare("INSERT INTO notifications (id, user_id, kind, title, body, link, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(
+          randomUUID(),
+          targetUserId,
+          "community.new_follower",
+          "Neuer Follower in der Community",
+          `${actorName} folgt jetzt deinen 3D-Modellen & Kollektionen.`,
+          `/app/members/${actor.userId}`,
+          new Date().toISOString()
+        );
+    }
+    const followersCount = (
+      this.db.db.prepare("SELECT COUNT(*) as cnt FROM user_follows WHERE followee_id = ?").get(targetUserId) as {
+        cnt: number;
+      }
+    ).cnt;
+    return { targetUserId, following, followersCount: Number(followersCount) };
+  }
+
+  public listTopMakers(actor: AuthActor, limit = 12) {
+    this.policy.assert(actor, "community.read");
+    const followedSet = new Set(
+      (
+        this.db.db
+          .prepare("SELECT followee_id FROM user_follows WHERE follower_id = ?")
+          .all(actor.userId!) as Array<{ followee_id: string }>
+      ).map((r) => r.followee_id)
+    );
+    const rows = this.db.db
+      .prepare(
+        `SELECT
+           u.id,
+           u.display_name,
+           u.profile_bio,
+           u.avatar_url,
+           u.created_at,
+           (SELECT COUNT(*) FROM community_posts p WHERE p.author_id = u.id AND p.publication_state = 'published') as posts_count,
+           (SELECT COALESCE(SUM(p.likes_count), 0) FROM community_posts p WHERE p.author_id = u.id AND p.publication_state = 'published') as post_likes,
+           (SELECT COUNT(*) FROM user_collections c WHERE c.owner_id = u.id AND c.visibility = 'public' AND COALESCE(c.moderation_status,'approved') = 'approved') as cols_count,
+           (SELECT COUNT(*) FROM community_makes m WHERE m.author_id = u.id AND m.moderation_status = 'approved') as makes_count,
+           (SELECT COUNT(*) FROM user_follows f WHERE f.followee_id = u.id) as followers_count
+         FROM users u
+         WHERE u.account_state = 'active'`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    return rows
+      .map((r) => {
+        const id = String(r.id);
+        const publishedCount = Number(r.posts_count || 0);
+        const collectionsCount = Number(r.cols_count || 0);
+        const makesCount = Number(r.makes_count || 0);
+        const totalLikes = Number(r.post_likes || 0);
+        const followersCount = Number(r.followers_count || 0);
+        const score = publishedCount * 6 + collectionsCount * 4 + makesCount * 5 + totalLikes * 2 + followersCount * 5;
+        return {
+          id,
+          displayName: String(r.display_name),
+          bio: String(r.profile_bio || ""),
+          avatarUrl: String(r.avatar_url || ""),
+          publishedCount,
+          collectionsCount,
+          makesCount,
+          totalLikes,
+          followersCount,
+          followedByMe: followedSet.has(id),
+          isSelf: id === actor.userId,
+          score,
+        };
+      })
+      .filter((m) => m.score > 0 || m.followedByMe)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, Math.max(1, Math.min(40, limit)))
+      .map(({ score: _s, ...rest }) => rest);
+  }
+
+  public createMake(
+    actor: AuthActor,
+    catalog: CatalogService,
+    input: {
+      targetType: "catalog_model" | "community_post";
+      targetId: string;
+      printerName?: string;
+      materialName?: string;
+      nozzleMm?: number;
+      fitRating?: "perfect" | "slightly_tight" | "slightly_loose" | "needs_tuning";
+      printNote?: string;
+      photoUrl?: string;
+    }
+  ) {
+    this.policy.assert(actor, "community.contribute");
+    const targetType = input.targetType === "community_post" ? "community_post" : "catalog_model";
+    const targetId = String(input.targetId || "").trim();
+    if (!targetId) throw new Error("CORE.TARGET_REQUIRED: Zielmodell fehlt.");
+
+    let postAuthorId: string | null = null;
+    let targetTitle = targetId;
+    if (targetType === "catalog_model") {
+      const catItem = catalog.getPublicCollectionDetail(targetId);
+      if (!catItem) throw new Error("CORE.TEMPLATE_NOT_FOUND: Katalogmodell nicht gefunden.");
+      targetTitle = catItem.title;
+    } else {
+      const post = this.db.db
+        .prepare("SELECT id, author_id, title FROM community_posts WHERE id = ? AND publication_state = 'published'")
+        .get(targetId) as { id: string; author_id: string; title: string } | undefined;
+      if (!post) throw new Error("CORE.POST_NOT_FOUND: Community-Beitrag nicht gefunden.");
+      postAuthorId = post.author_id;
+      targetTitle = post.title;
+    }
+
+    const printerName = String(input.printerName || "Bambu Lab A1 mini").trim().slice(0, 60) || "Bambu Lab A1 mini";
+    const materialName = String(input.materialName || "PLA").trim().slice(0, 40) || "PLA";
+    const nozzleRaw = Number(input.nozzleMm);
+    const nozzleMm = Number.isFinite(nozzleRaw) ? Math.min(1.2, Math.max(0.15, nozzleRaw)) : 0.4;
+    const validFits = ["perfect", "slightly_tight", "slightly_loose", "needs_tuning"] as const;
+    const fitRating = validFits.includes(input.fitRating as any) ? input.fitRating! : "perfect";
+    const printNote = String(input.printNote || "").trim().slice(0, 240);
+    const photoUrl = String(input.photoUrl || "").trim().slice(0, 600);
+    if (photoUrl && !/^https:\/\/[^\s]+$/i.test(photoUrl)) {
+      throw new Error("CORE.INVALID_IMAGE_URL: Druckfoto-URL muss eine gültige HTTPS-Adresse sein.");
+    }
+
+    if (this.safety && printNote) {
+      this.safety.checkAndLog(actor, "community_make", [printNote, printerName, materialName], { targetId });
+    }
+
+    const actorRow = this.db.db.prepare("SELECT display_name FROM users WHERE id = ?").get(actor.userId!) as { display_name: string } | undefined;
+    const actorName = actorRow?.display_name || "Maker";
+
+    const id = `make-${randomUUID().slice(0, 12)}`;
+    const now = new Date().toISOString();
+    this.db.db
+      .prepare(
+        `INSERT INTO community_makes (id, author_id, target_type, target_id, printer_name, material_name, nozzle_mm, fit_rating, print_note, photo_url, moderation_status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'approved', ?)`
+      )
+      .run(id, actor.userId!, targetType, targetId, printerName, materialName, nozzleMm, fitRating, printNote, photoUrl, now);
+
+    if (postAuthorId && postAuthorId !== actor.userId) {
+      this.db.db
+        .prepare("INSERT INTO notifications (id, user_id, kind, title, body, link, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(
+          randomUUID(),
+          postAuthorId,
+          "community.new_make",
+          "Dein 3D-Modell wurde nachgedruckt!",
+          `${actorName} hat „${targetTitle}“ auf ${printerName} (${materialName}) gedruckt.`,
+          "/app/community",
+          now
+        );
+    }
+
+    return {
+      id,
+      authorId: actor.userId!,
+      authorName: actorName,
+      targetType,
+      targetId,
+      targetTitle,
+      printerName,
+      materialName,
+      nozzleMm,
+      fitRating,
+      printNote,
+      photoUrl,
+      createdAt: now,
+    };
+  }
+
+  public deleteMake(actor: AuthActor, makeId: string) {
+    this.policy.assert(actor, "community.read");
+    const row = this.db.db
+      .prepare("SELECT id, author_id FROM community_makes WHERE id = ?")
+      .get(makeId) as { id: string; author_id: string } | undefined;
+    if (!row) throw new Error("CORE.MAKE_NOT_FOUND: Nachdruck-Eintrag nicht gefunden.");
+    const isModOrAdmin = actor.role === "admin" || actor.role === "moderator";
+    if (row.author_id !== actor.userId && !isModOrAdmin) {
+      throw new Error("CORE.FORBIDDEN: Nur eigene Nachdrucke dürfen gelöscht werden.");
+    }
+    this.db.db.prepare("DELETE FROM community_makes WHERE id = ?").run(makeId);
+    return { deleted: true, id: makeId };
+  }
+
+  public listMakes(
+    actor: AuthActor,
+    catalog?: CatalogService,
+    opts?: {
+      targetType?: "catalog_model" | "community_post";
+      targetId?: string;
+      authorId?: string;
+      material?: string;
+      fitRating?: string;
+      limit?: number;
+    }
+  ) {
+    this.policy.assert(actor, "community.read");
+    const rows = this.db.db
+      .prepare(
+        `SELECT m.*, u.display_name as author_name
+         FROM community_makes m
+         JOIN users u ON u.id = m.author_id
+         WHERE m.moderation_status = 'approved'
+         ORDER BY m.created_at DESC
+         LIMIT 300`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const filtered = rows.filter((r) => {
+      if (opts?.targetType && String(r.target_type) !== opts.targetType) return false;
+      if (opts?.targetId && String(r.target_id) !== opts.targetId) return false;
+      if (opts?.authorId && String(r.author_id) !== opts.authorId) return false;
+      if (opts?.material && opts.material !== "all" && String(r.material_name).toLowerCase() !== opts.material.toLowerCase()) {
+        return false;
+      }
+      if (opts?.fitRating && opts.fitRating !== "all" && String(r.fit_rating) !== opts.fitRating) return false;
+      return true;
+    });
+
+    const lim = Math.max(1, Math.min(120, opts?.limit || 40));
+    const items = filtered.slice(0, lim).map((r) => {
+      const targetType = String(r.target_type) as "catalog_model" | "community_post";
+      const targetId = String(r.target_id);
+      let targetTitle = targetId;
+      let targetThumbnailUrl = "";
+      let targetCategory = "";
+      if (targetType === "catalog_model") {
+        const d = catalog?.getPublicCollectionDetail(targetId);
+        targetTitle = d?.title || targetId;
+        targetThumbnailUrl = buildCatalogThumbnailUrl(targetId);
+        targetCategory = d?.category || "";
+      } else {
+        const p = this.db.db
+          .prepare("SELECT title, category, cover_image_url FROM community_posts WHERE id = ?")
+          .get(targetId) as { title: string; category: string; cover_image_url: string } | undefined;
+        targetTitle = p?.title || targetId;
+        targetThumbnailUrl = p?.cover_image_url || buildCommunityPostThumbnailUrl(targetId);
+        targetCategory = p?.category || "";
+      }
+      return {
+        id: String(r.id),
+        authorId: String(r.author_id),
+        authorName: String(r.author_name),
+        targetType,
+        targetId,
+        targetTitle,
+        targetThumbnailUrl,
+        targetCategory,
+        printerName: String(r.printer_name),
+        materialName: String(r.material_name),
+        nozzleMm: Number(r.nozzle_mm),
+        fitRating: String(r.fit_rating) as "perfect" | "slightly_tight" | "slightly_loose" | "needs_tuning",
+        printNote: String(r.print_note || ""),
+        photoUrl: String(r.photo_url || ""),
+        canDelete: String(r.author_id) === actor.userId || actor.role === "admin" || actor.role === "moderator",
+        createdAt: String(r.created_at),
+      };
+    });
+
+    const total = filtered.length;
+    const perfectCount = filtered.filter((r) => String(r.fit_rating) === "perfect").length;
+    const perfectPct = total > 0 ? Math.round((perfectCount / total) * 100) : null;
+    return { items, total, perfectPct };
   }
 
   public listPublishedPosts(
     actor: AuthActor,
-    opts?: { sort?: "for_you" | "top" | "recommended" | "newest"; category?: string; moduleId?: string; q?: string }
+    opts?: {
+      sort?: "for_you" | "top" | "recommended" | "newest" | "following" | "most_printed";
+      category?: string;
+      moduleId?: string;
+      q?: string;
+    }
   ) {
     this.policy.assert(actor, "community.read");
     const rows = this.db.db
@@ -1052,11 +1505,29 @@ export class CommunityService {
           .all(actor.userId!) as Array<{ target_id: string }>
       ).map((r) => r.target_id)
     );
+    const followedSet = new Set(
+      (
+        this.db.db
+          .prepare("SELECT followee_id FROM user_follows WHERE follower_id = ?")
+          .all(actor.userId!) as Array<{ followee_id: string }>
+      ).map((r) => r.followee_id)
+    );
     const saveCounts = new Map<string, number>();
     for (const r of this.db.db
       .prepare("SELECT target_id, COUNT(*) as cnt FROM saved_items WHERE item_type = 'community_post' GROUP BY target_id")
       .all() as Array<{ target_id: string; cnt: number }>) {
       saveCounts.set(r.target_id, Number(r.cnt));
+    }
+    const makesAgg = new Map<string, { total: number; perfect: number }>();
+    for (const r of this.db.db
+      .prepare(
+        `SELECT target_id, COUNT(*) as cnt, SUM(CASE WHEN fit_rating = 'perfect' THEN 1 ELSE 0 END) as perf
+         FROM community_makes
+         WHERE target_type = 'community_post' AND moderation_status = 'approved'
+         GROUP BY target_id`
+      )
+      .all() as Array<{ target_id: string; cnt: number; perf: number }>) {
+      makesAgg.set(r.target_id, { total: Number(r.cnt), perfect: Number(r.perf || 0) });
     }
 
     // Build user affinity profile for "Für dich"
@@ -1070,6 +1541,7 @@ export class CommunityService {
 
     const mapped = rows.map((r) => {
       const id = String(r.id);
+      const authorId = String(r.author_id);
       const moduleId = String(r.module_id);
       const category = String(r.category);
       const snapshot = JSON.parse(String(r.snapshot_json));
@@ -1088,11 +1560,17 @@ export class CommunityService {
         modAffinity.set(moduleId, (modAffinity.get(moduleId) || 0) + 4);
         catAffinity.set(category, (catAffinity.get(category) || 0) + 3);
       }
+      const mk = makesAgg.get(id);
+      const makesCount = mk?.total || 0;
+      const perfectFitPct = mk && mk.total > 0 ? Math.round((mk.perfect / mk.total) * 100) : null;
+      const originPostId = snapshot?.origin?.sourcePostId ? String(snapshot.origin.sourcePostId) : null;
+      const originTitle = snapshot?.origin?.sourceTitle ? String(snapshot.origin.sourceTitle) : null;
       return {
         id,
         submissionId: String(r.submission_id),
-        authorId: String(r.author_id),
+        authorId,
         authorName: String(r.author_name),
+        authorFollowedByMe: followedSet.has(authorId),
         moduleId,
         postKind: String(r.post_kind),
         title: String(r.title),
@@ -1111,6 +1589,10 @@ export class CommunityService {
         likesCount: Number(r.likes_count),
         remixesCount: Number(r.remixes_count),
         savesCount: saveCounts.get(id) || 0,
+        makesCount,
+        perfectFitPct,
+        originPostId,
+        originTitle,
         likedByMe: likedSet.has(id),
         savedByMe: savedSet.has(id),
         createdAt: String(r.created_at),
@@ -1120,7 +1602,9 @@ export class CommunityService {
     const catF = (opts?.category || "").trim();
     const modF = (opts?.moduleId || "").trim();
     const q = (opts?.q || "").trim().toLowerCase();
+    const sort = opts?.sort || "newest";
     const filtered = mapped.filter((p) => {
+      if (sort === "following" && !followedSet.has(p.authorId)) return false;
       if (catF && catF !== "all" && p.category !== catF) return false;
       if (modF && modF !== "all" && p.moduleId !== modF) return false;
       if (!q) return true;
@@ -1133,13 +1617,18 @@ export class CommunityService {
       );
     });
 
-    const sort = opts?.sort || "newest";
     if (sort === "top") {
-      filtered.sort((a, b) => b.likesCount * 3 + b.remixesCount * 4 + b.savesCount * 2 - (a.likesCount * 3 + a.remixesCount * 4 + a.savesCount * 2));
+      filtered.sort(
+        (a, b) =>
+          b.likesCount * 3 + b.makesCount * 5 + b.remixesCount * 4 + b.savesCount * 2 -
+          (a.likesCount * 3 + a.makesCount * 5 + a.remixesCount * 4 + a.savesCount * 2)
+      );
+    } else if (sort === "most_printed") {
+      filtered.sort((a, b) => b.makesCount - a.makesCount || b.likesCount - a.likesCount);
     } else if (sort === "recommended") {
       filtered.sort((a, b) => {
-        const ra = (a.publicCatalogRecommended ? 40 : 0) + a.likesCount * 2 + a.remixesCount * 3 + a.savesCount * 2;
-        const rb = (b.publicCatalogRecommended ? 40 : 0) + b.likesCount * 2 + b.remixesCount * 3 + b.savesCount * 2;
+        const ra = (a.publicCatalogRecommended ? 40 : 0) + a.makesCount * 4 + a.likesCount * 2 + a.remixesCount * 3 + a.savesCount * 2;
+        const rb = (b.publicCatalogRecommended ? 40 : 0) + b.makesCount * 4 + b.likesCount * 2 + b.remixesCount * 3 + b.savesCount * 2;
         return rb - ra;
       });
     } else if (sort === "for_you") {
@@ -1148,8 +1637,10 @@ export class CommunityService {
         const ageDays = Math.max(0, (nowMs - Date.parse(p.createdAt || "")) / 86_400_000);
         const freshness = Math.max(0, 14 - ageDays);
         return (
+          (p.authorFollowedByMe ? 28 : 0) +
           (modAffinity.get(p.moduleId) || 0) * 6 +
           (catAffinity.get(p.category) || 0) * 5 +
+          p.makesCount * 5 +
           p.likesCount * 3 +
           p.remixesCount * 4 +
           p.savesCount * 2 +
@@ -1652,7 +2143,12 @@ export class CommunityService {
 
   public listUserCollections(
     actor: AuthActor,
-    opts?: { scope?: "all" | "own" | "saved"; sort?: "for_you" | "top" | "recommended" | "newest"; category?: string; q?: string },
+    opts?: {
+      scope?: "all" | "own" | "saved" | "following";
+      sort?: "for_you" | "top" | "recommended" | "newest";
+      category?: string;
+      q?: string;
+    },
     catalog?: CatalogService
   ) {
     this.policy.assert(actor, "community.read");
@@ -1684,11 +2180,23 @@ export class CommunityService {
           .all(actor.userId!) as Array<{ target_id: string }>
       ).map((r) => r.target_id)
     );
+    const followedSet = new Set(
+      (
+        this.db.db
+          .prepare("SELECT followee_id FROM user_follows WHERE follower_id = ?")
+          .all(actor.userId!) as Array<{ followee_id: string }>
+      ).map((r) => r.followee_id)
+    );
 
     const result = rows
-      .filter((r) => (scope === "saved" ? savedSet.has(String(r.id)) : true))
+      .filter((r) => {
+        if (scope === "saved") return savedSet.has(String(r.id));
+        if (scope === "following") return followedSet.has(String(r.owner_id));
+        return true;
+      })
       .map((r) => {
         const id = String(r.id);
+        const ownerId = String(r.owner_id);
         const itemRows = this.db.db
           .prepare("SELECT item_type, target_id, note, added_at FROM user_collection_items WHERE collection_id = ? ORDER BY added_at DESC")
           .all(id) as Array<{ item_type: string; target_id: string; note: string; added_at: string }>;
@@ -1699,8 +2207,9 @@ export class CommunityService {
         return {
           id,
           slug: String(r.slug),
-          ownerId: String(r.owner_id),
+          ownerId,
           ownerName: String(r.owner_name),
+          ownerFollowedByMe: followedSet.has(ownerId),
           title: String(r.title),
           description: String(r.description),
           category: String(r.category),
@@ -1795,7 +2304,7 @@ export class CommunityService {
 
   public reportContent(
     actor: AuthActor,
-    input: { targetType: "post" | "comment" | "profile" | "collection" | "catalog_model"; targetId: string; reason: string; details?: string }
+    input: { targetType: "post" | "comment" | "profile" | "collection" | "catalog_model" | "make"; targetId: string; reason: string; details?: string }
   ) {
     this.policy.assert(actor, "community.report");
     const reportId = randomUUID();
@@ -1815,6 +2324,9 @@ export class CommunityService {
     } else if (input.targetType === "collection") {
       const col = this.db.db.prepare("SELECT owner_id FROM user_collections WHERE id = ?").get(input.targetId) as { owner_id: string } | undefined;
       subjectAuthorId = col?.owner_id ?? null;
+    } else if (input.targetType === "make") {
+      const mk = this.db.db.prepare("SELECT author_id FROM community_makes WHERE id = ?").get(input.targetId) as { author_id: string } | undefined;
+      subjectAuthorId = mk?.author_id ?? null;
     } else if (input.targetType === "profile") {
       subjectAuthorId = input.targetId;
     }

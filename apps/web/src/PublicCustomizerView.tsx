@@ -3,6 +3,7 @@ import { Badge, Button, Card, ParameterField, Viewport3D } from "@funkonext/ui";
 import { apiRequest } from "./api.js";
 import { DownloadIcon } from "./Icons.js";
 import { SwapTagsParameterPanel } from "./SwapTagsStudioView.js";
+import { GadgetsParameterPanel } from "./GadgetsStudioView.js";
 import {
   BrickBuilderParameterPanel,
   HingeBoxParameterPanel,
@@ -345,6 +346,11 @@ export function PublicCustomizerView({
               {/* Module 7: 8-mm Brick Builder */}
               {meta.moduleId === "brick-builder" && (
                 <BrickBuilderParameterPanel params={params} geometry={preview as any} onChange={(next) => setParams(next)} />
+              )}
+
+              {/* Module 8: 3D Gadgets & Removable Holders (Dice, Chess, Tokens, Whistles, Gyro, Stands) */}
+              {meta.moduleId === "gadgets-3d" && (
+                <GadgetsParameterPanel params={params} onChange={(next) => setParams(next)} />
               )}
 
               {/* Validation summary */}

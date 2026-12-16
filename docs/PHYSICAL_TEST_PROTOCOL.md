@@ -95,6 +95,18 @@
 - [ ] **Barista-Schablone:** Passt sauber über den gemessenen Tassenrand; keine gelösten Inneninseln (Stege halten!)
 - [ ] **Schiebeschild (Frei/Besetzt):** Schieber gleitet sauber in der Schwalbenschwanz-Nut ohne herauszufallen
 
+### 7. 3D-Körper & Gadgets (`fnx.conn.gadget-snap-cage@1.0.0` · `gadgets-3d`)
+- **Vorlagen:** `gadget-spielwuerfel-d6-snap-kaefig`, `gadget-schachfigur-springer-caddy`, `gadget-gyro-fidget-3-ringe-clip`, `gadget-signalpfeife-akustik-holster`, `gadget-einkaufschip-1eur-quick-release`
+- **G3 (Slicer-Prüfung):**
+  - [ ] Würfel, Schachfigur, Pfeife, Chip & Gyro drucken komplett **ohne Stützstrukturen** plan auf `Z = 0`
+  - [ ] Bei `removable_holder` liegen Objekt & Halter sauber getrennt nebeneinander; beim Gyro ist der `0,38 mm` Ringspalt im Layer-Preview deutlich sichtbar
+- **G4 (Realdruck-Abnahme):**
+  - [ ] **Würfel + Snap-Käfig:** Würfel lässt sich mit dem Daumen von unten aus dem Käfig drücken, sauber würfeln und wieder hörbar einrasten
+  - [ ] **Schachfigur + Sockel-Caddy:** Figur sitzt fest im Caddy und steht entnommen plan auf dem Brett
+  - [ ] **Gyro-Fidget:** Alle Ringe drehen sich nach kurzem Lösen frei um 360°, ohne herauszufallen
+  - [ ] **Signalpfeife:** Klarer, lauter Pfeifton bei leichtem Anblasen (3 Perimeter für luftdichte Kammer)
+- **Kalibrier-Anpassung:** Käfig/Caddy zu stramm → `holderClearanceMm` von `0,30` auf `0,36 mm` erhöhen; Gyro verklebt → `gyroClearanceMm` auf `0,42–0,45 mm`.
+
 ---
 
 ## Abnahme-Log (von Fabian nach echten Drucken auszufüllen)

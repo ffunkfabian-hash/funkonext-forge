@@ -34,11 +34,13 @@ import {
 import {
   CURATED_BRICK_TEMPLATES,
   CURATED_CRAFT_TEMPLATES,
+  CURATED_GADGET_TEMPLATES,
   CURATED_HINGE_BOX_TEMPLATES,
   CURATED_LABEL_TEMPLATES,
   CURATED_SWAP_TAG_TEMPLATES,
   previewLabelsCsvBatch,
   registerBrickBuilderModule,
+  registerGadgets3dModule,
   registerHingeBoxModule,
   registerLabelsModule,
   registerStampCraftModule,
@@ -81,6 +83,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   registerStampCraftModule(platform);
   registerHingeBoxModule(platform);
   registerBrickBuilderModule(platform);
+  registerGadgets3dModule(platform);
   platform.catalog.registerVirtualCatalogEntries(getParametricCatalogLibrary());
   const app = Fastify({ logger: false, bodyLimit: 12 * 1024 * 1024 });
 
@@ -211,7 +214,11 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     const viewerUserId = req.actor.userId || undefined;
     if (viewerUserId) reply.header("Cache-Control", "private, no-store");
     const sort =
-      query.sort === "for_you" || query.sort === "top" || query.sort === "newest" || query.sort === "recommended"
+      query.sort === "for_you" ||
+      query.sort === "top" ||
+      query.sort === "popular" ||
+      query.sort === "newest" ||
+      query.sort === "recommended"
         ? query.sort
         : "recommended";
     return platform.catalog.queryPublicCollections({
@@ -222,6 +229,24 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       limit: query.limit ? Number(query.limit) : 48,
       viewerUserId,
     });
+  });
+
+  app.get("/api/v1/public/collections/random", async (req, reply) => {
+    const query = (req.query || {}) as { category?: string; q?: string; exclude?: string };
+    reply.header("Cache-Control", "no-store");
+    const picked = platform.catalog.getRandomPublicCollection({
+      category: query.category,
+      q: query.q,
+      excludeSlug: query.exclude,
+    });
+    if (!picked) {
+      return reply.code(404).send({
+        code: "CORE.TEMPLATE_NOT_FOUND",
+        message: "Kein passendes zufälliges Modell gefunden.",
+        requestId: req.requestId,
+      });
+    }
+    return { item: picked };
   });
 
   app.get("/api/v1/public/collections/:slug", async (req, reply) => {
@@ -331,6 +356,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   for (const t of CURATED_CRAFT_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "stamp-craft", parameters: t.parameters as unknown as Record<string, unknown> });
   for (const t of CURATED_HINGE_BOX_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "hinge-box", parameters: t.parameters as unknown as Record<string, unknown> });
   for (const t of CURATED_BRICK_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "brick-builder", parameters: t.parameters as unknown as Record<string, unknown> });
+  for (const t of CURATED_GADGET_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "gadgets-3d", parameters: t.parameters as unknown as Record<string, unknown> });
 
   app.get("/api/v1/studio/templates/:slug/thumbnail.png", async (req, reply) => {
     if (!req.actor.userId) {
@@ -1082,6 +1108,11 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     return { items: CURATED_BRICK_TEMPLATES };
   });
 
+  app.get("/api/v1/gadgets-3d/templates", async (req) => {
+    platform.policy.assert(req.actor, "project.read.own");
+    return { items: CURATED_GADGET_TEMPLATES };
+  });
+
   app.post("/api/v1/labels/svg-report", async (req) => {
     platform.policy.assert(req.actor, "library.manage.own");
     const body = req.body as { assetId?: string; svgText?: string };
@@ -1146,15 +1177,56 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     return reply.code(201).send(platform.journal.addEntry(req.actor, req.body as Parameters<typeof platform.journal.addEntry>[1]));
   });
 
-  // === COMMUNITY, MEMBER PROFILES, NOTIFICATIONS, SUPPORT ===
+  // === COMMUNITY, MEMBER PROFILES, FOLLOWS, MAKES, NOTIFICATIONS, SUPPORT ===
   app.get("/api/v1/members/:userId/profile", async (req) => {
     const { userId } = req.params as { userId: string };
-    return platform.community.getMemberProfile(req.actor, userId);
+    return platform.community.getMemberProfile(req.actor, userId, platform.catalog);
+  });
+  app.get("/api/v1/community/makers", async (req) => {
+    const q = (req.query || {}) as { limit?: string };
+    return { items: platform.community.listTopMakers(req.actor, Number(q.limit) || 12) };
+  });
+  app.post("/api/v1/community/makers/:userId/follow", async (req) => {
+    const { userId } = req.params as { userId: string };
+    return platform.community.toggleFollowMaker(req.actor, userId);
+  });
+  app.get("/api/v1/community/makes", async (req) => {
+    const q = (req.query || {}) as {
+      targetType?: "catalog_model" | "community_post";
+      targetId?: string;
+      authorId?: string;
+      material?: string;
+      fitRating?: string;
+      limit?: string;
+    };
+    return platform.community.listMakes(req.actor, platform.catalog, {
+      targetType: q.targetType === "community_post" ? "community_post" : q.targetType === "catalog_model" ? "catalog_model" : undefined,
+      targetId: q.targetId,
+      authorId: q.authorId,
+      material: q.material,
+      fitRating: q.fitRating,
+      limit: Number(q.limit) || 40,
+    });
+  });
+  app.post("/api/v1/community/makes", async (req, reply) => {
+    const body = (req.body || {}) as Parameters<typeof platform.community.createMake>[2];
+    return reply.code(201).send(platform.community.createMake(req.actor, platform.catalog, body));
+  });
+  app.delete("/api/v1/community/makes/:makeId", async (req) => {
+    const { makeId } = req.params as { makeId: string };
+    return platform.community.deleteMake(req.actor, makeId);
   });
   app.get("/api/v1/community/posts", async (req) => {
     const q = (req.query || {}) as { sort?: string; category?: string; moduleId?: string; q?: string };
     const sort =
-      q.sort === "for_you" || q.sort === "top" || q.sort === "recommended" || q.sort === "newest" ? q.sort : "newest";
+      q.sort === "for_you" ||
+      q.sort === "top" ||
+      q.sort === "recommended" ||
+      q.sort === "newest" ||
+      q.sort === "following" ||
+      q.sort === "most_printed"
+        ? q.sort
+        : "newest";
     return {
       items: platform.community.listPublishedPosts(req.actor, {
         sort,
@@ -1175,7 +1247,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   // User-created & published Collections (browse, create, manage items, like, save whole or single items)
   app.get("/api/v1/community/collections", async (req) => {
     const q = (req.query || {}) as { scope?: string; sort?: string; category?: string; q?: string };
-    const scope = q.scope === "own" || q.scope === "saved" ? q.scope : "all";
+    const scope = q.scope === "own" || q.scope === "saved" || q.scope === "following" ? q.scope : "all";
     const sort =
       q.sort === "for_you" || q.sort === "top" || q.sort === "recommended" || q.sort === "newest" ? q.sort : "newest";
     return {

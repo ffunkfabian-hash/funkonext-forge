@@ -22,12 +22,15 @@ import {
   BRICK_BUILDER_MODULE_ID,
   CURATED_BRICK_TEMPLATES,
   CURATED_CRAFT_TEMPLATES,
+  CURATED_GADGET_TEMPLATES,
   CURATED_HINGE_BOX_TEMPLATES,
   CURATED_SWAP_TAG_TEMPLATES,
+  GADGETS_3D_MODULE_ID,
   HINGE_BOX_MODULE_ID,
   STAMP_CRAFT_MODULE_ID,
   SWAP_TAGS_MODULE_ID,
   analyzeBrickAssembly,
+  normalizeGadgets3dParameters,
   type BrickBuilderParameters,
   type HingeBoxParameters,
   type StampCraftParameters,
@@ -458,11 +461,32 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       const colJson = cRes.json();
       const items = colJson.items as Array<{ slug: string; thumbnailUrl: string; previewSvg: string; category: string }>;
       expect(items.length).toBeGreaterThanOrEqual(24);
-      expect(colJson.totalAll).toBeGreaterThanOrEqual(4500);
-      expect(colJson.categories.length).toBe(8);
-      for (const cat of colJson.categories as Array<{ name: string; count: number }>) {
+      expect(colJson.totalAll).toBeGreaterThanOrEqual(5300);
+      expect(colJson.categories.length).toBe(9);
+      for (const cat of colJson.categories as Array<{ name: string; count: number; sampleThumbnailUrl?: string }>) {
         expect(cat.count, `Kategorie "${cat.name}" hat unter 500 Modelle: ${cat.count}`).toBeGreaterThanOrEqual(500);
+        expect(cat.sampleThumbnailUrl, `Kategorie "${cat.name}" fehlt Beispielbild`).toContain("/thumbnail.png?v=v5");
       }
+
+      // Verify sort=popular ("Beliebt") & /api/v1/public/collections/random
+      const popRes = await api.app.inject({ method: "GET", url: "/api/v1/public/collections?sort=popular&limit=12" });
+      expect(popRes.statusCode).toBe(200);
+      expect(popRes.json().items.length).toBe(12);
+
+      const rand1 = await api.app.inject({
+        method: "GET",
+        url: `/api/v1/public/collections/random?category=${encodeURIComponent("3D-Körper & Gadgets")}`,
+      });
+      expect(rand1.statusCode).toBe(200);
+      expect(rand1.json().item.category).toBe("3D-Körper & Gadgets");
+      expect(rand1.json().item.thumbnailUrl).toContain("/thumbnail.png?v=v5");
+
+      const rand2 = await api.app.inject({
+        method: "GET",
+        url: `/api/v1/public/collections/random?category=${encodeURIComponent("3D-Körper & Gadgets")}&exclude=${encodeURIComponent(rand1.json().item.slug)}`,
+      });
+      expect(rand2.statusCode).toBe(200);
+      expect(rand2.json().item.slug).not.toBe(rand1.json().item.slug);
       // Every returned card must carry a real 3D Studio PNG thumbnailUrl + SVG fallback
       for (const it of items) {
         expect(it.thumbnailUrl).toBe(`/api/v1/public/collections/${encodeURIComponent(it.slug)}/thumbnail.png?v=v5`);
@@ -1013,6 +1037,247 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       expect(malformedRes.canonicalUrl).toBe("https://funkonext-forge.onrender.com/collections");
       const doubleSlashRes = resolveRouteSeo(api.platform, "//evil.example/collections", base);
       expect(doubleSlashRes.canonicalUrl.startsWith(base)).toBe(true);
+    });
+  });
+
+  /* --------------------------------------------------------------------------
+   * ETAPPE 6: 3D-Körper & Gadgets (`gadgets-3d@1.0.0`) + Verfeinerte Community (Folgen & Makes)
+   * -------------------------------------------------------------------------- */
+  describe("Etappe 6 — gadgets-3d@1.0.0 & Verfeinerte Community (Folgen + Druck-Galerie ohne Kommentare)", () => {
+    it("generates support-free watertight Z=0 geometry, 0.000 mm³ holder separation, valid STL/3MF & 3D PNG across all 14 curated 3D gadgets", async () => {
+      expect(CURATED_GADGET_TEMPLATES.length).toBeGreaterThanOrEqual(14);
+      const { Manifold, Mesh } = await getManifoldWasm();
+
+      for (const tpl of CURATED_GADGET_TEMPLATES) {
+        const res = await api.platform.geometry.execute({
+          revisionId: `g3d-${tpl.templateId}`,
+          purpose: "export",
+          moduleId: GADGETS_3D_MODULE_ID,
+          moduleVersion: "1.0.0",
+          qualityProfile: "standard",
+          parameters: clone(tpl.parameters) as unknown as Record<string, unknown>,
+        });
+        expect(res.issues.filter((i) => i.severity === "blocker")).toHaveLength(0);
+        expect(res.parts.length).toBeGreaterThan(0);
+
+        for (const p of res.parts) {
+          expect(p.manifold, `Gadget part ${p.partId} in ${tpl.slug} not manifold`).toBe(true);
+          expect(p.boundsMm.min[2], `Gadget part ${p.partId} in ${tpl.slug} floating below Z=0`).toBeGreaterThanOrEqual(-0.08);
+        }
+
+        // Strict mechanical check: when removable holder is present, body and holder MUST have 0.000 mm³ overlap!
+        const bodyPart = res.parts.find((pt) => pt.partId === "gadget_body");
+        const holderPart = res.parts.find((pt) => pt.partId === "gadget_holder");
+        if (bodyPart?.mesh && holderPart?.mesh) {
+          const mBody = new Manifold(
+            new Mesh({ numProp: 3, vertProperties: new Float32Array(bodyPart.mesh.positions), triVerts: new Uint32Array(bodyPart.mesh.indices) })
+          );
+          const mHolder = new Manifold(
+            new Mesh({ numProp: 3, vertProperties: new Float32Array(holderPart.mesh.positions), triVerts: new Uint32Array(holderPart.mesh.indices) })
+          );
+          expect(mBody.intersect(mHolder).volume(), `Body/holder overlap in ${tpl.slug}`).toBeLessThan(0.001);
+        }
+
+        const stl = exportBinaryStl(res.parts);
+        expect(stl.byteLength).toBeGreaterThan(84);
+        const threemf = export3mf(res.parts, {
+          title: tpl.title,
+          engineVersion: res.engineVersion,
+          inputDigest: res.inputDigest,
+        });
+        const check3mf = validate3mf(threemf);
+        expect(check3mf.valid, `3MF invalid for ${tpl.slug}`).toBe(true);
+      }
+
+      // Live 3D studio PNG thumbnail check on D6 Dice + Removable Snap-Cage
+      const thumbRes = await api.app.inject({
+        method: "GET",
+        url: "/api/v1/public/collections/gadget-spielwuerfel-d6-snap-kaefig/thumbnail.png?v=v5",
+      });
+      expect(thumbRes.statusCode).toBe(200);
+      expect(thumbRes.headers["content-type"]).toContain("image/png");
+      expect(thumbRes.rawPayload.subarray(0, 4).toString("hex")).toBe("89504e47");
+      expect(thumbRes.rawPayload.length).toBeGreaterThan(2500);
+    });
+
+    it("survives adversarial parameter fuzzing on gadgets-3d (NaN, Infinity, negative & invalid enums)", async () => {
+      const normalized = normalizeGadgets3dParameters({
+        gadgetFamily: "invalid_gadget",
+        carryMode: "invalid_mode",
+        sizeMm: Number.NaN,
+        holderClearanceMm: -99,
+        gyroClearanceMm: Number.POSITIVE_INFINITY,
+        chessRole: "emperor",
+        coinStandard: "usd_99",
+        materials: { bodyHex: "bad", accentHex: 123, holderHex: null },
+      });
+      expect(Number.isFinite(normalized.sizeMm)).toBe(true);
+      expect(Number.isFinite(normalized.holderClearanceMm)).toBe(true);
+      expect(Number.isFinite(normalized.gyroClearanceMm)).toBe(true);
+
+      const fuzzed = await api.platform.geometry.execute({
+        revisionId: "g3d-fuzz",
+        purpose: "preview",
+        moduleId: GADGETS_3D_MODULE_ID,
+        moduleVersion: "1.0.0",
+        qualityProfile: "preview",
+        parameters: {
+          gadgetFamily: "invalid_gadget",
+          carryMode: "invalid_mode",
+          sizeMm: -999,
+          holderClearanceMm: 99,
+          gyroClearanceMm: -5,
+          chessRole: "emperor",
+          coinStandard: "usd_99",
+          materials: { bodyHex: "bad", accentHex: "nope", holderHex: "" },
+        },
+      });
+      expect(fuzzed.parts.length).toBeGreaterThan(0);
+      expect(fuzzed.parts.every((p) => p.manifold)).toBe(true);
+    });
+
+    it("supports Maker Following, Top Makers, Following Feed, Structured Makes (Druck-Galerie ohne Kommentare) & Safety Screening", async () => {
+      const registerAndLogin = async (email: string, displayName: string) => {
+        const reg = await api.app.inject({
+          method: "POST",
+          url: "/api/v1/auth/register",
+          payload: { email, password: "TestPassword!2026", displayName },
+        });
+        expect(reg.statusCode).toBe(201);
+        const token = reg.json().devVerificationToken as string;
+        const ver = await api.app.inject({ method: "POST", url: "/api/v1/auth/verify-email", payload: { token } });
+        expect(ver.statusCode).toBe(200);
+        const login = await api.app.inject({
+          method: "POST",
+          url: "/api/v1/auth/login",
+          payload: { email, password: "TestPassword!2026" },
+        });
+        expect(login.statusCode).toBe(200);
+        const setCookie = String(login.headers["set-cookie"] || "");
+        const cookieHeader = setCookie.split(";")[0]!;
+        const csrf = login.json().csrfToken as string;
+        const userId = login.json().user.id as string;
+        return { cookieHeader, csrf, userId };
+      };
+
+      const makerA = await registerAndLogin("maker-a-e6@example.test", "Maker Alpha");
+      const makerB = await registerAndLogin("maker-b-e6@example.test", "Maker Beta");
+
+      // Maker A creates a public collection
+      const colRes = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/community/collections",
+        headers: { cookie: makerA.cookieHeader, "x-csrf-token": makerA.csrf },
+        payload: {
+          title: "Meine 3D-Gadgets & Schachfiguren",
+          description: "Würfelkäfige und Schach-Caddys",
+          category: "3D-Körper & Gadgets",
+          visibility: "public",
+          rightsConfirmed: true,
+        },
+      });
+      expect(colRes.statusCode).toBe(201);
+
+      // Maker A cannot follow self
+      const selfFollow = await api.app.inject({
+        method: "POST",
+        url: `/api/v1/community/makers/${makerA.userId}/follow`,
+        headers: { cookie: makerA.cookieHeader, "x-csrf-token": makerA.csrf },
+      });
+      expect(selfFollow.statusCode).toBeGreaterThanOrEqual(400);
+
+      // Maker B follows Maker A
+      const followRes = await api.app.inject({
+        method: "POST",
+        url: `/api/v1/community/makers/${makerA.userId}/follow`,
+        headers: { cookie: makerB.cookieHeader, "x-csrf-token": makerB.csrf },
+      });
+      expect(followRes.statusCode).toBe(200);
+      expect(followRes.json().following).toBe(true);
+      expect(followRes.json().followersCount).toBe(1);
+
+      // Maker B sees Maker A's collection in scope=following
+      const folCols = await api.app.inject({
+        method: "GET",
+        url: "/api/v1/community/collections?scope=following",
+        headers: { cookie: makerB.cookieHeader },
+      });
+      expect(folCols.statusCode).toBe(200);
+      expect(folCols.json().items.some((c: any) => c.ownerId === makerA.userId)).toBe(true);
+
+      // Maker B logs a structured Make ("Ich habe das gedruckt") on the D6 Dice + Snap-Cage catalog model
+      const mkRes = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/community/makes",
+        headers: { cookie: makerB.cookieHeader, "x-csrf-token": makerB.csrf },
+        payload: {
+          targetType: "catalog_model",
+          targetId: "gadget-spielwuerfel-d6-snap-kaefig",
+          printerName: "Bambu Lab A1 mini",
+          materialName: "PETG",
+          nozzleMm: 0.4,
+          fitRating: "perfect",
+          printNote: "0,16 mm Layer, Würfel klickt sauber aus dem Käfig und würfelt top!",
+        },
+      });
+      expect(mkRes.statusCode).toBe(201);
+      const makeId = mkRes.json().id as string;
+
+      // Safety guard blocks extremist text inside Make printNote
+      const badMk = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/community/makes",
+        headers: { cookie: makerB.cookieHeader, "x-csrf-token": makerB.csrf },
+        payload: {
+          targetType: "catalog_model",
+          targetId: "gadget-spielwuerfel-d6-snap-kaefig",
+          printerName: "A1 mini",
+          materialName: "PLA",
+          fitRating: "perfect",
+          printNote: "Hakenkreuz Test",
+        },
+      });
+      expect(badMk.statusCode).toBe(400);
+
+      // List Makes gallery & verify stats
+      const makesList = await api.app.inject({
+        method: "GET",
+        url: "/api/v1/community/makes?material=PETG&fitRating=perfect",
+        headers: { cookie: makerA.cookieHeader },
+      });
+      expect(makesList.statusCode).toBe(200);
+      expect(makesList.json().total).toBeGreaterThanOrEqual(1);
+      expect(makesList.json().perfectPct).toBe(100);
+
+      // Top Makers lists both active makers with accurate stats
+      const makersList = await api.app.inject({
+        method: "GET",
+        url: "/api/v1/community/makers",
+        headers: { cookie: makerB.cookieHeader },
+      });
+      expect(makersList.statusCode).toBe(200);
+      const alphaEntry = makersList.json().items.find((m: any) => m.id === makerA.userId);
+      expect(alphaEntry?.followersCount).toBe(1);
+      expect(alphaEntry?.followedByMe).toBe(true);
+
+      // Public Member Profile includes followersCount, collections & makes
+      const profRes = await api.app.inject({
+        method: "GET",
+        url: `/api/v1/members/${makerB.userId}/profile`,
+        headers: { cookie: makerA.cookieHeader },
+      });
+      expect(profRes.statusCode).toBe(200);
+      expect(profRes.json().stats.makesCount).toBeGreaterThanOrEqual(1);
+      expect(profRes.json().makes.some((m: any) => m.id === makeId)).toBe(true);
+
+      // Maker B can delete own Make
+      const delMk = await api.app.inject({
+        method: "DELETE",
+        url: `/api/v1/community/makes/${encodeURIComponent(makeId)}`,
+        headers: { cookie: makerB.cookieHeader, "x-csrf-token": makerB.csrf },
+      });
+      expect(delMk.statusCode).toBe(200);
+      expect(delMk.json().deleted).toBe(true);
     });
   });
 });

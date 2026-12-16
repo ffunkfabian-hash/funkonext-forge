@@ -8,3 +8,4 @@ export * from "./swap-tags.js";
 export * from "./stamp-craft.js";
 export * from "./hinge-box.js";
 export * from "./brick-builder.js";
+export * from "./gadgets-3d.js";

@@ -11,6 +11,7 @@ const REPORT_REASONS = [
 ];
 
 const CATEGORIES = [
+  "3D-Körper & Gadgets",
   "Beschriftungen & Schilder",
   "Kleine Ersatzteile",
   "Steck- & Wechselsysteme",
@@ -22,10 +23,142 @@ const CATEGORIES = [
   "Allgemein",
 ];
 
+const FIT_RATING_LABELS: Record<string, { label: string; tone: "ok" | "warn" | "error" | "neutral" }> = {
+  perfect: { label: "✓ Passt perfekt", tone: "ok" },
+  slightly_tight: { label: "Etwas stramm", tone: "warn" },
+  slightly_loose: { label: "Etwas locker", tone: "warn" },
+  needs_tuning: { label: "Nachjustieren nötig", tone: "error" },
+};
+
 export interface ReportTarget {
-  targetType: "post" | "collection" | "catalog_model" | "profile";
+  targetType: "post" | "collection" | "catalog_model" | "profile" | "make";
   targetId: string;
   label: string;
+}
+
+export interface LogMakeTarget {
+  targetType: "catalog_model" | "community_post";
+  targetId: string;
+  title: string;
+}
+
+export function LogMakeModal({
+  target,
+  onClose,
+  onLogged,
+}: {
+  target: LogMakeTarget | null;
+  onClose: () => void;
+  onLogged?: (msg: string) => void;
+}) {
+  const [printerName, setPrinterName] = React.useState("Bambu Lab A1 mini");
+  const [materialName, setMaterialName] = React.useState("PLA");
+  const [nozzleMm, setNozzleMm] = React.useState("0.4");
+  const [fitRating, setFitRating] = React.useState<"perfect" | "slightly_tight" | "slightly_loose" | "needs_tuning">("perfect");
+  const [printNote, setPrintNote] = React.useState("");
+  const [photoUrl, setPhotoUrl] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState("");
+
+  if (!target) return null;
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await apiRequest("/community/makes", {
+        method: "POST",
+        body: JSON.stringify({
+          targetType: target.targetType,
+          targetId: target.targetId,
+          printerName: printerName.trim(),
+          materialName: materialName.trim(),
+          nozzleMm: Number(nozzleMm.replace(",", ".")) || 0.4,
+          fitRating,
+          printNote: printNote.trim(),
+          photoUrl: photoUrl.trim(),
+        }),
+      });
+      onLogged?.(`Nachdruck (Make) für „${target.title}“ in der Druck-Galerie gespeichert!`);
+      setPrintNote("");
+      setPhotoUrl("");
+      onClose();
+    } catch (err: any) {
+      setError(err.message || "Nachdruck konnte nicht gespeichert werden.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="fnx-dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="fnx-make-modal-title" onClick={onClose}>
+      <div className="fnx-dialog" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 10 }}>
+          <h2 id="fnx-make-modal-title" style={{ margin: 0, fontSize: 19 }}>🖨️ Ich habe das gedruckt (Make)</h2>
+          <Button size="sm" onClick={onClose} aria-label="Schließen">✕</Button>
+        </div>
+        <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--fnx-text-muted)" }}>
+          Teile deine echten Druckwerte für <strong>{target.title}</strong> mit der Community (strukturiertes Feedback ohne Kommentarspalte):
+        </p>
+        {error && <p role="alert" style={{ color: "var(--fnx-error)", fontSize: 13 }}>{error}</p>}
+        <form onSubmit={submit} style={{ display: "grid", gap: 10 }}>
+          <div className="fnx-grid fnx-grid-2">
+            <ParameterField id="mk-printer" label="3D-Drucker">
+              <input id="mk-printer" className="fnx-input" required maxLength={60} value={printerName} onChange={(e) => setPrinterName(e.target.value)} />
+            </ParameterField>
+            <ParameterField id="mk-mat" label="Filament / Material">
+              <select id="mk-mat" className="fnx-select" value={materialName} onChange={(e) => setMaterialName(e.target.value)}>
+                <option value="PLA">PLA</option>
+                <option value="PLA+">PLA+ / Matte PLA</option>
+                <option value="PETG">PETG</option>
+                <option value="TPU 95A">TPU 95A</option>
+                <option value="ASA">ASA</option>
+                <option value="ABS">ABS</option>
+              </select>
+            </ParameterField>
+          </div>
+          <div className="fnx-grid fnx-grid-2">
+            <ParameterField id="mk-nozzle" label="Düse (mm)">
+              <select id="mk-nozzle" className="fnx-select" value={nozzleMm} onChange={(e) => setNozzleMm(e.target.value)}>
+                <option value="0.2">0,2 mm</option>
+                <option value="0.4">0,4 mm (Standard)</option>
+                <option value="0.6">0,6 mm</option>
+                <option value="0.8">0,8 mm</option>
+              </select>
+            </ParameterField>
+            <ParameterField id="mk-fit" label="Passform & Druckergebnis">
+              <select id="mk-fit" className="fnx-select" value={fitRating} onChange={(e) => setFitRating(e.target.value as any)}>
+                <option value="perfect">✓ Passt perfekt</option>
+                <option value="slightly_tight">Etwas stramm</option>
+                <option value="slightly_loose">Etwas locker</option>
+                <option value="needs_tuning">Nachjustieren nötig</option>
+              </select>
+            </ParameterField>
+          </div>
+          <ParameterField id="mk-photo" label="Optionales Druckfoto (HTTPS-Link)">
+            <input id="mk-photo" type="url" className="fnx-input" placeholder="https://…" value={photoUrl} onChange={(e) => setPhotoUrl(e.target.value)} />
+          </ParameterField>
+          <ParameterField id="mk-note" label="Kurze Drucknotiz (optional, max. 240 Zeichen)">
+            <input
+              id="mk-note"
+              className="fnx-input"
+              maxLength={240}
+              placeholder="z. B. 0,16 mm Schichthöhe, 3 Wände, ohne Support sauber gelöst"
+              value={printNote}
+              onChange={(e) => setPrintNote(e.target.value)}
+            />
+          </ParameterField>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
+            <Button onClick={onClose} disabled={busy}>Abbrechen</Button>
+            <Button type="submit" variant="primary" disabled={busy}>
+              {busy ? "Speichere …" : "Make veröffentlichen"}
+            </Button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
 }
 
 export function ReportContentModal({
@@ -263,7 +396,7 @@ export function AddToCollectionModal({
   );
 }
 
-type HubTab = "for_you" | "top" | "recommended" | "collections" | "saved";
+type HubTab = "for_you" | "following" | "top" | "makes" | "recommended" | "collections" | "saved";
 
 export function CommunityHubView({
   currentUserId,
@@ -282,10 +415,18 @@ export function CommunityHubView({
   const [search, setSearch] = React.useState("");
   const [categoryFilter, setCategoryFilter] = React.useState("all");
   const [moduleFilter, setModuleFilter] = React.useState("all");
+  const [makeMaterialFilter, setMakeMaterialFilter] = React.useState("all");
+  const [makeFitFilter, setMakeFitFilter] = React.useState("all");
 
   const [posts, setPosts] = React.useState<any[]>([]);
   const [userCols, setUserCols] = React.useState<any[]>([]);
   const [ownCols, setOwnCols] = React.useState<any[]>([]);
+  const [makers, setMakers] = React.useState<any[]>([]);
+  const [makesData, setMakesData] = React.useState<{ items: any[]; total: number; perfectPct: number | null }>({
+    items: [],
+    total: 0,
+    perfectPct: null,
+  });
   const [savedData, setSavedData] = React.useState<{ catalogModels: any[]; communityPosts: any[]; userCollections: any[] }>({
     catalogModels: [],
     communityPosts: [],
@@ -300,30 +441,49 @@ export function CommunityHubView({
   const [colRightsConfirmed, setColRightsConfirmed] = React.useState(false);
   const [reportTarget, setReportTarget] = React.useState<ReportTarget | null>(null);
   const [addColTarget, setAddColTarget] = React.useState<AddToCollectionTarget | null>(null);
+  const [logMakeTarget, setLogMakeTarget] = React.useState<LogMakeTarget | null>(null);
   const [msg, setMsg] = React.useState("");
 
   const load = React.useCallback(async () => {
-    const sortParam = tab === "for_you" ? "for_you" : tab === "top" ? "top" : tab === "recommended" ? "recommended" : "newest";
+    const sortParam =
+      tab === "for_you"
+        ? "for_you"
+        : tab === "following"
+          ? "following"
+          : tab === "top"
+            ? "top"
+            : tab === "recommended"
+              ? "recommended"
+              : "newest";
+    const colScope = tab === "following" ? "following" : "all";
     const qs = new URLSearchParams({ sort: sortParam });
     if (categoryFilter !== "all") qs.set("category", categoryFilter);
     if (moduleFilter !== "all") qs.set("moduleId", moduleFilter);
     if (search.trim()) qs.set("q", search.trim());
 
+    const makesQs = new URLSearchParams({ limit: "48" });
+    if (makeMaterialFilter !== "all") makesQs.set("material", makeMaterialFilter);
+    if (makeFitFilter !== "all") makesQs.set("fitRating", makeFitFilter);
+
     try {
-      const [postsRes, colsRes, ownColsRes, savedRes] = await Promise.all([
+      const [postsRes, colsRes, ownColsRes, savedRes, makersRes, makesRes] = await Promise.all([
         apiRequest(`/community/posts?${qs.toString()}`),
-        apiRequest(`/community/collections?scope=all&sort=${sortParam}${categoryFilter !== "all" ? `&category=${encodeURIComponent(categoryFilter)}` : ""}${search.trim() ? `&q=${encodeURIComponent(search.trim())}` : ""}`),
+        apiRequest(`/community/collections?scope=${colScope}&sort=${sortParam === "following" ? "newest" : sortParam}${categoryFilter !== "all" ? `&category=${encodeURIComponent(categoryFilter)}` : ""}${search.trim() ? `&q=${encodeURIComponent(search.trim())}` : ""}`),
         apiRequest("/community/collections?scope=own"),
         apiRequest("/community/saved"),
+        apiRequest("/community/makers?limit=10"),
+        apiRequest(`/community/makes?${makesQs.toString()}`),
       ]);
       setPosts(postsRes.items || []);
       setUserCols(colsRes.items || []);
       setOwnCols(ownColsRes.items || []);
       setSavedData(savedRes || { catalogModels: [], communityPosts: [], userCollections: [] });
+      setMakers(makersRes.items || []);
+      setMakesData(makesRes || { items: [], total: 0, perfectPct: null });
     } catch (err: any) {
       setMsg(err.message);
     }
-  }, [tab, categoryFilter, moduleFilter, search]);
+  }, [tab, categoryFilter, moduleFilter, search, makeMaterialFilter, makeFitFilter]);
 
   React.useEffect(() => {
     const t = setTimeout(() => {
@@ -361,6 +521,30 @@ export function CommunityHubView({
     setMsg(res.active ? "In deiner Merkliste gespeichert." : "Aus deiner Merkliste entfernt.");
     await load();
     if (openColDetail) await openCollection(openColDetail.id);
+  };
+
+  const handleToggleFollow = async (targetUserId: string, name?: string) => {
+    try {
+      const res = await apiRequest(`/community/makers/${encodeURIComponent(targetUserId)}/follow`, { method: "POST" });
+      setMsg(res.following ? `Du folgst jetzt ${name || "diesem Maker"}!` : `Du folgst ${name || "diesem Maker"} nicht mehr.`);
+      await load();
+    } catch (err: any) {
+      setMsg(err.message);
+    }
+  };
+
+  const handleOpenRandom = async () => {
+    try {
+      const qs = new URLSearchParams();
+      if (categoryFilter !== "all" && categoryFilter !== "Allgemein") qs.set("category", categoryFilter);
+      if (search.trim()) qs.set("q", search.trim());
+      const res = await apiRequest(`/public/collections/random${qs.toString() ? `?${qs.toString()}` : ""}`);
+      if (res?.item?.slug && onOpenCatalogSlug) {
+        onOpenCatalogSlug(res.item.slug);
+      }
+    } catch (err: any) {
+      setMsg(err.message || "Kein passendes zufälliges Modell gefunden.");
+    }
   };
 
   const handleRemix = async (postId: string) => {
@@ -414,10 +598,15 @@ export function CommunityHubView({
         <div>
           <h1 style={{ margin: "0 0 4px" }}>Community &amp; Entdecken</h1>
           <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
-            Für-dich-Feed, Top-Modelle, Empfehlungen, Nutzer-Kollektionen &amp; deine Merkliste — komplett ohne Kommentare, mit Likes, Speichern &amp; Meldefunktion.
+            Für-dich-Feed, gefolgte Maker, echte Druck-Galerie (Makes mit Drucker &amp; Passform), Nutzer-Kollektionen &amp; Merkliste — komplett ohne Kommentare.
           </p>
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+          {onOpenCatalogSlug && (
+            <Button size="sm" onClick={handleOpenRandom}>
+              🎲 Zufällig
+            </Button>
+          )}
           <Button size="sm" onClick={() => setCreateColOpen((v) => !v)}>
             + Eigene Kollektion erstellen
           </Button>
@@ -488,9 +677,11 @@ export function CommunityHubView({
         {(
           [
             ["for_you", "✨ Für dich"],
+            ["following", "👥 Gefolgt"],
             ["top", "🔥 Top"],
+            ["makes", `🖨️ Druck-Galerie (${makesData.total})`],
             ["recommended", "⭐ Empfehlungen"],
-            ["collections", `📚 User-Kollektionen (${userCols.length})`],
+            ["collections", `📚 Kollektionen (${userCols.length})`],
             ["saved", `🔖 Gespeichert (${savedTotal})`],
           ] as Array<[HubTab, string]>
         ).map(([id, label]) => (
@@ -511,7 +702,7 @@ export function CommunityHubView({
       </div>
 
       {/* Search & Filter Bar */}
-      {tab !== "saved" && !openColDetail && (
+      {tab !== "saved" && tab !== "makes" && !openColDetail && (
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
           <input
             type="search"
@@ -528,6 +719,7 @@ export function CommunityHubView({
           {tab !== "collections" && (
             <select className="fnx-select" style={{ width: "auto", minWidth: 160 }} aria-label="Modul filtern" value={moduleFilter} onChange={(e) => setModuleFilter(e.target.value)}>
               <option value="all">Alle Generatoren</option>
+              <option value="gadgets-3d">3D-Körper &amp; Gadgets</option>
               <option value="labels">Beschriftungen &amp; Schilder</option>
               <option value="spare-parts">Kleine Ersatzteile</option>
               <option value="swap-tags">Wechselsysteme</option>
@@ -640,20 +832,58 @@ export function CommunityHubView({
         </Card>
       )}
 
-      {/* TAB: FÜR DICH / TOP / EMPFEHLUNGEN (Community Models + Featured User Collections) */}
-      {!openColDetail && (tab === "for_you" || tab === "top" || tab === "recommended") && (
+      {/* TAB: FÜR DICH / GEFOLGT / TOP / EMPFEHLUNGEN (Community Models + Top Makers + Featured Collections) */}
+      {!openColDetail && (tab === "for_you" || tab === "following" || tab === "top" || tab === "recommended") && (
         <div style={{ display: "grid", gap: 18 }}>
+          {/* Compact Top Makers Discovery Strip */}
+          {makers.length > 0 && (tab === "for_you" || tab === "following") && (
+            <section style={{ display: "grid", gap: 10 }}>
+              <h2 style={{ margin: 0, fontSize: 17 }}>
+                {tab === "following" ? "👥 Aktive Maker zum Folgen" : "🏆 Aktive Maker in der Community"}
+              </h2>
+              <div style={{ display: "flex", gap: 10, overflowX: "auto", paddingBottom: 4 }}>
+                {makers.slice(0, 6).map((m) => (
+                  <Card key={m.id} style={{ minWidth: 215, flex: "0 0 auto", padding: "12px 14px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 6 }}>
+                      {onOpenMember ? (
+                        <a href={`/app/members/${m.id}`} style={{ fontWeight: 700, fontSize: 14 }} onClick={(e) => { e.preventDefault(); onOpenMember(m.id); }}>
+                          {m.displayName}
+                        </a>
+                      ) : (
+                        <strong>{m.displayName}</strong>
+                      )}
+                      {!m.isSelf && (
+                        <Button size="sm" variant={m.followedByMe ? "primary" : "default"} onClick={() => handleToggleFollow(m.id, m.displayName)}>
+                          {m.followedByMe ? "✓ Gefolgt" : "+ Folgen"}
+                        </Button>
+                      )}
+                    </div>
+                    <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>
+                      {m.followersCount} Follower · {m.publishedCount} Modelle · {m.makesCount} Makes
+                    </div>
+                  </Card>
+                ))}
+              </div>
+            </section>
+          )}
+
           {posts.length === 0 ? (
             <Card>
               <div style={{ display: "grid", gap: 10 }}>
-                <strong>Noch keine veröffentlichten Community-Modelle in diesem Filter.</strong>
+                <strong>
+                  {tab === "following"
+                    ? "Noch keine Beiträge von Makern, denen du folgst."
+                    : "Noch keine veröffentlichten Community-Modelle in diesem Filter."}
+                </strong>
                 <span style={{ color: "var(--fnx-text-muted)", fontSize: 14 }}>
-                  Veröffentliche dein erstes eigenes Modell oder entdecke unsere 4.800+ offiziellen Kollektionsmodelle — deine Likes &amp; gespeicherten Modelle trainieren automatisch deinen „Für dich“-Feed!
+                  {tab === "following"
+                    ? "Folge oben aktiven Makern oder entdecke neue Entwürfe im „Für dich“-Feed — sobald sie ein Modell teilen, erscheint es hier!"
+                    : "Veröffentliche dein erstes eigenes Modell oder entdecke unsere 5.300+ offiziellen Kollektionsmodelle — deine Likes, Makes & gefolgten Maker trainieren automatisch deinen „Für dich“-Feed!"}
                 </span>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                   {onShareOwn && <Button size="sm" variant="primary" onClick={onShareOwn}>+ Eigenes Modell veröffentlichen</Button>}
                   {onOpenCatalogSlug && (
-                    <Button size="sm" onClick={() => onOpenCatalogSlug("")}>Zu den 4.800+ Kollektionen →</Button>
+                    <Button size="sm" onClick={() => onOpenCatalogSlug("")}>Zu den 5.300+ Kollektionen →</Button>
                   )}
                 </div>
               </div>
@@ -675,25 +905,42 @@ export function CommunityHubView({
                     <Badge>{p.moduleId}</Badge>
                     {p.category && <Badge>{p.category}</Badge>}
                     {p.publicCatalogRecommended && <Badge tone="ok">⭐ Empfohlen</Badge>}
+                    {p.originPostId && <Badge tone="neutral">🔀 Remix</Badge>}
+                    {p.makesCount > 0 && (
+                      <Badge tone="ok">
+                        🖨️ {p.makesCount} Make{p.makesCount === 1 ? "" : "s"}
+                        {p.perfectFitPct !== null ? ` · ${p.perfectFitPct}% ✓` : ""}
+                      </Badge>
+                    )}
                   </div>
                   <h3 style={{ margin: "0 0 6px" }}>{p.title}</h3>
                   <p style={{ fontSize: 13.5, color: "var(--fnx-text-muted)", whiteSpace: "pre-line", margin: "0 0 10px" }}>
                     {p.description}
                   </p>
-                  <div style={{ fontSize: 12.5, color: "var(--fnx-text-muted)", marginBottom: 10 }}>
-                    Von{" "}
-                    {onOpenMember ? (
-                      <a href={`/app/members/${p.authorId}`} style={{ fontWeight: 700 }} onClick={(e) => { e.preventDefault(); onOpenMember(p.authorId); }}>
-                        {p.authorName}
-                      </a>
-                    ) : (
-                      <strong>{p.authorName}</strong>
-                    )}{" "}
-                    · ♥ {p.likesCount} · 🔖 {p.savesCount || 0} · Remixe {p.remixesCount}
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6, fontSize: 12.5, color: "var(--fnx-text-muted)", marginBottom: 10 }}>
+                    <span>
+                      Von{" "}
+                      {onOpenMember ? (
+                        <a href={`/app/members/${p.authorId}`} style={{ fontWeight: 700 }} onClick={(e) => { e.preventDefault(); onOpenMember(p.authorId); }}>
+                          {p.authorName}
+                        </a>
+                      ) : (
+                        <strong>{p.authorName}</strong>
+                      )}{" "}
+                      · ♥ {p.likesCount} · 🖨️ {p.makesCount || 0} · 🔀 {p.remixesCount}
+                    </span>
+                    {p.authorId !== currentUserId && (
+                      <Button size="sm" variant={p.authorFollowedByMe ? "primary" : "default"} onClick={() => handleToggleFollow(p.authorId, p.authorName)}>
+                        {p.authorFollowedByMe ? "✓ Gefolgt" : "+ Folgen"}
+                      </Button>
+                    )}
                   </div>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                     <Button size="sm" variant={p.likedByMe ? "primary" : "default"} onClick={() => handleTogglePostLike(p.id)}>
                       ♥ {p.likesCount}
+                    </Button>
+                    <Button size="sm" onClick={() => setLogMakeTarget({ targetType: "community_post", targetId: p.id, title: p.title })}>
+                      🖨️ Gedruckt
                     </Button>
                     <Button size="sm" variant={p.savedByMe ? "primary" : "default"} onClick={() => handleToggleSave("community_post", p.id)}>
                       {p.savedByMe ? "🔖 Gespeichert" : "🔖 Speichern"}
@@ -749,6 +996,103 @@ export function CommunityHubView({
                 ))}
               </div>
             </section>
+          )}
+        </div>
+      )}
+
+      {/* TAB: DRUCK-GALERIE (MAKES — echte Nachdrucke mit Drucker, Material & Passform, ohne Kommentare!) */}
+      {!openColDetail && tab === "makes" && (
+        <div style={{ display: "grid", gap: 14 }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <select className="fnx-select" style={{ width: "auto" }} aria-label="Material filtern" value={makeMaterialFilter} onChange={(e) => setMakeMaterialFilter(e.target.value)}>
+                <option value="all">Alle Materialien</option>
+                <option value="PLA">PLA</option>
+                <option value="PLA+">PLA+</option>
+                <option value="PETG">PETG</option>
+                <option value="TPU 95A">TPU 95A</option>
+                <option value="ASA">ASA</option>
+                <option value="ABS">ABS</option>
+              </select>
+              <select className="fnx-select" style={{ width: "auto" }} aria-label="Passform filtern" value={makeFitFilter} onChange={(e) => setMakeFitFilter(e.target.value)}>
+                <option value="all">Alle Passform-Wertungen</option>
+                <option value="perfect">✓ Passt perfekt</option>
+                <option value="slightly_tight">Etwas stramm</option>
+                <option value="slightly_loose">Etwas locker</option>
+                <option value="needs_tuning">Nachjustieren nötig</option>
+              </select>
+            </div>
+            {makesData.perfectPct !== null && (
+              <Badge tone="ok">{makesData.perfectPct} % „Passt perfekt“ aus {makesData.total} Drucken</Badge>
+            )}
+          </div>
+
+          {makesData.items.length === 0 ? (
+            <Card>
+              <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
+                Noch keine dokumentierten Nachdrucke (Makes) in diesem Filter. Öffne ein beliebiges Katalog- oder Community-Modell und klicke auf „🖨️ Gedruckt“, um dein Druckergebnis mit Drucker &amp; Filament zu teilen!
+              </p>
+            </Card>
+          ) : (
+            <div className="fnx-grid fnx-grid-3">
+              {makesData.items.map((mk) => {
+                const fit = FIT_RATING_LABELS[mk.fitRating] || FIT_RATING_LABELS.perfect!;
+                return (
+                  <Card key={mk.id} className="fnx-card--interactive">
+                    {mk.photoUrl ? (
+                      <img className="fnx-cover-photo" src={mk.photoUrl} alt={`Druckfoto: ${mk.targetTitle}`} loading="lazy" />
+                    ) : mk.targetThumbnailUrl ? (
+                      <div className="fnx-preview-box" style={{ marginBottom: 10 }}>
+                        <img src={mk.targetThumbnailUrl} alt={`3D-Vorschau: ${mk.targetTitle}`} loading="lazy" decoding="async" />
+                      </div>
+                    ) : null}
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
+                      <Badge tone={fit.tone}>{fit.label}</Badge>
+                      <Badge>{mk.materialName} · {mk.nozzleMm} mm</Badge>
+                    </div>
+                    <h3 style={{ margin: "0 0 4px", fontSize: 16 }}>{mk.targetTitle}</h3>
+                    <div style={{ fontSize: 12.5, color: "var(--fnx-text-muted)", marginBottom: 6 }}>
+                      Gedruckt von{" "}
+                      {onOpenMember ? (
+                        <a href={`/app/members/${mk.authorId}`} style={{ fontWeight: 700 }} onClick={(e) => { e.preventDefault(); onOpenMember(mk.authorId); }}>
+                          {mk.authorName}
+                        </a>
+                      ) : (
+                        <strong>{mk.authorName}</strong>
+                      )}{" "}
+                      auf <strong>{mk.printerName}</strong>
+                    </div>
+                    {mk.printNote && (
+                      <p style={{ margin: "0 0 10px", fontSize: 13, color: "var(--fnx-text-muted)" }}>{mk.printNote}</p>
+                    )}
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                      {mk.targetType === "catalog_model" && onOpenCatalogSlug && (
+                        <Button size="sm" variant="primary" onClick={() => onOpenCatalogSlug(mk.targetId)}>Zur Vorlage →</Button>
+                      )}
+                      {mk.targetType === "community_post" && (
+                        <Button size="sm" variant="primary" onClick={() => handleRemix(mk.targetId)}>Remixen</Button>
+                      )}
+                      {mk.canDelete && (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          onClick={async () => {
+                            await apiRequest(`/community/makes/${encodeURIComponent(mk.id)}`, { method: "DELETE" });
+                            setMsg("Nachdruck entfernt.");
+                            await load();
+                          }}
+                        >
+                          Löschen
+                        </Button>
+                      )}
+                      <Button size="sm" title="Nachdruck melden" onClick={() => setReportTarget({ targetType: "make", targetId: mk.id, label: `Make: ${mk.targetTitle}` })}>
+                        🚩
+                      </Button>
+                    </div>
+                  </Card>
+                );
+              })}
+            </div>
           )}
         </div>
       )}
@@ -922,6 +1266,7 @@ export function CommunityHubView({
 
       <ReportContentModal target={reportTarget} onClose={() => setReportTarget(null)} onSubmitted={(m) => setMsg(m)} />
       <AddToCollectionModal target={addColTarget} onClose={() => setAddColTarget(null)} onAdded={(m) => setMsg(m)} />
+      <LogMakeModal target={logMakeTarget} onClose={() => setLogMakeTarget(null)} onLogged={(m) => { setMsg(m); load(); }} />
     </div>
   );
 }

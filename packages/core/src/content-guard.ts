@@ -13,6 +13,7 @@ export type SafetySurface =
   | "project_save"
   | "svg_upload"
   | "community_submit"
+  | "community_make"
   | "user_collection"
   | "takedown_report";
 
@@ -318,6 +319,15 @@ const IGNORED_PARAM_KEYS = new Set([
   "latchType",
   "profileType",
   "variant",
+  "gadgetFamily",
+  "carryMode",
+  "chessRole",
+  "diceStyle",
+  "coinStandard",
+  "weightPocket",
+  "bodyHex",
+  "accentHex",
+  "holderHex",
 ]);
 
 const HEX_COLOR_RX = /^#[0-9a-f]{3,8}$/i;

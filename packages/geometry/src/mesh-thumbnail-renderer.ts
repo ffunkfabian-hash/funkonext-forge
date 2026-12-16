@@ -422,6 +422,11 @@ function chooseCameraDirection(size: Vec3, moduleId?: string): Vec3 {
   if (moduleId === "spare-parts") {
     return norm3(0.54, -0.78, 0.56);
   }
+  if (moduleId === "gadgets-3d") {
+    if (sz > xyMax * 0.58) return norm3(0.54, -0.80, 0.34); // Hero 3/4 sculptural angle for chess pieces
+    if (flatness < 0.22) return norm3(0.26, -0.62, 0.80);   // Coins, chips & flat gyro rings
+    return norm3(0.56, -0.74, 0.56);                        // D6 dice, whistles, pocket stands + snap cages
+  }
   if (moduleId === "stamp-craft") {
     if (yTall && flatness < 0.16) {
       // Plant markers: diagonal hero angle makes sign head, icon & text much larger!

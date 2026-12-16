@@ -171,6 +171,35 @@ try {
   await cdp("Page.navigate", { url: `${baseUrl}/` }, sessionId);
   await waitFor(`document.querySelectorAll(".fnx-nav-link").length === 3`);
 
+  // 1c. Verify Home Discovery Hub (Für dich / Top / Beliebt / Neuste + Suche + Kategorie-Beispielbilder + Kacheln/Liste + Zufällig)
+  const homeDiscovery = await waitFor(`(() => {
+    const t = document.body.innerText;
+    const catImgs = document.querySelectorAll(".fnx-cat-tile-img img").length;
+    const hasSearch = Boolean(document.querySelector('input[aria-label="Startseite durchsuchen"]'));
+    const hasListBtn = [...document.querySelectorAll(".fnx-view-btn")].some(b => b.textContent.includes("Liste"));
+    const hasRandomBtn = [...document.querySelectorAll("button")].some(b => b.textContent.includes("Zufällig"));
+    return t.includes("Für dich") && t.includes("Top") && t.includes("Beliebt") && t.includes("Neuste") && catImgs >= 9 && hasSearch && hasListBtn && hasRandomBtn
+      ? { catImgs, hasSearch, hasListBtn, hasRandomBtn }
+      : null;
+  })()`, 10000);
+  console.log("1c. HOME DISCOVERY (FÜR DICH/TOP/BELIEBT/NEUSTE + SUCHE + KATEGORIEN + LISTE + ZUFÄLLIG):", JSON.stringify(homeDiscovery));
+  if (!homeDiscovery) throw new Error("Home-Discovery-Elemente fehlen");
+
+  // Toggle Kacheln -> Liste -> Kacheln on Home and verify List rows render cleanly
+  await evalJs(`[...document.querySelectorAll(".fnx-view-btn")].find(b => b.textContent.includes("Liste")).click()`);
+  const listRowCount = await waitFor(`document.querySelectorAll(".fnx-model-row").length >= 12 ? document.querySelectorAll(".fnx-model-row").length : null`, 6000);
+  console.log("1d. HOME LIST VIEW ROWS:", listRowCount);
+  if (!listRowCount) throw new Error("Listenansicht auf Home rendert nicht");
+  await evalJs(`[...document.querySelectorAll(".fnx-view-btn")].find(b => b.textContent.includes("Kacheln")).click()`);
+
+  // Click "🎲 Zufällig" on Home and confirm it opens a real /collections/:slug model detail page!
+  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Zufällig")).click()`);
+  const randPath = await waitFor(`location.pathname.startsWith("/collections/") && location.pathname.length > 14 ? location.pathname : null`, 8000);
+  console.log("1e. RANDOM BUTTON OPENED MODEL:", randPath);
+  if (!randPath) throw new Error("Zufällig-Button hat kein Modell geöffnet");
+  await cdp("Page.navigate", { url: `${baseUrl}/` }, sessionId);
+  await waitFor(`document.querySelectorAll(".fnx-cat-tile").length >= 9`, 8000);
+
   // 2. Responsive checks across ALL 5 required widths (320, 390, 768, 1024, 1440) + Sticky Footer (F42)
   for (const width of [320, 390, 768, 1024, 1440]) {
     await cdp("Emulation.setDeviceMetricsOverride", { width, height: 844, deviceScaleFactor: 1, mobile: width < 768 }, sessionId);
@@ -356,8 +385,17 @@ try {
     const cards = document.querySelectorAll(".fnx-card--interactive").length;
     const search = document.querySelector('input[type="search"]');
     const t = document.body.innerText;
-    const has3500 = t.includes("druckbare 3D-Modelle") && t.includes("Seite 1 von") && t.includes("Für dich") && t.includes("Top (Beliebt)");
-    return cards >= 24 && Boolean(search) && has3500 ? cards : null;
+    const hasAll =
+      t.includes("druckbare 3D-Modelle") &&
+      t.includes("Seite 1 von") &&
+      t.includes("Für dich") &&
+      t.includes("Top") &&
+      t.includes("Beliebt") &&
+      t.includes("Neuste") &&
+      t.includes("Zufällig") &&
+      t.includes("Liste") &&
+      document.querySelectorAll(".fnx-cat-tile-img img").length >= 9;
+    return cards >= 24 && Boolean(search) && hasAll ? cards : null;
   })()`, 8000);
   console.log("6g. COLLECTIONS HUB SEARCH, SORT, PAGINATION & 3D ISO CARDS (PAGE 1):", collectionsOk);
   if (!collectionsOk) throw new Error("Kollektionen-Hub zeigt < 24 Vorlagen oder Sortierung/Pagination fehlt");
@@ -443,13 +481,22 @@ try {
   }
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
 
-  // 6m. Community Hub (/app/community -> Für dich / Top / Empfehlungen / User-Kollektionen / Gespeichert)
+  // 6m. 3D Gadgets Create Route (/app/create/gadgets-3d -> all 14 curated 3D gadgets)
+  await cdp("Page.navigate", { url: `${baseUrl}/app/create/gadgets-3d` }, sessionId);
+  const g3dCards = await waitFor(`(() => {
+    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("In 3D anpassen"));
+    return btns.length >= 14 ? btns.length : null;
+  })()`, 10000);
+  console.log("6m. GADGETS-3D CREATE ROUTE TEMPLATES:", g3dCards);
+  if (!g3dCards) throw new Error("Gadgets-3D Create Route Vorlagen fehlen");
+
+  // 6n. Community Hub (/app/community -> Für dich / Gefolgt / Top / Druck-Galerie / Empfehlungen / Kollektionen / Gespeichert)
   await cdp("Page.navigate", { url: `${baseUrl}/app/community` }, sessionId);
   const commOk = await waitFor(`(() => {
     const t = document.body.innerText;
-    return t.includes("Für dich") && t.includes("Empfehlungen") && t.includes("User-Kollektionen") && t.includes("Gespeichert") ? true : null;
+    return t.includes("Für dich") && t.includes("Gefolgt") && t.includes("Druck-Galerie") && t.includes("Empfehlungen") && t.includes("Kollektionen") && t.includes("Gespeichert") ? true : null;
   })()`, 10000);
-  console.log("6m. COMMUNITY HUB (FÜR DICH / TOP / EMPFEHLUNGEN / KOLLEKTIONEN / GESPEICHERT):", Boolean(commOk));
+  console.log("6n. COMMUNITY HUB (FÜR DICH / GEFOLGT / TOP / DRUCK-GALERIE / EMPFEHLUNGEN / KOLLEKTIONEN / GESPEICHERT):", Boolean(commOk));
   if (!commOk) throw new Error("Community-Hub Tabs fehlen");
 
   // Trigger a draft key and verify logout purges it (F18)

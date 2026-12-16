@@ -215,7 +215,7 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
     return {
       title: `Funkonext Forge · Kostenlose 3D-Druck-Generatoren & ${home.totalAll.toLocaleString("de-DE")} STL/3MF-Vorlagen`,
       description:
-        "100 % kostenlose parametrische 3D-Druck-Plattform für FDM-Drucker: Schilder, Print-in-Place Klappboxen, 8-mm-Klemmbausteine, Maker's Mark Stempel, Ersatzteile & Wechselsysteme direkt im Browser anpassen und als STL/3MF herunterladen.",
+        "100 % kostenlose parametrische 3D-Druck-Plattform für FDM-Drucker: Echte 3D-Gadgets (Würfel, Schachfiguren, Gyro-Fidgets, Signalpfeifen, Einkaufs-Chips mit herausnehmbarem Halter), Schilder, Klappboxen, 8-mm-Klemmbausteine, Stempel & Ersatzteile direkt im Browser anpassen und als STL/3MF herunterladen.",
       canonicalUrl: `${baseUrl}/`,
       robots: "index, follow, max-image-preview:large, max-snippet:-1",
       ogType: "website",
@@ -269,7 +269,7 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
       : `Öffentliche 3D-Druck-Kollektionen (${res.totalAll.toLocaleString("de-DE")} STL/3MF-Vorlagen) · Funkonext Forge`;
     const description = catParam
       ? `Entdecke ${res.total.toLocaleString("de-DE")} kostenlose parametrische 3D-Druck-Vorlagen in der Kategorie ${catParam}. Direkt im Browser anpassen und als druckfertige STL/3MF exportieren.`
-      : `Durchsuche ${res.totalAll.toLocaleString("de-DE")} kostenlose druckfertige 3D-Modelle aus 8 Kategorien: Klappboxen, Klemmbausteine, Stempel, Schilder, Ersatzteile, Wechselsysteme & Sport/Verein.`;
+      : `Durchsuche ${res.totalAll.toLocaleString("de-DE")} kostenlose druckfertige 3D-Modelle aus 9 Kategorien: 3D-Gadgets (Würfel, Schach, Gyro), Klappboxen, Klemmbausteine, Stempel, Schilder, Ersatzteile, Wechselsysteme & Sport/Verein.`;
     const canonicalUrl = catParam
       ? `${baseUrl}/collections?category=${encodeURIComponent(catParam)}`
       : `${baseUrl}/collections`;

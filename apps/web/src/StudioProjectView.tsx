@@ -5,6 +5,7 @@ import { apiRequest } from "./api.js";
 import { LabelsCsvBatchPanel, LabelsParameterPanel } from "./LabelsStudioView.js";
 import { SparePartsFitTestPanel, SparePartsParameterPanel } from "./SparePartsStudioView.js";
 import { SwapTagsParameterPanel } from "./SwapTagsStudioView.js";
+import { GadgetsParameterPanel } from "./GadgetsStudioView.js";
 import {
   BrickBuilderParameterPanel,
   HingeBoxParameterPanel,
@@ -275,6 +276,8 @@ export function StudioProjectView({
             <HingeBoxParameterPanel params={params} onChange={replaceParams} />
           ) : project.moduleId === "brick-builder" ? (
             <BrickBuilderParameterPanel params={params} geometry={geometry} onChange={replaceParams} />
+          ) : project.moduleId === "gadgets-3d" ? (
+            <GadgetsParameterPanel params={params} onChange={replaceParams} />
           ) : project.moduleId === "spare-parts" ? (
             <SparePartsParameterPanel
               params={params}

@@ -4,13 +4,19 @@ import {
   BRICK_BUILDER_MODULE_ID,
   CURATED_BRICK_TEMPLATES,
   CURATED_CRAFT_TEMPLATES,
+  CURATED_GADGET_TEMPLATES,
   CURATED_HINGE_BOX_TEMPLATES,
   CURATED_LABEL_TEMPLATES,
   CURATED_SWAP_TAG_TEMPLATES,
+  DEFAULT_GADGET_PARAMS,
+  GADGETS_3D_MODULE_ID,
   HINGE_BOX_MODULE_ID,
   STAMP_CRAFT_MODULE_ID,
   SWAP_TAGS_MODULE_ID,
   type BrickPlacement,
+  type ChessPieceRole,
+  type CoinStandard,
+  type GadgetCarryMode,
 } from "@funkonext/module-labels";
 import { CURATED_SPARE_PART_TEMPLATES } from "@funkonext/module-spare-parts";
 
@@ -1526,12 +1532,278 @@ function buildSportsClubsCatalog(): VirtualCatalogEntry[] {
   return entries;
 }
 
+function buildGadgets3dCatalog(): VirtualCatalogEntry[] {
+  const entries: VirtualCatalogEntry[] = [];
+  const cat = "3D-Körper & Gadgets";
+  const base = DEFAULT_GADGET_PARAMS;
+  void CURATED_GADGET_TEMPLATES;
+
+  const palettes = [
+    { name: "Casino-Rot", body: "#DC2626", accent: "#F8FAFC", holder: "#1E293B" },
+    { name: "Kobalt-Blau", body: "#2563EB", accent: "#FDE047", holder: "#0F172A" },
+    { name: "Smaragd-Grün", body: "#059669", accent: "#F8FAFC", holder: "#18181B" },
+    { name: "Signal-Orange", body: "#EA580C", accent: "#FFFFFF", holder: "#1E293B" },
+    { name: "Elfenbein-Gold", body: "#F1ECE1", accent: "#D97706", holder: "#1E293B" },
+    { name: "Obsidian-Silber", body: "#1E293B", accent: "#E2E8F0", holder: "#EA580C" },
+  ];
+
+  // 1. Real 6-sided D6 Dice (pips + numerals, standalone + removable snap-cage): 6 sizes × 2 styles × 2 carry × 5 palettes = 120 items
+  const diceSizes = [14, 16, 18, 20, 22, 25];
+  for (const sz of diceSizes) {
+    for (const style of ["pips", "numerals"] as const) {
+      for (const carry of ["removable_holder", "standalone"] as GadgetCarryMode[]) {
+        for (let pi = 0; pi < 5; pi++) {
+          const pal = palettes[pi]!;
+          const p = clone(base);
+          p.gadgetFamily = "dice_d6";
+          p.sizeMm = sz;
+          p.diceStyle = style;
+          p.carryMode = carry;
+          p.inlayAccent = style === "pips";
+          p.materials = { bodyHex: pal.body, accentHex: pal.accent, holderHex: pal.holder };
+          const styleLabel = style === "pips" ? "Augen" : "Ziffern 1–6";
+          const carryLabel = carry === "removable_holder" ? "+ Snap-Käfig" : "Pur";
+          entries.push({
+            slug: `gadget-wuerfel-d6-${sz}mm-${style}-${carry === "removable_holder" ? "kaefig" : "pur"}-${slugify(pal.name)}`,
+            templateId: `cat-g3d-dice-${sz}-${style}-${carry}-${pi}`,
+            moduleId: GADGETS_3D_MODULE_ID,
+            moduleVersion: "1.0.0",
+            title: `Spielwürfel D6 ${sz} mm (${styleLabel} · ${carryLabel} · ${pal.name})`,
+            summary:
+              carry === "removable_holder"
+                ? `Echter ${sz}-mm-Würfel (Gegenseiten = 7) inklusive herausnehmbarem Snap-Fit-Schlüsselkäfig auf Z=0.`
+                : `Echter ${sz}-mm-Spielwürfel (Gegenseiten = 7) mit supportfreien 46°-Kanten – sofort einsatzbereit.`,
+            useCase: "Brettspiele, Reise-Würfel, Tabletop & EDC-Schlüsselanhänger",
+            category: cat,
+            subcategory: "Spielwürfel D6",
+            approximateDimensionsMm: carry === "removable_holder" ? `${sz * 2 + 16} × ${sz + 14} × ${sz} mm` : `${sz} × ${sz} × ${sz} mm`,
+            license: "CC-BY-4.0",
+            parameters: p as unknown as Record<string, unknown>,
+            publishedAt: PUBLISHED_AT,
+          });
+        }
+      }
+    }
+  }
+
+  // 2. Authentic 3D Staunton Chess Pieces (all 6 roles × 3 sizes × 2 carry × 4 editions = 144 items)
+  const chessRoles: Array<{ id: ChessPieceRole; label: string; hMult: number }> = [
+    { id: "pawn", label: "Bauer", hMult: 1.75 },
+    { id: "rook", label: "Turm", hMult: 1.9 },
+    { id: "knight", label: "Springer", hMult: 2.15 },
+    { id: "bishop", label: "Läufer", hMult: 2.25 },
+    { id: "queen", label: "Dame", hMult: 2.5 },
+    { id: "king", label: "König", hMult: 2.85 },
+  ];
+  const chessEditions = [
+    { name: "Turnier-Weiß", body: "#F1ECE1", accent: "#D97706", holder: "#1E293B" },
+    { name: "Turnier-Schwarz", body: "#1E293B", accent: "#F8FAFC", holder: "#EA580C" },
+    { name: "Königsblau", body: "#1D4ED8", accent: "#FDE047", holder: "#0F172A" },
+    { name: "Smaragd-Edition", body: "#0F766E", accent: "#F8FAFC", holder: "#18181B" },
+  ];
+  for (const role of chessRoles) {
+    for (const baseD of [20, 24, 28]) {
+      for (const carry of ["removable_holder", "standalone"] as GadgetCarryMode[]) {
+        for (let ei = 0; ei < chessEditions.length; ei++) {
+          const ed = chessEditions[ei]!;
+          const p = clone(base);
+          p.gadgetFamily = "chess_piece";
+          p.chessRole = role.id;
+          p.sizeMm = baseD;
+          p.carryMode = carry;
+          p.weightPocket = baseD >= 24 && carry === "standalone" ? "coin_1ct" : "none";
+          p.materials = { bodyHex: ed.body, accentHex: ed.accent, holderHex: ed.holder };
+          const approxH = Math.round(baseD * role.hMult);
+          entries.push({
+            slug: `gadget-schach-${role.id}-d${baseD}mm-${carry === "removable_holder" ? "caddy" : "brett"}-${slugify(ed.name)}`,
+            templateId: `cat-g3d-chess-${role.id}-${baseD}-${carry}-${ei}`,
+            moduleId: GADGETS_3D_MODULE_ID,
+            moduleVersion: "1.0.0",
+            title: `Schachfigur ${role.label} Ø ${baseD} mm (${carry === "removable_holder" ? "+ Sockel-Caddy" : "Turnier"} · ${ed.name})`,
+            summary:
+              carry === "removable_holder"
+                ? `Supportfreie 3D-Staunton-Figur (${role.label}) + abnehmbarer Schlüsselanhänger-Sockel zum echten Spielen auf dem Brett.`
+                : `Supportfreie 3D-Staunton-Figur (${role.label}, ca. ${approxH} mm hoch)${baseD >= 24 ? " inkl. 1-Cent-Gewichtstasche im Boden" : ""}.`,
+            useCase: "Komplettes 3D-Schachset, Ersatzfigur, Verein & Reise-Anhänger",
+            category: cat,
+            subcategory: "3D-Schachfiguren",
+            approximateDimensionsMm: carry === "removable_holder" ? `${baseD * 2 + 16} × ${baseD + 14} × ${approxH} mm` : `Ø ${baseD} × ${approxH} mm`,
+            license: "CC-BY-4.0",
+            parameters: p as unknown as Record<string, unknown>,
+            publishedAt: PUBLISHED_AT,
+          });
+        }
+      }
+    }
+  }
+
+  // 3. Shopping Cart Tokens (1€, 2€, 0.50€ × 20 icons × 2 carry = 120 items)
+  const tokenIcons: Array<[string, string]> = [
+    ["heart", "Herz"], ["star", "Stern"], ["paw", "Pfote"], ["bicycle", "Fahrrad"], ["football", "Fußball"],
+    ["leaf", "Blatt"], ["coffee", "Kaffee"], ["music", "Musik"], ["crown", "Krone"], ["bolt", "Blitz"],
+    ["anchor", "Anker"], ["mountain", "Berge"], ["flower", "Blume"], ["sun", "Sonne"], ["home", "Haus"],
+    ["wrench", "Werkzeug"], ["trophy", "Pokal"], ["smile", "Smiley"], ["diamond", "Diamant"], ["shield", "Wappen"],
+  ];
+  const coins: Array<{ id: CoinStandard; label: string; d: number }> = [
+    { id: "eur_1", label: "1 €", d: 23.25 },
+    { id: "eur_2", label: "2 €", d: 25.75 },
+    { id: "eur_50ct", label: "0,50 €", d: 24.25 },
+  ];
+  for (const c of coins) {
+    for (let ii = 0; ii < tokenIcons.length; ii++) {
+      const [iconId, iconLabel] = tokenIcons[ii]!;
+      const pal = palettes[ii % palettes.length]!;
+      for (const carry of ["removable_holder", "standalone"] as GadgetCarryMode[]) {
+        const p = clone(base);
+        p.gadgetFamily = "shopping_token";
+        p.coinStandard = c.id;
+        p.carryMode = carry;
+        p.iconId = iconId;
+        p.monogramText = "";
+        p.inlayAccent = true;
+        p.materials = { bodyHex: pal.body, accentHex: pal.accent, holderHex: pal.holder };
+        entries.push({
+          slug: `gadget-einkaufschip-${c.id}-${iconId}-${carry === "removable_holder" ? "caddy" : "chip"}`,
+          templateId: `cat-g3d-tok-${c.id}-${iconId}-${carry}`,
+          moduleId: GADGETS_3D_MODULE_ID,
+          moduleVersion: "1.0.0",
+          title: `Einkaufswagen-Chip ${c.label} „${iconLabel}“ (${carry === "removable_holder" ? "+ Quick-Release Caddy" : "Einzelchip"})`,
+          summary: `Maßgenauer ${c.label}-Chip (Ø ${c.d} mm) mit 2-Farb-${iconLabel}-Einlage${carry === "removable_holder" ? " und herausdrückbarem Schlüssel-Caddy" : ""}.`,
+          useCase: "Supermarkt-Einkaufswagen, Spind & Schlüsselbund",
+          category: cat,
+          subcategory: "Einkaufswagen-Chips",
+          approximateDimensionsMm: carry === "removable_holder" ? `${Math.round(c.d * 2 + 16)} × ${Math.round(c.d + 12)} × 4,8 mm` : `Ø ${c.d} × 2,3 mm`,
+          license: "CC-BY-4.0",
+          parameters: p as unknown as Record<string, unknown>,
+          publishedAt: PUBLISHED_AT,
+        });
+      }
+    }
+  }
+
+  // 4. Real Working Acoustic Whistles (3 sizes × 8 inscriptions × 2 carry = 48 items)
+  const whistleWords = ["SOS", "SPORT", "TRAIL", "COACH", "CAMP", "HUND", "CREW", "SAFE"];
+  for (const len of [46, 52, 58]) {
+    for (let wi = 0; wi < whistleWords.length; wi++) {
+      const word = whistleWords[wi]!;
+      const pal = palettes[wi % palettes.length]!;
+      for (const carry of ["removable_holder", "standalone"] as GadgetCarryMode[]) {
+        const p = clone(base);
+        p.gadgetFamily = "whistle";
+        p.sizeMm = len;
+        p.whistleWidthMm = len >= 56 ? 20 : 18;
+        p.carryMode = carry;
+        p.monogramText = word;
+        p.materials = { bodyHex: pal.body, accentHex: pal.accent, holderHex: pal.holder };
+        entries.push({
+          slug: `gadget-signalpfeife-${len}mm-${slugify(word)}-${carry === "removable_holder" ? "holster" : "pur"}`,
+          templateId: `cat-g3d-wh-${len}-${wi}-${carry}`,
+          moduleId: GADGETS_3D_MODULE_ID,
+          moduleVersion: "1.0.0",
+          title: `3D-Signalpfeife „${word}“ ${len} mm (${carry === "removable_holder" ? "+ Snap-Clip" : "Mit Öse"})`,
+          summary: `Kugellose FDM-Akustikpfeife (${len} mm, 45°-Labium) mit Gravur „${word}“ – flach auf der Seite supportfrei druckbar.`,
+          useCase: "Wandern, Sport, Hundetraining, Outdoor & Sicherheit",
+          category: cat,
+          subcategory: "3D-Signalpfeifen",
+          approximateDimensionsMm: `${len} × 24 × ${p.whistleWidthMm} mm`,
+          license: "CC-BY-4.0",
+          parameters: p as unknown as Record<string, unknown>,
+          publishedAt: PUBLISHED_AT,
+        });
+      }
+    }
+  }
+
+  // 5. Print-in-Place 3D Gyro Fidgets (2 & 3 rings × 3 sizes × 5 icons × 2 carry = 60 items)
+  const gyroIcons: Array<[string, string]> = [
+    ["bolt", "Blitz"], ["star", "Stern"], ["diamond", "Diamant"], ["sun", "Sonne"], ["smile", "Smiley"],
+  ];
+  for (const rc of [2, 3] as const) {
+    for (const od of [38, 44, 52]) {
+      for (let gi = 0; gi < gyroIcons.length; gi++) {
+        const [ic, icLabel] = gyroIcons[gi]!;
+        const pal = palettes[(gi + rc) % palettes.length]!;
+        for (const carry of ["removable_holder", "standalone"] as GadgetCarryMode[]) {
+          const p = clone(base);
+          p.gadgetFamily = "gyro_fidget";
+          p.ringCount = rc;
+          p.sizeMm = od;
+          p.gyroHeightMm = od >= 50 ? 13 : 11;
+          p.gyroClearanceMm = 0.38;
+          p.carryMode = carry;
+          p.iconId = ic;
+          p.inlayAccent = true;
+          p.materials = { bodyHex: pal.body, accentHex: pal.accent, holderHex: pal.holder };
+          entries.push({
+            slug: `gadget-gyro-fidget-${rc}ring-d${od}mm-${ic}-${carry === "removable_holder" ? "clip" : "pur"}`,
+            templateId: `cat-g3d-gyro-${rc}-${od}-${ic}-${carry}`,
+            moduleId: GADGETS_3D_MODULE_ID,
+            moduleVersion: "1.0.0",
+            title: `Print-in-Place Gyro-Fidget ${rc} Ringe Ø ${od} mm „${icLabel}“ (${carry === "removable_holder" ? "+ C-Clip" : "Desk"})`,
+            summary: `${rc} ineinander gelagerte Kugel-Ringe (0,38 mm Spiel) sofort drehbar ab Druckbett${carry === "removable_holder" ? " inkl. abnehmbarem Schlüssel-C-Clip" : ""}.`,
+            useCase: "Fidget, Konzentration, Schreibtisch & Mitnehm-Gadget",
+            category: cat,
+            subcategory: "Print-in-Place Gyro-Fidgets",
+            approximateDimensionsMm: carry === "removable_holder" ? `${od * 2 + 16} × ${od + 12} × ${p.gyroHeightMm} mm` : `Ø ${od} × ${p.gyroHeightMm} mm`,
+            license: "CC-BY-4.0",
+            parameters: p as unknown as Record<string, unknown>,
+            publishedAt: PUBLISHED_AT,
+          });
+        }
+      }
+    }
+  }
+
+  // 6. Pocket Smartphone Stands & Cable Winders (3 slots × 2 tilts × 4 editions × 2 carry = 48 items)
+  const standEditions = [
+    { name: "Desk-Blau", text: "DESK", body: "#2563EB", holder: "#18181B" },
+    { name: "Reise-Orange", text: "TRIP", body: "#EA580C", holder: "#1E293B" },
+    { name: "Studio-Graphit", text: "PRO", body: "#334155", holder: "#F97316" },
+    { name: "Wald-Grün", text: "CAMP", body: "#059669", holder: "#1E293B" },
+  ];
+  for (const slot of [10, 12, 14]) {
+    for (const tilt of [60, 68]) {
+      for (let si = 0; si < standEditions.length; si++) {
+        const ed = standEditions[si]!;
+        for (const carry of ["removable_holder", "standalone"] as GadgetCarryMode[]) {
+          const p = clone(base);
+          p.gadgetFamily = "pocket_stand";
+          p.sizeMm = slot >= 14 ? 68 : 64;
+          p.slotWidthMm = slot;
+          p.tiltAngleDeg = tilt;
+          p.carryMode = carry;
+          p.monogramText = ed.text;
+          p.materials = { bodyHex: ed.body, accentHex: "#F8FAFC", holderHex: ed.holder };
+          entries.push({
+            slug: `gadget-handystaender-${slot}mm-${tilt}deg-${slugify(ed.name)}-${carry === "removable_holder" ? "sleeve" : "pur"}`,
+            templateId: `cat-g3d-st-${slot}-${tilt}-${si}-${carry}`,
+            moduleId: GADGETS_3D_MODULE_ID,
+            moduleVersion: "1.0.0",
+            title: `Taschen-Handyständer ${slot} mm Schlitz (${tilt}° · ${ed.name}${carry === "removable_holder" ? " + Schlüssel-Sleeve" : ""})`,
+            summary: `Kompakter 3D-Smartphone-Ständer mit ${slot} mm Hüllen-Aufnahme, Kabelwickler-Kerbe & ${tilt}° Blickwinkel – supportfrei auf der Seite gedruckt.`,
+            useCase: "Bahnreise, Schreibtisch, Video-Calls & USB-C-Kabelwickler",
+            category: cat,
+            subcategory: "Handyständer & Kabelwickler",
+            approximateDimensionsMm: `${p.sizeMm} × 30 × 14 mm`,
+            license: "CC-BY-4.0",
+            parameters: p as unknown as Record<string, unknown>,
+            publishedAt: PUBLISHED_AT,
+          });
+        }
+      }
+    }
+  }
+
+  return entries;
+}
+
 /**
- * Builds and caches the complete 4,700+ real printable collection catalog (>= 500 per category across 8 categories).
+ * Builds and caches the complete 5,300+ real printable collection catalog (>= 500 per category across 9 categories).
  */
 export function getParametricCatalogLibrary(): VirtualCatalogEntry[] {
   if (cachedLibrary) return cachedLibrary;
   cachedLibrary = [
+    ...buildGadgets3dCatalog(),
     ...buildLabelsCatalog(),
     ...buildSparePartsCatalog(),
     ...buildSwapTagsCatalog(),

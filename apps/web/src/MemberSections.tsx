@@ -274,18 +274,33 @@ export function MemberPublicProfileView({
   }
   if (!data) return <Card>Mitgliederprofil wird geladen …</Card>;
 
-  const { member, stats, posts } = data;
+  const { member, stats, posts, followedByMe } = data;
+  const collections: any[] = data.collections || [];
+  const makes: any[] = data.makes || [];
   const isOwn = member.id === currentUserId;
+
+  const handleToggleFollow = async () => {
+    try {
+      await apiRequest(`/community/makers/${encodeURIComponent(member.id)}/follow`, { method: "POST" });
+      await load();
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
 
   return (
     <div style={{ display: "grid", gap: 18 }}>
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
         <Button size="sm" onClick={() => onNavigate("/app/community")}>← Zur Community</Button>
-        {isOwn && (
+        {isOwn ? (
           <div style={{ display: "flex", gap: 8 }}>
             <Button size="sm" onClick={() => onNavigate("/app/profile")}>Profil bearbeiten</Button>
             <Button size="sm" variant="primary" onClick={() => onNavigate("/app/profile?tab=share")}>+ Projekt teilen</Button>
           </div>
+        ) : (
+          <Button size="sm" variant={followedByMe ? "default" : "primary"} onClick={handleToggleFollow}>
+            {followedByMe ? "✓ Gefolgt" : "+ Maker folgen"}
+          </Button>
         )}
       </div>
 
@@ -314,15 +329,23 @@ export function MemberPublicProfileView({
           </div>
 
           <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
-            <div className="fnx-feature-tile" style={{ minWidth: 112, textAlign: "center" }}>
-              <div className="fnx-tabular" style={{ fontSize: 22, fontWeight: 800 }}>{stats.publishedCount}</div>
-              <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>Geteilte Projekte</div>
+            <div className="fnx-feature-tile" style={{ minWidth: 96, textAlign: "center" }}>
+              <div className="fnx-tabular" style={{ fontSize: 22, fontWeight: 800 }}>{stats.followersCount ?? 0}</div>
+              <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>Follower</div>
             </div>
-            <div className="fnx-feature-tile" style={{ minWidth: 112, textAlign: "center" }}>
+            <div className="fnx-feature-tile" style={{ minWidth: 96, textAlign: "center" }}>
+              <div className="fnx-tabular" style={{ fontSize: 22, fontWeight: 800 }}>{stats.publishedCount}</div>
+              <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>Modelle</div>
+            </div>
+            <div className="fnx-feature-tile" style={{ minWidth: 96, textAlign: "center" }}>
+              <div className="fnx-tabular" style={{ fontSize: 22, fontWeight: 800 }}>{stats.makesCount ?? 0}</div>
+              <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>🖨️ Makes</div>
+            </div>
+            <div className="fnx-feature-tile" style={{ minWidth: 96, textAlign: "center" }}>
               <div className="fnx-tabular" style={{ fontSize: 22, fontWeight: 800 }}>{stats.totalLikes}</div>
               <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>♥ Likes</div>
             </div>
-            <div className="fnx-feature-tile" style={{ minWidth: 112, textAlign: "center" }}>
+            <div className="fnx-feature-tile" style={{ minWidth: 96, textAlign: "center" }}>
               <div className="fnx-tabular" style={{ fontSize: 22, fontWeight: 800 }}>{stats.totalRemixes}</div>
               <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>Remixe</div>
             </div>
@@ -344,7 +367,13 @@ export function MemberPublicProfileView({
           <div className="fnx-grid fnx-grid-2">
             {posts.map((p: any) => (
               <Card key={p.id} className="fnx-card--interactive">
-                {p.coverImageUrl && <img className="fnx-cover-photo" src={p.coverImageUrl} alt={`Druckfoto: ${p.title}`} loading="lazy" />}
+                {p.coverImageUrl ? (
+                  <img className="fnx-cover-photo" src={p.coverImageUrl} alt={`Druckfoto: ${p.title}`} loading="lazy" />
+                ) : p.thumbnailUrl ? (
+                  <div className="fnx-preview-box" style={{ marginBottom: 10 }}>
+                    <img src={p.thumbnailUrl} alt={`3D-Vorschau: ${p.title}`} loading="lazy" decoding="async" />
+                  </div>
+                ) : null}
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
                   <Badge>{p.moduleId}</Badge>
                   <Badge tone="neutral">{p.category}</Badge>
@@ -390,6 +419,51 @@ export function MemberPublicProfileView({
           </div>
         )}
       </section>
+
+      {collections.length > 0 && (
+        <section style={{ display: "grid", gap: 12 }}>
+          <h2 style={{ margin: 0 }}>📚 Öffentliche Kollektionen ({collections.length})</h2>
+          <div className="fnx-grid fnx-grid-3">
+            {collections.map((c: any) => (
+              <Card key={c.id}>
+                <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+                  <Badge>{c.category}</Badge>
+                  <Badge tone="ok">{c.itemCount} Modelle</Badge>
+                </div>
+                <h3 style={{ margin: "0 0 4px", fontSize: 16 }}>{c.title}</h3>
+                <p style={{ margin: "0 0 8px", fontSize: 13, color: "var(--fnx-text-muted)" }}>{c.description || "Kuratierte Sammlung."}</p>
+                <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>♥ {c.likesCount} · 🔖 {c.savesCount}</div>
+              </Card>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {makes.length > 0 && (
+        <section style={{ display: "grid", gap: 12 }}>
+          <h2 style={{ margin: 0 }}>🖨️ Nachdrucke / Makes ({makes.length})</h2>
+          <div className="fnx-grid fnx-grid-3">
+            {makes.map((mk: any) => (
+              <Card key={mk.id}>
+                {mk.photoUrl ? (
+                  <img className="fnx-cover-photo" src={mk.photoUrl} alt={`Druckfoto: ${mk.targetTitle}`} loading="lazy" />
+                ) : mk.targetThumbnailUrl ? (
+                  <div className="fnx-preview-box" style={{ marginBottom: 8 }}>
+                    <img src={mk.targetThumbnailUrl} alt={mk.targetTitle} loading="lazy" />
+                  </div>
+                ) : null}
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
+                  <Badge tone={mk.fitRating === "perfect" ? "ok" : "warn"}>{mk.fitRating === "perfect" ? "✓ Passt perfekt" : mk.fitRating}</Badge>
+                  <Badge>{mk.materialName} · {mk.nozzleMm} mm</Badge>
+                </div>
+                <h4 style={{ margin: "0 0 4px" }}>{mk.targetTitle}</h4>
+                <div style={{ fontSize: 12.5, color: "var(--fnx-text-muted)" }}>Drucker: {mk.printerName}</div>
+                {mk.printNote && <p style={{ margin: "6px 0 0", fontSize: 13, color: "var(--fnx-text-muted)" }}>{mk.printNote}</p>}
+              </Card>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

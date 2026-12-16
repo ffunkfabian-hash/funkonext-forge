@@ -154,6 +154,21 @@ export const CONNECTOR_REGISTRY: Record<string, ConnectorInterfaceSpec> = {
     calibrationFixtureHint: "2×2-Kalibrierpaar (männlich + weiblich) in X/Y-Orientierung drucken und Klemmkraft prüfen.",
     nonSupportedLoadCases: "Eigenes konfigurierbares 8-mm-System; kein Spielzeugzertifikat (EN 71) und keine garantierte Fremdmarken-Kompatibilität.",
   },
+  "fnx.conn.gadget-snap-cage@1.0.0": {
+    id: "fnx.conn.gadget-snap-cage",
+    version: "1.0.0",
+    title: "Herausnehmbarer 3D-Gadget-Snap-Halter & Würfelkäfig",
+    matingKind: "male_female",
+    coordinateConvention: "RH_Z_UP_MM",
+    clearanceKind: "normal_per_side",
+    defaultClearanceMm: 0.3,
+    clearanceRangeMm: [0.18, 0.5],
+    nominalDimensionsMm: { wallThicknessMm: 2.4, retentionLipMm: 0.45, flexSlotWidthMm: 1.2, keyringHoleDiameterMm: 6.0 },
+    recommendedMaterials: ["PETG", "PLA"],
+    hasCalibrationFixture: true,
+    calibrationFixtureHint: "Bei Bedarf zuerst „Nur Halter“ (holder_only) drucken und Einrastkraft am Objekt prüfen.",
+    nonSupportedLoadCases: "Alltags-Schlüsselanhänger-Caddy für leichte 3D-Gadgets; nicht für Sicherheits- oder Schwerlasten.",
+  },
 };
 
 export function listConnectorSpecs(): ConnectorInterfaceSpec[] {

@@ -684,6 +684,53 @@ export const CORE_MIGRATIONS: Migration[] = [
       ALTER TABLE user_collections ADD COLUMN moderation_reason TEXT NOT NULL DEFAULT '';
     `,
   },
+  {
+    id: "008_community_social_makes_follows",
+    sql: `
+      CREATE TABLE IF NOT EXISTS user_follows (
+        follower_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        followee_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (follower_id, followee_id),
+        CHECK (follower_id != followee_id)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_user_follows_followee ON user_follows(followee_id);
+
+      CREATE TABLE IF NOT EXISTS community_makes (
+        id TEXT PRIMARY KEY,
+        author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        target_type TEXT NOT NULL CHECK (target_type IN ('catalog_model','community_post')),
+        target_id TEXT NOT NULL,
+        printer_name TEXT NOT NULL DEFAULT 'Bambu Lab A1 mini',
+        material_name TEXT NOT NULL DEFAULT 'PLA',
+        nozzle_mm REAL NOT NULL DEFAULT 0.4,
+        fit_rating TEXT NOT NULL CHECK (fit_rating IN ('perfect','slightly_tight','slightly_loose','needs_tuning')) DEFAULT 'perfect',
+        print_note TEXT NOT NULL DEFAULT '',
+        photo_url TEXT NOT NULL DEFAULT '',
+        moderation_status TEXT NOT NULL CHECK (moderation_status IN ('approved','hidden')) DEFAULT 'approved',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_community_makes_target ON community_makes(target_type, target_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_community_makes_author ON community_makes(author_id, created_at DESC);
+
+      CREATE TABLE IF NOT EXISTS community_reports_v3 (
+        id TEXT PRIMARY KEY,
+        reporter_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        target_type TEXT NOT NULL CHECK (target_type IN ('post','comment','profile','collection','catalog_model','make')),
+        target_id TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        details TEXT NOT NULL DEFAULT '',
+        case_id TEXT,
+        created_at TEXT NOT NULL
+      );
+      INSERT INTO community_reports_v3 (id, reporter_id, target_type, target_id, reason, details, case_id, created_at)
+      SELECT id, reporter_id, target_type, target_id, reason, details, case_id, created_at FROM community_reports;
+      DROP TABLE community_reports;
+      ALTER TABLE community_reports_v3 RENAME TO community_reports;
+    `,
+  },
 ];
 
 export class ForgeDatabase {
