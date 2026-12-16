@@ -1,0 +1,643 @@
+import React from "react";
+import { Button } from "@funkonext/ui/primitives";
+
+export interface CategoryMeta {
+  icon: string;
+  color: string;
+  shortTag: string;
+  description: string;
+}
+
+export const CATEGORY_META: Record<string, CategoryMeta> = {
+  "3D-Körper & Gadgets": {
+    icon: "🎲",
+    color: "#ef4444",
+    shortTag: "Gadgets & 3D",
+    description:
+      "Spielwürfel D6, alle 6 Staunton-Schachfiguren, Einkaufs-Chips, Signalpfeifen, Print-in-Place Gyro-Fidgets & Handyständer — optional mit herausnehmbarem Halter.",
+  },
+  "Beschriftungen & Schilder": {
+    icon: "🏷️",
+    color: "#3b82f6",
+    shortTag: "Schilder & QR",
+    description:
+      "Türschilder, Werkstatt-Etiketten, Raumnummern, Anhänger, Einsteck- & Tischschilder sowie Schablonen mit QR-Code & Mehrfarb-Einlagen.",
+  },
+  "Kleine Ersatzteile": {
+    icon: "⚙️",
+    color: "#64748b",
+    shortTag: "Ersatzteile",
+    description:
+      "Maßhaltige Kappen, Hülsen, Stopfen, Möbelfüße, Distanzstücke, D-Wellen-Drehknöpfe & Bügelgriffe mit Passproben-System.",
+  },
+  "Steck- & Wechselsysteme": {
+    icon: "🧩",
+    color: "#f97316",
+    shortTag: "Wechselsystem",
+    description:
+      "Pilzkopfverschluss (Dual-Lock), 45°-Schwalbenschwanz, Schlüsselloch-Bajonett & Neodym-Magnet — ein Träger, unzählige Wechselmotive.",
+  },
+  "Stempel, Walzen & Craft": {
+    icon: "🎨",
+    color: "#a855f7",
+    shortTag: "Stempel & Craft",
+    description:
+      "Maker's Mark Handstempel, Struktur- & Musterwalzen, Prägeordner inkl. 2D-Plotter-SVG/DXF, Plätzchen- & Knet-Klappformen sowie Frei/Besetzt-Schiebeschilder.",
+  },
+  "Garten, Pflanzen & Barista": {
+    icon: "🌱",
+    color: "#10b981",
+    shortTag: "Garten & Barista",
+    description:
+      "Wetterfeste Kräuter-, Gemüse- & Hochbeet-Steckschilder mit Symbolen sowie Kakaopulver- & Cappuccino-Schablonen.",
+  },
+  "Hinge Boxes (Klappboxen)": {
+    icon: "📦",
+    color: "#6366f1",
+    shortTag: "Klappboxen",
+    description:
+      "Supportfreie Print-in-Place Klappboxen in 6 Formen (Klassik, Herz, Rund, Sechseck, Puzzle, Bonbon) mit Fächern, SD-Einsatz & 7-Tage-Box.",
+  },
+  "Klemmbausteine & Sets": {
+    icon: "🧱",
+    color: "#eab308",
+    shortTag: "Klemmbausteine",
+    description:
+      "Parametrisches 8-mm-Noppenstein-System: Basissteine, Platten, Fliesen, Dachschrägen, Technic-Steine, 2×2-Kalibrierpaar & komplette Bausets.",
+  },
+  "Sport, Verein & Fan-Wappen": {
+    icon: "🏆",
+    color: "#16a34a",
+    shortTag: "Sport & Verein",
+    description:
+      "Vereinsfarben-Podeste, Fan-Stiftehalter, Trikotnummern-Fliesen, Kapitäns-Tags & freie Sport-Wappen (CC0-Symbole, frei anpassbar).",
+  },
+};
+
+export function getCategoryMeta(categoryName: string): CategoryMeta {
+  return (
+    CATEGORY_META[categoryName] || {
+      icon: "📦",
+      color: "#ea580c",
+      shortTag: "3D-Vorlage",
+      description: "Parametrische 3D-Druck-Vorlagen direkt im Browser anpassbar.",
+    }
+  );
+}
+
+export type CatalogSortKey = "for_you" | "top" | "popular" | "newest";
+export type CatalogViewMode = "grid" | "list";
+
+export interface CategorySummary {
+  name: string;
+  count: number;
+  sampleSlug?: string;
+  sampleThumbnailUrl?: string;
+}
+
+export interface CatalogModelItem {
+  slug: string;
+  title: string;
+  summary: string;
+  category: string;
+  subcategory?: string;
+  approximateDimensionsMm: string;
+  thumbnailUrl?: string;
+  likesCount?: number;
+  likedByMe?: boolean;
+  savedByMe?: boolean;
+}
+
+export function DiscoveryToolbar({
+  showSortTabs = true,
+  sort,
+  onSortChange,
+  search,
+  onSearchChange,
+  searchPlaceholder,
+  searchAriaLabel,
+  categories,
+  selectedCategory,
+  onCategoryChange,
+  categoryAriaLabel,
+  allCategoryLabel,
+  randomBusy,
+  onRandomClick,
+  randomLabel = "🎲 Zufällig",
+  viewMode,
+  onViewModeChange,
+  extraRight,
+}: {
+  showSortTabs?: boolean;
+  sort?: CatalogSortKey;
+  onSortChange?: (next: CatalogSortKey) => void;
+  search: string;
+  onSearchChange: (next: string) => void;
+  searchPlaceholder: string;
+  searchAriaLabel: string;
+  categories?: CategorySummary[];
+  selectedCategory?: string;
+  onCategoryChange?: (next: string) => void;
+  categoryAriaLabel?: string;
+  allCategoryLabel?: string;
+  randomBusy: boolean;
+  onRandomClick: () => void;
+  randomLabel?: string;
+  viewMode: CatalogViewMode;
+  onViewModeChange: (next: CatalogViewMode) => void;
+  extraRight?: React.ReactNode;
+}) {
+  const viewToggle = (
+    <div className="fnx-view-toggle" role="group" aria-label="Ansicht umschalten">
+      <button
+        type="button"
+        className={`fnx-view-btn${viewMode === "grid" ? " is-active" : ""}`}
+        aria-pressed={viewMode === "grid"}
+        onClick={() => onViewModeChange("grid")}
+      >
+        ⊞ Kacheln
+      </button>
+      <button
+        type="button"
+        className={`fnx-view-btn${viewMode === "list" ? " is-active" : ""}`}
+        aria-pressed={viewMode === "list"}
+        onClick={() => onViewModeChange("list")}
+      >
+        ☰ Liste
+      </button>
+    </div>
+  );
+
+  const randomBtn = (
+    <button
+      type="button"
+      className="fnx-random-pill"
+      disabled={randomBusy}
+      onClick={onRandomClick}
+    >
+      {randomBusy ? "🎲 Würfle …" : randomLabel}
+    </button>
+  );
+
+  if (showSortTabs && sort && onSortChange) {
+    return (
+      <div className="fnx-discovery-bar fnx-discovery-bar--two-tier" role="region" aria-label="Filter, Suche und Darstellung">
+        <div className="fnx-discovery-row">
+          <div className="fnx-seg-tabs" role="tablist" aria-label="Sortierung">
+            {(
+              [
+                ["for_you", "✨ Für dich"],
+                ["top", "🔥 Top"],
+                ["popular", "⭐ Beliebt"],
+                ["newest", "🆕 Neuste"],
+              ] as const
+            ).map(([sKey, sLabel]) => (
+              <button
+                key={sKey}
+                type="button"
+                role="tab"
+                aria-selected={sort === sKey}
+                className={`fnx-seg-tab${sort === sKey ? " is-active" : ""}`}
+                onClick={() => onSortChange(sKey)}
+              >
+                {sLabel}
+              </button>
+            ))}
+          </div>
+          <div className="fnx-discovery-controls">
+            {randomBtn}
+            {extraRight}
+            {viewToggle}
+          </div>
+        </div>
+
+        <div className="fnx-discovery-row fnx-discovery-row--secondary">
+          <div className="fnx-search-box">
+            <span className="fnx-search-box-icon" aria-hidden="true">🔍</span>
+            <input
+              type="search"
+              placeholder={searchPlaceholder}
+              aria-label={searchAriaLabel}
+              value={search}
+              onChange={(e) => onSearchChange(e.target.value)}
+            />
+          </div>
+
+          {categories && onCategoryChange && (
+            <select
+              className="fnx-select fnx-cat-select"
+              aria-label={categoryAriaLabel || "Kategorie filtern"}
+              value={selectedCategory ?? "all"}
+              onChange={(e) => onCategoryChange(e.target.value)}
+            >
+              <option value="all">{allCategoryLabel || `Alle ${categories.length || 9} Kategorien`}</option>
+              {categories.map((cat) => (
+                <option key={cat.name} value={cat.name}>
+                  {getCategoryMeta(cat.name).icon} {cat.name} ({cat.count})
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="fnx-discovery-bar" role="region" aria-label="Filter, Suche und Darstellung">
+      <div className="fnx-search-box">
+        <span className="fnx-search-box-icon" aria-hidden="true">🔍</span>
+        <input
+          type="search"
+          placeholder={searchPlaceholder}
+          aria-label={searchAriaLabel}
+          value={search}
+          onChange={(e) => onSearchChange(e.target.value)}
+        />
+      </div>
+
+      {categories && onCategoryChange && (
+        <select
+          className="fnx-select fnx-cat-select"
+          aria-label={categoryAriaLabel || "Kategorie filtern"}
+          value={selectedCategory ?? "all"}
+          onChange={(e) => onCategoryChange(e.target.value)}
+        >
+          <option value="all">{allCategoryLabel || `Alle ${categories.length || 9} Kategorien`}</option>
+          {categories.map((cat) => (
+            <option key={cat.name} value={cat.name}>
+              {getCategoryMeta(cat.name).icon} {cat.name} ({cat.count})
+            </option>
+          ))}
+        </select>
+      )}
+
+      {randomBtn}
+      {extraRight}
+      <div style={{ marginLeft: "auto" }}>{viewToggle}</div>
+    </div>
+  );
+}
+
+export function CollectionCategoryView({
+  categories,
+  viewMode,
+  onSelectCategory,
+}: {
+  categories: CategorySummary[];
+  viewMode: CatalogViewMode;
+  onSelectCategory: (name: string) => void;
+}) {
+  if (viewMode === "list") {
+    return (
+      <div className="fnx-model-list" aria-label="Kollektionen als Liste">
+        {categories.map((cat) => {
+          const meta = getCategoryMeta(cat.name);
+          const thumb = cat.sampleThumbnailUrl || "/api/v1/public/collections/hinge-box-klassisch/thumbnail.png?v=v5";
+          return (
+            <article
+              key={cat.name}
+              role="button"
+              tabIndex={0}
+              className="fnx-model-row fnx-card--interactive fnx-collection-card"
+              style={{ cursor: "pointer", ["--fnx-cat-color" as string]: meta.color }}
+              onClick={() => onSelectCategory(cat.name)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onSelectCategory(cat.name);
+                }
+              }}
+            >
+              <div className="fnx-model-row-thumb">
+                <img src={thumb} alt={`Beispielbild ${cat.name}`} loading="lazy" decoding="async" />
+              </div>
+              <div className="fnx-model-row-body">
+                <div className="fnx-tile-eyebrow">
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "var(--fnx-text)" }}>
+                    <span className="fnx-cat-dot" aria-hidden="true" />
+                    <span>{meta.icon}</span>
+                    <span className="fnx-tabular">{cat.count.toLocaleString("de-DE")} Modelle</span>
+                  </span>
+                  <span className="fnx-tile-dims">STL · 3MF · Supportfrei</span>
+                </div>
+                <h2 className="fnx-tile-title" style={{ fontSize: 18 }}>{cat.name}</h2>
+                <p className="fnx-tile-desc">{meta.description}</p>
+              </div>
+              <div className="fnx-model-row-actions">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectCategory(cat.name);
+                  }}
+                >
+                  Kollektion öffnen →
+                </Button>
+                <span className="fnx-tile-meta-tag">Kostenlos anpassbar</span>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <div className="fnx-tile-grid" aria-label="Kollektionen als Kacheln">
+      {categories.map((cat) => {
+        const meta = getCategoryMeta(cat.name);
+        const thumb = cat.sampleThumbnailUrl || "/api/v1/public/collections/hinge-box-klassisch/thumbnail.png?v=v5";
+        return (
+          <article
+            key={cat.name}
+            role="button"
+            tabIndex={0}
+            className="fnx-tile fnx-collection-tile fnx-card--interactive fnx-collection-card"
+            style={{ cursor: "pointer", ["--fnx-cat-color" as string]: meta.color }}
+            onClick={() => onSelectCategory(cat.name)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onSelectCategory(cat.name);
+              }
+            }}
+          >
+            <div className="fnx-tile-media">
+              <img src={thumb} alt={`Beispielbild ${cat.name}`} loading="lazy" decoding="async" />
+              <div className="fnx-media-overlay">
+                <span className="fnx-glass-pill">
+                  <span className="fnx-cat-dot" aria-hidden="true" />
+                  {meta.icon} {meta.shortTag}
+                </span>
+                <span className="fnx-glass-pill fnx-glass-pill--accent fnx-tabular">
+                  {cat.count.toLocaleString("de-DE")} Modelle
+                </span>
+              </div>
+            </div>
+            <div className="fnx-tile-body">
+              <h2 className="fnx-tile-title">{cat.name}</h2>
+              <p className="fnx-tile-desc">{meta.description}</p>
+              <div className="fnx-tile-footer">
+                <span className="fnx-tile-meta-tag">Kostenlos · STL &amp; 3MF</span>
+                <span className="fnx-tile-cta-arrow">Entdecken →</span>
+              </div>
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
+export function CatalogModelsView({
+  items,
+  viewMode,
+  isMember,
+  showFullMemberActions = false,
+  onOpenModel,
+  onToggleLike,
+  onToggleSave,
+  onAddToCollection,
+  onReport,
+}: {
+  items: CatalogModelItem[];
+  viewMode: CatalogViewMode;
+  isMember: boolean;
+  showFullMemberActions?: boolean;
+  onOpenModel: (slug: string) => void;
+  onToggleLike: (slug: string) => void;
+  onToggleSave: (slug: string) => void;
+  onAddToCollection?: (item: CatalogModelItem) => void;
+  onReport?: (item: CatalogModelItem) => void;
+}) {
+  if (viewMode === "list") {
+    return (
+      <div className="fnx-model-list">
+        {items.map((c) => {
+          const meta = getCategoryMeta(c.category);
+          const thumb = c.thumbnailUrl || `/api/v1/public/collections/${encodeURIComponent(c.slug)}/thumbnail.png?v=v5`;
+          return (
+            <article
+              key={c.slug}
+              className="fnx-model-row fnx-card--interactive"
+              style={{ ["--fnx-cat-color" as string]: meta.color }}
+            >
+              <div className="fnx-model-row-thumb" onClick={() => onOpenModel(c.slug)}>
+                <img src={thumb} alt={`3D-Vorschau: ${c.title}`} loading="lazy" decoding="async" />
+              </div>
+              <div className="fnx-model-row-body">
+                <div className="fnx-tile-eyebrow">
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    <span className="fnx-cat-dot" aria-hidden="true" />
+                    <span>{c.subcategory || c.category}</span>
+                  </span>
+                  <span className="fnx-tile-dims fnx-tabular">{c.approximateDimensionsMm}</span>
+                </div>
+                <h3
+                  className="fnx-tile-title"
+                  style={{ cursor: "pointer" }}
+                  onClick={() => onOpenModel(c.slug)}
+                >
+                  {c.title}
+                </h3>
+                <p className="fnx-tile-desc">{c.summary}</p>
+              </div>
+              <div className="fnx-model-row-actions">
+                <Button size="sm" variant="primary" onClick={() => onOpenModel(c.slug)}>
+                  3D &amp; Anpassen
+                </Button>
+                <div className="fnx-model-row-subactions">
+                  <button
+                    type="button"
+                    className={`fnx-icon-action${c.likedByMe ? " is-active" : ""}`}
+                    title="Gefällt mir"
+                    aria-label={`Gefällt mir (${c.likesCount || 0})`}
+                    aria-pressed={Boolean(c.likedByMe)}
+                    onClick={() => onToggleLike(c.slug)}
+                  >
+                    ♥ <span className="fnx-tabular">{c.likesCount || 0}</span>
+                  </button>
+                  {isMember && (
+                    <button
+                      type="button"
+                      className={`fnx-icon-action${c.savedByMe ? " is-active" : ""}`}
+                      title="In Merkliste speichern"
+                      aria-label="In Merkliste speichern"
+                      aria-pressed={Boolean(c.savedByMe)}
+                      onClick={() => onToggleSave(c.slug)}
+                    >
+                      {c.savedByMe ? "🔖" : "☆"}
+                    </button>
+                  )}
+                  {isMember && showFullMemberActions && onAddToCollection && (
+                    <button
+                      type="button"
+                      className="fnx-icon-action"
+                      title="In eigene Kollektion aufnehmen"
+                      aria-label="In eigene Kollektion aufnehmen"
+                      onClick={() => onAddToCollection(c)}
+                    >
+                      ➕
+                    </button>
+                  )}
+                  {isMember && showFullMemberActions && onReport && (
+                    <button
+                      type="button"
+                      className="fnx-icon-action"
+                      title="Verstoß melden"
+                      aria-label="Verstoß melden"
+                      onClick={() => onReport(c)}
+                    >
+                      🚩
+                    </button>
+                  )}
+                </div>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <div className="fnx-tile-grid">
+      {items.map((c) => {
+        const meta = getCategoryMeta(c.category);
+        const thumb = c.thumbnailUrl || `/api/v1/public/collections/${encodeURIComponent(c.slug)}/thumbnail.png?v=v5`;
+        return (
+          <article
+            key={c.slug}
+            className="fnx-tile fnx-card--interactive"
+            style={{ ["--fnx-cat-color" as string]: meta.color }}
+          >
+            <div className="fnx-tile-media" onClick={() => onOpenModel(c.slug)}>
+              <img src={thumb} alt={`3D-Vorschau: ${c.title}`} loading="lazy" decoding="async" />
+              <div className="fnx-media-overlay">
+                <span className="fnx-glass-pill">
+                  <span className="fnx-cat-dot" aria-hidden="true" />
+                  {c.subcategory || meta.shortTag}
+                </span>
+                <button
+                  type="button"
+                  className={`fnx-glass-like${c.likedByMe ? " is-liked" : ""}`}
+                  title="Gefällt mir"
+                  aria-label={`Gefällt mir (${c.likesCount || 0})`}
+                  aria-pressed={Boolean(c.likedByMe)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleLike(c.slug);
+                  }}
+                >
+                  ♥ <span className="fnx-tabular">{c.likesCount || 0}</span>
+                </button>
+              </div>
+            </div>
+            <div className="fnx-tile-body">
+              <div className="fnx-tile-eyebrow" style={{ justifyContent: "flex-start" }}>
+                <span className="fnx-tile-dims fnx-tabular" title={c.approximateDimensionsMm}>
+                  {c.approximateDimensionsMm}
+                </span>
+              </div>
+              <h3
+                className="fnx-tile-title"
+                style={{ cursor: "pointer" }}
+                onClick={() => onOpenModel(c.slug)}
+              >
+                {c.title}
+              </h3>
+              <p className="fnx-tile-desc">{c.summary}</p>
+              <div className="fnx-tile-footer">
+                <Button size="sm" variant="primary" onClick={() => onOpenModel(c.slug)}>
+                  3D &amp; Anpassen
+                </Button>
+                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  {isMember ? (
+                    <>
+                      <button
+                        type="button"
+                        className={`fnx-icon-action${c.savedByMe ? " is-active" : ""}`}
+                        title="In Merkliste speichern"
+                        aria-label="In Merkliste speichern"
+                        aria-pressed={Boolean(c.savedByMe)}
+                        onClick={() => onToggleSave(c.slug)}
+                      >
+                        {c.savedByMe ? "🔖" : "☆"}
+                      </button>
+                      {showFullMemberActions && onAddToCollection && (
+                        <button
+                          type="button"
+                          className="fnx-icon-action"
+                          title="In eigene Kollektion aufnehmen"
+                          aria-label="In eigene Kollektion aufnehmen"
+                          onClick={() => onAddToCollection(c)}
+                        >
+                          ➕
+                        </button>
+                      )}
+                      {showFullMemberActions && onReport && (
+                        <button
+                          type="button"
+                          className="fnx-icon-action"
+                          title="Verstoß melden"
+                          aria-label="Verstoß melden"
+                          onClick={() => onReport(c)}
+                        >
+                          🚩
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <span className="fnx-tile-meta-tag">STL · 3MF</span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
+export function CatalogPagination({
+  page,
+  totalPages,
+  onPageChange,
+}: {
+  page: number;
+  totalPages: number;
+  onPageChange: (next: number) => void;
+}) {
+  if (totalPages <= 1) return null;
+  return (
+    <div className="fnx-pagination" role="navigation" aria-label="Seitennavigation">
+      <Button
+        size="sm"
+        disabled={page <= 1}
+        onClick={() => {
+          onPageChange(Math.max(1, page - 1));
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }}
+      >
+        ← Vorherige Seite
+      </Button>
+      <span className="fnx-tabular" style={{ fontSize: 13.5, fontWeight: 700, padding: "0 6px" }}>
+        Seite {page} / {totalPages}
+      </span>
+      <Button
+        size="sm"
+        variant="primary"
+        disabled={page >= totalPages}
+        onClick={() => {
+          onPageChange(Math.min(totalPages, page + 1));
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }}
+      >
+        Nächste Seite →
+      </Button>
+    </div>
+  );
+}

@@ -227,7 +227,7 @@ try {
     const colLayout = await evalJs(`({
       overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
       bottomNavDisplay: getComputedStyle(document.querySelector(".fnx-mobile-bottom-nav")).display,
-      hasFilterBar: Boolean(document.querySelector(".fnx-filter-bar")),
+      hasFilterBar: Boolean(document.querySelector(".fnx-discovery-bar, .fnx-filter-bar")),
     })`);
     if (colLayout.overflow) throw new Error(`Überlauf auf /collections bei ${bp.name}: ${JSON.stringify(colLayout)}`);
     if (!colLayout.hasFilterBar || colLayout.bottomNavDisplay === "none") {
