@@ -60,73 +60,38 @@ export function LabelsCreateView({
       {error && <Card role="alert">{error}</Card>}
 
       <div className="fnx-grid fnx-grid-3">
-        {templates.map((tpl) => {
-          const baseHex = tpl.parameters.materials?.baseHex || "#243447";
-          const markHex = tpl.parameters.materials?.markingHex || "#F8FAFC";
-          const txt = (String(tpl.parameters.textBlocks?.[0]?.text || tpl.parameters.family).split("\n")[0] ?? "").slice(0, 16);
-          const hasQr = (tpl.parameters.qrBlocks?.length || 0) > 0;
-          const isStencil = tpl.parameters.family === "stencil";
-          return (
-            <Card key={tpl.templateId} className="fnx-card--interactive">
-              <div style={{ display: "grid", gap: 10 }}>
-                <div className="fnx-preview-box" style={{ minHeight: 156 }}>
-                  <svg viewBox="0 0 240 120" width="240" height="120" role="img" aria-label={`Vorschau ${tpl.title}`}>
-                    <rect x="18" y="22" width="204" height="76" rx="10" fill={baseHex} stroke="#64748b" strokeWidth="2" />
-                    {tpl.parameters.mounting?.kind === "screw" && (
-                      <>
-                        <circle cx="34" cy="60" r="6" fill="#f8fafc" stroke="#94a3b8" strokeWidth="1.5" />
-                        <circle cx="206" cy="60" r="6" fill="#f8fafc" stroke="#94a3b8" strokeWidth="1.5" />
-                      </>
-                    )}
-                    {tpl.parameters.mounting?.kind === "hanging" && (
-                      <circle cx="38" cy="60" r="7" fill="#f8fafc" stroke="#94a3b8" strokeWidth="1.5" />
-                    )}
-                    {hasQr && (
-                      <g transform="translate(34,34)">
-                        <rect width="52" height="52" rx="4" fill="#ffffff" />
-                        <rect x="6" y="6" width="14" height="14" fill="#0f172a" />
-                        <rect x="32" y="6" width="14" height="14" fill="#0f172a" />
-                        <rect x="6" y="32" width="14" height="14" fill="#0f172a" />
-                        <rect x="26" y="26" width="10" height="10" fill="#0f172a" />
-                        <rect x="38" y="38" width="8" height="8" fill="#0f172a" />
-                      </g>
-                    )}
-                    <text
-                      x={hasQr ? "148" : "120"}
-                      y="66"
-                      textAnchor="middle"
-                      fill={isStencil ? "#e2e8f0" : markHex}
-                      fontFamily="sans-serif"
-                      fontSize={hasQr ? "14" : "18"}
-                      fontWeight="800"
-                      letterSpacing={isStencil ? "4" : "0.5"}
-                    >
-                      {txt}
-                    </text>
-                  </svg>
-                </div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                  <Badge>{tpl.category}</Badge>
-                  <span className="fnx-tabular" style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>
-                    {tpl.parameters.size.widthMm} × {tpl.parameters.size.heightMm} × {tpl.parameters.size.thicknessMm} mm
-                  </span>
-                </div>
-                <h3 style={{ margin: 0 }}>{tpl.title}</h3>
-                <p style={{ margin: 0, fontSize: 14, color: "var(--fnx-text-muted)" }}>{tpl.summary}</p>
-                <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>Einsatz: {tpl.useCase}</div>
-                <div>
-                  <Button
-                    variant="primary"
-                    disabled={busyId === tpl.templateId}
-                    onClick={() => startFromTemplate(tpl)}
-                  >
-                    {busyId === tpl.templateId ? "Wird angelegt …" : "Mit dieser Vorlage starten →"}
-                  </Button>
-                </div>
+        {templates.map((tpl) => (
+          <Card key={tpl.templateId} className="fnx-card--interactive">
+            <div style={{ display: "grid", gap: 10 }}>
+              <div className="fnx-preview-box">
+                <img
+                  src={`/api/v1/studio/templates/${encodeURIComponent(tpl.slug)}/thumbnail.png?v=v5`}
+                  alt={`3D-Vorschau: ${tpl.title}`}
+                  loading="lazy"
+                  decoding="async"
+                />
               </div>
-            </Card>
-          );
-        })}
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                <Badge>{tpl.category}</Badge>
+                <span className="fnx-tabular" style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>
+                  {tpl.parameters.size.widthMm} × {tpl.parameters.size.heightMm} × {tpl.parameters.size.thicknessMm} mm
+                </span>
+              </div>
+              <h3 style={{ margin: 0 }}>{tpl.title}</h3>
+              <p style={{ margin: 0, fontSize: 14, color: "var(--fnx-text-muted)" }}>{tpl.summary}</p>
+              <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>Einsatz: {tpl.useCase}</div>
+              <div>
+                <Button
+                  variant="primary"
+                  disabled={busyId === tpl.templateId}
+                  onClick={() => startFromTemplate(tpl)}
+                >
+                  {busyId === tpl.templateId ? "Wird angelegt …" : "Mit dieser Vorlage starten →"}
+                </Button>
+              </div>
+            </div>
+          </Card>
+        ))}
       </div>
     </div>
   );

@@ -15,6 +15,16 @@ import {
   validateReferenceStandardEntry,
 } from "@funkonext/contracts";
 import { renderIsometricModelPreviewSvg } from "@funkonext/geometry";
+
+export const THUMBNAIL_RENDER_VERSION = "v5";
+
+export function buildCatalogThumbnailUrl(slug: string): string {
+  return `/api/v1/public/collections/${encodeURIComponent(slug)}/thumbnail.png?v=${THUMBNAIL_RENDER_VERSION}`;
+}
+
+export function buildCommunityPostThumbnailUrl(postId: string): string {
+  return `/api/v1/community/posts/${encodeURIComponent(postId)}/thumbnail.png?v=${THUMBNAIL_RENDER_VERSION}`;
+}
 import type { ForgeDatabase } from "./db.js";
 import { extractUserTextFromParameters, type SafetyService } from "./content-guard.js";
 import type { IdentityService } from "./identity.js";
@@ -280,6 +290,7 @@ export class CatalogService {
       category: normalizeCatalogCategory(String(r.category), String(r.module_id)),
       subcategory: String(r.category),
       approximateDimensionsMm: String(r.approximate_dimensions_mm),
+      thumbnailUrl: buildCatalogThumbnailUrl(String(r.slug)),
       previewSvg: this.renderRowPreview(r),
       license: String(r.license),
       publishedAt: r.published_at ? String(r.published_at) : null,
@@ -345,8 +356,8 @@ export class CatalogService {
   }
 
   /**
-   * High-performance paginated & searchable public catalog spanning both DB flagship entries and 3,600+ virtual parametric models.
-   * Supports sort modes: recommended (default), for_you (personalized), top (most liked/saved), newest.
+   * High-performance paginated & searchable public catalog spanning both DB flagship entries and 4,800+ virtual parametric models.
+   * Supports sort modes: recommended (category-interleaved flagship showcase), for_you (personalized), top (most liked/saved), newest.
    */
   public queryPublicCollections(opts?: {
     category?: string;
@@ -481,6 +492,51 @@ export class CatalogService {
       });
     } else if (sort === "newest") {
       filtered.sort((a, b) => (b.publishedAt || "").localeCompare(a.publishedAt || "") || b.baseIndex - a.baseIndex);
+    } else if (sort === "recommended" && (!catFilter || catFilter === "all") && !q) {
+      // Showcase diverse flagship 3D models across ALL 8 categories on Home & Page 1 (never 8 flat rectangles in a row!)
+      const heroOrder = new Map<string, number>([
+        ["hinge-box-klassisch", 1],
+        ["klemmbaustein-set-stiftehalter", 2],
+        ["makers-mark-handstempel-rund", 3],
+        ["pilzkopf-wechselanhaenger", 4],
+        ["pflanzenschild-erdbeere", 5],
+        ["hinge-box-herz", 6],
+        ["verein-pokal-podest-schwarz-weiss-gruen", 7],
+        ["plaetzchenform-herz-mit-stempel", 8],
+        ["klemmbaustein-basis-2x4", 9],
+        ["bedienknopf-d-welle-6mm", 10],
+        ["tuerschild-einlage-140x42", 11],
+        ["qr-informationsschild-90x48", 12],
+        ["hinge-box-rund-motiv", 13],
+        ["einsteckstopfen-12mm-oeffnung", 14],
+        ["schwalbenschwanz-wechselanhaenger", 15],
+        ["hinge-box-sd-karten", 16],
+        ["knete-klappform-stern", 17],
+        ["schiebeschild-frei-besetzt", 18],
+        ["pflanzenschild-basilikum", 19],
+        ["barista-kakaoschablone-herz", 20],
+        ["klemmbaustein-kalibrierpaar-2x2", 21],
+        ["aufsteckfuss-rechteck-20x10", 22],
+        ["werkstatt-beschriftung-80x28", 23],
+        ["verein-stiftehalter-schwarz-weiss-gruen", 24],
+      ]);
+      const catCounters = new Map<string, number>();
+      const catRank = new Map<string, number>();
+      for (const it of filtered) {
+        const cIdx = CANONICAL_CATALOG_CATEGORIES.indexOf(it.category as any);
+        const slot = catCounters.get(it.category) || 0;
+        catCounters.set(it.category, slot + 1);
+        catRank.set(it.slug, slot * 16 + (cIdx >= 0 ? cIdx : 8));
+      }
+      filtered.sort((a, b) => {
+        const ha = heroOrder.get(a.slug);
+        const hb = heroOrder.get(b.slug);
+        if (ha !== undefined && hb !== undefined) return ha - hb;
+        if (ha !== undefined) return -1;
+        if (hb !== undefined) return 1;
+        if (a.isFlagship !== b.isFlagship) return a.isFlagship ? -1 : 1;
+        return (catRank.get(a.slug) ?? 0) - (catRank.get(b.slug) ?? 0);
+      });
     }
 
     const limit = Math.max(1, Math.min(100, Math.round(Number(opts?.limit) || 48)));
@@ -493,6 +549,7 @@ export class CatalogService {
     return {
       items: slice.map(({ renderSvg, isFlagship: _f, baseIndex: _i, ...meta }) => ({
         ...meta,
+        thumbnailUrl: buildCatalogThumbnailUrl(meta.slug),
         ...(opts?.viewerUserId
           ? {
               likedByMe: eng.likedByMe.has(meta.slug),
@@ -547,6 +604,7 @@ export class CatalogService {
         category: normalizeCatalogCategory(String(dbRow.category), String(dbRow.module_id)),
         subcategory: String(dbRow.category),
         approximateDimensionsMm: String(dbRow.approximate_dimensions_mm),
+        thumbnailUrl: buildCatalogThumbnailUrl(String(dbRow.slug)),
         previewSvg: this.renderRowPreview(dbRow),
         license: String(dbRow.license),
         publishedAt: dbRow.published_at ? String(dbRow.published_at) : null,
@@ -565,6 +623,7 @@ export class CatalogService {
       category: normalizeCatalogCategory(v.category, v.moduleId),
       subcategory: v.subcategory || v.category,
       approximateDimensionsMm: v.approximateDimensionsMm,
+      thumbnailUrl: buildCatalogThumbnailUrl(v.slug),
       previewSvg: renderIsometricModelPreviewSvg(v.moduleId, v.parameters as Record<string, any>, v.approximateDimensionsMm),
       license: v.license,
       publishedAt: v.publishedAt,
@@ -1042,6 +1101,8 @@ export class CommunityService {
         tags: JSON.parse(String(r.tags_json)) as string[],
         license: String(r.license),
         coverImageUrl,
+        thumbnailUrl: coverImageUrl || buildCommunityPostThumbnailUrl(id),
+        modelThumbnailUrl: buildCommunityPostThumbnailUrl(id),
         previewSvg,
         snapshot,
         snapshotDigest: String(r.snapshot_digest),
@@ -1534,6 +1595,7 @@ export class CommunityService {
         summary: detail.summary,
         category: detail.category,
         approximateDimensionsMm: detail.approximateDimensionsMm,
+        thumbnailUrl: detail.thumbnailUrl,
         previewSvg: detail.previewSvg,
         likesCount: detail.likesCount,
         likedByMe: Boolean((detail as any).likedByMe),
@@ -1576,6 +1638,7 @@ export class CommunityService {
         category: String(p.category),
         authorName: String(p.author_name),
         coverImageUrl: cover,
+        thumbnailUrl: cover || buildCommunityPostThumbnailUrl(item.target_id),
         previewSvg,
         likesCount: Number(p.likes_count),
         likedByMe,

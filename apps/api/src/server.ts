@@ -1,4 +1,4 @@
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import {
   DevCapturedMailTransport,
@@ -9,6 +9,7 @@ import {
   type MailTransport,
 } from "@funkonext/core";
 import { createApiApp } from "./app.js";
+import { injectSeoIntoHtml, resolvePublicBaseUrl, resolveRouteSeo } from "./seo.js";
 
 const port = Number(process.env.PORT || 3081);
 const host = process.env.HOST || "0.0.0.0";
@@ -24,6 +25,9 @@ const MIME_TYPES: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
   ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
   ".png": "image/png",
   ".ico": "image/x-icon",
   ".woff2": "font/woff2",
@@ -110,8 +114,10 @@ if (cloudSync) {
   process.on("SIGINT", () => { void shutdown("SIGINT"); });
 }
 
-// 3. Single-origin production hosting: serve built Vite SPA when apps/web/dist exists
-if (existsSync(path.join(webDistDir, "index.html"))) {
+// 3. Single-origin production hosting: serve built Vite SPA + server-side SEO meta/JSON-LD injection
+const indexHtmlPath = path.join(webDistDir, "index.html");
+if (existsSync(indexHtmlPath)) {
+  const indexHtmlTemplate = readFileSync(indexHtmlPath, "utf8");
   app.setNotFoundHandler((req, reply) => {
     if (req.url.startsWith("/api/")) {
       return reply.code(404).send({ code: "CORE.NOT_FOUND", message: "API-Endpunkt nicht gefunden." });
@@ -119,17 +125,25 @@ if (existsSync(path.join(webDistDir, "index.html"))) {
     const cleanPath = decodeURIComponent((req.url.split("?")[0] || "/").replace(/^\/+/, ""));
     const candidate = path.resolve(webDistDir, cleanPath);
     const safeInsideDist = candidate.startsWith(webDistDir);
-    let targetFile = path.join(webDistDir, "index.html");
-    let isImmutableAsset = false;
+
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
 
     if (safeInsideDist && cleanPath && existsSync(candidate) && statSync(candidate).isFile()) {
-      targetFile = candidate;
-      isImmutableAsset = cleanPath.startsWith("assets/");
+      const isImmutableAsset = cleanPath.startsWith("assets/");
+      reply.header("Cache-Control", isImmutableAsset ? "public, max-age=31536000, immutable" : "public, max-age=3600");
+      reply.type(MIME_TYPES[path.extname(candidate)] || "application/octet-stream");
+      return reply.send(createReadStream(candidate));
     }
 
-    reply.header("Cache-Control", isImmutableAsset ? "public, max-age=31536000, immutable" : "no-cache");
-    reply.type(MIME_TYPES[path.extname(targetFile)] || "application/octet-stream");
-    return reply.send(createReadStream(targetFile));
+    // Dynamic server-side SEO tags (title, description, canonical, OG, Twitter Card, JSON-LD & real 404 status)
+    const baseUrl = resolvePublicBaseUrl(req.headers, publicAppUrl);
+    const seo = resolveRouteSeo(platform, req.url, baseUrl);
+    const html = injectSeoIntoHtml(indexHtmlTemplate, seo);
+    reply.code(seo.statusCode);
+    reply.header("Cache-Control", seo.robots.startsWith("noindex") ? "private, no-store" : "public, max-age=300");
+    reply.type("text/html; charset=utf-8");
+    return reply.send(html);
   });
 }
 

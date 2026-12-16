@@ -20,80 +20,6 @@ const CONNECTOR_TIPS: Record<string, string> = {
     "FDM-Tipp (Magnet): 2 Neodym-Magnete (z. B. Ø 6×2 mm) mit gleicher Pol-Ausrichtung einkleben; die 2 Zentrierpins verhindern jedes Verdrehen.",
 };
 
-function SwapPreviewSvg({ p }: { p: any }) {
-  const carrierC = p?.materials?.carrierHex || "#1E293B";
-  const plateC = p?.materials?.plateHex || "#1D78D8";
-  const textC = p?.materials?.textHex || "#DC2626";
-  const kind = p?.connectorKind || "mushroom_lock";
-  const label = String(p?.labelText || "").slice(0, 10);
-
-  return (
-    <svg viewBox="0 0 240 132" width="240" height="132" role="img" aria-label={`Vorschau ${CONNECTOR_LABELS[kind] || kind}`}>
-      {/* Carrier */}
-      <rect x="28" y="10" width="66" height="112" rx="7" fill={carrierC} stroke="#64748b" strokeWidth="2" />
-      {p?.holeKind === "slot" && <rect x="44" y="18" width="34" height="8" rx="4" fill="#f1f5f9" />}
-      {p?.holeKind === "single_hole" && <circle cx="61" cy="22" r="5" fill="#f1f5f9" />}
-      {p?.holeKind === "dual_hole" && (
-        <>
-          <circle cx="44" cy="21" r="3.5" fill="#f1f5f9" />
-          <circle cx="78" cy="21" r="3.5" fill="#f1f5f9" />
-        </>
-      )}
-      {kind === "mushroom_lock" &&
-        [38, 48, 58, 68, 78, 84].map((x) =>
-          [38, 50, 62, 74, 86, 98, 110].map((y) => (
-            <circle key={`${x}-${y}`} cx={x} cy={y} r="1.8" fill="#94a3b8" opacity="0.85" />
-          ))
-        )}
-      {kind === "dovetail_slide" && (
-        <path d="M35 34 V116 M87 34 V116" stroke="#f97316" strokeWidth="3" strokeDasharray="5 3" />
-      )}
-      {kind === "snap_pin" && (
-        <>
-          <circle cx="61" cy="54" r="6" fill="#0f172a" />
-          <rect x="58" y="54" width="6" height="11" rx="3" fill="#0f172a" />
-          <circle cx="61" cy="92" r="6" fill="#0f172a" />
-          <rect x="58" y="92" width="6" height="11" rx="3" fill="#0f172a" />
-        </>
-      )}
-      {kind === "magnet_swap" && (
-        <>
-          <circle cx="61" cy="54" r="9" fill="#0f172a" stroke="#94a3b8" strokeWidth="1.8" />
-          <circle cx="61" cy="96" r="9" fill="#0f172a" stroke="#94a3b8" strokeWidth="1.8" />
-          <circle cx="40" cy="75" r="2.5" fill="#f97316" />
-          <circle cx="82" cy="75" r="2.5" fill="#f97316" />
-        </>
-      )}
-
-      {/* Arrow */}
-      <path d="M104 68 H134 M128 62 L135 68 L128 74" stroke="#f97316" strokeWidth="2.4" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-
-      {/* Exchangeable Motif Plate */}
-      <rect x="144" y="28" width="66" height="94" rx="7" fill={plateC} stroke="#64748b" strokeWidth="2" />
-      {label ? (
-        <text
-          x="177"
-          y="78"
-          textAnchor="middle"
-          fill={textC}
-          fontFamily="Segoe UI, sans-serif"
-          fontWeight="800"
-          fontSize="16"
-          transform="rotate(90 177 75)"
-        >
-          {label}
-        </text>
-      ) : (
-        [154, 164, 174, 184, 194, 200].map((x) =>
-          [40, 52, 64, 76, 88, 100, 112].map((y) => (
-            <circle key={`p-${x}-${y}`} cx={x} cy={y} r="1.8" fill="#94a3b8" opacity="0.85" />
-          ))
-        )
-      )}
-    </svg>
-  );
-}
-
 export function SwapTagsCreateView({
   onCreated,
   onBack,
@@ -150,8 +76,13 @@ export function SwapTagsCreateView({
         {templates.map((tpl) => (
           <Card key={tpl.templateId} className="fnx-card--interactive">
             <div style={{ display: "grid", gap: 10 }}>
-              <div className="fnx-preview-box" style={{ minHeight: 152 }}>
-                <SwapPreviewSvg p={tpl.parameters} />
+              <div className="fnx-preview-box">
+                <img
+                  src={`/api/v1/studio/templates/${encodeURIComponent(tpl.slug)}/thumbnail.png?v=v5`}
+                  alt={`3D-Vorschau: ${tpl.title}`}
+                  loading="lazy"
+                  decoding="async"
+                />
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                 <Badge tone="ok">{CONNECTOR_LABELS[tpl.parameters.connectorKind] || tpl.parameters.connectorKind}</Badge>
@@ -206,7 +137,7 @@ export function SwapTagsParameterPanel({
           <option value="both">Träger + Wechselschild nebeneinander (Komplett-Set)</option>
           <option value="plate_only">Nur neues Wechselschild (Ersatz-Motiv)</option>
           <option value="carrier_only">Nur Trägerstreifen / Basis</option>
-          {kind === "mushroom_lock" && <option value="test_pad">Kleines Klick-Testpad (18 × 18 mm Passprobe)</option>}
+          {kind === "mushroom_lock" && <option value="test_pad">Kleines Klick-Testpad (22 × 22 mm Passprobe)</option>}
         </select>
       </ParameterField>
 

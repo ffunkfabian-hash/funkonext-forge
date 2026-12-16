@@ -1,16 +1,16 @@
 # Funkonext Forge – Etappe 0: Ist-Analyse & P0-Abnahmeplan
 
-**Datum:** 15.12.2026 · **Branch:** `feat/forge-expansion-v2` (Basis: `main @ a6a340f`)  
+**Datum:** 16.12.2026 · **Branch:** `main`  
 **Geprüft gegen:** `Funkonext_Forge_Blueprint_Audit_und_Ausbauauftrag.md`
 
 ## 1. Verifizierter Ist-Zustand im Repository
 
 | Bereich | Verifizierter Stand | Nachweis (Pfad) |
 |---|---|---|
-| **Core-Vertrag** | `1.0.0`, SQLite (`node:sqlite`, Migrationen `001`–`005`), Fastify-API, Cookie-Auth, CSRF, TOTP-MFA, Rollen (`guest`, `user`, `moderator`, `admin`), Audit-Log | `packages/contracts/`, `packages/core/`, `apps/api/src/app.ts` |
-| **Hosting & Storage** | Render Free Docker-Container (`Dockerfile`, `apps/api/src/server.ts`), privater Supabase-Storage-Sync (`SupabaseSqliteSync` + `SupabaseBackedObjectStore`), optional Cloudinary Free (25 GB) für WebP-Bilder | `Dockerfile`, `packages/core/src/cloud-sync.ts`, `docs/DEPLOYMENT_GUIDE.md` |
-| **Geometrie-Kernel** | `manifold-3d@4.0.0` (WASM CSG), `opentype.js@1.3.4`, `dejavu-fonts-ttf@2.37.3`, `qrcode@1.5.4`, `jsqr@1.4.0`, binärer STL- & 3MF-1.2.3-Exporter (`unit="millimeter"`) | `packages/geometry/src/` |
-| **Bestehende Module** | 1. `core-reference-coupon@1.0.0` (Referenzkörper)<br>2. `labels@1.0.0` (5 Schildfamilien, 7 Vorlagen, QR, SVG, CSV-Serie)<br>3. `spare-parts@1.0.0` (6 Familien, 6 Vorlagen, Messprofile, Passproben)<br>4. `swap-tags@1.0.0` (4 Wechsel-Stecksysteme: Pilzkopf, Schwalbenschwanz, Bajonett, Magnet; 6 Vorlagen) | `packages/modules/labels/src/`, `packages/modules/spare-parts/src/` |
+| **Core-Vertrag** | `1.0.0`, SQLite (`node:sqlite`, Migrationen `001`–`007`), Fastify-API (133 Routen + OpenAPI 3.1), Cookie-Auth, CSRF, TOTP-MFA, Rollen (`guest`, `user`, `moderator`, `admin`), Audit-Log, Content-Safety-Guard & EU-DSA Notice-and-Takedown | `packages/contracts/`, `packages/core/`, `apps/api/src/app.ts` |
+| **Hosting, Storage & SEO** | Render Free Docker-Container (`Dockerfile`, `apps/api/src/server.ts`), privater Supabase-Storage-Sync, optional Cloudinary Free für WebP-Fotos, dynamische `robots.txt`, `sitemap.xml` (mit Google Image Sitemap), serverseitige HTML-Meta/OG/JSON-LD-Injektion (`WebApplication`, `3DModel`, `FAQPage`, `CollectionPage`, `BreadcrumbList`) | `Dockerfile`, `apps/api/src/server.ts`, `apps/api/src/seo.ts`, `apps/web/src/seo-client.ts`, `docs/DEPLOYMENT_GUIDE.md` |
+| **Geometrie-Kernel & 3D-Vorschau** | `manifold-3d@4.0.0` (WASM CSG), `opentype.js@2.0.2`, `dejavu-fonts-ttf@2.37.3`, `qrcode@1.5.4`, `jsqr@1.4.0`, `fflate@0.8.4`, binärer STL- & 3MF-1.2.3-Exporter (`unit="millimeter"`), 40 CC0-1.0-Vektor-Icons, serverseitiger 3D-Studio-PNG-Vorschaurenderer (`v5`, 2× SSAA, SSAO, Kontaktschatten, LRU-Cache) | `packages/geometry/src/` |
+| **Module & Katalog** | 7 Module (`core-reference-coupon`, `labels`, `spare-parts`, `swap-tags`, `stamp-craft`, `hinge-box`, `brick-builder`), **4.855 druckfertige Modelle** in **8 Kategorien** (je ≥ 516, 0 Validierungs-Blocker), Social Hub (Likes, Für dich/Top/Empfehlungen, Nutzer-Kollektionen, Speichern, Melden — ohne Kommentare) | `packages/modules/`, `apps/api/src/catalog-library.ts` |
 | **Gast-/Mitglied-Policy** | Gäste: Home, Kollektionen, FAQ, Rechtstexte, **zustandsloser kostenloser Kollektions-Customizer** (`/api/v1/public/collections/:slug/customizer|preview|export`). Mitglieder: Cloud-Projekte, Profil, Teilen, Community, Druckprofile, Messobjekte. | `apps/api/src/app.ts`, `apps/web/src/PublicCustomizerView.tsx` |
 | **Prüfstand vor Ausbau** | `typecheck`: PASS · `check:boundaries`: PASS · `vitest`: 41/41 PASS · Chrome-E2E (320–1440 px): PASS (0 Errors) · **G3 (Slicer) & G4 (Realdruck): noch offen (nicht erfunden!)** | `tests/`, `scripts/verify-web-e2e.ts` |
 
@@ -26,10 +26,11 @@
 | **Connector-Graph im Klemmbaustein-Builder** | Diskrete Noppen-Belegung, Kollisionsprüfung, **Erkennung frei schwebender / unverbundener Steine**, BOM, farbgruppierte Druckplatten, 2×2-Kalibrierpaar (männlich + weiblich). | Unit-Test bestätigt Kollisions-Blocker, Floating-Warnung, BOM-Summe & 3MF-Export. |
 | **Praxisdruck-Protokoll (G3/G4)** | Reproduzierbare Druck- & Slicer-Abnahmeanleitung (`docs/PHYSICAL_TEST_PROTOCOL.md`) inkl. 1-Klick-Testkörpern für Fabian (A1 mini / P1S). | Keine erfundenen Slicer-/Realdruck-Behauptungen im Code oder UI. |
 
-## 3. Verifizierter Abschlussstand auf `feat/forge-expansion-v2`
+## 3. Verifizierter Abschlussstand auf `main`
 
 - **Typecheck (`npm run typecheck`):** PASS (0 Fehler)
-- **Paketgrenzen & Build (`npm run build`):** PASS (`check:boundaries` grün, `ExpansionStudioViews` sauber im Lazy-Chunk 9,96 kB gzip, Three.js auf öffentlichen Seiten `false`)
-- **Vitest (`npm test`):** **5/5 Testdateien · 55/55 Tests PASS** (inkl. `tests/expansion-audit.test.ts` mit 14 Audit-/Geometrie-/Plotter-/Connector-Graph-/Fuzzing-Tests)
-- **Headless Chrome E2E (`npx tsx scripts/verify-web-e2e.ts`):** **PASS · `exceptions=0 consoleErrors=0`** (Gast-Nav exakt `Home / Kollektionen / FAQ`, 5 Breakpoints 320–1440 px, **37 kuratierte Kollektionsvorlagen**, alle Studios inkl. interaktivem Klemmbaustein-Builder Grid + Connector-Graph + BOM geprüft)
+- **Paketgrenzen & Build (`npm run build`):** PASS (`check:boundaries` grün, Three.js auf öffentlichen Seiten `false`)
+- **Vitest (`npm test`):** **5/5 Testdateien · 58/58 Tests PASS** (inkl. 3D-Manifold-Prüfung `0,0000 mm³` Scharnier-Überlappung, Content-Safety/DSA-Takedown, 3D-PNG-Thumbnails & Technical SEO `robots.txt` / `sitemap.xml` / JSON-LD)
+- **Gesamt-Katalog-Audit:** **4.855 / 4.855 Modelle** über 8 Kategorien mit **0 Validierungs-Blockern**, **0 doppelten Slugs**, **133 API-Routen ↔ 89 Frontend-Calls (0 Brüche)**, **5 Sprachen × 82 Keys (0 fehlend)**
+- **Headless Chrome E2E (`npx tsx scripts/verify-web-e2e.ts`):** **PASS · `exceptions=0 consoleErrors=0`** (Gast-Nav exakt `Home / Kollektionen / FAQ`, 5 Breakpoints 320–1440 px, Mobile/Tablet-Studios, alle Generatoren & Community Hub geprüft)
 - **Offene physische Gates (ehrlich dokumentiert):** **G3 (Slicer)** und **G4 (Realdruck auf Bambu A1 mini / P1S)** sind als `not_run` markiert und in `docs/PHYSICAL_TEST_PROTOCOL.md` abnahmebereit hinterlegt.

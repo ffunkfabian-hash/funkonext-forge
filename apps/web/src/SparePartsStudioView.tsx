@@ -3,66 +3,6 @@ import type { GeometryResult, LocaleCode } from "@funkonext/contracts";
 import { Badge, Button, Card, DimensionInput, ParameterField } from "@funkonext/ui/primitives";
 import { apiRequest } from "./api.js";
 
-function SpareFamilyPreviewSvg({ family, colorHex }: { family: string; colorHex: string }) {
-  const c = colorHex || "#2563EB";
-  return (
-    <div className="fnx-preview-box" style={{ minHeight: 168 }}>
-      <svg viewBox="0 0 260 150" width="260" height="150" role="img" aria-label={`Vorschau ${family}`}>
-        {family === "cap" && (
-          <>
-            <path d="M85 32 L175 32 L175 118 Q175 128 165 128 L95 128 Q85 128 85 118 Z" fill={c} opacity="0.92" />
-            <rect x="103" y="32" width="54" height="76" rx="4" fill="#f8fafc" stroke="#334155" strokeWidth="2" />
-            <path d="M97 32 L103 40 M163 32 L157 40" stroke="#f97316" strokeWidth="2.5" />
-            <text x="130" y="144" textAnchor="middle" fontSize="11" fill="#475569" fontWeight="700">Innen-Ø + Einführfase + Boden</text>
-          </>
-        )}
-        {family === "plug" && (
-          <>
-            <rect x="64" y="96" width="132" height="22" rx="6" fill={c} />
-            <path d="M96 34 L164 34 L172 46 L172 96 L88 96 L88 46 Z" fill={c} opacity="0.9" stroke="#0f172a" strokeWidth="1.5" />
-            <line x1="88" y1="34" x2="172" y2="34" stroke="#f97316" strokeWidth="2.5" strokeDasharray="4 3" />
-            <text x="130" y="140" textAnchor="middle" fontSize="11" fill="#475569" fontWeight="700">Verjüngte Spitze + Anschlagflansch</text>
-          </>
-        )}
-        {family === "foot" && (
-          <>
-            <rect x="58" y="96" width="144" height="28" rx="6" fill={c} />
-            <rect x="78" y="34" width="104" height="64" rx="8" fill={c} opacity="0.88" />
-            <rect x="96" y="34" width="68" height="54" rx="4" fill="#f8fafc" stroke="#334155" strokeWidth="2" />
-            <text x="130" y="142" textAnchor="middle" fontSize="11" fill="#475569" fontWeight="700">Aufnahme + eigenständige Sohle</text>
-          </>
-        )}
-        {family === "spacer" && (
-          <>
-            <ellipse cx="130" cy="46" rx="58" ry="20" fill={c} stroke="#0f172a" strokeWidth="1.5" />
-            <path d="M72 46 L72 104 A58 20 0 0 0 188 104 L188 46" fill={c} opacity="0.88" stroke="#0f172a" strokeWidth="1.5" />
-            <ellipse cx="130" cy="46" rx="22" ry="8" fill="#f8fafc" stroke="#334155" strokeWidth="2" />
-            <text x="130" y="142" textAnchor="middle" fontSize="11" fill="#475569" fontWeight="700">Exakte Abstandshöhe + Durchgang</text>
-          </>
-        )}
-        {family === "knob" && (
-          <>
-            <circle cx="130" cy="70" r="48" fill={c} stroke="#0f172a" strokeWidth="2" strokeDasharray="8 4" />
-            <circle cx="130" cy="70" r="38" fill={c} opacity="0.95" />
-            <path d="M114 54 A22 22 0 1 0 114 86 L142 86 L142 54 Z" fill="#f8fafc" stroke="#334155" strokeWidth="2" />
-            <line x1="154" y1="70" x2="174" y2="70" stroke="#f97316" strokeWidth="3.5" strokeLinecap="round" />
-            <text x="130" y="140" textAnchor="middle" fontSize="11" fill="#475569" fontWeight="700">D-Wellen-Aufnahme + Griffrippen</text>
-          </>
-        )}
-        {family === "handle" && (
-          <>
-            <path d="M44 108 L44 92 L62 92 L62 42 Q62 32 74 32 L186 32 Q198 32 198 42 L198 92 L216 92 L216 108 L174 108 L174 54 L86 54 L86 108 Z" fill={c} stroke="#0f172a" strokeWidth="1.5" />
-            <circle cx="65" cy="100" r="5" fill="#f8fafc" stroke="#f97316" strokeWidth="2" />
-            <circle cx="195" cy="100" r="5" fill="#f8fafc" stroke="#f97316" strokeWidth="2" />
-            <line x1="65" y1="122" x2="195" y2="122" stroke="#f97316" strokeWidth="2" />
-            <text x="130" y="140" textAnchor="middle" fontSize="11" fill="#475569" fontWeight="700">Fester Lochmittenabstand + Bügel</text>
-          </>
-        )}
-      </svg>
-    </div>
-  );
-}
-
 /**
  * Authenticated entry route `/app/create/spare-parts` — goal-oriented selector for all 6 families (Section 4 & 17).
  */
@@ -120,7 +60,14 @@ export function SparePartsCreateView({
         {templates.map((tpl) => (
           <Card key={tpl.templateId} className="fnx-card--interactive">
             <div style={{ display: "grid", gap: 10 }}>
-              <SpareFamilyPreviewSvg family={tpl.parameters.family} colorHex={tpl.parameters.colorHex} />
+              <div className="fnx-preview-box">
+                <img
+                  src={`/api/v1/studio/templates/${encodeURIComponent(tpl.slug)}/thumbnail.png?v=v5`}
+                  alt={`3D-Vorschau: ${tpl.title}`}
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                 <Badge tone="ok">{tpl.goalLabel}</Badge>
                 <Badge>{tpl.category}</Badge>

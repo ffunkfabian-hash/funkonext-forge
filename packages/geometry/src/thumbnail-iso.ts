@@ -236,11 +236,11 @@ function isoLabel(
   const clean = text.trim().slice(0, 18);
   if (!clean) return "";
   const [px, py] = iso(cx, cy, z, cam);
-  // Isometric X-axis projects to (+0.866, +0.5) => +30 deg, skewX(-30deg)
+  // Isometric X-axis projects to (+0.866, +0.5); Y-axis projects to (-0.866, +0.5) without mirroring (det > 0)
   const transform =
     axis === "x"
       ? `translate(${px},${py}) matrix(0.866, 0.5, -0.866, 0.5, 0, 0)`
-      : `translate(${px},${py}) matrix(-0.866, 0.5, 0.866, 0.5, 0, 0)`;
+      : `translate(${px},${py}) matrix(-0.866, 0.5, -0.866, -0.5, 0, 0)`;
   return `<text transform="${transform}" text-anchor="middle" dominant-baseline="central" fill="${fill}" font-family="Segoe UI,Inter,sans-serif" font-weight="800" font-size="${fontSize}">${esc(clean)}</text>`;
 }
 

@@ -15,9 +15,9 @@ import {
 import { CURATED_SPARE_PART_TEMPLATES } from "@funkonext/module-spare-parts";
 
 /**
- * Deterministic Parametric Collection Library (3,600+ real printable 3D models — >= 500 per category).
+ * Deterministic Parametric Collection Library (4,800+ real printable 3D models — >= 500 per category).
  * Every single entry carries valid, schema-checked generator parameters cloned from verified base recipes,
- * renders a true 3D isometric CAD thumbnail on demand, opens directly in the free Guest Customizer,
+ * renders a real 3D studio-lit PNG thumbnail on demand, opens directly in the free Guest Customizer,
  * and exports real watertight STL & 3MF geometry.
  */
 
@@ -36,6 +36,46 @@ function slugify(input: string): string {
 
 function clone<T>(v: T): T {
   return JSON.parse(JSON.stringify(v));
+}
+
+/** Ensure generated label parameters never fail LABEL.TEXT_OVERFLOW or LABEL.MOUNT_CONTENT_COLLISION */
+function applySafeLabelText(p: Record<string, any>, text: string): void {
+  const tb = p.textBlocks?.[0];
+  if (!tb) return;
+  tb.text = text;
+  tb.minFontSizeMm = Math.min(Number(tb.minFontSizeMm) || 4.5, 3.0);
+  if (tb.frame && typeof tb.frame.widthMm === "number") {
+    const needed = Math.max(tb.frame.widthMm, text.length * 4.4);
+    if (needed > tb.frame.widthMm) {
+      const delta = Math.ceil(needed - tb.frame.widthMm);
+      tb.frame.widthMm += delta;
+      if (p.size && typeof p.size.widthMm === "number") {
+        const isHanging = p.mounting?.kind === "hanging" && Array.isArray(p.mounting.holes) && p.mounting.holes.length > 0;
+        const margin = isHanging ? 30 : 24;
+        p.size.widthMm = Math.max(p.size.widthMm, tb.frame.widthMm + margin);
+        if (p.mounting?.kind === "screw" && Array.isArray(p.mounting.holes)) {
+          const halfSpan = p.size.widthMm / 2 - 7;
+          for (const h of p.mounting.holes) {
+            if (typeof h.xMm === "number" && h.xMm !== 0) {
+              h.xMm = h.xMm < 0 ? -halfSpan : halfSpan;
+            }
+          }
+        } else if (isHanging) {
+          const hole = p.mounting.holes[0]!;
+          const holeR = (Number(hole.diameterMm) || 5) / 2;
+          hole.xMm = Number((-p.size.widthMm / 2 + holeR + 4.5).toFixed(2));
+          // Shift text frame safely right of hanging hole with >= 4 mm margin
+          tb.frame.xMm = Number((hole.xMm + holeR + 4.0 + tb.frame.widthMm / 2).toFixed(2));
+          // Ensure right edge of text frame still stays inside plate with >= 4 mm margin
+          const rightEdge = tb.frame.xMm + tb.frame.widthMm / 2;
+          if (rightEdge > p.size.widthMm / 2 - 4) {
+            p.size.widthMm = Math.ceil((rightEdge + 4) * 2);
+            hole.xMm = Number((-p.size.widthMm / 2 + holeR + 4.5).toFixed(2));
+          }
+        }
+      }
+    }
+  }
 }
 
 const PALETTES = [
@@ -85,7 +125,7 @@ function buildLabelsCatalog(): VirtualCatalogEntry[] {
       const lv = labelVariants[v]!;
       const pal = PALETTES[(i + v * 3) % PALETTES.length]!;
       const p = clone(lv.base);
-      p.textBlocks[0]!.text = text;
+      applySafeLabelText(p as unknown as Record<string, any>, text);
       p.materials = { baseHex: pal.a, markingHex: pal.c, holderHex: pal.b };
       entries.push({
         slug: `schild-werkstatt-${slugify(text)}-${slugify(lv.suffix)}`,
@@ -125,7 +165,7 @@ function buildLabelsCatalog(): VirtualCatalogEntry[] {
       const sk = signKinds[k]!;
       const pal = PALETTES[(i + k * 2) % PALETTES.length]!;
       const p = clone(sk.base);
-      p.textBlocks[0]!.text = room;
+      applySafeLabelText(p as unknown as Record<string, any>, room);
       p.materials = { baseHex: pal.a, markingHex: pal.c, holderHex: pal.b };
       entries.push({
         slug: `schild-raum-${slugify(room)}-${slugify(sk.suffix)}`,
@@ -205,7 +245,7 @@ function buildLabelsCatalog(): VirtualCatalogEntry[] {
     for (let v = 0; v < 4; v++) {
       const pal = PALETTES[(i + v * 2) % PALETTES.length]!;
       const p = clone(baseQr);
-      p.textBlocks[0]!.text = topic;
+      applySafeLabelText(p as unknown as Record<string, any>, topic);
       p.materials = { baseHex: pal.a, markingHex: pal.c, holderHex: pal.b };
       entries.push({
         slug: `qr-schild-${slugify(topic)}-${v + 1}`,
@@ -491,6 +531,16 @@ function buildSwapTagsCatalog(): VirtualCatalogEntry[] {
       const isPad = labelText.includes("PAD");
       const p = clone(baseSwap);
       p.connectorKind = conn.kind;
+      if (conn.kind === "magnet_swap") {
+        p.carrierThicknessMm = 3.0;
+        p.plateThicknessMm = 3.0;
+      } else if (conn.kind === "snap_pin") {
+        p.carrierThicknessMm = 2.4;
+        p.plateThicknessMm = 1.8;
+      } else if (conn.kind === "dovetail_slide") {
+        p.carrierThicknessMm = 2.2;
+        p.plateThicknessMm = 2.2;
+      }
       p.labelText = isPad ? "" : labelText;
       p.holeKind = isPad ? "none" : i % 3 === 0 ? "slot" : i % 3 === 1 ? "single_hole" : "dual_hole";
       p.textVertical = i % 2 === 0;
@@ -992,9 +1042,9 @@ function buildBrickSetRecipes(): Array<{
         { id: "b", kind: "plate", studsX: 6, studsY: 6, platesH: 1, x: 0, y: 0, z: 0, rotationDeg: 0, colorHex: "#16A34A" },
         { id: "w1", kind: "brick", studsX: 4, studsY: 4, platesH: 3, x: 1, y: 1, z: 1, rotationDeg: 0, colorHex: c3 },
         { id: "w2", kind: "brick", studsX: 4, studsY: 4, platesH: 3, x: 1, y: 1, z: 4, rotationDeg: 0, colorHex: c1 },
-        { id: "r1", kind: "slope", studsX: 4, studsY: 2, platesH: 3, x: 1, y: 1, z: 7, rotationDeg: 0, colorHex: c2 },
+        { id: "r1", kind: "slope", studsX: 3, studsY: 2, platesH: 3, x: 1, y: 1, z: 7, rotationDeg: 0, colorHex: c2 },
         { id: "r2", kind: "slope", studsX: 4, studsY: 2, platesH: 3, x: 1, y: 3, z: 7, rotationDeg: 180, colorHex: c2 },
-        { id: "chim", kind: "brick", studsX: 1, studsY: 1, platesH: 3, x: 4, y: 1, z: 7, rotationDeg: 0, colorHex: c1 },
+        { id: "chim", kind: "brick", studsX: 1, studsY: 2, platesH: 4, x: 4, y: 1, z: 7, rotationDeg: 0, colorHex: c1 },
       ],
     });
 
@@ -1224,6 +1274,16 @@ function buildSportsClubsCatalog(): VirtualCatalogEntry[] {
       const pal = fanPalettes[(i + c * 3) % fanPalettes.length]!;
       const p = clone(baseSwap);
       p.connectorKind = ck;
+      if (ck === "magnet_swap") {
+        p.carrierThicknessMm = 3.0;
+        p.plateThicknessMm = 3.0;
+      } else if (ck === "snap_pin") {
+        p.carrierThicknessMm = 2.4;
+        p.plateThicknessMm = 1.8;
+      } else if (ck === "dovetail_slide") {
+        p.carrierThicknessMm = 2.2;
+        p.plateThicknessMm = 2.2;
+      }
       p.labelText = txt;
       p.holeKind = c === 2 ? "none" : "slot";
       p.textVertical = txt.length > 4;
@@ -1297,7 +1357,7 @@ function buildSportsClubsCatalog(): VirtualCatalogEntry[] {
     for (let v = 0; v < 3; v++) {
       const pal = fanPalettes[(i + v * 3) % fanPalettes.length]!;
       const p = clone(v === 2 ? baseQr : baseDoor);
-      p.textBlocks[0]!.text = room;
+      applySafeLabelText(p as unknown as Record<string, any>, room);
       p.materials = { baseHex: pal.a, markingHex: pal.c, holderHex: pal.b };
       entries.push({
         slug: `verein-schild-${slugify(room)}-${v === 2 ? "qr" : `v${v + 1}`}`,

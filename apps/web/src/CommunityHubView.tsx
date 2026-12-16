@@ -589,6 +589,10 @@ export function CommunityHubView({
                 <Card key={`${it.itemType}-${it.targetId}`}>
                   {it.coverImageUrl ? (
                     <img className="fnx-cover-photo" src={it.coverImageUrl} alt={it.title} loading="lazy" />
+                  ) : it.thumbnailUrl ? (
+                    <div className="fnx-preview-box">
+                      <img src={it.thumbnailUrl} alt={`3D-Vorschau: ${it.title}`} loading="lazy" decoding="async" />
+                    </div>
                   ) : it.previewSvg ? (
                     <div className="fnx-preview-box" dangerouslySetInnerHTML={{ __html: it.previewSvg }} />
                   ) : null}
@@ -644,12 +648,12 @@ export function CommunityHubView({
               <div style={{ display: "grid", gap: 10 }}>
                 <strong>Noch keine veröffentlichten Community-Modelle in diesem Filter.</strong>
                 <span style={{ color: "var(--fnx-text-muted)", fontSize: 14 }}>
-                  Veröffentliche dein erstes eigenes Modell oder entdecke unsere 3.700+ offiziellen Kollektionsmodelle — deine Likes &amp; gespeicherten Modelle trainieren automatisch deinen „Für dich“-Feed!
+                  Veröffentliche dein erstes eigenes Modell oder entdecke unsere 4.800+ offiziellen Kollektionsmodelle — deine Likes &amp; gespeicherten Modelle trainieren automatisch deinen „Für dich“-Feed!
                 </span>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                   {onShareOwn && <Button size="sm" variant="primary" onClick={onShareOwn}>+ Eigenes Modell veröffentlichen</Button>}
                   {onOpenCatalogSlug && (
-                    <Button size="sm" onClick={() => onOpenCatalogSlug("")}>Zu den 3.700+ Kollektionen →</Button>
+                    <Button size="sm" onClick={() => onOpenCatalogSlug("")}>Zu den 4.800+ Kollektionen →</Button>
                   )}
                 </div>
               </div>
@@ -660,6 +664,10 @@ export function CommunityHubView({
                 <Card key={p.id} className="fnx-card--interactive">
                   {p.coverImageUrl ? (
                     <img className="fnx-cover-photo" src={p.coverImageUrl} alt={`Druckfoto: ${p.title}`} loading="lazy" />
+                  ) : p.thumbnailUrl ? (
+                    <div className="fnx-preview-box" style={{ marginBottom: 10 }}>
+                      <img src={p.thumbnailUrl} alt={`3D-Vorschau: ${p.title}`} loading="lazy" decoding="async" />
+                    </div>
                   ) : p.previewSvg ? (
                     <div className="fnx-preview-box" style={{ marginBottom: 10 }} dangerouslySetInnerHTML={{ __html: p.previewSvg }} />
                   ) : null}
@@ -762,7 +770,13 @@ export function CommunityHubView({
                   {Array.isArray(c.previewItems) && c.previewItems.length > 0 && (
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 10 }}>
                       {c.previewItems.slice(0, 4).map((pi: any) => (
-                        <div key={`${pi.itemType}-${pi.targetId}`} className="fnx-preview-box" dangerouslySetInnerHTML={{ __html: pi.previewSvg || "" }} />
+                        <div key={`${pi.itemType}-${pi.targetId}`} className="fnx-preview-box">
+                          {pi.coverImageUrl || pi.thumbnailUrl ? (
+                            <img src={pi.coverImageUrl || pi.thumbnailUrl} alt={pi.title || "Vorschau"} loading="lazy" decoding="async" />
+                          ) : (
+                            <div dangerouslySetInnerHTML={{ __html: pi.previewSvg || "" }} />
+                          )}
+                        </div>
                       ))}
                     </div>
                   )}
@@ -869,7 +883,14 @@ export function CommunityHubView({
               <div className="fnx-grid fnx-grid-3">
                 {savedData.catalogModels.map((m) => (
                   <Card key={m.slug}>
-                    <div className="fnx-preview-box" style={{ marginBottom: 10 }} dangerouslySetInnerHTML={{ __html: m.previewSvg }} />
+                    <div className="fnx-preview-box" style={{ marginBottom: 10 }}>
+                      <img
+                        src={m.thumbnailUrl || `/api/v1/public/collections/${encodeURIComponent(m.slug)}/thumbnail.png?v=v5`}
+                        alt={`3D-Vorschau: ${m.title}`}
+                        loading="lazy"
+                        decoding="async"
+                      />
+                    </div>
                     <h4 style={{ margin: "0 0 6px" }}>{m.title}</h4>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                       {onOpenCatalogSlug && <Button size="sm" variant="primary" onClick={() => onOpenCatalogSlug(m.slug)}>Öffnen →</Button>}
@@ -879,7 +900,13 @@ export function CommunityHubView({
                 ))}
                 {savedData.communityPosts.map((p) => (
                   <Card key={p.id}>
-                    {p.previewSvg && <div className="fnx-preview-box" style={{ marginBottom: 10 }} dangerouslySetInnerHTML={{ __html: p.previewSvg }} />}
+                    {(p.coverImageUrl || p.thumbnailUrl) ? (
+                      <div className="fnx-preview-box" style={{ marginBottom: 10 }}>
+                        <img src={p.coverImageUrl || p.thumbnailUrl} alt={`3D-Vorschau: ${p.title}`} loading="lazy" decoding="async" />
+                      </div>
+                    ) : p.previewSvg ? (
+                      <div className="fnx-preview-box" style={{ marginBottom: 10 }} dangerouslySetInnerHTML={{ __html: p.previewSvg }} />
+                    ) : null}
                     <h4 style={{ margin: "0 0 6px" }}>{p.title}</h4>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                       <Button size="sm" variant="primary" onClick={() => handleRemix(p.id)}>Remixen</Button>

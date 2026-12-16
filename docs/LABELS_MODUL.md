@@ -25,7 +25,7 @@ Gemäß Masterprompt 01 & 02 wurden alle übergreifenden Fähigkeiten zentral im
 
 | Fähigkeit | Zentraler Ort | Nutzung |
 |---|---|---|
-| **Kuratierter Schriftkatalog & Multi-Line-Shaping** (`dejavu-fonts-ttf@2.37.3`, `opentype.js@1.3.4`, NFC-Normalisierung, `shrink_to_fit`, kein Systemfont-Fallback) | `packages/geometry/src/fonts.ts` | `labels` + zukünftige Module mit Beschriftungen |
+| **Kuratierter Schriftkatalog & Multi-Line-Shaping** (`dejavu-fonts-ttf@2.37.3`, `opentype.js@2.0.2`, NFC-Normalisierung, `shrink_to_fit`, kein Systemfont-Fallback) | `packages/geometry/src/fonts.ts` | `labels` + zukünftige Module mit Beschriftungen |
 | **Sicheres SVG-2D-Subset & `SvgImportReport`** (`path`, `rect`, `circle`, `ellipse`, `polygon`, `<g transform>`, `fill-rule`, Ablehnung von `<script>`/`on*`/`foreignObject`/DTD/externen URLs/`<image>`/`<text>`) | `packages/geometry/src/svg-geometry.ts` | `labels` (Logos & Konturen) + zukünftige 2D-Profile |
 | **QR-Code-Geometrie & digitaler Rücklesetest** (`qrcode@1.5.4`, 4-Modul-Ruhezone, unabhängiger `jsqr@1.4.0`-Decode aus gerasterter Geometrie) | `packages/geometry/src/qr.ts` | `labels` + Kennzeichnungsmodule |
 | **RFC-4180 CSV-Parser, kollisionsfreie Dateinamen & Formelschutz** | `packages/core/src/csv.ts` | `BatchService` für alle Module |

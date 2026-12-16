@@ -253,7 +253,7 @@ export const HINGE_BOX_RELEASE: ModuleRelease = {
   schemaVersion: "1.0.0",
   buildHash: createHash("sha256").update("funkonext-hinge-box-1.0.0-knuckle-latch-dividers").digest("hex"),
   engineVersion: GEOMETRY_ENGINE_VERSION,
-  libraryVersions: { "manifold-3d": "4.0.0", "opentype.js": "1.3.4", "dejavu-fonts-ttf": "2.37.3" },
+  libraryVersions: { "manifold-3d": "4.0.0", "opentype.js": "2.0.2", "dejavu-fonts-ttf": "2.37.3" },
   qualityProfiles: {
     preview: { circularSegments: 24, curveToleranceMm: 0.25 },
     standard: { circularSegments: 36, curveToleranceMm: 0.12 },
@@ -352,17 +352,29 @@ function buildBoxFootprintPoly(shape: HingeBoxShape, w: number, d: number, r: nu
     });
   }
   if (shape === "heart") {
-    return Array.from({ length: 40 }, (_, i): [number, number] => {
-      const t = (i / 40) * Math.PI * 2;
+    const raw = Array.from({ length: 44 }, (_, i): [number, number] => {
+      const t = (i / 44) * Math.PI * 2;
       const x = (16 * Math.sin(t) ** 3) / 17.5;
       const y = (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t) + 1.5) / 17.5;
-      return [x * (w / 2), y * (d / 2)];
+      return [x, y];
     });
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const [x, y] of raw) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    const cx = (minX + maxX) * 0.5;
+    const cy = (minY + maxY) * 0.5;
+    const sx = w / Math.max(1e-4, maxX - minX);
+    const sy = d / Math.max(1e-4, maxY - minY);
+    return raw.map(([x, y]): [number, number] => [(x - cx) * sx, (y - cy) * sy]);
   }
   if (shape === "puzzle") {
-    // Stylized rounded square with two protruding puzzle tabs on left & right (keeping top/bottom hinge & latch edges clean!)
+    // Stylized rounded square with two protruding puzzle tabs on left & right; exact Y span = [-d/2, +d/2]!
     const hw = w * 0.4;
-    const hd = d * 0.46;
+    const hd = d * 0.5;
     const pts: Array<[number, number]> = [
       [-hw, -hd],
       [hw, -hd],
@@ -382,9 +394,9 @@ function buildBoxFootprintPoly(shape: HingeBoxShape, w: number, d: number, r: nu
     return pts;
   }
   if (shape === "candy") {
-    // Round candy center with wrapped flared ends on left & right
+    // Round candy center with wrapped flared ends on left & right; exact Y span = [-d/2, +d/2]!
     const rx = w * 0.36;
-    const ry = d * 0.48;
+    const ry = d * 0.5;
     const pts: Array<[number, number]> = [];
     for (let i = 0; i <= 14; i++) {
       const a = -Math.PI / 4 + (Math.PI / 2) * (i / 14);
@@ -456,15 +468,41 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
   const clr = p.hingeClearanceMm;
   const hingeOuterR = 3.2;
   const pinR = 1.5;
-  const hingeZ = Math.min(baseH, lidH) - hingeOuterR; // Hinge centerline near rim
-  const hingeAxisZ = Math.max(hingeOuterR, hingeZ);
+  // Exact 180° fold kinematics: folding the lid around Z = (baseH + lidH) / 2 lands the lid rim (z = lidH)
+  // FLUSH onto the base rim (z = baseH) with zero collision!
+  const hingeAxisZ = Math.max(hingeOuterR + 0.5, (baseH + lidH) / 2);
   const hingeGapY = hingeOuterR * 2 + clr * 2;
   const baseCenterY = -(d / 2 + hingeGapY / 2);
   const lidCenterY = d / 2 + hingeGapY / 2;
 
   const footprint = buildBoxFootprintPoly(isTest ? "rounded_rect" : p.boxShape, w, d, p.cornerRadiusMm);
+  // Compute exact outer Y boundary at x = 0 for front latch placement on non-rectangular shapes (heart cleft/tip!)
+  const polyYAtX0 = (poly: Array<[number, number]>): { minY: number; maxY: number } => {
+    let lo = Infinity, hi = -Infinity;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i]!;
+      const b = poly[(i + 1) % poly.length]!;
+      if ((a[0] <= 0 && b[0] >= 0) || (b[0] <= 0 && a[0] >= 0)) {
+        const dx = b[0] - a[0];
+        const t = Math.abs(dx) < 1e-6 ? 0.5 : (0 - a[0]) / dx;
+        if (t >= -1e-4 && t <= 1 + 1e-4) {
+          const y = a[1] + (b[1] - a[1]) * t;
+          if (y < lo) lo = y;
+          if (y > hi) hi = y;
+        }
+      }
+    }
+    return { minY: Number.isFinite(lo) ? lo : -d / 2, maxY: Number.isFinite(hi) ? hi : d / 2 };
+  };
+  const centerEdgeY = polyYAtX0(footprint);
   const outerCs = CrossSection.evenOdd([footprint]);
   const innerCs = outerCs.offset(-wall, "Round", 2, 16);
+  const baseCavityWorld = !isTest
+    ? Manifold.extrude(innerCs, baseH + 10, 1).translate([0, baseCenterY, 1.6])
+    : null;
+  const lidCavityWorld = !isTest
+    ? Manifold.extrude(innerCs, lidH + 10, 1).translate([0, lidCenterY, 1.6])
+    : null;
 
   // 1. BASE SHELL (flat at Z = 0, positioned at baseCenterY)
   let baseShell = Manifold.extrude(outerCs, baseH, 1);
@@ -512,10 +550,19 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
     }
   }
 
-  // 2. LID SHELL (flat at Z = 0 -> lid outer face rests directly on PEI bed for Face-Down Multi-Color!)
-  let lidShell = Manifold.extrude(outerCs, lidH, 1);
+  // 2. LID SHELL (flat at Z = 0 -> mirrored in Y so when folded 180° around Y=0 hinge, asymmetric shapes like HEART match base 100%!)
+  const lidFootprint: Array<[number, number]> =
+    !isTest && p.boxShape === "heart"
+      ? footprint.map(([x, y]): [number, number] => [x, -y]).reverse()
+      : footprint;
+  const lidOuterCs = CrossSection.evenOdd([lidFootprint]);
+  const lidInnerCs = lidOuterCs.offset(-wall, "Round", 2, 16);
+  const lidCavityWorldFixed = !isTest
+    ? Manifold.extrude(lidInnerCs, lidH + 10, 1).translate([0, lidCenterY, 1.6])
+    : null;
+  let lidShell = Manifold.extrude(lidOuterCs, lidH, 1);
   if (!isTest) {
-    const lidCav = Manifold.extrude(innerCs, lidH - 1.4, 1).translate([0, 0, 1.6]);
+    const lidCav = Manifold.extrude(lidInnerCs, lidH - 1.4, 1).translate([0, 0, 1.6]);
     const hollowedLid = lidShell.subtract(lidCav);
     lidShell.delete?.();
     lidCav.delete?.();
@@ -523,6 +570,9 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
   }
   outerCs.delete?.();
   innerCs.delete?.();
+  lidOuterCs.delete?.();
+  lidInnerCs.delete?.();
+  lidCavityWorld?.delete?.();
 
   // Face-Down Multi-Color Motif on Lid bottom (Z = 0..0.6 mm)
   if (!isTest && (p.lidIconId || p.lidText.trim())) {
@@ -571,35 +621,71 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
   baseShell.delete?.();
   lidShell.delete?.();
 
-  // 3. PRINT-IN-PLACE 45° KNUCKLE HINGE (fnx.conn.hinge-knuckle@1.0.0) along X at Y = 0
-  const hingeSpan = Math.min(w * 0.66, Math.max(18, w - 12));
-  const segCount = hingeSpan >= 34 ? 5 : 3;
+  // 3. PRINT-IN-PLACE 45° SUPPORT-FREE KNUCKLE HINGE (fnx.conn.hinge-knuckle@1.0.0) along X at Y = 0
+  // Curved shapes use a compact 3-knuckle span & deeper cavity-clipped wall fusion so every knuckle fuses solidly!
+  const isCurvedShape = !isTest && (p.boxShape === "circle" || p.boxShape === "heart" || p.boxShape === "candy");
+  const isHeart = !isTest && p.boxShape === "heart";
+  const hingeSpan = isHeart
+    ? Math.min(w * 0.44, 24)
+    : isCurvedShape
+      ? Math.min(w * 0.42, 24)
+      : Math.min(w * 0.64, Math.max(18, w - Math.max(12, p.cornerRadiusMm * 2 + 4)));
+  const segCount = hingeSpan >= 32 ? 5 : 3;
   const segW = hingeSpan / segCount;
   const baseKnuckles: any[] = [];
   const lidKnuckles: any[] = [];
+  const halfGap = hingeGapY / 2;
+  // On heart, the top V-cleft sits ~0.22*d behind +d/2 so extend bracket into the heart shoulder wall (clipped cleanly by cavity!)
+  const wallEmbed = isHeart ? d * 0.34 : isCurvedShape ? Math.min(d * 0.24, wall + 5.5) : wall * 1.1;
+  const knuckleBotZ = hingeAxisZ - hingeOuterR;
+  const rampDrop = halfGap + 1.2; // Exact <= 45° overhang ramp from wall up to knuckle bottom!
+  const rampBaseZ = Math.max(0, knuckleBotZ - rampDrop);
 
   for (let i = 0; i < segCount; i++) {
     const xStart = -hingeSpan / 2 + i * segW;
-    const xMid = xStart + segW / 2;
     const kLen = segW - clr;
     const isBaseKnuckle = i % 2 === 0;
+    const sign = isBaseKnuckle ? -1 : 1;
     const cyl = Manifold.cylinder(kLen, hingeOuterR, hingeOuterR, 20)
       .rotate([0, 90, 0])
       .translate([xStart + clr / 2, 0, hingeAxisZ]);
-    const web = Manifold.cube([kLen, hingeGapY * 0.72, hingeOuterR * 1.7], true).translate([
-      xMid,
-      isBaseKnuckle ? -hingeGapY * 0.34 : hingeGapY * 0.34,
-      hingeAxisZ,
-    ]);
+
+    // 45° support-free tapered mounting bracket connecting the knuckle cleanly to its box wall (zero mid-air overhang!)
+    const yWallOut = sign * halfGap;
+    const yWallIn = sign * (halfGap + wallEmbed);
+    const bracketTopZ = hingeAxisZ;
+    const bracketPoly: Array<[number, number]> =
+      sign < 0
+        ? [
+            [yWallIn, rampBaseZ],
+            [yWallOut, rampBaseZ],
+            [0, knuckleBotZ],
+            [0, bracketTopZ],
+            [yWallIn, bracketTopZ],
+          ]
+        : [
+            [0, knuckleBotZ],
+            [yWallOut, rampBaseZ],
+            [yWallIn, rampBaseZ],
+            [yWallIn, bracketTopZ],
+            [0, bracketTopZ],
+          ];
+    // Extrude bracket in YZ plane along X: rotate([0, 90, 0]) maps local (x, y, z) -> (z, y, -x), so pass (-z, y)
+    const yzPoly: Array<[number, number]> = bracketPoly.map(([yy, zz]): [number, number] => [-zz, yy]);
+    const webRaw = Manifold.extrude(CrossSection.evenOdd([yzPoly]), kLen, 1)
+      .rotate([0, 90, 0])
+      .translate([xStart + clr / 2, 0, 0]);
+    const cavityClip = isBaseKnuckle ? baseCavityWorld : lidCavityWorldFixed;
+    const web = cavityClip ? webRaw.subtract(cavityClip) : webRaw;
+    if (cavityClip) webRaw.delete?.();
+
     const knuckle = Manifold.union([cyl, web]);
     cyl.delete?.();
     web.delete?.();
 
     if (isBaseKnuckle) {
-      // Base knuckles carry the continuous inner pin (or bores if separate_halves)
       baseKnuckles.push(knuckle);
     } else {
-      // Lid knuckles have clearance bore around the pin
       const bore = Manifold.cylinder(kLen + 2, pinR + clr, pinR + clr, 20)
         .rotate([0, 90, 0])
         .translate([xStart - 1, 0, hingeAxisZ]);
@@ -609,6 +695,8 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
       lidKnuckles.push(bored);
     }
   }
+  baseCavityWorld?.delete?.();
+  lidCavityWorldFixed?.delete?.();
 
   // Hinge pin spans full hingeSpan attached to base knuckles (except in separate_halves where pin is bored out for filament/axis rod)
   if (p.outputMode === "separate_halves") {
@@ -638,11 +726,45 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
   for (const k of baseKnuckles) k.delete?.();
   for (const k of lidKnuckles) k.delete?.();
 
-  // 4. FRONT LATCH (Snap-Clip / Magnet Pockets / Keychain Loop)
+  // 4. FRONT LATCH (180°-Fold-Matched Support-Free Snap-Clip / Neodymium Magnet Bosses / Keychain Loop)
+  // Uses exact outer edge Y at x = 0 so non-rectangular shapes (heart tip, puzzle, circle) ALWAYS fuse solidly!
+  const baseFrontYExact = baseCenterY + centerEdgeY.minY;
+  const lidFrontYExact = lidCenterY + (isHeart ? -centerEdgeY.minY : centerEdgeY.maxY);
   if (!isTest && p.latchKind === "snap_clip") {
-    const clipW = Math.min(14, w * 0.28);
-    const baseBump = Manifold.cube([clipW, 2.2, 2.6], true).translate([0, baseCenterY - d / 2 - 0.8, baseH - 3.2]);
-    const lidTab = Manifold.cube([clipW, 2.4, 5.2], true).translate([0, lidCenterY + d / 2 + 1.0, lidH - 1.2]);
+    const clipW = isHeart ? 6.5 : Math.min(14, w * 0.26);
+    const catchZ = Math.max(3.0, baseH - 3.4);
+    const baseFrontY = baseFrontYExact;
+    // 45° support-free catch bump on base front wall (embedded cleanly into wall!)
+    const bumpYZ: Array<[number, number]> = [
+      [-(catchZ - 2.4), baseFrontY + 2.2],
+      [-(catchZ - 0.5), baseFrontY - 1.3],
+      [-(catchZ + 0.7), baseFrontY - 1.3],
+      [-(catchZ + 1.4), baseFrontY + 2.2],
+    ];
+    const baseBump = Manifold.extrude(CrossSection.evenOdd([bumpYZ]), clipW, 1)
+      .rotate([0, 90, 0])
+      .translate([-clipW / 2, 0, 0]);
+
+    // Flexible snap-clip finger rising above lid rim so when folded 180° around hingeAxisZ,
+    // its detent bead at z = lidH + 3.4 lands DEAD-ON at z = baseH - 3.4!
+    const lidFrontY = lidFrontYExact;
+    const armTopZ = lidH + 4.8;
+    const armBaseZ = Math.max(0.4, lidH - 3.2);
+    const hookZ = lidH + 3.4;
+    const tabYZ: Array<[number, number]> = [
+      [-armBaseZ, lidFrontY - 2.2],
+      [-(lidH - 0.4), lidFrontY + 2.4],
+      [-armTopZ, lidFrontY + 2.4],
+      [-armTopZ, lidFrontY + 0.9],
+      [-(hookZ + 0.6), lidFrontY + 0.3],
+      [-(hookZ - 0.4), lidFrontY + 0.9],
+      [-lidH, lidFrontY + 0.9],
+      [-lidH, lidFrontY - 2.2],
+    ];
+    const lidTab = Manifold.extrude(CrossSection.evenOdd([tabYZ]), clipW, 1)
+      .rotate([0, 90, 0])
+      .translate([-clipW / 2, 0, 0]);
+
     const nb = Manifold.union([basePlaced, baseBump]);
     const nl = Manifold.union([lidPlaced, lidTab]);
     baseBump.delete?.();
@@ -651,9 +773,38 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
     lidPlaced.delete?.();
     basePlaced = nb;
     lidPlaced = nl;
+  } else if (!isTest && p.latchKind === "magnet") {
+    // Support-free front neodymium magnet bosses (Ø 6.25 × 2.25 mm pocket on BOTH base & lid rims facing +Z!)
+    const bossR = 4.6;
+    const pocketR = 3.15;
+    const pocketDepth = 2.25;
+    const bossH = 4.4;
+    const baseFrontY = baseFrontYExact;
+    const lidFrontY = lidFrontYExact;
+
+    const makeMagBoss = (cy: number, rimZ: number) => {
+      const zBot = Math.max(0, rimZ - bossH);
+      const h = rimZ - zBot;
+      const body = Manifold.cylinder(h, bossR * 0.55, bossR, 24).translate([0, cy, zBot]);
+      const pocket = Manifold.cylinder(pocketDepth + 0.3, pocketR, pocketR, 24).translate([0, cy, rimZ - pocketDepth]);
+      const out = body.subtract(pocket);
+      body.delete?.();
+      pocket.delete?.();
+      return out;
+    };
+    const bBoss = makeMagBoss(baseFrontY - 1.6, baseH);
+    const lBoss = makeMagBoss(lidFrontY + 1.6, lidH);
+    const nb = Manifold.union([basePlaced, bBoss]);
+    const nl = Manifold.union([lidPlaced, lBoss]);
+    bBoss.delete?.();
+    lBoss.delete?.();
+    basePlaced.delete?.();
+    lidPlaced.delete?.();
+    basePlaced = nb;
+    lidPlaced = nl;
   } else if (!isTest && p.latchKind === "keychain_loop") {
-    const ringOuter = Manifold.cylinder(4.2, 6.2, 6.2, 24).translate([0, baseCenterY - d / 2 - 3.5, 0]);
-    const ringInner = Manifold.cylinder(6.0, 3.0, 3.0, 20).translate([0, baseCenterY - d / 2 - 3.5, -1]);
+    const ringOuter = Manifold.cylinder(4.2, 6.2, 6.2, 24).translate([0, baseFrontYExact - 3.5, 0]);
+    const ringInner = Manifold.cylinder(6.0, 3.0, 3.0, 20).translate([0, baseFrontYExact - 3.5, -1]);
     const loop = ringOuter.subtract(ringInner);
     ringOuter.delete?.();
     ringInner.delete?.();
@@ -727,6 +878,9 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
     svgTopView: buildHingeBoxPreviewSvg(p),
     metadata: {
       boxShape: p.boxShape,
+      dividerLayout: p.dividerLayout,
+      outputMode: p.outputMode,
+      hingeAxisZ: Number(hingeAxisZ.toFixed(3)),
       connectorId: "fnx.conn.hinge-knuckle@1.0.0",
       qualityGates: g2.gate,
       riskNotice: RISK_CLASS_NOTICES.mechanical_non_structural,

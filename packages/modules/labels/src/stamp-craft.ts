@@ -296,12 +296,12 @@ export const CURATED_CRAFT_TEMPLATES: CuratedCraftTemplate[] = [
   {
     templateId: "craft-clay-mold-star",
     slug: "knete-klappform-stern",
-    title: "Knete-Klappform (2-teilig mit Scharnier & Ausweichkante)",
+    title: "Knete-Pressform (2-teilig mit 4 Zentrierpins & Austriebsrille)",
     summary:
-      "Aufklappbare 2-Halbschalen-Knetform mit Print-in-Place-Scharnier, abgerundeten Greiflaschen & Quetschkante für saubere 3D-Knetfiguren.",
+      "Passgenaue 2-Halbschalen-Pressform mit 4 konischen Zentrierpins, angefasten Buchsen, umlaufender Austriebsrille & Greiflaschen für saubere 3D-Knetfiguren.",
     useCase: "Knete, Modelliermasse, Salzteig & Kreativ-Basteln",
     category: "Plätzchen- & Knetformen",
-    approximateDimensionsMm: "118 × 56 × 14 mm (aufgeklappt)",
+    approximateDimensionsMm: "130 × 52 × 15 mm (2 Halbschalen)",
     riskClass: "child_small_parts_notice",
     publishToPublicCatalog: true,
     parameters: {
@@ -354,12 +354,12 @@ export const CURATED_CRAFT_TEMPLATES: CuratedCraftTemplate[] = [
   {
     templateId: "craft-paper-embossing-folder",
     slug: "papier-praege-klappform-visitenkarte",
-    title: "Papier-Präge-Klappform (Visitenkarte + Plotter SVG/DXF)",
+    title: "Papier-Prägeform (Visitenkarte + Plotter SVG/DXF)",
     summary:
-      "2-teilige Trockenpräge-Klappform (85 × 55 mm) mit Scharnier + exakt passendem 2D-Plotter-Schnittbogen (SVG & DXF) – erst plotten, dann blindprägen!",
+      "2-teilige Trockenprägeform (85 × 55 mm) mit 2 Eck-Zentrierpins + exakt passendem 2D-Plotter-Schnittbogen (SVG & DXF) – erst plotten, dann blindprägen!",
     useCase: "Visitenkarten, Einladungen & Geschenkanhänger (Bambu-Plotter / Cricut / Silhouette)",
     category: "Muster- & Strukturwalzen",
-    approximateDimensionsMm: "95 × 132 × 4,8 mm (aufgeklappt)",
+    approximateDimensionsMm: "95 × 132 × 4,8 mm (2 Platten)",
     riskClass: "general",
     publishToPublicCatalog: true,
     parameters: {
@@ -435,7 +435,7 @@ export const STAMP_CRAFT_RELEASE: ModuleRelease = {
   schemaVersion: "1.0.0",
   buildHash: createHash("sha256").update("funkonext-stamp-craft-1.0.0-cc0icons-arctext-plotter").digest("hex"),
   engineVersion: GEOMETRY_ENGINE_VERSION,
-  libraryVersions: { "manifold-3d": "4.0.0", "opentype.js": "1.3.4", "dejavu-fonts-ttf": "2.37.3" },
+  libraryVersions: { "manifold-3d": "4.0.0", "opentype.js": "2.0.2", "dejavu-fonts-ttf": "2.37.3" },
   qualityProfiles: {
     preview: { circularSegments: 24, curveToleranceMm: 0.25 },
     standard: { circularSegments: 36, curveToleranceMm: 0.12 },
@@ -678,20 +678,22 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
 
   if (p.craftKind === "makers_mark") {
     const d = p.diameterOrWidthMm;
-    const baseH = Math.max(4, p.depthOrThicknessMm);
+    const baseH = Math.max(6.2, p.depthOrThicknessMm);
     const reliefH = Math.min(3.5, p.reliefDepthMm);
     const mirror = !p.previewImpression; // Physical stamp is mirrored; impression preview is readable!
 
     if (p.outputMode === "coupling_test") {
-      // Quick 2-piece coupling fit test for fnx.conn.stamp-bayonet@1.0.0
-      const pin = buildDShapedSpigot(Manifold, CrossSection, 14, 8, 5.5);
+      // Quick 2-piece coupling fit test matching the EXACT 4.6 mm handle D-spigot + 45°-roofed head socket
+      const pinMain = buildDShapedSpigot(Manifold, CrossSection, 14, 4.1, 5.5);
+      const pinTip = Manifold.cylinder(0.6, 6.9, 6.2, 28).translate([0, 0, 4.0]);
       const pinBase = Manifold.cylinder(3, 11, 11, 28);
-      const male = Manifold.union([pinBase, pin.translate([0, 0, 2.8])]).translate([-16, 0, 0]);
-      pin.delete?.();
+      const male = Manifold.union([pinBase, pinMain.translate([0, 0, 2.8]), pinTip.translate([0, 0, 2.8])]).translate([-16, 0, 0]);
+      pinMain.delete?.();
+      pinTip.delete?.();
       pinBase.delete?.();
 
-      const sockOuter = Manifold.cylinder(10, 11, 11, 28);
-      const sockCut = buildDShapedSpigot(Manifold, CrossSection, 14 + p.clearanceMm, 9, 5.5 + p.clearanceMm / 2).translate([0, 0, 1.5]);
+      const sockOuter = Manifold.cylinder(7.0, 11, 11, 28);
+      const sockCut = buildDShapedSpigot(Manifold, CrossSection, 14 + p.clearanceMm, 5.2, 5.5 + p.clearanceMm / 2).translate([0, 0, 2.0]);
       const female = sockOuter.subtract(sockCut).translate([16, 0, 0]);
       sockOuter.delete?.();
       sockCut.delete?.();
@@ -785,12 +787,17 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
           const combined = Manifold.union([head, reliefUnion]);
           head.delete?.();
           reliefUnion.delete?.();
-          // Add flat D-socket recess on bottom? To stay 100% flat & support-free on Z=0, put D-spigot on the HANDLE top and print head with a shallow 3.2mm hex/D socket OR print head + spigot collar?
-          // Best FDM solution: Head has flat bottom at Z=0 with a clean 14.25 mm D-socket recessed 3.2 mm upward (short 14mm bridge easily prints cleanly with 1-layer sacrifical or chamfered cone!).
-          const sock = buildDShapedSpigot(Manifold, CrossSection, 14 + p.clearanceMm, Math.min(3.4, baseH - 1.4), 5.5 + p.clearanceMm / 2).translate([0, 0, -0.1]);
-          finalHead = combined.subtract(sock).translate([headX, 0, 0]);
-          combined.delete?.();
+          // Recessed 4.6 mm D-socket with 45° self-supporting conical ceiling (zero 14 mm flat bridging!)
+          const sockDepth = Math.min(4.6, Math.max(3.2, baseH - 1.8));
+          const sock = buildDShapedSpigot(Manifold, CrossSection, 14 + p.clearanceMm, sockDepth + 0.1, 5.5 + p.clearanceMm / 2).translate([0, 0, -0.1]);
+          const coneH = Math.min(1.6, Math.max(0.6, baseH - sockDepth - 0.5));
+          const sockCone = Manifold.cylinder(coneH, (14 + p.clearanceMm) / 2, Math.max(2.2, (14 + p.clearanceMm) / 2 - coneH * 1.15), 28).translate([0, 0, sockDepth - 0.05]);
+          const sockUnion = Manifold.union([sock, sockCone]);
           sock.delete?.();
+          sockCone.delete?.();
+          finalHead = combined.subtract(sockUnion).translate([headX, 0, 0]);
+          combined.delete?.();
+          sockUnion.delete?.();
         }
 
         const extracted = extractSolidFromManifold(finalHead);
@@ -823,10 +830,12 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
           [0, 52],
         ];
         const handleBody = Manifold.revolve(handleProfile, 36);
-        const spigot = buildDShapedSpigot(Manifold, CrossSection, 14, 3.2, 5.5).translate([0, 0, 51.8]);
-        const handle = Manifold.union([handleBody, spigot]).translate([handleX, 0, 0]);
+        const spigotBody = buildDShapedSpigot(Manifold, CrossSection, 14, 4.1, 5.5).translate([0, 0, 51.8]);
+        const spigotTip = Manifold.cylinder(0.55, 6.85, 6.2, 28).translate([0, 0, 55.85]);
+        const handle = Manifold.union([handleBody, spigotBody, spigotTip]).translate([handleX, 0, 0]);
         handleBody.delete?.();
-        spigot.delete?.();
+        spigotBody.delete?.();
+        spigotTip.delete?.();
         const extracted = extractSolidFromManifold(handle);
         handle.delete?.();
         parts.push(
@@ -996,13 +1005,13 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
       placedStamp.delete?.();
     }
   } else if (p.craftKind === "clay_mold") {
-    // 2-part Hinged Clay / Playdough Mold opened 180° flat on Z=0 with flash channel, alignment pins & finger tabs!
+    // 2-part Precision Self-Aligning Press Mold (flat on Z=0, 4 symmetric corner pins/sockets, flash relief groove & finger tabs — ZERO floating hinge!)
     const sz = Math.max(36, Math.min(90, p.diameterOrWidthMm));
     const halfH = Math.max(8, Math.min(18, p.depthOrThicknessMm));
     const cavityDepth = Math.min(halfH - 2.6, Math.max(3.0, p.reliefDepthMm));
-    const hingeGap = 5.6;
-    const leftX = -(sz / 2 + hingeGap / 2);
-    const rightX = sz / 2 + hingeGap / 2;
+    const sepGap = 8.0;
+    const leftX = -(sz / 2 + sepGap / 2);
+    const rightX = sz / 2 + sepGap / 2;
 
     const blockPoly = shapeOutlinePoly("rounded_rect", sz, sz);
     const blockCs = CrossSection.evenOdd([blockPoly]);
@@ -1011,50 +1020,61 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
     blockCs.delete?.();
 
     const icon = getCuratedVectorIcon(p.iconId) ?? getCuratedVectorIcon("star")!;
-    const cavPolysA = scaleIconPolygonsMm(icon, sz * 0.34, 0, 0, false);
-    const cavPolysB = scaleIconPolygonsMm(icon, sz * 0.34, 0, 0, true);
+    const cavPolysA = scaleIconPolygonsMm(icon, sz * 0.31, 0, 0, false);
+    const cavPolysB = scaleIconPolygonsMm(icon, sz * 0.31, 0, 0, true);
     const cavA = Manifold.extrude(CrossSection.evenOdd(cavPolysA), cavityDepth + 0.5, 1).translate([0, 0, halfH - cavityDepth]);
     const cavB = Manifold.extrude(CrossSection.evenOdd(cavPolysB), cavityDepth + 0.5, 1).translate([0, 0, halfH - cavityDepth]);
 
-    // Alignment pins on A & matching sockets on B + finger pull tabs
-    const pin1 = Manifold.cylinder(2.4, 2.2, 1.8, 16).translate([-sz * 0.36, sz * 0.36, halfH - 0.1]);
-    const pin2 = Manifold.cylinder(2.4, 2.2, 1.8, 16).translate([-sz * 0.36, -sz * 0.36, halfH - 0.1]);
-    const tabA = Manifold.extrude(CrossSection.evenOdd([shapeOutlinePoly("rounded_rect", 10, 18)]), 4, 1).translate([-sz / 2 - 4, 0, 0]);
-    const moldA = Manifold.union([halfA.subtract(cavA), pin1, pin2, tabA]).translate([leftX, 0, 0]);
+    // Thin perimeter flash relief channel around the cavity so excess clay squeezes out cleanly
+    const flashOuter = CrossSection.evenOdd([shapeOutlinePoly("circle", sz * 0.72, sz * 0.72, 36)]);
+    const flashInner = CrossSection.evenOdd([shapeOutlinePoly("circle", sz * 0.66, sz * 0.66, 36)]);
+    const flashRing = Manifold.extrude(flashOuter.subtract(flashInner), 1.0, 1).translate([0, 0, halfH - 0.8]);
+    flashOuter.delete?.();
+    flashInner.delete?.();
+
+    // 4 symmetric corner tapered registration pins on Half A + 4 matching chamfered sockets on Half B
+    const pinOff = sz * 0.38;
+    const corners: Array<[number, number]> = [
+      [-pinOff, pinOff],
+      [pinOff, pinOff],
+      [-pinOff, -pinOff],
+      [pinOff, -pinOff],
+    ];
+    const pinsA = corners.map(([cx, cy]) => Manifold.cylinder(3.2, 2.3, 1.6, 18).translate([cx, cy, halfH - 0.1]));
+    const tabA = Manifold.extrude(CrossSection.evenOdd([shapeOutlinePoly("rounded_rect", 10, 18)]), 4.2, 1).translate([-sz / 2 - 4, 0, 0]);
+    const carvedA = halfA.subtract(Manifold.union([cavA, flashRing]));
+    const moldA = Manifold.union([carvedA, ...pinsA, tabA]).translate([leftX, 0, 0]);
     halfA.delete?.();
+    carvedA.delete?.();
     cavA.delete?.();
-    pin1.delete?.();
-    pin2.delete?.();
+    for (const pn of pinsA) pn.delete?.();
     tabA.delete?.();
 
-    const sock1 = Manifold.cylinder(3.0, 2.2 + p.clearanceMm, 2.2 + p.clearanceMm, 16).translate([sz * 0.36, sz * 0.36, halfH - 2.8]);
-    const sock2 = Manifold.cylinder(3.0, 2.2 + p.clearanceMm, 2.2 + p.clearanceMm, 16).translate([sz * 0.36, -sz * 0.36, halfH - 2.8]);
-    const tabB = Manifold.extrude(CrossSection.evenOdd([shapeOutlinePoly("rounded_rect", 10, 18)]), 4, 1).translate([sz / 2 + 4, 0, 0]);
-    const moldB = Manifold.union([halfB.subtract(Manifold.union([cavB, sock1, sock2])), tabB]).translate([rightX, 0, 0]);
+    const sockR = 2.3 + p.clearanceMm;
+    const socksB = corners.map(([cx, cy]) => {
+      const hole = Manifold.cylinder(3.6, sockR, sockR, 18).translate([cx, cy, halfH - 3.4]);
+      const lead = Manifold.cylinder(0.9, sockR, sockR + 0.65, 18).translate([cx, cy, halfH - 0.85]);
+      const u = Manifold.union([hole, lead]);
+      hole.delete?.();
+      lead.delete?.();
+      return u;
+    });
+    const tabB = Manifold.extrude(CrossSection.evenOdd([shapeOutlinePoly("rounded_rect", 10, 18)]), 4.2, 1).translate([sz / 2 + 4, 0, 0]);
+    const carvedB = halfB.subtract(Manifold.union([cavB, flashRing, ...socksB]));
+    const moldB = Manifold.union([carvedB, tabB]).translate([rightX, 0, 0]);
     halfB.delete?.();
+    carvedB.delete?.();
     cavB.delete?.();
-    sock1.delete?.();
-    sock2.delete?.();
+    flashRing.delete?.();
+    for (const sk of socksB) sk.delete?.();
     tabB.delete?.();
 
-    // Print-in-place living/knuckle bridge strip at center (z = 0..3.6) connecting A and B with clearance
-    const k1 = Manifold.cylinder(sz * 0.22, 3.0, 3.0, 20).rotate([90, 0, 0]).translate([0, -sz * 0.18, 3.0]);
-    const k2 = Manifold.cylinder(sz * 0.22, 3.0, 3.0, 20).rotate([90, 0, 0]).translate([0, sz * 0.38, 3.0]);
-    const hingePin = Manifold.cylinder(sz * 0.72, 1.35, 1.35, 18).rotate([90, 0, 0]).translate([0, sz * 0.36, 3.0]);
-    const combinedA = Manifold.union([moldA, k1, k2]);
-    const combinedB = Manifold.union([moldB, hingePin]);
+    parts.push(
+      buildGeometryPart("clay_mold_half_a", "Knete-Pressform Halbschale A (4 Zentrierpins)", "body", extractSolidFromManifold(moldA), p.materials.primaryHex, ["clay_mold_half_a"]),
+      buildGeometryPart("clay_mold_half_b", "Knete-Pressform Halbschale B (4 Passbuchsen)", "body", extractSolidFromManifold(moldB), p.materials.secondaryHex, ["clay_mold_half_b"])
+    );
     moldA.delete?.();
     moldB.delete?.();
-    k1.delete?.();
-    k2.delete?.();
-    hingePin.delete?.();
-
-    parts.push(
-      buildGeometryPart("clay_mold_half_a", "Knete-Klappform Halbschale A (mit Pins)", "body", extractSolidFromManifold(combinedA), p.materials.primaryHex, ["clay_mold_half_a"]),
-      buildGeometryPart("clay_mold_half_b", "Knete-Klappform Halbschale B (Gegenform)", "body", extractSolidFromManifold(combinedB), p.materials.secondaryHex, ["clay_mold_half_b"])
-    );
-    combinedA.delete?.();
-    combinedB.delete?.();
   } else if (p.craftKind === "pattern_roller") {
     // Generate matching 2D Plotter SVG + DXF card sheet for Bambu Plotter / Cricut / Silhouette!
     const sheet = buildCardPlotterSheetMm({
@@ -1092,11 +1112,23 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
         const ts = extrudeTextCentered(Manifold, CrossSection, p.primaryText, cw * 0.72, Math.min(10, ch * 0.22), relief + 0.1, false);
         if (ts) embossPieces.push(ts.translate([0, icon ? -ch * 0.2 : 0, thick - 0.08]));
       }
-      const maleMerged = embossPieces.length > 0 ? Manifold.union([maleBase, ...embossPieces]) : maleBase;
+      const maleMergedBase = embossPieces.length > 0 ? Manifold.union([maleBase, ...embossPieces]) : maleBase;
       if (embossPieces.length > 0) maleBase.delete?.();
+      // 2 corner registration pins on male plate (outside the card area) + matching holes on female plate for exact alignment!
+      const regX = fw / 2 - 3.0;
+      const regY = fh / 2 - 3.0;
+      const rPin1 = Manifold.cylinder(1.8, 1.5, 1.15, 16).translate([-regX, regY, thick - 0.1]);
+      const rPin2 = Manifold.cylinder(1.8, 1.5, 1.15, 16).translate([regX, regY, thick - 0.1]);
+      const maleMerged = Manifold.union([maleMergedBase, rPin1, rPin2]);
+      maleMergedBase.delete?.();
+      rPin1.delete?.();
+      rPin2.delete?.();
 
-      // Female counterpart mirrors Y (folds over X-axis hinge!) and subtracts expanded emboss relief
-      const negPieces: any[] = [];
+      // Female counterpart mirrors Y (folds over X-axis!) and subtracts expanded emboss relief + 2 matching registration sockets
+      const negPieces: any[] = [
+        Manifold.cylinder(2.2, 1.5 + p.clearanceMm, 1.5 + p.clearanceMm, 16).translate([-regX, -regY, thick - 1.9]),
+        Manifold.cylinder(2.2, 1.5 + p.clearanceMm, 1.5 + p.clearanceMm, 16).translate([regX, -regY, thick - 1.9]),
+      ];
       if (icon) {
         const cs = CrossSection.evenOdd(scaleIconPolygonsMm(icon, Math.min(cw, ch) * 0.25, 0, -ch * 0.14, false));
         negPieces.push(Manifold.extrude(cs, relief + 0.35, 1).translate([0, 0, thick - relief - 0.1]));
@@ -1170,13 +1202,18 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
       texturedSleeve.delete?.();
 
       if (p.outputMode === "roller_with_handle") {
-        // Fork handle + Ø 12 mm axle lying flat on Z=0
+        // Ergonomic single-sided roller handle with guaranteed roller clearance (outerR + relief + 14 mm > grip radius)
         const axleX = outerR + 16;
-        const axle = Manifold.cylinder(rollerLen + 10, 6, 6, 24).translate([axleX, 0, 0]);
-        const grip = Manifold.cylinder(78, 10, 9, 24).translate([axleX + 26, 0, 0]);
-        const bridge = Manifold.cube([32, 12, 8], true).translate([axleX + 13, 0, 4]);
-        const handle = Manifold.union([axle, grip, bridge]);
+        const gripSpan = Math.max(28, Math.ceil(outerR + relief + 14));
+        const collar = Manifold.cylinder(8.2, 9.2, 9.2, 24).translate([axleX, 0, 0]);
+        const axle = Manifold.cylinder(rollerLen + 11, 6, 6, 24).translate([axleX, 0, 0]);
+        const axleTip = Manifold.cylinder(1.5, 6, 5.1, 24).translate([axleX, 0, rollerLen + 10.9]);
+        const grip = Manifold.cylinder(78, 10, 9, 24).translate([axleX + gripSpan, 0, 0]);
+        const bridge = Manifold.cube([gripSpan + 6, 13, 8], true).translate([axleX + gripSpan / 2, 0, 4]);
+        const handle = Manifold.union([collar, axle, axleTip, grip, bridge]);
+        collar.delete?.();
         axle.delete?.();
+        axleTip.delete?.();
         grip.delete?.();
         bridge.delete?.();
         parts.push(
@@ -1186,35 +1223,54 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
       }
     }
   } else {
-    // slide_door_sign: 2-part sliding status sign ("FREI / BESETZT", "SAUBER / SCHMUTZIG") flat on Z=0!
+    // slide_door_sign: 2-part sliding status sign with REAL 45° support-free dovetail retaining rails!
+    // Open at +X for side insertion, closed at -X end-stop -> slider CANNOT fall out when mounted on a door!
     const w = Math.max(90, Math.min(220, p.diameterOrWidthMm));
     const h = Math.max(28, Math.min(70, p.lengthOrHeightMm));
     const thick = Math.max(2.4, p.depthOrThicknessMm);
-    const frameH = thick + 3.2;
+    const slotH = 2.8;
+    const railBevel = 1.3; // ~45° support-free overhanging dovetail rails!
+    const lipH = 1.2;
+    const frameH = thick + slotH + lipH;
+    const innerTopH = h - 13;
+    const innerBotH = innerTopH + railBevel * 2;
+    const endWallX = 3.2;
 
-    // Backplate + upper/lower retaining rails
+    // Backplate + 45° overhanging top/bottom dovetail retaining rails (open on +X side for inserting cover!)
     const back = Manifold.extrude(CrossSection.evenOdd([shapeOutlinePoly("rounded_rect", w, h)]), frameH, 1);
-    const trackSlot = Manifold.cube([w - 6, h - 10, 4.2], true).translate([0, 0, thick + 2.0]);
-    const railCut = Manifold.cube([w - 6, h - 15, 5.0], true).translate([0, 0, thick + 2.5]);
-    const frame = back.subtract(Manifold.union([trackSlot, railCut]));
+    const channelProfile: Array<[number, number]> = [
+      [-innerBotH / 2, 0],
+      [innerBotH / 2, 0],
+      [innerTopH / 2, slotH],
+      [innerTopH / 2, slotH + lipH + 1.0],
+      [-innerTopH / 2, slotH + lipH + 1.0],
+      [-innerTopH / 2, slotH],
+    ];
+    // Extrude along X from x = -w/2 + endWallX through x = +w/2 + 2 (open +X slide-in entry!)
+    const channelLen = w - endWallX + 3;
+    // Rotate [0, 90, 0] maps (x, y, z) -> (z, y, -x), so pass (-z, y) to orient Y=width, Z=height along X!
+    const chanYZ: Array<[number, number]> = channelProfile.map(([yy, zz]): [number, number] => [-(thick + zz), yy]);
+    const channelCut = Manifold.extrude(CrossSection.evenOdd([chanYZ]), channelLen, 1)
+      .rotate([0, 90, 0])
+      .translate([-w / 2 + endWallX, 0, 0]);
+    const frame = back.subtract(channelCut);
     back.delete?.();
-    trackSlot.delete?.();
-    railCut.delete?.();
+    channelCut.delete?.();
 
     const partsFrameX = 0;
-    const sliderY = h + 10;
-    parts.push(buildGeometryPart("slide_sign_frame", "Schiebeschild-Rahmen", "body", extractSolidFromManifold(frame), p.materials.primaryHex, ["slide_sign_frame"]));
+    const sliderY = h + 12;
+    parts.push(buildGeometryPart("slide_sign_frame", "Schiebeschild-Rahmen (45°-Schwalbenschwanz-Führung)", "body", extractSolidFromManifold(frame), p.materials.primaryHex, ["slide_sign_frame"]));
     frame.delete?.();
 
-    // Left text (State A) & Right text (State B) as separate color bodies
-    const leftT = extrudeTextCentered(Manifold, CrossSection, p.primaryText || "FREI", w * 0.4, h * 0.28, 0.8);
+    // Left text (State A) & Right text (State B) recessed cleanly inside the rail floor (0.5 mm raised)
+    const leftT = extrudeTextCentered(Manifold, CrossSection, p.primaryText || "FREI", w * 0.38, Math.min(h * 0.25, innerTopH * 0.45), 0.55);
     if (leftT) {
       const placed = leftT.translate([partsFrameX - w * 0.23, 0, thick - 0.05]);
       leftT.delete?.();
       parts.push(buildGeometryPart("slide_sign_state_a", `Status A (${p.primaryText})`, "insert", extractSolidFromManifold(placed), p.materials.secondaryHex, ["slide_sign_state_a"]));
       placed.delete?.();
     }
-    const rightT = extrudeTextCentered(Manifold, CrossSection, p.secondaryText || "BESETZT", w * 0.4, h * 0.28, 0.8);
+    const rightT = extrudeTextCentered(Manifold, CrossSection, p.secondaryText || "BESETZT", w * 0.38, Math.min(h * 0.25, innerTopH * 0.45), 0.55);
     if (rightT) {
       const placed = rightT.translate([partsFrameX + w * 0.23, 0, thick - 0.05]);
       rightT.delete?.();
@@ -1222,15 +1278,26 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
       placed.delete?.();
     }
 
-    // Sliding cover plate positioned cleanly above frame on Z=0
+    // Matching 45°-beveled sliding cover with exact perpendicular clearanceMm + central thumb grip!
     const sliderW = w * 0.48;
-    const sliderH = h - 10 - p.clearanceMm * 2;
-    const sliderBody = Manifold.extrude(CrossSection.evenOdd([shapeOutlinePoly("rounded_rect", sliderW, sliderH)]), 2.4, 1);
-    const thumbGrip = Manifold.cube([4.5, sliderH * 0.62, 1.8], true).translate([0, 0, 2.4 + 0.8]);
+    const horizClr = p.clearanceMm * 1.42;
+    const coverH = slotH - 0.25;
+    const coverBotH = Math.max(10, innerBotH - horizClr * 2);
+    const coverTopH = Math.max(8, coverBotH - railBevel * 2 * (coverH / slotH));
+    const coverYZ: Array<[number, number]> = [
+      [0, -coverBotH / 2],
+      [0, coverBotH / 2],
+      [-coverH, coverTopH / 2],
+      [-coverH, -coverTopH / 2],
+    ];
+    const sliderBody = Manifold.extrude(CrossSection.evenOdd([coverYZ]), sliderW, 1)
+      .rotate([0, 90, 0])
+      .translate([-sliderW / 2, 0, 0]);
+    const thumbGrip = Manifold.cube([4.8, coverTopH * 0.68, 2.0], true).translate([0, 0, coverH + 0.9]);
     const slider = Manifold.union([sliderBody, thumbGrip]).translate([0, sliderY, 0]);
     sliderBody.delete?.();
     thumbGrip.delete?.();
-    parts.push(buildGeometryPart("slide_sign_cover", "Schiebeblende mit Griffsteg", "body", extractSolidFromManifold(slider), p.materials.accentHex, ["slide_sign_cover"]));
+    parts.push(buildGeometryPart("slide_sign_cover", "Schiebeblende (45°-Schwalbenschwanz + Griffsteg)", "body", extractSolidFromManifold(slider), p.materials.accentHex, ["slide_sign_cover"]));
     slider.delete?.();
   }
 

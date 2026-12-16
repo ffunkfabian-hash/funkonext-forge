@@ -62,10 +62,17 @@ export interface CuratedSwapTagTemplate {
   parameters: SwapTagParameters;
 }
 
+/**
+ * Calibrated 3D-printable Dual-Lock mushroom pin presets (0.4 mm nozzle, 41–42° support-free flare).
+ * Every preset satisfies ALL 3 mechanical inequalities simultaneously:
+ *   1. Same-plate nozzle gap: pitch - headD >= 0.73 mm (no fusing between neighboring pins)
+ *   2. Diagonal snap click:   headD - pitch/sqrt(2) = +0.15 / +0.23 / +0.28 mm (real tactile snap-in!)
+ *   3. Seated lock clearance: pitch/sqrt(2) - (headD + stemD)/2 >= 0.30 mm (relaxed hold once locked)
+ */
 const SNAP_PRESETS: Record<SwapSnapStrength, { stemD: number; headD: number; pitch: number; pinH: number }> = {
-  light: { stemD: 1.05, headD: 1.62, pitch: 2.9, pinH: 2.15 },
-  medium: { stemD: 1.15, headD: 1.78, pitch: 2.75, pinH: 2.25 },
-  firm: { stemD: 1.2, headD: 1.9, pitch: 2.68, pinH: 2.35 },
+  light: { stemD: 1.45, headD: 2.66, pitch: 3.55, pinH: 2.75 },
+  medium: { stemD: 1.5, headD: 2.7, pitch: 3.5, pinH: 2.85 },
+  firm: { stemD: 1.55, headD: 2.72, pitch: 3.45, pinH: 2.95 },
 };
 
 export const CURATED_SWAP_TAG_TEMPLATES: CuratedSwapTagTemplate[] = [
@@ -142,10 +149,10 @@ export const CURATED_SWAP_TAG_TEMPLATES: CuratedSwapTagTemplate[] = [
     slug: "pilzkopf-klick-testpad",
     title: "Pilzkopf Klick-Testpad (Passprobe)",
     summary:
-      "Kompaktes 18 × 18 mm Test-Paar (5 Min. Druckzeit), um die Klick-Stärke für dein Filament (PETG / TPU / PLA) vorab zu prüfen.",
+      "Kompaktes 22 × 22 mm Test-Paar (5×5 vs. 4×4 versetzte Pins, ~5 Min. Druckzeit), um die Klick-Stärke für dein Filament (PETG / TPU / PLA) vorab zu prüfen.",
     useCase: "Schnelle Kalibrierung vor dem Druck großer Pilzkopf-Anhänger",
     category: "Steck- & Wechselsysteme",
-    approximateDimensionsMm: "ca. 18 × 18 × 3,2 mm (2 Testpads)",
+    approximateDimensionsMm: "ca. 22 × 22 × 3,85 mm (2 Testpads)",
     publishToPublicCatalog: false,
     parameters: {
       connectorKind: "mushroom_lock",
@@ -302,7 +309,7 @@ export const SWAP_TAGS_RELEASE: ModuleRelease = {
   engineVersion: GEOMETRY_ENGINE_VERSION,
   libraryVersions: {
     "manifold-3d": "4.0.0",
-    "opentype.js": "1.3.4",
+    "opentype.js": "2.0.2",
     "dejavu-fonts-ttf": "2.37.3",
   },
   qualityProfiles: {
@@ -418,6 +425,14 @@ export function validateSwapTagParameters(raw: Record<string, unknown>): { valid
       });
     }
   }
+  if (params.connectorKind === "snap_pin" && params.carrierThicknessMm < 2.0) {
+    issues.push({
+      code: "LABEL.SWAP_BAYONET_THIN_CARRIER",
+      severity: "warning",
+      fieldPaths: ["/parameters/carrierThicknessMm"],
+      messageKey: "Hinweis: Schlüsselloch-Bajonett nutzt mind. 2,2 mm Trägerstärke (wird geometrisch abgesichert).",
+    });
+  }
   if (params.connectorKind === "mushroom_lock" && params.carrierThicknessMm > 1.6) {
     issues.push({
       code: "LABEL.SWAP_MUSHROOM_FLEX_HINT",
@@ -514,19 +529,48 @@ function subtractCarrierHoles(
 }
 
 /**
- * Builds one 45°-support-free hexagonal mushroom-head pin (Dual-Lock principle) starting at z = baseZ.
+ * Builds one 41–42° support-free 10-sided round mushroom-head pin (Dual-Lock principle) starting at z = baseZ.
+ * 10 sides keep inscribed flat-to-flat diameter >= 95.1% of headD so diagonal click interference stays accurate.
  */
 function buildSingleMushroomPin(Manifold: any, baseZ: number, stemD: number, headD: number, totalH: number): any {
   const stemR = stemD / 2;
   const headR = headD / 2;
-  const flareH = Math.max(0.35, (headR - stemR) * 1.15); // ~41-45° printable without support!
-  const capH = Math.max(0.35, totalH * 0.24);
-  const stemH = Math.max(0.6, totalH - flareH - capH);
+  const flareH = Math.max(0.45, (headR - stemR) * 1.12); // ~41.5° printable without support!
+  const capH = Math.max(0.42, totalH * 0.2);
+  const stemH = Math.max(0.8, totalH - flareH - capH);
   const embed = 0.2;
 
-  const s1 = Manifold.cylinder(stemH + embed, stemR, stemR, 6).translate([0, 0, baseZ - embed]);
-  const s2 = Manifold.cylinder(flareH + 0.05, stemR, headR, 6).translate([0, 0, baseZ + stemH - 0.02]);
-  const s3 = Manifold.cylinder(capH, headR, headR * 0.62, 6).translate([0, 0, baseZ + stemH + flareH]);
+  const s1 = Manifold.cylinder(stemH + embed, stemR, stemR, 10).translate([0, 0, baseZ - embed]);
+  const s2 = Manifold.cylinder(flareH + 0.04, stemR, headR, 10).translate([0, 0, baseZ + stemH - 0.02]);
+  const s3 = Manifold.cylinder(capH, headR, headR * 0.64, 10).translate([0, 0, baseZ + stemH + flareH]);
+  const pin = Manifold.union([s1, s2, s3]);
+  s1.delete?.();
+  s2.delete?.();
+  s3.delete?.();
+  return pin;
+}
+
+/**
+ * Builds a precision Keyhole Bayonet T-pin whose neck height matches the carrier lock ledge (+0.20 mm axial play)
+ * and whose 45°-flared head seats flush inside the carrier's back recess without colliding during slide-lock.
+ */
+function buildBayonetTPin(
+  Manifold: any,
+  baseZ: number,
+  neckR: number,
+  headR: number,
+  ledgeH: number,
+  recessH: number
+): any {
+  const embed = 0.25;
+  const neckH = ledgeH + 0.2;
+  const availHeadH = Math.max(0.95, recessH - 0.15);
+  const flareH = Math.min(availHeadH * 0.65, Math.max(0.45, (headR - neckR) * 0.88));
+  const capH = Math.max(0.35, availHeadH - flareH);
+
+  const s1 = Manifold.cylinder(neckH + embed, neckR, neckR, 16).translate([0, 0, baseZ - embed]);
+  const s2 = Manifold.cylinder(flareH + 0.04, neckR, headR, 16).translate([0, 0, baseZ + neckH - 0.02]);
+  const s3 = Manifold.cylinder(capH, headR, headR * 0.92, 16).translate([0, 0, baseZ + neckH + flareH]);
   const pin = Manifold.union([s1, s2, s3]);
   s1.delete?.();
   s2.delete?.();
@@ -541,24 +585,21 @@ function buildMushroomPinArray(
   areaMaxX: number,
   areaMinY: number,
   areaMaxY: number,
-  strength: SwapSnapStrength
+  strength: SwapSnapStrength,
+  staggerHalfPitch = false
 ): { pinsSolid: any; pinCount: number; preset: { stemD: number; headD: number; pitch: number; pinH: number } } {
   const preset = SNAP_PRESETS[strength];
-  const inset = preset.headD / 2 + 1.1;
-  const usableW = areaMaxX - areaMinX - inset * 2;
-  const usableH = areaMaxY - areaMinY - inset * 2;
-  const cols = Math.max(2, Math.floor(usableW / preset.pitch) + 1);
-  const rows = Math.max(2, Math.floor(usableH / preset.pitch) + 1);
-  // Keep geometry snappy even on huge pads
-  const maxPins = 260;
-  let stepPitch = preset.pitch;
-  let c = cols;
-  let r = rows;
-  if (c * r > maxPins) {
-    const scale = Math.sqrt((c * r) / maxPins);
-    stepPitch = Number((preset.pitch * scale).toFixed(2));
-    c = Math.max(2, Math.floor(usableW / stepPitch) + 1);
-    r = Math.max(2, Math.floor(usableH / stepPitch) + 1);
+  const inset = preset.headD / 2 + 1.05;
+  const usableW = Math.max(preset.pitch, areaMaxX - areaMinX - inset * 2);
+  const usableH = Math.max(preset.pitch, areaMaxY - areaMinY - inset * 2);
+  let c = Math.max(2, Math.floor(usableW / preset.pitch) + 1);
+  let r = Math.max(2, Math.floor(usableH / preset.pitch) + 1);
+  // Keep exact nominal pitch so diagonal snap interference NEVER gets diluted on larger pads!
+  const stepPitch = preset.pitch;
+  if (staggerHalfPitch) {
+    // Half-pitch interior grid (c-1) × (r-1): lands dead-center between every 4 carrier pins for 100% FLUSH alignment!
+    c = Math.max(2, c - 1);
+    r = Math.max(2, r - 1);
   }
 
   const startX = (areaMinX + areaMaxX) / 2 - ((c - 1) * stepPitch) / 2;
@@ -659,8 +700,8 @@ export async function buildSwapTagGeometry(request: GeometryRequest): Promise<Ge
   const { Manifold, CrossSection } = mod;
 
   const isTestPad = p.outputMode === "test_pad";
-  const w = isTestPad ? 18 : p.widthMm;
-  const totalL = isTestPad ? 18 : p.lengthMm;
+  const w = isTestPad ? 22 : p.widthMm;
+  const totalL = isTestPad ? 22 : p.lengthMm;
   const holeZone = isTestPad || p.holeKind === "none" ? 0 : Math.min(p.holeMarginMm, totalL * 0.35);
   const activeL = Math.max(14, totalL - holeZone);
   const gapX = 8;
@@ -736,7 +777,7 @@ export async function buildSwapTagGeometry(request: GeometryRequest): Promise<Ge
         );
       }
 
-      const { pinsSolid } = buildMushroomPinArray(Manifold, p.plateThicknessMm, -w / 2, w / 2, -activeL / 2, activeL / 2, p.snapStrength);
+      const { pinsSolid } = buildMushroomPinArray(Manifold, p.plateThicknessMm, -w / 2, w / 2, -activeL / 2, activeL / 2, p.snapStrength, true);
       const combinedPlate = Manifold.union([plate, pinsSolid]).translate([plateOffsetX, -holeZone / 2, 0]);
       plate.delete?.();
       pinsSolid.delete?.();
@@ -754,14 +795,15 @@ export async function buildSwapTagGeometry(request: GeometryRequest): Promise<Ge
       );
     }
   } else if (p.connectorKind === "dovetail_slide") {
-    const railWall = Math.max(2.6, Math.min(4.2, w * 0.14));
-    const slotH = Math.max(2.0, p.plateThicknessMm);
-    const bevel = 1.2; // 45° dovetail overhang
-    const innerTopW = w - railWall * 2;
+    const carrierBase = Math.max(1.6, p.carrierThicknessMm);
+    const railWall = Math.max(2.6, Math.min(4.2, w * 0.15));
+    const slotH = Math.max(2.2, p.plateThicknessMm);
+    const bevel = Math.min(1.4, Number((slotH * 0.55).toFixed(2))); // ~45° support-free dovetail angle
+    const innerTopW = Math.max(8, w - railWall * 2);
     const innerBotW = innerTopW + bevel * 2;
 
     if (includeCarrier) {
-      const carrierH = p.carrierThicknessMm + slotH + 0.6;
+      const carrierH = carrierBase + slotH + 0.5;
       const basePoly = roundedRectPoly(w, totalL, p.cornerRadiusMm);
       let carrier = Manifold.extrude(CrossSection.evenOdd([basePoly]), carrierH, 1);
       carrier = subtractCarrierHoles(Manifold, CrossSection, carrier, w, totalL, carrierH, p.holeKind, holeZone);
@@ -771,7 +813,7 @@ export async function buildSwapTagGeometry(request: GeometryRequest): Promise<Ge
         const tabTrim = Manifold.cube([w + 4, holeZone + 2, slotH + 2], true).translate([
           0,
           totalL / 2 - holeZone / 2 + 1,
-          p.carrierThicknessMm + (slotH + 2) / 2,
+          carrierBase + (slotH + 2) / 2,
         ]);
         const trimmed = carrier.subtract(tabTrim);
         tabTrim.delete?.();
@@ -779,19 +821,20 @@ export async function buildSwapTagGeometry(request: GeometryRequest): Promise<Ge
         carrier = trimmed;
       }
 
-      // Carve 45° dovetail channel along Y (leaving a 2.5 mm end-stop wall at the top of active zone)
+      // Carve exact 45° dovetail channel (height = slotH) + clean straight top opening above slotH (leaving 2.5 mm end-stop)
       const endStopY = totalL / 2 - holeZone - 2.5;
       const grooveLen = activeL - 2.5 + 4;
       const grooveProfile: Array<[number, number]> = [
         [-innerBotW / 2, 0],
         [innerBotW / 2, 0],
-        [innerTopW / 2, slotH + 1.2],
-        [-innerTopW / 2, slotH + 1.2],
+        [innerTopW / 2, slotH],
+        [innerTopW / 2, slotH + 1.4],
+        [-innerTopW / 2, slotH + 1.4],
+        [-innerTopW / 2, slotH],
       ];
-      // Extrude along Z then rotate X=90° so it runs along Y
       const groove = Manifold.extrude(CrossSection.evenOdd([grooveProfile]), grooveLen, 1)
         .rotate([90, 0, 0])
-        .translate([0, endStopY, p.carrierThicknessMm]);
+        .translate([0, endStopY, carrierBase]);
       const finalCarrier = carrier.subtract(groove).translate([carrierOffsetX, 0, 0]);
       groove.delete?.();
       carrier.delete?.();
@@ -811,15 +854,18 @@ export async function buildSwapTagGeometry(request: GeometryRequest): Promise<Ge
     }
 
     if (includePlate) {
+      // Exact parallel 45° dovetail walls inset perpendicularly by clearanceMm (horizClr = clr * sqrt(2))
       const clr = p.clearanceMm;
-      const plateBotW = Math.max(8, innerBotW - clr * 2);
-      const plateTopW = Math.max(6, innerTopW - clr * 2);
+      const horizClr = clr * 1.42;
+      const plateH = slotH - 0.15;
+      const plateBotW = Math.max(6, innerBotW - horizClr * 2);
+      const plateTopW = Math.max(4, plateBotW - bevel * 2 * (plateH / slotH));
       const slideLen = Math.max(12, activeL - 3.0);
       const slideProfile: Array<[number, number]> = [
         [-plateBotW / 2, 0],
         [plateBotW / 2, 0],
-        [plateTopW / 2, slotH - 0.1],
-        [-plateTopW / 2, slotH - 0.1],
+        [plateTopW / 2, plateH],
+        [-plateTopW / 2, plateH],
       ];
       const slidePlate = Manifold.extrude(CrossSection.evenOdd([slideProfile]), slideLen, 1)
         .rotate([90, 0, 0])
@@ -840,7 +886,7 @@ export async function buildSwapTagGeometry(request: GeometryRequest): Promise<Ge
       // Raised multi-color text on top of slide plate
       const textSolid = buildTextSolids(Manifold, CrossSection, p.labelText, p.fontSizeMm, plateTopW - 1.5, slideLen - 3, p.textVertical, 0.7, false);
       if (textSolid) {
-        const placed = textSolid.translate([plateOffsetX, -holeZone / 2, slotH - 0.15]);
+        const placed = textSolid.translate([plateOffsetX, -holeZone / 2, plateH - 0.05]);
         const extractedText = extractSolidFromManifold(placed);
         placed.delete?.();
         textSolid.delete?.();
@@ -857,31 +903,34 @@ export async function buildSwapTagGeometry(request: GeometryRequest): Promise<Ge
       }
     }
   } else if (p.connectorKind === "snap_pin") {
+    const carrierH = Math.max(2.4, p.carrierThicknessMm);
+    const ledgeH = Math.max(0.9, Math.min(1.15, carrierH * 0.42));
+    const recessH = carrierH - ledgeH;
     const pinY1 = -holeZone / 2 + activeL * 0.24;
     const pinY2 = -holeZone / 2 - activeL * 0.24;
-    const headR = Math.min(3.4, w * 0.16);
-    const neckR = headR * 0.56;
+    const headR = Math.min(2.8, w * 0.14);
+    const neckR = headR * 0.62;
     const slideShift = 3.6;
 
     if (includeCarrier) {
       const basePoly = roundedRectPoly(w, totalL, p.cornerRadiusMm);
-      let carrier = Manifold.extrude(CrossSection.evenOdd([basePoly]), p.carrierThicknessMm, 1);
-      carrier = subtractCarrierHoles(Manifold, CrossSection, carrier, w, totalL, p.carrierThicknessMm, p.holeKind, holeZone);
+      let carrier = Manifold.extrude(CrossSection.evenOdd([basePoly]), carrierH, 1);
+      carrier = subtractCarrierHoles(Manifold, CrossSection, carrier, w, totalL, carrierH, p.holeKind, holeZone);
 
       // 2 Keyhole bayonet cutouts: entry circle (headR + clr) + narrow lock slot (neckR + clr) shifted by -slideShift
       const clr = p.clearanceMm;
       const cuts: any[] = [];
       for (const py of [pinY1, pinY2]) {
-        const entryHole = Manifold.cylinder(p.carrierThicknessMm + 2, headR + clr, headR + clr, 24).translate([0, py, -1]);
+        const entryHole = Manifold.cylinder(carrierH + 2, headR + clr, headR + clr, 24).translate([0, py, -1]);
         const neckSlot = Manifold.extrude(
           CrossSection.evenOdd([stadiumSlotPoly(0, py - slideShift / 2, (neckR + clr) * 2, slideShift + (neckR + clr) * 2)]),
-          p.carrierThicknessMm + 2,
+          carrierH + 2,
           1
         ).translate([0, 0, -1]);
-        // Back recess for T-head so it locks flush
+        // Back recess (z = 0..recessH) so the T-head clears the front lock ledge and locks 100% flush!
         const recess = Manifold.extrude(
           CrossSection.evenOdd([stadiumSlotPoly(0, py - slideShift / 2, (headR + clr) * 2, slideShift + (headR + clr) * 2)]),
-          Math.max(0.9, p.carrierThicknessMm * 0.48),
+          recessH + 0.05,
           1
         ).translate([0, 0, -0.05]);
         cuts.push(entryHole, neckSlot, recess);
@@ -934,11 +983,10 @@ export async function buildSwapTagGeometry(request: GeometryRequest): Promise<Ge
         );
       }
 
-      // 2 T-Head bayonet pins growing upward (+Z) with 45° support-free flare!
-      const pinH = Math.max(1.8, p.carrierThicknessMm - 0.15);
+      // 2 precision T-Head bayonet pins matched to ledgeH + recessH so they lock flush without ledge collision!
       const pins: any[] = [];
       for (const relY of [activeL * 0.24, -activeL * 0.24]) {
-        const pin = buildSingleMushroomPin(Manifold, p.plateThicknessMm, neckR * 2, headR * 2, pinH).translate([0, relY, 0]);
+        const pin = buildBayonetTPin(Manifold, p.plateThicknessMm, neckR, headR, ledgeH, recessH).translate([0, relY, 0]);
         pins.push(pin);
       }
       const combined = Manifold.union([plate, ...pins]).translate([plateOffsetX, -holeZone / 2, 0]);
@@ -1100,7 +1148,7 @@ export async function buildSwapTagGeometry(request: GeometryRequest): Promise<Ge
         }.`,
       },
       slicer: { area: "slicer", status: "not_run", notes: "Im Slicer prüfen (Empfehlung: 0,12–0,16 mm bei Pilzkopf)." },
-      physical_print: { area: "physical_print", status: "not_run", notes: "Optional über Klick-Testpad (18×18 mm) prüfen." },
+      physical_print: { area: "physical_print", status: "not_run", notes: "Optional über Klick-Testpad (22×22 mm) prüfen." },
     },
     durationMs: Date.now() - started,
   };

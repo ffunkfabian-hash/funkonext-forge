@@ -738,16 +738,27 @@ a { color: var(--fnx-accent); }
 .fnx-faq-item p { margin: 12px 0 0; color: var(--fnx-text-muted); line-height: 1.65; }
 
 .fnx-preview-box {
-  background: #151e2b;
-  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: linear-gradient(180deg, #eff3f8 0%, #dfe7f1 100%);
+  border: 1px solid var(--fnx-border);
   border-radius: var(--fnx-radius-md);
   padding: 0;
   overflow: hidden;
   display: block;
   width: 100%;
   aspect-ratio: 16 / 10;
+  position: relative;
 }
 .fnx-preview-box svg { width: 100%; height: 100%; display: block; }
+.fnx-preview-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.25s ease;
+}
+.fnx-card--interactive:hover .fnx-preview-box img {
+  transform: scale(1.03);
+}
 
 .fnx-dialog-backdrop { position: fixed; inset: 0; z-index: 80; background: rgba(5, 8, 15, 0.68); backdrop-filter: blur(4px); display: grid; place-items: center; padding: max(12px, env(safe-area-inset-top, 12px)) 12px max(12px, env(safe-area-inset-bottom, 12px)); }
 .fnx-dialog { width: min(520px, 100%); max-height: 88dvh; overflow-y: auto; -webkit-overflow-scrolling: touch; background: var(--fnx-surface); border: 1px solid var(--fnx-border-strong); border-radius: var(--fnx-radius-lg); padding: clamp(16px, 3vw, 24px); box-shadow: var(--fnx-shadow-md); }

@@ -15,6 +15,7 @@ import {
   buildArcTextPolygonsMm,
   export3mf,
   exportBinaryStl,
+  getManifoldWasm,
   validate3mf,
 } from "@funkonext/geometry";
 import {
@@ -32,6 +33,7 @@ import {
   type StampCraftParameters,
 } from "@funkonext/module-labels";
 import { createApiApp } from "../apps/api/src/app.js";
+import { injectSeoIntoHtml, resolveRouteSeo } from "../apps/api/src/seo.js";
 
 function makeTempEnv() {
   const dir = mkdtempSync(join(tmpdir(), "fnx-expansion-audit-"));
@@ -300,6 +302,25 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
           expect(p.manifold, `Hinge box part ${p.partId} in ${tpl.slug} not manifold`).toBe(true);
           expect(p.boundsMm.min[2]).toBeGreaterThanOrEqual(-0.08);
         }
+        // Strict mechanical check: 1 connected solid per half (no floating knuckles/clips) & 0.000 mm³ hinge overlap!
+        const { Manifold, Mesh } = await getManifoldWasm();
+        const basePart = res.parts.find((pt) => pt.partId === "hinge_box_base");
+        const lidPart = res.parts.find((pt) => pt.partId === "hinge_box_lid");
+        if (basePart?.mesh && lidPart?.mesh) {
+          const mB = new Manifold(new Mesh({ numProp: 3, vertProperties: new Float32Array(basePart.mesh.positions), triVerts: new Uint32Array(basePart.mesh.indices) }));
+          const mL = new Manifold(new Mesh({ numProp: 3, vertProperties: new Float32Array(lidPart.mesh.positions), triVerts: new Uint32Array(lidPart.mesh.indices) }));
+          const bComps = mB.decompose();
+          const lComps = mL.decompose();
+          const ov = mB.intersect(mL);
+          expect(bComps.length, `${tpl.slug} base has disconnected floating parts`).toBe(1);
+          expect(lComps.length, `${tpl.slug} lid has disconnected floating parts`).toBe(1);
+          expect(ov.volume(), `${tpl.slug} print-in-place hinge fused!`).toBeLessThan(1e-3);
+          for (const c of bComps) c.delete?.();
+          for (const c of lComps) c.delete?.();
+          ov.delete?.();
+          mB.delete?.();
+          mL.delete?.();
+        }
         const threemf = export3mf(res.parts, {
           title: tpl.title,
           engineVersion: res.engineVersion,
@@ -435,18 +456,48 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       const cRes = await api.app.inject({ method: "GET", url: "/api/v1/public/collections" });
       expect(cRes.statusCode).toBe(200);
       const colJson = cRes.json();
-      const items = colJson.items as Array<{ slug: string; previewSvg: string; category: string }>;
+      const items = colJson.items as Array<{ slug: string; thumbnailUrl: string; previewSvg: string; category: string }>;
       expect(items.length).toBeGreaterThanOrEqual(24);
       expect(colJson.totalAll).toBeGreaterThanOrEqual(4500);
       expect(colJson.categories.length).toBe(8);
       for (const cat of colJson.categories as Array<{ name: string; count: number }>) {
         expect(cat.count, `Kategorie "${cat.name}" hat unter 500 Modelle: ${cat.count}`).toBeGreaterThanOrEqual(500);
       }
-      // Every returned card must carry a real 3D isometric CAD SVG with shaded faces
+      // Every returned card must carry a real 3D Studio PNG thumbnailUrl + SVG fallback
       for (const it of items) {
+        expect(it.thumbnailUrl).toBe(`/api/v1/public/collections/${encodeURIComponent(it.slug)}/thumbnail.png?v=v5`);
         expect(it.previewSvg).toContain("viewBox=\"0 0 320 200\"");
         expect(it.previewSvg).toContain("<polygon");
       }
+
+      // Verify real 3D Studio-Lit PNG rendering across key modules + previously failing magnet_swap & long workshop labels
+      for (const slug of [
+        "werkstatt-beschriftung-80x28",
+        "schild-werkstatt-m2-5-schrauben-schraubschild",
+        "rundkappe-12mm-stab",
+        "pilzkopf-wechselanhaenger",
+        "verein-tag-kapitaen-magnet-swap",
+        "hinge-box-klassisch",
+        "klemmbaustein-basis-2x4",
+        "makers-mark-handstempel-rund",
+      ]) {
+        const pngRes = await api.app.inject({
+          method: "GET",
+          url: `/api/v1/public/collections/${encodeURIComponent(slug)}/thumbnail.png?v=v5`,
+        });
+        expect(pngRes.statusCode, `3D-PNG-Thumbnail fehlgeschlagen für ${slug}`).toBe(200);
+        expect(pngRes.headers["content-type"]).toBe("image/png");
+        const buf = pngRes.rawPayload;
+        // Valid PNG signature: 89 50 4E 47 0D 0A 1A 0A
+        expect(buf.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))).toBe(true);
+        expect(buf.length, `3D-PNG zu klein für ${slug}`).toBeGreaterThan(10_000);
+      }
+      // Unknown slug returns 404
+      const missingPng = await api.app.inject({
+        method: "GET",
+        url: "/api/v1/public/collections/nicht-existent-xyz/thumbnail.png",
+      });
+      expect(missingPng.statusCode).toBe(404);
 
       // Verify search + pagination across virtual models in ALL 7 categories and test real 3D preview generation!
       for (const cat of colJson.categories as Array<{ name: string; count: number }>) {
@@ -903,6 +954,51 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
         reason: "Markenverstoß gemäß DSA-Meldung bestätigt.",
       });
       expect(modHide.moderationStatus).toBe("hidden");
+    });
+
+    it("serves Technical SEO (robots.txt, XML image sitemap, route-specific Open Graph, JSON-LD & real 404/noindex rules)", async () => {
+      const robotsRes = await api.app.inject({ method: "GET", url: "/robots.txt" });
+      expect(robotsRes.statusCode).toBe(200);
+      expect(robotsRes.headers["content-type"]).toContain("text/plain");
+      expect(robotsRes.body).toContain("Disallow: /api/");
+      expect(robotsRes.body).toContain("Disallow: /app/");
+      expect(robotsRes.body).toContain("Disallow: /auth/");
+      expect(robotsRes.body).toContain("Sitemap:");
+
+      const sitemapRes = await api.app.inject({ method: "GET", url: "/sitemap.xml" });
+      expect(sitemapRes.statusCode).toBe(200);
+      expect(sitemapRes.headers["content-type"]).toContain("application/xml");
+      expect(sitemapRes.body).toContain("<urlset");
+      expect(sitemapRes.body).toContain("sitemap-image/1.1");
+      expect(sitemapRes.body).toContain("/collections/hinge-box-klassisch</loc>");
+      expect(sitemapRes.body).toContain("<image:loc>");
+
+      const base = "https://funkonext-forge.onrender.com";
+      const homeSeo = resolveRouteSeo(api.platform, "/", base);
+      expect(homeSeo.statusCode).toBe(200);
+      expect(homeSeo.robots).toContain("index, follow");
+      expect(JSON.stringify(homeSeo.jsonLd)).toContain("SearchAction");
+
+      const detailSeo = resolveRouteSeo(api.platform, "/collections/hinge-box-klassisch", base);
+      expect(detailSeo.statusCode).toBe(200);
+      expect(detailSeo.ogType).toBe("product");
+      expect(detailSeo.ogImage).toContain("/api/v1/public/collections/hinge-box-klassisch/thumbnail.png");
+      expect(JSON.stringify(detailSeo.jsonLd)).toContain("\"@type\":\"3DModel\"");
+
+      const notFoundSeo = resolveRouteSeo(api.platform, "/collections/existiert-nicht-xyz", base);
+      expect(notFoundSeo.statusCode).toBe(404);
+      expect(notFoundSeo.robots).toContain("noindex");
+
+      const faqSeo = resolveRouteSeo(api.platform, "/faq", base);
+      expect(JSON.stringify(faqSeo.jsonLd)).toContain("\"@type\":\"FAQPage\"");
+
+      const appSeo = resolveRouteSeo(api.platform, "/app/projects", base);
+      expect(appSeo.robots).toBe("noindex, nofollow");
+
+      const sampleHtml = `<html><head><title>x</title><meta name="description" content="x" /><meta name="robots" content="x" /><link rel="canonical" href="x" /><meta property="og:type" content="x" /><meta property="og:title" content="x" /><meta property="og:description" content="x" /><meta property="og:url" content="x" /><meta property="og:image" content="x" /><meta property="og:image:alt" content="x" /><meta name="twitter:title" content="x" /><meta name="twitter:description" content="x" /><meta name="twitter:image" content="x" /><!--FNX_SEO_JSONLD--></head></html>`;
+      const injected = injectSeoIntoHtml(sampleHtml, detailSeo);
+      expect(injected).toContain("application/ld+json");
+      expect(injected).toContain(detailSeo.canonicalUrl);
     });
   });
 });

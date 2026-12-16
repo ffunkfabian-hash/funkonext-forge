@@ -29,18 +29,18 @@
 
 ## Checkliste der 4 Pflicht-Passproben (vor Großdrucken)
 
-### 1. Pilzkopfverschluss (`fnx.conn.mushroom-lock@1.0.0`) — 18 × 18 mm Testpad
-- **Vorlage / Modus:** `swap-tags` → `outputMode = "test_pad"` (oder Kollektion `pilzkopf-wechselschild-lucy`)
+### 1. Pilzkopfverschluss (`fnx.conn.mushroom-lock@1.0.0`) — 22 × 22 mm Testpad (5×5 vs. 4×4 versetzte Pins)
+- **Vorlage / Modus:** `swap-tags` → `outputMode = "test_pad"` (oder Kollektion `pilzkopf-wechselanhaenger`)
 - **Empfohlenes Material:** PETG oder TPU 95A (PLA nur für Einzeltest, spröder beim wiederholten Klick)
 - **Empfohlene Layerhöhe:** `0,12 mm` oder `0,16 mm`
 - **G3 (Slicer-Prüfung):**
   - [ ] 0 Stützstrukturen, 0 schwebende Bereiche gemeldet
-  - [ ] Pilzköpfe werden sauber mit mindestens 2 Perimeter-Ringen geslict
+  - [ ] Pilzköpfe (10-eckig rund, Ø 2,70 mm, Raster 3,50 mm) werden sauber mit mindestens 2 Perimeter-Ringen geslict
 - **G4 (Realdruck-Abnahme):**
-  - [ ] Beide Hälften lassen sich mit deutlichem Klick-Gefühl zusammendrücken
+  - [ ] Beide Hälften lassen sich bündig Kante-auf-Kante mit deutlichem Klick-Gefühl zusammendrücken
   - [ ] Hält beim Schütteln zuverlässig zusammen, lässt sich ohne Werkzeug/Bruch wieder abziehen
   - [ ] Mindestens 10 Steckzyklen ohne abbrechende Stiele überstanden
-- **Kalibrier-Anpassung:** Zu schwer / bricht → `mushroomHeadDiameterMm` −0,05 mm oder PETG statt PLA; zu locker → +0,05 mm.
+- **Kalibrier-Anpassung:** Zu schwer / bricht → `snapStrength = "light"` (geringere Überdeckung `+0,15 mm`) oder PETG statt PLA; zu locker → `snapStrength = "firm"` (`+0,28 mm`).
 
 ### 2. Maker's Mark Handstempel (`fnx.conn.stamp-bayonet@1.0.0`) — Kupplungs-Passprobe & Abdruck
 - **Vorlage / Modus:** `stamp-craft` → `craftKind = "makers_mark"`, `outputMode = "coupling_test"` danach `"complete"`
@@ -50,7 +50,7 @@
   - [ ] Griff druckt stehend stabil ohne Supports
   - [ ] `previewImpression` ist vor dem Export **deaktiviert** (Relief ist spiegelverkehrt!)
 - **G4 (Realdruck-Abnahme):**
-  - [ ] D-Zapfen des Stempelkopfs rastet verdrehsicher im Griff ein (ohne Gewalt, ohne Wackeln)
+  - [ ] D-Zapfen des Wechselgriffs (4,6 mm Länge) rastet verdrehsicher in der D-Buchse des Stempelkopfs ein (ohne Gewalt, ohne Wackeln)
   - [ ] Testabdruck in Knete / Modelliermasse ist **richtig herum lesbar** (Bogenschrift + Symbol sauber abgebildet)
 - **Kalibrier-Anpassung:** Zapfen zu eng → `clearanceMm` von `0,25` auf `0,30 mm`; zu locker → `0,20 mm`.
 
@@ -101,7 +101,7 @@
 
 | Datum | Drucker & Düse | Material | Prüfling | Parameter-Anpassung | G3 Slicer | G4 Realdruck | Notizen |
 |---|---|---|---|---|---|---|---|
-| _offen_ | Bambu A1 mini (0,4) | PETG | Pilzkopf 18×18 Testpad | — | ⬜ | ⬜ | |
+| _offen_ | Bambu A1 mini (0,4) | PETG | Pilzkopf 22×22 Testpad (5×5/4×4) | — | ⬜ | ⬜ | |
 | _offen_ | Bambu A1 mini (0,4) | PLA | Maker's Mark Kupplung | — | ⬜ | ⬜ | |
 | _offen_ | Bambu A1 mini (0,4) | PLA | Hinge Box 25 mm Test | — | ⬜ | ⬜ | |
 | _offen_ | Bambu A1 mini (0,4) | PLA | Klemmbaustein 2×2 Paar | — | ⬜ | ⬜ | |

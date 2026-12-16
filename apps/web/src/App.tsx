@@ -8,6 +8,7 @@ import {
 } from "@funkonext/contracts";
 import { Badge, Button, Card, DataTable, ParameterField } from "@funkonext/ui/primitives";
 import { apiRequest, clearUserLocalRecovery, setCsrfToken } from "./api.js";
+import { applyClientSeo } from "./seo-client.js";
 import {
   FolderIcon,
   GoogleIcon,
@@ -119,8 +120,14 @@ export function App() {
   const [collectionPage, setCollectionPage] = React.useState(1);
   const [collectionTotalPages, setCollectionTotalPages] = React.useState(1);
   const [collectionBusy, setCollectionBusy] = React.useState(false);
-  const [collectionSearch, setCollectionSearch] = React.useState("");
-  const [collectionCategory, setCollectionCategory] = React.useState("all");
+  const [collectionSearch, setCollectionSearch] = React.useState(() => {
+    if (typeof window === "undefined") return "";
+    return new URLSearchParams(window.location.search).get("q") || "";
+  });
+  const [collectionCategory, setCollectionCategory] = React.useState(() => {
+    if (typeof window === "undefined") return "all";
+    return new URLSearchParams(window.location.search).get("category") || "all";
+  });
   const [collectionSort, setCollectionSort] = React.useState<"for_you" | "recommended" | "top" | "newest">("recommended");
   const [detailItem, setDetailItem] = React.useState<any | null>(null);
   const [detailLoading, setDetailLoading] = React.useState(false);
@@ -158,10 +165,130 @@ export function App() {
   }, []);
 
   React.useEffect(() => {
-    const onPop = () => setRoute(window.location.pathname);
+    const onPop = () => {
+      setRoute(window.location.pathname);
+      if (window.location.pathname === "/collections") {
+        const sp = new URLSearchParams(window.location.search);
+        setCollectionCategory(sp.get("category") || "all");
+        setCollectionSearch(sp.get("q") || "");
+      }
+    };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
+
+  // Client-side SPA SEO synchronization (title, description, canonical, robots, Open Graph & JSON-LD)
+  React.useEffect(() => {
+    const countLabel = collectionTotalAll > 0 ? collectionTotalAll.toLocaleString("de-DE") : "4.850+";
+    if (route.startsWith("/app") || route.startsWith("/auth")) {
+      applyClientSeo({
+        locale,
+        title: route.startsWith("/auth") ? "Anmelden · Funkonext Forge" : "Mein Bereich · Funkonext Forge",
+        description: "Persönlicher 3D-Druck-Arbeitsbereich von Funkonext Forge.",
+        canonicalPath: route,
+        robots: "noindex, nofollow",
+        jsonLd: null,
+      });
+      return;
+    }
+    if (route === "/") {
+      applyClientSeo({
+        locale,
+        title: `Funkonext Forge · Kostenlose 3D-Druck-Generatoren & ${countLabel} STL/3MF-Vorlagen`,
+        description:
+          "100 % kostenlose parametrische 3D-Druck-Plattform für FDM-Drucker: Schilder, Print-in-Place Klappboxen, 8-mm-Klemmbausteine, Maker's Mark Stempel, Ersatzteile & Wechselsysteme direkt im Browser anpassen und als STL/3MF herunterladen.",
+        canonicalPath: "/",
+        jsonLd: {
+          "@context": "https://schema.org",
+          "@type": "WebSite",
+          name: "Funkonext Forge",
+          url: `${window.location.origin}/`,
+          potentialAction: {
+            "@type": "SearchAction",
+            target: `${window.location.origin}/collections?q={search_term_string}`,
+            "query-input": "required name=search_term_string",
+          },
+        },
+      });
+      return;
+    }
+    if (route === "/collections") {
+      const hasCat = collectionCategory && collectionCategory !== "all";
+      const hasQ = Boolean(collectionSearch.trim());
+      applyClientSeo({
+        locale,
+        title: hasCat
+          ? `${collectionCategory} · 3D-Druck-Vorlagen · Funkonext Forge`
+          : `Öffentliche 3D-Druck-Kollektionen (${countLabel} STL/3MF-Vorlagen) · Funkonext Forge`,
+        description: hasCat
+          ? `Kostenlose parametrische 3D-Druck-Modelle in der Kategorie ${collectionCategory} direkt im Browser anpassen und als STL/3MF herunterladen.`
+          : `Durchsuche ${countLabel} kostenlose druckfertige 3D-Modelle aus 8 Kategorien: Klappboxen, Klemmbausteine, Stempel, Schilder, Ersatzteile, Wechselsysteme & Sport/Verein.`,
+        canonicalPath: hasCat ? `/collections?category=${encodeURIComponent(collectionCategory)}` : "/collections",
+        robots: hasQ ? "noindex, follow" : "index, follow, max-image-preview:large, max-snippet:-1",
+        jsonLd: {
+          "@context": "https://schema.org",
+          "@type": "CollectionPage",
+          name: hasCat ? `${collectionCategory} · Funkonext Forge` : "Öffentliche 3D-Druck-Kollektionen",
+          url: `${window.location.origin}${hasCat ? `/collections?category=${encodeURIComponent(collectionCategory)}` : "/collections"}`,
+        },
+      });
+      return;
+    }
+    if (route.startsWith("/collections/") && detailItem) {
+      const slug = detailItem.slug || route.replace("/collections/", "");
+      const thumbPath = `/api/v1/public/collections/${encodeURIComponent(slug)}/thumbnail.png?v=v5&size=lg`;
+      applyClientSeo({
+        locale,
+        title: `${detailItem.title} · Kostenlose 3D-Vorlage (STL/3MF) · Funkonext Forge`,
+        description: `${detailItem.summary} Maße: ${detailItem.approximateDimensionsMm}. Direkt im Browser anpassen und kostenlos als STL/3MF herunterladen.`,
+        canonicalPath: `/collections/${encodeURIComponent(slug)}`,
+        ogType: "product",
+        ogImagePath: thumbPath,
+        jsonLd: {
+          "@context": "https://schema.org",
+          "@type": "3DModel",
+          name: detailItem.title,
+          description: detailItem.summary,
+          image: `${window.location.origin}${thumbPath}`,
+          isAccessibleForFree: true,
+          offers: { "@type": "Offer", price: "0", priceCurrency: "EUR" },
+        },
+      });
+      return;
+    }
+    if (route === "/faq") {
+      applyClientSeo({
+        locale,
+        title: "Häufige Fragen (FAQ) · Funkonext Forge 3D-Druck-Plattform",
+        description: "Antworten zu kostenlosen 3D-Druck-Generatoren, STL/3MF-Export, Passproben, Datenschutz & Urheberrecht.",
+        canonicalPath: "/faq",
+        jsonLd:
+          faqItems.length > 0
+            ? {
+                "@context": "https://schema.org",
+                "@type": "FAQPage",
+                mainEntity: faqItems.map((f) => ({
+                  "@type": "Question",
+                  name: f.question,
+                  acceptedAnswer: { "@type": "Answer", text: f.answer },
+                })),
+              }
+            : null,
+      });
+      return;
+    }
+    const legalTitles: Record<string, [string, string]> = {
+      "/imprint": ["Impressum · Funkonext Forge", "Gesetzliche Anbieterkennzeichnung nach § 5 DDG."],
+      "/privacy": ["Datenschutzerklärung (DSGVO) · Funkonext Forge", "Informationen zur Datenverarbeitung nach DSGVO."],
+      "/terms": ["Nutzungsbedingungen · Funkonext Forge", "Nutzungsbedingungen & Rechtebestätigung von Funkonext Forge."],
+      "/licenses": ["Lizenzen · Funkonext Forge", "Open-Source-, Schrift- und CC0-Icon-Lizenzen."],
+      "/report-abuse": ["Rechtsverstoß melden (EU-DSA) · Funkonext Forge", "Öffentliches Notice-and-Takedown-Formular nach Art. 16 EU-DSA."],
+    };
+    const l = legalTitles[route];
+    if (l) {
+      applyClientSeo({ locale, title: l[0], description: l[1], canonicalPath: route, jsonLd: null });
+    }
+  }, [route, locale, collectionCategory, collectionSearch, collectionTotalAll, detailItem, faqItems]);
 
   const refreshAuth = React.useCallback(async () => {
     try {
@@ -184,7 +311,7 @@ export function App() {
       .catch(() => {});
   }, [refreshAuth]);
 
-  // Server-side paginated & searchable catalog loading across all 3,600+ real printable models
+  // Server-side paginated & searchable catalog loading across all 4,800+ real printable models
   React.useEffect(() => {
     if (route !== "/collections") return;
     let cancelled = false;
@@ -216,7 +343,7 @@ export function App() {
     };
   }, [route, collectionCategory, collectionSearch, collectionSort, collectionPage, auth.authenticated]);
 
-  // Direct detail loader for any deep-linked / paginated slug out of all 3,600+ models
+  // Direct detail loader for any deep-linked / paginated slug out of all 4,800+ models
   React.useEffect(() => {
     if (!route.startsWith("/collections/")) {
       setDetailItem(null);
@@ -650,7 +777,18 @@ export function App() {
               <div className="fnx-grid fnx-grid-3">
                 {featuredCollections.slice(0, 6).map((c) => (
                   <Card key={c.slug} className="fnx-card--interactive">
-                    <div className="fnx-preview-box" dangerouslySetInnerHTML={{ __html: c.previewSvg }} />
+                    <div
+                      className="fnx-preview-box"
+                      style={{ cursor: "pointer" }}
+                      onClick={() => navigate(`/collections/${c.slug}`)}
+                    >
+                      <img
+                        src={c.thumbnailUrl || `/api/v1/public/collections/${encodeURIComponent(c.slug)}/thumbnail.png?v=v5`}
+                        alt={`3D-Vorschau: ${c.title}`}
+                        loading="eager"
+                        decoding="async"
+                      />
+                    </div>
                     <h3 style={{ margin: "14px 0 6px" }}>{c.title}</h3>
                     <p style={{ margin: "0 0 12px", color: "var(--fnx-text-muted)", fontSize: 14 }}>{c.summary}</p>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
@@ -664,7 +802,7 @@ export function App() {
           </div>
         )}
 
-        {/* PUBLIC COLLECTIONS LIST (Server-Side Searchable & Paginated 3,600+ Curated Hub) */}
+        {/* PUBLIC COLLECTIONS LIST (Server-Side Searchable & Paginated 4,800+ Curated Hub) */}
         {route === "/collections" && (
           <div style={{ display: "grid", gap: 16 }}>
             <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 12 }}>
@@ -766,7 +904,18 @@ export function App() {
               <div className="fnx-grid fnx-grid-3">
                 {publicCollections.map((c) => (
                   <Card key={c.slug} className="fnx-card--interactive">
-                    <div className="fnx-preview-box" dangerouslySetInnerHTML={{ __html: c.previewSvg }} />
+                    <div
+                      className="fnx-preview-box"
+                      style={{ cursor: "pointer" }}
+                      onClick={() => navigate(`/collections/${c.slug}`)}
+                    >
+                      <img
+                        src={c.thumbnailUrl || `/api/v1/public/collections/${encodeURIComponent(c.slug)}/thumbnail.png?v=v5`}
+                        alt={`3D-Vorschau: ${c.title}`}
+                        loading="lazy"
+                        decoding="async"
+                      />
+                    </div>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
                       <Badge>{c.subcategory || c.category}</Badge>
                       <Badge tone="ok">{c.approximateDimensionsMm}</Badge>
@@ -848,7 +997,13 @@ export function App() {
               <Card>
                 <Button size="sm" onClick={() => navigate("/collections")}>← {t("collections.back")}</Button>
                 <div className="fnx-grid fnx-grid-2" style={{ marginTop: 16, alignItems: "center" }}>
-                  <div className="fnx-preview-box" style={{ minHeight: 260 }} dangerouslySetInnerHTML={{ __html: item.previewSvg }} />
+                  <div className="fnx-preview-box" style={{ minHeight: 260 }}>
+                    <img
+                      src={`${item.thumbnailUrl || `/api/v1/public/collections/${encodeURIComponent(slug)}/thumbnail.png?v=v5`}&size=lg`}
+                      alt={`3D-Vorschau: ${item.title}`}
+                      decoding="async"
+                    />
+                  </div>
                   <div style={{ display: "grid", gap: 12 }}>
                     <Badge>{item.category}</Badge>
                     <h1 style={{ margin: 0 }}>{item.title}</h1>

@@ -347,7 +347,7 @@ export const BRICK_BUILDER_RELEASE: ModuleRelease = {
   schemaVersion: "1.0.0",
   buildHash: createHash("sha256").update("funkonext-brick-builder-1.0.0-8mm-graph-bom").digest("hex"),
   engineVersion: GEOMETRY_ENGINE_VERSION,
-  libraryVersions: { "manifold-3d": "4.0.0", "opentype.js": "1.3.4", "dejavu-fonts-ttf": "2.37.3" },
+  libraryVersions: { "manifold-3d": "4.0.0", "opentype.js": "2.0.2", "dejavu-fonts-ttf": "2.37.3" },
   qualityProfiles: {
     preview: { circularSegments: 18, curveToleranceMm: 0.25 },
     standard: { circularSegments: 28, curveToleranceMm: 0.12 },
@@ -502,7 +502,8 @@ function buildSingleBrickSolid(
   } else {
     body = Manifold.cube([outerW, outerD, bodyH], true).translate([0, 0, bodyH / 2]);
 
-    // Slope bevel cut for 45° slope bricks
+    // Slope bevel cut for 36° slope bricks (preserve solid >= 1.3 mm sloped roof above underside cavity!)
+    let slopeBodyRef: any | null = null;
     if (spec.kind === "slope" && spec.studsY >= 2) {
       const slopeCut = Manifold.cube([outerW + 2, outerD * 1.4, bodyH * 1.4], true)
         .rotate([36, 0, 0])
@@ -511,13 +512,19 @@ function buildSingleBrickSolid(
       slopeCut.delete?.();
       body.delete?.();
       body = sloped;
+      slopeBodyRef = body.translate([0, 0, -1.35]);
     }
 
-    // Hollow underside socket cavity
+    // Hollow underside socket cavity (intersected with lowered slope roof so slopes NEVER punch open!)
     const innerW = outerW - wall * 2;
     const innerD = outerD - wall * 2;
     if (innerW > 2.0 && innerD > 2.0 && bodyH > roofT + 0.6) {
-      const cav = Manifold.cube([innerW, innerD, bodyH - roofT + 0.1], true).translate([0, 0, (bodyH - roofT) / 2 - 0.05]);
+      let cav = Manifold.cube([innerW, innerD, bodyH - roofT + 0.1], true).translate([0, 0, (bodyH - roofT) / 2 - 0.05]);
+      if (slopeBodyRef) {
+        const safeCav = cav.intersect(slopeBodyRef);
+        cav.delete?.();
+        cav = safeCav;
+      }
       const hollowed = body.subtract(cav);
       body.delete?.();
       cav.delete?.();
@@ -535,7 +542,14 @@ function buildSingleBrickSolid(
           for (let iy = 0; iy < spec.studsY - 1; iy++) {
             const tx = (ix - (spec.studsX - 2) / 2) * PITCH;
             const ty = (iy - (spec.studsY - 2) / 2) * PITCH;
-            internals.push(tubeProto.translate([tx, ty, 0]));
+            const rawT = tubeProto.translate([tx, ty, 0]);
+            if (slopeBodyRef) {
+              const clipped = rawT.intersect(slopeBodyRef);
+              rawT.delete?.();
+              internals.push(clipped);
+            } else {
+              internals.push(rawT);
+            }
           }
         }
         tubeProto.delete?.();
@@ -545,12 +559,26 @@ function buildSingleBrickSolid(
         if (spec.studsX > 1) {
           for (let ix = 0; ix < spec.studsX - 1; ix++) {
             const tx = (ix - (spec.studsX - 2) / 2) * PITCH;
-            internals.push(Manifold.cylinder(tubeH + 0.1, pinR, pinR, 14).translate([tx, 0, 0]));
+            const rawP = Manifold.cylinder(tubeH + 0.1, pinR, pinR, 14).translate([tx, 0, 0]);
+            if (slopeBodyRef) {
+              const clipped = rawP.intersect(slopeBodyRef);
+              rawP.delete?.();
+              internals.push(clipped);
+            } else {
+              internals.push(rawP);
+            }
           }
         } else {
           for (let iy = 0; iy < spec.studsY - 1; iy++) {
             const ty = (iy - (spec.studsY - 2) / 2) * PITCH;
-            internals.push(Manifold.cylinder(tubeH + 0.1, pinR, pinR, 14).translate([0, ty, 0]));
+            const rawP = Manifold.cylinder(tubeH + 0.1, pinR, pinR, 14).translate([0, ty, 0]);
+            if (slopeBodyRef) {
+              const clipped = rawP.intersect(slopeBodyRef);
+              rawP.delete?.();
+              internals.push(clipped);
+            } else {
+              internals.push(rawP);
+            }
           }
         }
       }
@@ -561,13 +589,21 @@ function buildSingleBrickSolid(
         body = merged;
       }
     }
+    slopeBodyRef?.delete?.();
 
-    // Technic horizontal Ø 4.85 mm cross-holes along Y
+    // Technic horizontal Ø 4.90 mm cross-holes along Y (placed midway between studs on 1×N beams!)
     if (spec.kind === "technic" && spec.platesH >= 3) {
       const holes: any[] = [];
-      for (let ix = 0; ix < spec.studsX; ix++) {
-        const hx = (ix - (spec.studsX - 1) / 2) * PITCH;
-        holes.push(Manifold.cylinder(outerD + 4, 2.45, 2.45, 20).rotate([90, 0, 0]).translate([hx, outerD / 2 + 2, 5.8]));
+      if (spec.studsX >= 2 && spec.studsY === 1) {
+        for (let ix = 0; ix < spec.studsX - 1; ix++) {
+          const hx = (ix - (spec.studsX - 2) / 2) * PITCH;
+          holes.push(Manifold.cylinder(outerD + 4, 2.45, 2.45, 20).rotate([90, 0, 0]).translate([hx, outerD / 2 + 2, 5.8]));
+        }
+      } else {
+        for (let ix = 0; ix < spec.studsX; ix++) {
+          const hx = (ix - (spec.studsX - 1) / 2) * PITCH;
+          holes.push(Manifold.cylinder(outerD + 4, 2.45, 2.45, 20).rotate([90, 0, 0]).translate([hx, outerD / 2 + 2, 5.8]));
+        }
       }
       const drilled = body.subtract(Manifold.union(holes));
       for (const hl of holes) hl.delete?.();

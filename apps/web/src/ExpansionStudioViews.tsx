@@ -292,7 +292,7 @@ const CRAFT_KIND_LABELS: Record<string, string> = {
   plant_marker: "Pflanzen- & Hochbeetschild",
   barista_stencil: "Barista- & Kakaoschablone",
   cookie_cutter: "Ausstecher & Prägestempel",
-  clay_mold: "Klappform (Knete / Ton)",
+  clay_mold: "Pressform (Knete / Ton)",
   pattern_roller: "Musterwalze / Prägeordner + Plotter",
   slide_door_sign: "Schiebeschild (Frei / Besetzt)",
 };
@@ -365,6 +365,14 @@ export function StampCraftCreateView({
         {visible.map((tpl) => (
           <Card key={tpl.templateId} className="fnx-card--interactive">
             <div style={{ display: "grid", gap: 10 }}>
+              <div className="fnx-preview-box">
+                <img
+                  src={`/api/v1/studio/templates/${encodeURIComponent(tpl.slug)}/thumbnail.png?v=v5`}
+                  alt={`3D-Vorschau: ${tpl.title}`}
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                 <Badge tone="ok">{CRAFT_KIND_LABELS[tpl.parameters?.craftKind] || tpl.category}</Badge>
                 <Badge>{tpl.approximateDimensionsMm}</Badge>
@@ -674,6 +682,14 @@ export function HingeBoxCreateView({
         {templates.map((tpl) => (
           <Card key={tpl.templateId} className="fnx-card--interactive">
             <div style={{ display: "grid", gap: 10 }}>
+              <div className="fnx-preview-box">
+                <img
+                  src={`/api/v1/studio/templates/${encodeURIComponent(tpl.slug)}/thumbnail.png?v=v5`}
+                  alt={`3D-Vorschau: ${tpl.title}`}
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                 <Badge tone="ok">{tpl.parameters?.outputMode === "test_hinge" ? "Passprobe" : tpl.parameters?.boxShape}</Badge>
                 <Badge>{tpl.approximateDimensionsMm}</Badge>
@@ -896,6 +912,14 @@ export function BrickBuilderCreateView({
         {templates.map((tpl) => (
           <Card key={tpl.templateId} className="fnx-card--interactive">
             <div style={{ display: "grid", gap: 10 }}>
+              <div className="fnx-preview-box">
+                <img
+                  src={`/api/v1/studio/templates/${encodeURIComponent(tpl.slug)}/thumbnail.png?v=v5`}
+                  alt={`3D-Vorschau: ${tpl.title}`}
+                  loading="lazy"
+                  decoding="async"
+                />
+              </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                 <Badge tone="ok">
                   {tpl.parameters?.mode === "calibration_pair"

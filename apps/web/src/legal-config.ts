@@ -1,7 +1,5 @@
 /**
  * Zentrale Betreiber- und Rechtsangaben für Impressum & Datenschutzerklärung.
- * WICHTIG: Vor dem öffentlichen Live-Betrieb die mit [BITTE AUSFÜLLEN] markierten
- * Betreiberfelder mit deinen echten Angaben ersetzen!
  */
 export const LEGAL_OPERATOR = {
   productName: "Funkonext Forge",
@@ -16,5 +14,5 @@ export const LEGAL_OPERATOR = {
     "sowie optional Cloudflare, Inc. (DNS/SSL-Proxy)",
   mailProvider:
     "Sendinblue GmbH / Brevo, Köpenicker Str. 126, 10179 Berlin, Deutschland (EU-Server, Transaktions-E-Mails, AVV abgeschlossen)",
-  lastUpdated: "2026-12-15",
+  lastUpdated: "2026-12-16",
 } as const;

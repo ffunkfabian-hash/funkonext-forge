@@ -23,7 +23,14 @@ import {
   type CloudinaryConfig,
   type PlatformOptions,
 } from "@funkonext/core";
-import { CURATED_VECTOR_ICONS, export3mf, exportBinaryStl, listCuratedFonts, parseSafeSvgGeometry } from "@funkonext/geometry";
+import {
+  CURATED_VECTOR_ICONS,
+  export3mf,
+  exportBinaryStl,
+  listCuratedFonts,
+  parseSafeSvgGeometry,
+  renderMeshStudioThumbnailPng,
+} from "@funkonext/geometry";
 import {
   CURATED_BRICK_TEMPLATES,
   CURATED_CRAFT_TEMPLATES,
@@ -47,6 +54,7 @@ import {
   registerSparePartsModule,
 } from "@funkonext/module-spare-parts";
 import { getParametricCatalogLibrary } from "./catalog-library.js";
+import { buildRobotsTxt, buildSitemapXml, resolvePublicBaseUrl } from "./seo.js";
 
 const SESSION_COOKIE = "fnx_session";
 const OAUTH_STATE_COOKIE = "fnx_oauth_state";
@@ -148,6 +156,33 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     });
   });
 
+  // === TECHNICAL SEO: DYNAMIC ROBOTS.TXT & XML SITEMAP ===
+  let cachedSitemap: { baseUrl: string; expiresAt: number; xml: string } | null = null;
+
+  app.get("/robots.txt", async (req, reply) => {
+    const baseUrl = resolvePublicBaseUrl(req.headers, process.env.PUBLIC_APP_URL);
+    return reply
+      .header("Content-Type", "text/plain; charset=utf-8")
+      .header("Cache-Control", "public, max-age=3600")
+      .send(buildRobotsTxt(baseUrl));
+  });
+
+  app.get("/sitemap.xml", async (req, reply) => {
+    const baseUrl = resolvePublicBaseUrl(req.headers, process.env.PUBLIC_APP_URL);
+    const now = Date.now();
+    if (!cachedSitemap || cachedSitemap.baseUrl !== baseUrl || cachedSitemap.expiresAt < now) {
+      cachedSitemap = {
+        baseUrl,
+        expiresAt: now + 10 * 60 * 1000,
+        xml: buildSitemapXml(platform, baseUrl),
+      };
+    }
+    return reply
+      .header("Content-Type", "application/xml; charset=utf-8")
+      .header("Cache-Control", "public, max-age=3600")
+      .send(cachedSitemap.xml);
+  });
+
   // === HEALTH & OPENAPI ===
   app.get("/api/v1/health", async () => ({
     status: "ok",
@@ -202,6 +237,167 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       });
     }
     return { item };
+  });
+
+  // Real 3D Studio-Lit PNG Thumbnail Engine (LRU-cached, in-flight deduped, zero WebGL on guest routes!)
+  const MAX_THUMB_CACHE = 600;
+  const thumbCache = new Map<string, Buffer>();
+  const thumbInFlight = new Map<string, Promise<Buffer>>();
+
+  const getOrRenderThumbPng = async (
+    cacheKey: string,
+    spec: { moduleId: string; moduleVersion: string; parameters: Record<string, unknown>; revisionId: string },
+    sizeMode: "sm" | "lg"
+  ): Promise<Buffer> => {
+    const cached = thumbCache.get(cacheKey);
+    if (cached) {
+      // Refresh LRU recency
+      thumbCache.delete(cacheKey);
+      thumbCache.set(cacheKey, cached);
+      return cached;
+    }
+    const existing = thumbInFlight.get(cacheKey);
+    if (existing) return existing;
+
+    const job = (async () => {
+      const geom = await platform.geometry.execute({
+        revisionId: spec.revisionId,
+        purpose: "preview",
+        moduleId: spec.moduleId,
+        moduleVersion: spec.moduleVersion,
+        qualityProfile: "preview",
+        parameters: spec.parameters,
+      });
+      const dims = sizeMode === "lg" ? { width: 720, height: 450, ssaa: 2 as const } : { width: 440, height: 275, ssaa: 2 as const };
+      const bytes = renderMeshStudioThumbnailPng(geom.parts, {
+        ...dims,
+        moduleId: spec.moduleId,
+        metadata: geom.metadata,
+      });
+      const buf = Buffer.from(bytes);
+      thumbCache.set(cacheKey, buf);
+      if (thumbCache.size > MAX_THUMB_CACHE) {
+        const oldestKey = thumbCache.keys().next().value;
+        if (oldestKey) thumbCache.delete(oldestKey);
+      }
+      return buf;
+    })().finally(() => {
+      thumbInFlight.delete(cacheKey);
+    });
+
+    thumbInFlight.set(cacheKey, job);
+    return job;
+  };
+
+  app.get("/api/v1/public/collections/:slug/thumbnail.png", async (req, reply) => {
+    const { slug } = req.params as { slug: string };
+    const query = (req.query || {}) as { size?: string; v?: string };
+    const sizeMode = query.size === "lg" ? "lg" : "sm";
+    const recipe = platform.catalog.getPublishedRecipeForPublicCustomizer(slug);
+    if (!recipe) {
+      return reply.code(404).send({
+        code: "CORE.TEMPLATE_NOT_FOUND",
+        message: "Öffentliche Vorlage nicht gefunden oder zurückgezogen.",
+        requestId: req.requestId,
+      });
+    }
+    const etag = `"fnx-thumb-v5-${slug}-${sizeMode}"`;
+    if (req.headers["if-none-match"] === etag) {
+      return reply.code(304).send();
+    }
+    const cacheKey = `pub:${slug}:${sizeMode}`;
+    const png = await getOrRenderThumbPng(
+      cacheKey,
+      {
+        moduleId: recipe.moduleId,
+        moduleVersion: recipe.moduleVersion,
+        parameters: recipe.parameters,
+        revisionId: `thumb:pub:${slug}`,
+      },
+      sizeMode
+    );
+    return reply
+      .header("Content-Type", "image/png")
+      .header("Cache-Control", "public, max-age=604800, immutable")
+      .header("ETag", etag)
+      .send(png);
+  });
+
+  // Curated studio template lookup (authenticated members only — covers unpublished calibration/testpad templates too)
+  const studioTemplateLookup = new Map<string, { moduleId: string; parameters: Record<string, unknown> }>();
+  for (const t of CURATED_LABEL_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "labels", parameters: t.parameters as unknown as Record<string, unknown> });
+  for (const t of CURATED_SPARE_PART_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "spare-parts", parameters: t.parameters as unknown as Record<string, unknown> });
+  for (const t of CURATED_SWAP_TAG_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "swap-tags", parameters: t.parameters as unknown as Record<string, unknown> });
+  for (const t of CURATED_CRAFT_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "stamp-craft", parameters: t.parameters as unknown as Record<string, unknown> });
+  for (const t of CURATED_HINGE_BOX_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "hinge-box", parameters: t.parameters as unknown as Record<string, unknown> });
+  for (const t of CURATED_BRICK_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "brick-builder", parameters: t.parameters as unknown as Record<string, unknown> });
+
+  app.get("/api/v1/studio/templates/:slug/thumbnail.png", async (req, reply) => {
+    if (!req.actor.userId) {
+      return reply.code(401).send({ code: "CORE.AUTH_REQUIRED", message: "Anmeldung erforderlich.", requestId: req.requestId });
+    }
+    const { slug } = req.params as { slug: string };
+    const tpl = studioTemplateLookup.get(slug);
+    if (!tpl) {
+      return reply.code(404).send({ code: "CORE.TEMPLATE_NOT_FOUND", message: "Vorlage nicht gefunden.", requestId: req.requestId });
+    }
+    const etag = `"fnx-studio-thumb-v5-${slug}"`;
+    if (req.headers["if-none-match"] === etag) {
+      return reply.code(304).send();
+    }
+    const png = await getOrRenderThumbPng(
+      `studio:${slug}`,
+      {
+        moduleId: tpl.moduleId,
+        moduleVersion: "1.0.0",
+        parameters: tpl.parameters,
+        revisionId: `thumb:studio:${slug}`,
+      },
+      "sm"
+    );
+    return reply
+      .header("Content-Type", "image/png")
+      .header("Cache-Control", "private, max-age=86400")
+      .header("ETag", etag)
+      .send(png);
+  });
+
+  app.get("/api/v1/community/posts/:postId/thumbnail.png", async (req, reply) => {
+    if (!req.actor.userId) {
+      return reply.code(401).send({ code: "CORE.AUTH_REQUIRED", message: "Anmeldung erforderlich.", requestId: req.requestId });
+    }
+    const { postId } = req.params as { postId: string };
+    const row = platform.db.db
+      .prepare("SELECT id, author_id, module_id, snapshot_json, snapshot_digest, publication_state FROM community_posts WHERE id = ?")
+      .get(postId) as Record<string, unknown> | undefined;
+    const isStaff = req.actor.role === "admin" || req.actor.role === "moderator";
+    if (!row || (String(row.publication_state) !== "published" && String(row.author_id) !== req.actor.userId && !isStaff)) {
+      return reply.code(404).send({ code: "CORE.POST_NOT_FOUND", message: "Community-Beitrag nicht gefunden.", requestId: req.requestId });
+    }
+    const snap = JSON.parse(String(row.snapshot_json || "{}")) as { moduleVersion?: string; parameters?: Record<string, unknown> };
+    if (!snap.parameters) {
+      return reply.code(404).send({ code: "CORE.POST_NOT_FOUND", message: "Kein 3D-Snapshot vorhanden.", requestId: req.requestId });
+    }
+    const digest = String(row.snapshot_digest || postId);
+    const etag = `"fnx-post-thumb-v5-${digest}"`;
+    if (req.headers["if-none-match"] === etag) {
+      return reply.code(304).send();
+    }
+    const png = await getOrRenderThumbPng(
+      `post:${digest}`,
+      {
+        moduleId: String(row.module_id),
+        moduleVersion: snap.moduleVersion || "1.0.0",
+        parameters: snap.parameters,
+        revisionId: `thumb:post:${postId}`,
+      },
+      "sm"
+    );
+    return reply
+      .header("Content-Type", "image/png")
+      .header("Cache-Control", "private, max-age=86400")
+      .header("ETag", etag)
+      .send(png);
   });
 
   app.post("/api/v1/catalog/:slug/like", async (req) => {

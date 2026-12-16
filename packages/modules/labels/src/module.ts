@@ -36,7 +36,7 @@ export const LABELS_RELEASE: ModuleRelease = {
   engineVersion: GEOMETRY_ENGINE_VERSION,
   libraryVersions: {
     "manifold-3d": "4.0.0",
-    "opentype.js": "1.3.4",
+    "opentype.js": "2.0.2",
     "dejavu-fonts-ttf": "2.37.3",
     qrcode: "1.5.4",
     jsqr: "1.4.0",
