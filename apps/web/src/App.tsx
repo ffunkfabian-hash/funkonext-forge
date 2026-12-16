@@ -62,8 +62,14 @@ const BrickBuilderCreateView = React.lazy(() =>
 const MemberObjectsView = React.lazy(() =>
   import("./MemberSections.js").then((m) => ({ default: m.MemberObjectsView }))
 );
-const MemberCommunityView = React.lazy(() =>
-  import("./MemberSections.js").then((m) => ({ default: m.MemberCommunityView }))
+const CommunityHubView = React.lazy(() =>
+  import("./CommunityHubView.js").then((m) => ({ default: m.CommunityHubView }))
+);
+const ReportContentModal = React.lazy(() =>
+  import("./CommunityHubView.js").then((m) => ({ default: m.ReportContentModal }))
+);
+const AddToCollectionModal = React.lazy(() =>
+  import("./CommunityHubView.js").then((m) => ({ default: m.AddToCollectionModal }))
 );
 const MemberSettingsView = React.lazy(() =>
   import("./MemberSections.js").then((m) => ({ default: m.MemberSettingsView }))
@@ -106,8 +112,20 @@ export function App() {
     capabilities: ["public.browse"],
   });
   const [publicCollections, setPublicCollections] = React.useState<any[]>([]);
+  const [featuredCollections, setFeaturedCollections] = React.useState<any[]>([]);
+  const [collectionCategories, setCollectionCategories] = React.useState<Array<{ name: string; count: number }>>([]);
+  const [collectionTotal, setCollectionTotal] = React.useState(0);
+  const [collectionTotalAll, setCollectionTotalAll] = React.useState(0);
+  const [collectionPage, setCollectionPage] = React.useState(1);
+  const [collectionTotalPages, setCollectionTotalPages] = React.useState(1);
+  const [collectionBusy, setCollectionBusy] = React.useState(false);
   const [collectionSearch, setCollectionSearch] = React.useState("");
   const [collectionCategory, setCollectionCategory] = React.useState("all");
+  const [collectionSort, setCollectionSort] = React.useState<"for_you" | "recommended" | "top" | "newest">("recommended");
+  const [detailItem, setDetailItem] = React.useState<any | null>(null);
+  const [detailLoading, setDetailLoading] = React.useState(false);
+  const [catalogReportTarget, setCatalogReportTarget] = React.useState<{ targetType: "catalog_model"; targetId: string; label: string } | null>(null);
+  const [catalogAddColTarget, setCatalogAddColTarget] = React.useState<{ itemType: "catalog_model"; targetId: string; title: string } | null>(null);
   const [faqItems, setFaqItems] = React.useState<any[]>([]);
   const [projects, setProjects] = React.useState<any[]>([]);
   const [returnTo, setReturnTo] = React.useState<string | null>(null);
@@ -157,8 +175,76 @@ export function App() {
 
   React.useEffect(() => {
     refreshAuth();
-    apiRequest("/public/collections").then((r) => setPublicCollections(r.items || [])).catch(() => {});
+    apiRequest("/public/home")
+      .then((r) => {
+        setFeaturedCollections(r.featuredCollections || []);
+        setCollectionTotalAll(r.publicCollectionsCount || 0);
+        if (Array.isArray(r.categories)) setCollectionCategories(r.categories);
+      })
+      .catch(() => {});
   }, [refreshAuth]);
+
+  // Server-side paginated & searchable catalog loading across all 3,600+ real printable models
+  React.useEffect(() => {
+    if (route !== "/collections") return;
+    let cancelled = false;
+    setCollectionBusy(true);
+    const timer = setTimeout(() => {
+      const qs = new URLSearchParams();
+      if (collectionCategory && collectionCategory !== "all") qs.set("category", collectionCategory);
+      if (collectionSearch.trim()) qs.set("q", collectionSearch.trim());
+      qs.set("sort", collectionSort);
+      qs.set("page", String(collectionPage));
+      qs.set("limit", "24");
+      apiRequest(`/public/collections?${qs.toString()}`)
+        .then((r) => {
+          if (cancelled) return;
+          setPublicCollections(r.items || []);
+          setCollectionTotal(r.total ?? (r.items || []).length);
+          setCollectionTotalAll(r.totalAll ?? r.total ?? (r.items || []).length);
+          setCollectionTotalPages(r.totalPages ?? 1);
+          if (Array.isArray(r.categories)) setCollectionCategories(r.categories);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!cancelled) setCollectionBusy(false);
+        });
+    }, collectionSearch ? 180 : 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [route, collectionCategory, collectionSearch, collectionSort, collectionPage, auth.authenticated]);
+
+  // Direct detail loader for any deep-linked / paginated slug out of all 3,600+ models
+  React.useEffect(() => {
+    if (!route.startsWith("/collections/")) {
+      setDetailItem(null);
+      return;
+    }
+    const slug = route.replace("/collections/", "");
+    const cached = publicCollections.find((c) => c.slug === slug) || featuredCollections.find((c) => c.slug === slug);
+    if (cached) {
+      setDetailItem(cached);
+      setDetailLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setDetailLoading(true);
+    apiRequest(`/public/collections/${encodeURIComponent(slug)}`)
+      .then((r) => {
+        if (!cancelled) setDetailItem(r.item || null);
+      })
+      .catch(() => {
+        if (!cancelled) setDetailItem(null);
+      })
+      .finally(() => {
+        if (!cancelled) setDetailLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [route, publicCollections, featuredCollections]);
 
   React.useEffect(() => {
     localStorage.setItem("fnx-locale", locale);
@@ -197,6 +283,42 @@ export function App() {
     clearUserLocalRecovery();
     await refreshAuth();
     navigate("/");
+  };
+
+  const handleToggleCatalogLike = async (slug: string) => {
+    if (!isMember) {
+      setNotice("Melde dich kostenlos an, um Modelle zu liken, zu speichern und eigene Kollektionen anzulegen.");
+      return;
+    }
+    try {
+      const res = await apiRequest(`/catalog/${encodeURIComponent(slug)}/like`, { method: "POST" });
+      setPublicCollections((prev) =>
+        prev.map((c) => (c.slug === slug ? { ...c, likesCount: res.likesCount, likedByMe: res.active } : c))
+      );
+      setDetailItem((prev: any) => (prev?.slug === slug ? { ...prev, likesCount: res.likesCount, likedByMe: res.active } : prev));
+    } catch (err: any) {
+      setNotice(err.message);
+    }
+  };
+
+  const handleToggleCatalogSave = async (slug: string) => {
+    if (!isMember) {
+      setNotice("Melde dich kostenlos an, um Modelle in deiner Merkliste zu speichern.");
+      return;
+    }
+    try {
+      const res = await apiRequest("/community/saved/toggle", {
+        method: "POST",
+        body: JSON.stringify({ itemType: "catalog_model", targetId: slug }),
+      });
+      setPublicCollections((prev) =>
+        prev.map((c) => (c.slug === slug ? { ...c, savesCount: res.savesCount, savedByMe: res.active } : c))
+      );
+      setDetailItem((prev: any) => (prev?.slug === slug ? { ...prev, savesCount: res.savesCount, savedByMe: res.active } : prev));
+      setNotice(res.active ? "Modell in deiner Merkliste (Community → Gespeichert) abgelegt." : "Modell aus deiner Merkliste entfernt.");
+    } catch (err: any) {
+      setNotice(err.message);
+    }
   };
 
   const canMod = auth.capabilities.includes("moderation.access");
@@ -440,7 +562,8 @@ export function App() {
                     <path d="M2 12l10 5 10-5" />
                   </svg>
                 </span>
-                <span>{t("brand.name")}</span>
+                <span className="fnx-brand-full">{t("brand.name")}</span>
+                <span className="fnx-brand-short">Forge</span>
               </a>
             </div>
 
@@ -518,12 +641,14 @@ export function App() {
             </section>
 
             <section aria-label="Öffentliche Beispiel-Kollektionen">
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 14 }}>
-                <h2 style={{ margin: 0 }}>Ausgewählte öffentliche Vorschauen</h2>
+              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "baseline", gap: 8, marginBottom: 14 }}>
+                <h2 style={{ margin: 0 }}>
+                  Ausgewählte 3D-Vorschauen {collectionTotalAll > 0 ? `(${collectionTotalAll.toLocaleString("de-DE")}+ Modelle)` : ""}
+                </h2>
                 <Button size="sm" onClick={() => navigate("/collections")}>Alle ansehen →</Button>
               </div>
               <div className="fnx-grid fnx-grid-3">
-                {publicCollections.slice(0, 6).map((c) => (
+                {featuredCollections.slice(0, 6).map((c) => (
                   <Card key={c.slug} className="fnx-card--interactive">
                     <div className="fnx-preview-box" dangerouslySetInnerHTML={{ __html: c.previewSvg }} />
                     <h3 style={{ margin: "14px 0 6px" }}>{c.title}</h3>
@@ -539,86 +664,161 @@ export function App() {
           </div>
         )}
 
-        {/* PUBLIC COLLECTIONS LIST (Searchable & Filterable Curated Hub) */}
-        {route === "/collections" && (() => {
-          const categories = Array.from(new Set(publicCollections.map((c) => String(c.category || "Allgemein"))));
-          const q = collectionSearch.trim().toLowerCase();
-          const filtered = publicCollections.filter((c) => {
-            if (collectionCategory !== "all" && String(c.category || "Allgemein") !== collectionCategory) return false;
-            if (!q) return true;
-            return (
-              String(c.title || "").toLowerCase().includes(q) ||
-              String(c.summary || "").toLowerCase().includes(q) ||
-              String(c.category || "").toLowerCase().includes(q) ||
-              String(c.useCase || "").toLowerCase().includes(q)
-            );
-          });
-          return (
-            <div style={{ display: "grid", gap: 16 }}>
-              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 12 }}>
-                <div>
-                  <h1 style={{ margin: "0 0 4px" }}>{t("collections.title")}</h1>
-                  <p style={{ color: "var(--fnx-text-muted)", margin: 0 }}>
-                    {t("collections.subtitle")} · <strong>{publicCollections.length} kuratierte Vorlagen</strong> (kostenlos direkt anpassbar)
-                  </p>
-                </div>
-                <input
-                  type="search"
-                  className="fnx-input fnx-search-input"
-                  placeholder="Vorlagen durchsuchen (z. B. Stempel, Box, Baustein …)"
-                  aria-label="Kollektionen durchsuchen"
-                  value={collectionSearch}
-                  onChange={(e) => setCollectionSearch(e.target.value)}
-                />
+        {/* PUBLIC COLLECTIONS LIST (Server-Side Searchable & Paginated 3,600+ Curated Hub) */}
+        {route === "/collections" && (
+          <div style={{ display: "grid", gap: 16 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "flex-end", gap: 12 }}>
+              <div>
+                <h1 style={{ margin: "0 0 4px" }}>{t("collections.title")}</h1>
+                <p style={{ color: "var(--fnx-text-muted)", margin: 0 }}>
+                  {t("collections.subtitle")} ·{" "}
+                  <strong>{collectionTotalAll.toLocaleString("de-DE")} druckbare 3D-Modelle</strong> (kostenlos direkt anpassbar)
+                </p>
               </div>
+              <input
+                type="search"
+                className="fnx-input fnx-search-input"
+                placeholder="3.600+ Modelle durchsuchen (z. B. Erdbeere, M4, Herz, Leuchtturm …)"
+                aria-label="Kollektionen durchsuchen"
+                value={collectionSearch}
+                onChange={(e) => {
+                  setCollectionSearch(e.target.value);
+                  setCollectionPage(1);
+                }}
+              />
+            </div>
 
-              <div className="fnx-filter-bar" role="group" aria-label="Kategorien filtern">
+            <div className="fnx-filter-bar" role="group" aria-label="Sortierung und Entdecken">
+              {(
+                [
+                  ["for_you", "✨ Für dich"],
+                  ["recommended", "⭐ Empfehlungen"],
+                  ["top", "🔥 Top (Beliebt)"],
+                  ["newest", "🆕 Neueste"],
+                ] as const
+              ).map(([sKey, sLabel]) => (
                 <Button
+                  key={sKey}
                   size="sm"
-                  variant={collectionCategory === "all" ? "primary" : "default"}
-                  onClick={() => setCollectionCategory("all")}
+                  variant={collectionSort === sKey ? "primary" : "default"}
+                  onClick={() => {
+                    setCollectionSort(sKey);
+                    setCollectionPage(1);
+                  }}
                 >
-                  Alle ({publicCollections.length})
+                  {sLabel}
                 </Button>
-                {categories.map((cat) => (
-                  <Button
-                    key={cat}
-                    size="sm"
-                    variant={collectionCategory === cat ? "primary" : "default"}
-                    onClick={() => setCollectionCategory(cat)}
-                  >
-                    {cat} ({publicCollections.filter((c) => String(c.category || "Allgemein") === cat).length})
-                  </Button>
-                ))}
-              </div>
+              ))}
+              {isMember && (
+                <Button size="sm" onClick={() => navigate("/app/community")}>
+                  📚 User-Kollektionen &amp; Gespeichert →
+                </Button>
+              )}
+            </div>
 
-              {filtered.length === 0 ? (
-                <Card>Keine passende Vorlage für „{collectionSearch}“ gefunden.</Card>
-              ) : (
-                <div className="fnx-grid fnx-grid-3">
-                  {filtered.map((c) => (
-                    <Card key={c.slug} className="fnx-card--interactive">
-                      <div className="fnx-preview-box" dangerouslySetInnerHTML={{ __html: c.previewSvg }} />
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
-                        <Badge>{c.category}</Badge>
-                        <Badge tone="ok">{c.approximateDimensionsMm}</Badge>
-                      </div>
-                      <h3 style={{ margin: "10px 0 6px" }}>{c.title}</h3>
-                      <p style={{ fontSize: 14, color: "var(--fnx-text-muted)", margin: "0 0 12px" }}>{c.summary}</p>
-                      <Button variant="primary" onClick={() => navigate(`/collections/${c.slug}`)}>Vorschau öffnen</Button>
-                    </Card>
-                  ))}
+            <div className="fnx-filter-bar" role="group" aria-label="Kategorien filtern">
+              <Button
+                size="sm"
+                variant={collectionCategory === "all" ? "primary" : "default"}
+                onClick={() => {
+                  setCollectionCategory("all");
+                  setCollectionPage(1);
+                }}
+              >
+                Alle ({collectionTotalAll.toLocaleString("de-DE")})
+              </Button>
+              {collectionCategories.map((cat) => (
+                <Button
+                  key={cat.name}
+                  size="sm"
+                  variant={collectionCategory === cat.name ? "primary" : "default"}
+                  onClick={() => {
+                    setCollectionCategory(cat.name);
+                    setCollectionPage(1);
+                  }}
+                >
+                  {cat.name} ({cat.count.toLocaleString("de-DE")})
+                </Button>
+              ))}
+            </div>
+
+            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8, fontSize: 13.5, color: "var(--fnx-text-muted)" }}>
+              <span>
+                {collectionBusy
+                  ? "Lade 3D-Vorschauen …"
+                  : `${collectionTotal.toLocaleString("de-DE")} Treffer · Seite ${collectionPage} von ${collectionTotalPages}`}
+              </span>
+              {collectionTotalPages > 1 && (
+                <div style={{ display: "flex", gap: 6 }}>
+                  <Button size="sm" disabled={collectionPage <= 1} onClick={() => { setCollectionPage((p) => Math.max(1, p - 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
+                    ← Zurück
+                  </Button>
+                  <Button size="sm" disabled={collectionPage >= collectionTotalPages} onClick={() => { setCollectionPage((p) => Math.min(collectionTotalPages, p + 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
+                    Weiter →
+                  </Button>
                 </div>
               )}
             </div>
-          );
-        })()}
+
+            {!collectionBusy && publicCollections.length === 0 ? (
+              <Card>Keine passende Vorlage für „{collectionSearch}“ gefunden.</Card>
+            ) : (
+              <div className="fnx-grid fnx-grid-3">
+                {publicCollections.map((c) => (
+                  <Card key={c.slug} className="fnx-card--interactive">
+                    <div className="fnx-preview-box" dangerouslySetInnerHTML={{ __html: c.previewSvg }} />
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+                      <Badge>{c.subcategory || c.category}</Badge>
+                      <Badge tone="ok">{c.approximateDimensionsMm}</Badge>
+                    </div>
+                    <h3 style={{ margin: "10px 0 6px" }}>{c.title}</h3>
+                    <p style={{ fontSize: 13.5, color: "var(--fnx-text-muted)", margin: "0 0 12px" }}>{c.summary}</p>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                      <Button size="sm" variant="primary" onClick={() => navigate(`/collections/${c.slug}`)}>3D &amp; Anpassen</Button>
+                      <Button size="sm" variant={c.likedByMe ? "primary" : "default"} title="Gefällt mir" onClick={() => handleToggleCatalogLike(c.slug)}>
+                        ♥ {c.likesCount || 0}
+                      </Button>
+                      {isMember && (
+                        <>
+                          <Button size="sm" variant={c.savedByMe ? "primary" : "default"} title="In Merkliste speichern" onClick={() => handleToggleCatalogSave(c.slug)}>
+                            {c.savedByMe ? "🔖" : "☆"}
+                          </Button>
+                          <Button size="sm" title="In eigene Kollektion aufnehmen" onClick={() => setCatalogAddColTarget({ itemType: "catalog_model", targetId: c.slug, title: c.title })}>
+                            ➕
+                          </Button>
+                          <Button size="sm" title="Verstoß melden" onClick={() => setCatalogReportTarget({ targetType: "catalog_model", targetId: c.slug, label: c.title })}>
+                            🚩
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  </Card>
+                ))}
+              </div>
+            )}
+
+            {collectionTotalPages > 1 && (
+              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: 10, paddingTop: 6 }}>
+                <Button size="sm" disabled={collectionPage <= 1} onClick={() => { setCollectionPage((p) => Math.max(1, p - 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
+                  ← Vorherige Seite
+                </Button>
+                <span className="fnx-tabular" style={{ fontSize: 13.5, fontWeight: 700 }}>
+                  Seite {collectionPage} / {collectionTotalPages}
+                </span>
+                <Button size="sm" variant="primary" disabled={collectionPage >= collectionTotalPages} onClick={() => { setCollectionPage((p) => Math.min(collectionTotalPages, p + 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
+                  Nächste Seite →
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* PUBLIC COLLECTION DETAIL + FREE LIVE GUEST CUSTOMIZER */}
         {route.startsWith("/collections/") && (
           (() => {
             const slug = route.replace("/collections/", "");
-            const item = publicCollections.find((c) => c.slug === slug);
+            const item = detailItem;
+            if (detailLoading) return <Card>Lade 3D-Vorlage …</Card>;
             if (!item) return <Card>Vorlage nicht gefunden. <Button onClick={() => navigate("/collections")}>{t("collections.back")}</Button></Card>;
 
             const handleSaveCopy = async () => {
@@ -659,7 +859,7 @@ export function App() {
                     <p style={{ fontSize: 13, color: "var(--fnx-text-muted)" }}>
                       Du kannst diese Vorlage sofort kostenlos im Browser anpassen und als STL/3MF herunterladen — ohne Konto gehen Änderungen beim Schließen verloren.
                     </p>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                       <Button variant="primary" onClick={() => setActiveCustomizerSlug(slug)}>
                         <SlidersIcon size={15} />
                         <span>Direkt bearbeiten (ohne Konto)</span>
@@ -667,6 +867,22 @@ export function App() {
                       <Button onClick={handleSaveCopy}>
                         {t("collections.customize")} →
                       </Button>
+                      <Button variant={item.likedByMe ? "primary" : "default"} onClick={() => handleToggleCatalogLike(slug)}>
+                        ♥ {item.likesCount || 0}
+                      </Button>
+                      {isMember && (
+                        <>
+                          <Button variant={item.savedByMe ? "primary" : "default"} onClick={() => handleToggleCatalogSave(slug)}>
+                            {item.savedByMe ? "🔖 Gespeichert" : "🔖 Speichern"}
+                          </Button>
+                          <Button onClick={() => setCatalogAddColTarget({ itemType: "catalog_model", targetId: slug, title: item.title })}>
+                            ➕ In Kollektion
+                          </Button>
+                          <Button onClick={() => setCatalogReportTarget({ targetType: "catalog_model", targetId: slug, label: item.title })}>
+                            🚩 Melden
+                          </Button>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -866,10 +1082,26 @@ export function App() {
           )}
           {isMember && route === "/app/objects" && <MemberObjectsView />}
           {isMember && route === "/app/community" && (
-            <MemberCommunityView
+            <CommunityHubView
+              currentUserId={auth.user.id}
               onOpenProject={(id) => navigate(`/app/projects/${id}`)}
               onOpenMember={(uid) => navigate(`/app/members/${uid}`)}
+              onOpenCatalogSlug={(slug) => navigate(slug ? `/collections/${slug}` : "/collections")}
               onShareOwn={() => navigate("/app/profile?tab=share")}
+            />
+          )}
+          {catalogReportTarget && (
+            <ReportContentModal
+              target={catalogReportTarget}
+              onClose={() => setCatalogReportTarget(null)}
+              onSubmitted={(m) => setNotice(m)}
+            />
+          )}
+          {catalogAddColTarget && (
+            <AddToCollectionModal
+              target={catalogAddColTarget}
+              onClose={() => setCatalogAddColTarget(null)}
+              onAdded={(m) => setNotice(m)}
             />
           )}
           {isMember && route.startsWith("/app/members/") && (

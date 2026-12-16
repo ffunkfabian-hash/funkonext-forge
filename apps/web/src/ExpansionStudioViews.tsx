@@ -153,32 +153,53 @@ export function QualityGateBanner({
     return "neutral";
   };
 
+  const gateBadges = gate && (
+    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+        <strong style={{ fontSize: 13 }}>Qualitätsstufen:</strong>
+        <Badge tone={toneFor(gate.g1Geometry)}>
+          G1 Geometrie: {gate.g1Geometry === "passed" ? "Geprüft ✓" : "Fehler"}
+        </Badge>
+        <Badge tone={toneFor(gate.g2Printability)}>
+          G2 Druckbarkeit ({gate.printerProfileId || "Drucker"}):{" "}
+          {gate.g2Printability === "passed"
+            ? "Passt ✓"
+            : gate.g2Printability === "warning"
+              ? "Hinweise beachten"
+              : "Blockiert"}
+        </Badge>
+        <Badge tone="neutral">G3 Slicer: Offen (lokal slicen)</Badge>
+        <Badge tone="neutral">G4 Praxisdruck: Offen (Testdruck empfohlen)</Badge>
+      </div>
+      {gate.calibrationFixtureAvailable && (
+        <Badge tone="ok">Passprobe / Teststück im Modul verfügbar</Badge>
+      )}
+    </div>
+  );
+
+  const riskBlock = risk && (
+    <div
+      style={{
+        padding: "9px 12px",
+        borderRadius: 10,
+        background: "var(--fnx-surface-muted)",
+        border: "1px solid var(--fnx-border)",
+        fontSize: 12.5,
+        color: "var(--fnx-text-muted)",
+        display: "grid",
+        gap: 3,
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <Badge tone="warn">Hinweis</Badge>
+        <strong style={{ color: "var(--fnx-text)" }}>{risk.title}</strong>
+      </div>
+      <span>{risk.body}</span>
+    </div>
+  );
+
   return (
     <Card style={{ display: "grid", gap: 10 }}>
-      {gate && (
-        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-            <strong style={{ fontSize: 13 }}>Qualitätsstufen:</strong>
-            <Badge tone={toneFor(gate.g1Geometry)}>
-              G1 Geometrie: {gate.g1Geometry === "passed" ? "Geprüft ✓" : "Fehler"}
-            </Badge>
-            <Badge tone={toneFor(gate.g2Printability)}>
-              G2 Druckbarkeit ({gate.printerProfileId || "Drucker"}):{" "}
-              {gate.g2Printability === "passed"
-                ? "Passt ✓"
-                : gate.g2Printability === "warning"
-                  ? "Hinweise beachten"
-                  : "Blockiert"}
-            </Badge>
-            <Badge tone="neutral">G3 Slicer: Offen (lokal slicen)</Badge>
-            <Badge tone="neutral">G4 Praxisdruck: Offen (Testdruck empfohlen)</Badge>
-          </div>
-          {gate.calibrationFixtureAvailable && (
-            <Badge tone="ok">Passprobe / Teststück im Modul verfügbar</Badge>
-          )}
-        </div>
-      )}
-
       {plotterSvg && plotterDxf && (
         <div
           style={{
@@ -195,7 +216,7 @@ export function QualityGateBanner({
         >
           <div style={{ fontSize: 13 }}>
             <strong>2D-Plotter-Schnittbogen bereit (1:1 in mm):</strong> Enthält Ebenen für{" "}
-            <code>CUT</code>, <code>SCORE_FOLD</code>, <code>EMBOSS_REF</code> &amp; <code>ALIGNMENT_MARKS</code> (Bambu Plotter / Silhouette / Cricut).
+            <code>CUT</code>, <code>SCORE_FOLD</code>, <code>EMBOSS_REF</code> &amp; <code>ALIGNMENT_MARKS</code>.
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
             <Button
@@ -215,25 +236,34 @@ export function QualityGateBanner({
         </div>
       )}
 
-      {risk && (
-        <div
-          style={{
-            padding: "9px 12px",
-            borderRadius: 10,
-            background: "var(--fnx-surface-muted)",
-            border: "1px solid var(--fnx-border)",
-            fontSize: 12.5,
-            color: "var(--fnx-text-muted)",
-            display: "grid",
-            gap: 3,
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-            <Badge tone="warn">Hinweis</Badge>
-            <strong style={{ color: "var(--fnx-text)" }}>{risk.title}</strong>
+      {/* Desktop: always expanded */}
+      <div className="fnx-gate-desktop">
+        {gateBadges}
+        {riskBlock}
+      </div>
+
+      {/* Smartphone: compact 1-line collapsible bar so parameters appear right under the 3D viewer! */}
+      {(gate || risk) && (
+        <details className="fnx-gate-mobile">
+          <summary>
+            <span style={{ display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
+              {gate && (
+                <>
+                  <Badge tone={toneFor(gate.g1Geometry)}>G1 {gate.g1Geometry === "passed" ? "✓" : "!"}</Badge>
+                  <Badge tone={toneFor(gate.g2Printability)}>
+                    G2 {gate.g2Printability === "passed" ? "✓" : gate.g2Printability === "warning" ? "!" : "✕"}
+                  </Badge>
+                </>
+              )}
+              <span style={{ color: "var(--fnx-text-muted)", fontWeight: 600 }}>G3/G4 &amp; Hinweise</span>
+            </span>
+            <span style={{ color: "var(--fnx-accent)" }}>Details ▾</span>
+          </summary>
+          <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
+            {gateBadges}
+            {riskBlock}
           </div>
-          <span>{risk.body}</span>
-        </div>
+        </details>
       )}
     </Card>
   );

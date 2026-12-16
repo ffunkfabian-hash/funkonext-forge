@@ -564,6 +564,74 @@ export const CORE_MIGRATIONS: Migration[] = [
       ALTER TABLE community_posts ADD COLUMN cover_image_url TEXT NOT NULL DEFAULT '';
     `,
   },
+  {
+    id: "006_social_collections_likes_saves",
+    sql: `
+      CREATE TABLE IF NOT EXISTS catalog_likes (
+        slug TEXT NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (slug, user_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS saved_items (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        item_type TEXT NOT NULL CHECK (item_type IN ('catalog_model','community_post','user_collection')),
+        target_id TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(user_id, item_type, target_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS user_collections (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        slug TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        category TEXT NOT NULL DEFAULT 'Allgemein',
+        tags_json TEXT NOT NULL DEFAULT '[]',
+        visibility TEXT NOT NULL CHECK (visibility IN ('private','public')) DEFAULT 'public',
+        likes_count INTEGER NOT NULL DEFAULT 0,
+        saves_count INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS user_collection_items (
+        id TEXT PRIMARY KEY,
+        collection_id TEXT NOT NULL REFERENCES user_collections(id) ON DELETE CASCADE,
+        item_type TEXT NOT NULL CHECK (item_type IN ('catalog_model','community_post')),
+        target_id TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        added_at TEXT NOT NULL,
+        UNIQUE(collection_id, item_type, target_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS user_collection_likes (
+        collection_id TEXT NOT NULL REFERENCES user_collections(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (collection_id, user_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS community_reports_v2 (
+        id TEXT PRIMARY KEY,
+        reporter_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        target_type TEXT NOT NULL CHECK (target_type IN ('post','comment','profile','collection','catalog_model')),
+        target_id TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        details TEXT NOT NULL DEFAULT '',
+        case_id TEXT,
+        created_at TEXT NOT NULL
+      );
+      INSERT INTO community_reports_v2 (id, reporter_id, target_type, target_id, reason, details, case_id, created_at)
+      SELECT id, reporter_id, target_type, target_id, reason, details, case_id, created_at FROM community_reports;
+      DROP TABLE community_reports;
+      ALTER TABLE community_reports_v2 RENAME TO community_reports;
+    `,
+  },
 ];
 
 export class ForgeDatabase {

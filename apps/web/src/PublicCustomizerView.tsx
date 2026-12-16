@@ -154,23 +154,25 @@ export function PublicCustomizerView({
   return (
     <div style={{ display: "grid", gap: 14 }}>
       <div className="fnx-editor-bar">
-        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
           <Button size="sm" onClick={onClose}>← Übersicht</Button>
-          <strong>{meta.title}</strong>
-          <Badge tone="ok">{isMember ? "Live-Anpassung" : "Kostenloser Gast-Editor"}</Badge>
+          <strong className="fnx-editor-bar-title">{meta.title}</strong>
+          <span className="fnx-editor-bar-badge">
+            <Badge tone="ok">{isMember ? "Live-Anpassung" : "Kostenloser Gast-Editor"}</Badge>
+          </span>
           {busy && <Badge tone="warn">Berechne …</Badge>}
         </div>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           <Button size="sm" disabled={Boolean(exporting) || blockers.length > 0} onClick={() => downloadFormat("stl")}>
-            <DownloadIcon size={15} />
-            <span>{exporting === "stl" ? "Erzeuge STL …" : "STL herunterladen"}</span>
+            <DownloadIcon size={14} />
+            <span>{exporting === "stl" ? "STL …" : "STL"}</span>
           </Button>
           <Button size="sm" variant="primary" disabled={Boolean(exporting) || blockers.length > 0} onClick={() => downloadFormat("3mf")}>
-            <DownloadIcon size={15} />
-            <span>{exporting === "3mf" ? "Erzeuge 3MF …" : "3MF herunterladen"}</span>
+            <DownloadIcon size={14} />
+            <span>{exporting === "3mf" ? "3MF …" : "3MF"}</span>
           </Button>
           <Button size="sm" onClick={onSaveToAccount}>
-            {isMember ? "Als eigenes Projekt speichern" : "Speichern & Teilen (Konto)"}
+            {isMember ? "Speichern" : "Konto / Speichern"}
           </Button>
         </div>
       </div>
@@ -178,22 +180,36 @@ export function PublicCustomizerView({
       {!isMember && (
         <div
           style={{
-            padding: "10px 14px",
-            borderRadius: 12,
+            padding: "8px 12px",
+            borderRadius: 10,
             background: "var(--fnx-accent-soft)",
             border: "1px solid rgba(249, 115, 22, 0.35)",
-            fontSize: 13.5,
+            fontSize: 12.5,
             display: "flex",
             flexWrap: "wrap",
             justifyContent: "space-between",
             alignItems: "center",
-            gap: 10,
+            gap: 8,
           }}
         >
           <span>
-            <strong>Gast-Modus (100 % kostenlos):</strong> Du kannst diese Kollektionsvorlage frei anpassen und direkt als STL/3MF herunterladen. Ohne Konto gehen Änderungen beim Schließen verloren; Share-Codes &amp; eigene Projekte sind für registrierte Nutzer.
+            <span className="fnx-guest-banner-long">
+              <strong>Gast-Modus (100 % kostenlos):</strong> Du kannst diese Kollektionsvorlage frei anpassen und direkt als STL/3MF herunterladen. Ohne Konto gehen Änderungen beim Schließen verloren; Share-Codes &amp; eigene Projekte sind für registrierte Nutzer.
+            </span>
+            <span className="fnx-guest-banner-short">
+              <strong>Gast-Modus:</strong> Kostenlos anpassen &amp; STL/3MF laden ·{" "}
+              <button
+                type="button"
+                onClick={onSaveToAccount}
+                style={{ border: 0, background: "transparent", color: "var(--fnx-accent)", fontWeight: 700, padding: 0, cursor: "pointer", textDecoration: "underline", font: "inherit" }}
+              >
+                Konto zum Speichern
+              </button>
+            </span>
           </span>
-          <Button size="sm" variant="primary" onClick={onSaveToAccount}>Kostenlos registrieren</Button>
+          <span className="fnx-guest-banner-long">
+            <Button size="sm" variant="primary" onClick={onSaveToAccount}>Kostenlos registrieren</Button>
+          </span>
         </div>
       )}
 

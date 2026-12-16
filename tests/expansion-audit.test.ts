@@ -434,11 +434,46 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
 
       const cRes = await api.app.inject({ method: "GET", url: "/api/v1/public/collections" });
       expect(cRes.statusCode).toBe(200);
-      const items = cRes.json().items as Array<{ slug: string; moduleId: string }>;
-      expect(items.length).toBeGreaterThanOrEqual(25);
+      const colJson = cRes.json();
+      const items = colJson.items as Array<{ slug: string; previewSvg: string; category: string }>;
+      expect(items.length).toBeGreaterThanOrEqual(24);
+      expect(colJson.totalAll).toBeGreaterThanOrEqual(3500);
+      expect(colJson.categories.length).toBe(7);
+      for (const cat of colJson.categories as Array<{ name: string; count: number }>) {
+        expect(cat.count, `Kategorie "${cat.name}" hat unter 500 Modelle: ${cat.count}`).toBeGreaterThanOrEqual(500);
+      }
+      // Every returned card must carry a real 3D isometric CAD SVG with shaded faces
+      for (const it of items) {
+        expect(it.previewSvg).toContain("viewBox=\"0 0 320 200\"");
+        expect(it.previewSvg).toContain("<polygon");
+      }
 
-      // Verify every single public catalog entry opens in customizer and previews without error
-      for (const item of items) {
+      // Verify search + pagination across virtual models in ALL 7 categories and test real 3D preview generation!
+      for (const cat of colJson.categories as Array<{ name: string; count: number }>) {
+        const pageRes = await api.app.inject({
+          method: "GET",
+          url: `/api/v1/public/collections?category=${encodeURIComponent(cat.name)}&page=3&limit=12`,
+        });
+        expect(pageRes.statusCode).toBe(200);
+        const pageItems = pageRes.json().items as Array<{ slug: string }>;
+        expect(pageItems.length).toBe(12);
+        const sample = pageItems[0]!;
+        const detailRes = await api.app.inject({
+          method: "GET",
+          url: `/api/v1/public/collections/${encodeURIComponent(sample.slug)}`,
+        });
+        expect(detailRes.statusCode, `Detail fehlgeschlagen für ${sample.slug}`).toBe(200);
+        const prevRes = await api.app.inject({
+          method: "POST",
+          url: `/api/v1/public/collections/${encodeURIComponent(sample.slug)}/preview`,
+          payload: {},
+        });
+        expect(prevRes.statusCode, `Virtual Preview fehlgeschlagen für ${sample.slug}`).toBe(200);
+        expect(prevRes.json().parts.length, `0 Teile für virtuelles Modell ${sample.slug}`).toBeGreaterThan(0);
+      }
+
+      // Verify every single flagship item on page 1 opens in customizer and previews without error
+      for (const item of items.slice(0, 30)) {
         const cust = await api.app.inject({
           method: "GET",
           url: `/api/v1/public/collections/${encodeURIComponent(item.slug)}/customizer`,
@@ -513,6 +548,178 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
         }
       }
       expect(CURATED_SWAP_TAG_TEMPLATES.length).toBeGreaterThanOrEqual(5);
+    });
+
+    it("supports Likes, Für dich/Top/Empfehlungen, User Collections, Saving whole collections & single models, and Reporting into Moderation", async () => {
+      // Register & verify 2 active members (Alice publishes collection, Bob likes, saves whole + single item, reports)
+      const regAlice = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/auth/register",
+        payload: { email: "alice-social@funkonext.test", password: "StrongPassword123!", displayName: "Alice Creator" },
+      });
+      expect(regAlice.statusCode).toBe(201);
+      await api.app.inject({
+        method: "POST",
+        url: "/api/v1/auth/verify-email",
+        payload: { token: regAlice.json().devVerificationToken },
+      });
+      const loginAlice = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/auth/login",
+        payload: { email: "alice-social@funkonext.test", password: "StrongPassword123!" },
+      });
+      const aliceCookie = loginAlice.headers["set-cookie"] as string;
+      const aliceCsrf = loginAlice.json().csrfToken as string;
+
+      const regBob = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/auth/register",
+        payload: { email: "bob-social@funkonext.test", password: "StrongPassword123!", displayName: "Bob Maker" },
+      });
+      expect(regBob.statusCode).toBe(201);
+      await api.app.inject({
+        method: "POST",
+        url: "/api/v1/auth/verify-email",
+        payload: { token: regBob.json().devVerificationToken },
+      });
+      const loginBob = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/auth/login",
+        payload: { email: "bob-social@funkonext.test", password: "StrongPassword123!" },
+      });
+      const bobCookie = loginBob.headers["set-cookie"] as string;
+      const bobCsrf = loginBob.json().csrfToken as string;
+
+      // 1. Alice likes a catalog model and verifies Top sort lifts it
+      const likeRes = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/catalog/hinge-box-klassisch/like",
+        headers: { cookie: aliceCookie, "x-csrf-token": aliceCsrf },
+      });
+      expect(likeRes.statusCode).toBe(200);
+      expect(likeRes.json().active).toBe(true);
+      expect(likeRes.json().likesCount).toBe(1);
+
+      const topRes = await api.app.inject({
+        method: "GET",
+        url: "/api/v1/public/collections?sort=top&limit=10",
+        headers: { cookie: aliceCookie },
+      });
+      expect(topRes.statusCode).toBe(200);
+      expect(topRes.json().items[0].slug).toBe("hinge-box-klassisch");
+      expect(topRes.json().items[0].likedByMe).toBe(true);
+
+      // 2. Alice creates & publishes her own User Collection and adds 2 models
+      const createCol = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/community/collections",
+        headers: { cookie: aliceCookie, "x-csrf-token": aliceCsrf },
+        payload: {
+          title: "Meine Werkstatt-Highlights",
+          description: "Die besten Boxen & Halter für den A1 mini.",
+          category: "Hinge Boxes (Klappboxen)",
+          visibility: "public",
+        },
+      });
+      expect(createCol.statusCode).toBe(201);
+      const colId = createCol.json().id as string;
+
+      const add1 = await api.app.inject({
+        method: "POST",
+        url: `/api/v1/community/collections/${colId}/items`,
+        headers: { cookie: aliceCookie, "x-csrf-token": aliceCsrf },
+        payload: { itemType: "catalog_model", targetId: "hinge-box-klassisch" },
+      });
+      expect(add1.statusCode).toBe(201);
+      const add2 = await api.app.inject({
+        method: "POST",
+        url: `/api/v1/community/collections/${colId}/items`,
+        headers: { cookie: aliceCookie, "x-csrf-token": aliceCsrf },
+        payload: { itemType: "catalog_model", targetId: "klemmbaustein-set-stiftehalter" },
+      });
+      expect(add2.statusCode).toBe(201);
+
+      // 3. Bob discovers Alice's collection, likes it, saves the WHOLE collection AND saves 1 single model from it!
+      const bobCols = await api.app.inject({
+        method: "GET",
+        url: "/api/v1/community/collections?scope=all&sort=top",
+        headers: { cookie: bobCookie },
+      });
+      expect(bobCols.statusCode).toBe(200);
+      expect(bobCols.json().items.some((c: any) => c.id === colId && c.itemCount === 2)).toBe(true);
+
+      const bobLikeCol = await api.app.inject({
+        method: "POST",
+        url: `/api/v1/community/collections/${colId}/like`,
+        headers: { cookie: bobCookie, "x-csrf-token": bobCsrf },
+      });
+      expect(bobLikeCol.statusCode).toBe(200);
+      expect(bobLikeCol.json().likesCount).toBe(1);
+
+      const saveWhole = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/community/saved/toggle",
+        headers: { cookie: bobCookie, "x-csrf-token": bobCsrf },
+        payload: { itemType: "user_collection", targetId: colId },
+      });
+      expect(saveWhole.statusCode).toBe(200);
+      expect(saveWhole.json().active).toBe(true);
+
+      const saveSingle = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/community/saved/toggle",
+        headers: { cookie: bobCookie, "x-csrf-token": bobCsrf },
+        payload: { itemType: "catalog_model", targetId: "klemmbaustein-set-stiftehalter" },
+      });
+      expect(saveSingle.statusCode).toBe(200);
+      expect(saveSingle.json().active).toBe(true);
+
+      const bobSaved = await api.app.inject({
+        method: "GET",
+        url: "/api/v1/community/saved",
+        headers: { cookie: bobCookie },
+      });
+      expect(bobSaved.statusCode).toBe(200);
+      expect(bobSaved.json().userCollections.some((c: any) => c.id === colId)).toBe(true);
+      expect(bobSaved.json().catalogModels.some((m: any) => m.slug === "klemmbaustein-set-stiftehalter")).toBe(true);
+
+      // 4. Bob tests "Für dich" personalized catalog feed
+      const forYou = await api.app.inject({
+        method: "GET",
+        url: "/api/v1/public/collections?sort=for_you&limit=12",
+        headers: { cookie: bobCookie },
+      });
+      expect(forYou.statusCode).toBe(200);
+      expect(forYou.json().items.length).toBe(12);
+
+      // 5. Bob reports a collection & a catalog model -> lands in Moderation Cases with urgent priority on extremist reason
+      const repCol = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/community/reports",
+        headers: { cookie: bobCookie, "x-csrf-token": bobCsrf },
+        payload: {
+          targetType: "collection",
+          targetId: colId,
+          reason: "Verfassungsfeindliche / extremistische Inhalte oder Hassrede",
+          details: "Prüftest für Moderations-Eskalation",
+        },
+      });
+      expect(repCol.statusCode).toBe(201);
+      expect(repCol.json().priority).toBe("urgent");
+
+      const repCat = await api.app.inject({
+        method: "POST",
+        url: "/api/v1/community/reports",
+        headers: { cookie: bobCookie, "x-csrf-token": bobCsrf },
+        payload: {
+          targetType: "catalog_model",
+          targetId: "hinge-box-klassisch",
+          reason: "Spam, Werbung oder defektes Modell",
+          details: "Testmeldung Katalogmodell",
+        },
+      });
+      expect(repCat.statusCode).toBe(201);
+      expect(repCat.json().caseId).toBeTruthy();
     });
   });
 });

@@ -167,7 +167,12 @@ export function Viewport3D({
     const size = box.isEmpty() ? new THREE.Vector3(60, 30, 6) : box.getSize(new THREE.Vector3());
     const radius = Math.max(size.length() * 0.54, 12);
 
-    const fitDist = radius * 2.25;
+    const initW = Math.max(canvas.clientWidth || 640, 200);
+    const initH = Math.max(canvas.clientHeight || 500, 220);
+    const initAspect = initW / initH;
+    const aspectPad = initAspect < 1.35 ? 1.35 / Math.max(initAspect, 0.7) : 1;
+
+    const fitDist = radius * 2.25 * aspectPad;
     fitRef.current = { center, dist: fitDist };
     controls.minDistance = Math.max(radius * 0.45, 6);
     controls.maxDistance = Math.max(radius * 8, 500);
@@ -180,7 +185,7 @@ export function Viewport3D({
 
     const resize = () => {
       const w = Math.max(canvas.clientWidth || 640, 200);
-      const h = Math.max(canvas.clientHeight || 500, 260);
+      const h = Math.max(canvas.clientHeight || 500, 220);
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
@@ -285,7 +290,7 @@ export function Viewport3D({
 
             <button
               type="button"
-              className={`fnx-hud-chip${showDims ? " is-active" : ""}`}
+              className={`fnx-hud-chip fnx-hud-dims-btn${showDims ? " is-active" : ""}`}
               aria-pressed={showDims}
               onClick={() => setShowDims((v) => !v)}
             >
@@ -317,18 +322,32 @@ export function Viewport3D({
           </div>
 
           {mode === "3d" && (
-            <div className="fnx-hud-pill fnx-hud-views" role="group" aria-label="Kamera-Perspektiven">
-              {viewButtons.map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  className={`fnx-hud-btn${preset === key ? " is-active" : ""}`}
-                  onClick={() => moveCameraToPreset(key)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <>
+              <div className="fnx-hud-pill fnx-hud-views" role="group" aria-label="Kamera-Perspektiven">
+                {viewButtons.map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`fnx-hud-btn${preset === key ? " is-active" : ""}`}
+                    onClick={() => moveCameraToPreset(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <select
+                className="fnx-hud-view-select"
+                aria-label="Kamera-Perspektive"
+                value={preset}
+                onChange={(e) => moveCameraToPreset(e.target.value as ViewPreset)}
+              >
+                {viewButtons.map(([key, label]) => (
+                  <option key={key} value={key}>
+                    Ansicht: {label}
+                  </option>
+                ))}
+              </select>
+            </>
           )}
         </div>
 
@@ -380,7 +399,7 @@ export function Viewport3D({
 
       {/* Classic subtle status caption bar underneath canvas */}
       <figcaption className="fnx-cad-caption">
-        <span>Vorschau · Ziehen / 1 Finger = Drehen · Scroll / 2 Finger = Zoom &amp; Schieben</span>
+        <span className="fnx-cad-hint-desktop">Vorschau · Ziehen / 1 Finger = Drehen · Scroll / 2 Finger = Zoom &amp; Schieben</span>
         <span className="fnx-tabular" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
           <span style={{ width: 7, height: 7, borderRadius: 99, background: "#f97316", display: "inline-block" }} />
           <strong>{dimText}</strong>

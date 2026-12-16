@@ -188,7 +188,7 @@ a { color: var(--fnx-accent); }
 .fnx-topbar-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .fnx-topbar-badges { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .fnx-mobile-brand { display: none; }
-.fnx-mobile-drawer-close { display: none; }
+.fnx-icon-btn.fnx-mobile-drawer-close { display: none; }
 .fnx-sidebar-backdrop { display: none; }
 
 /* Smartphone Bottom Navigation Bar (<= 768px only) */
@@ -218,8 +218,8 @@ a { color: var(--fnx-accent); }
     background: rgba(5, 8, 15, 0.56); backdrop-filter: blur(3px);
   }
   .fnx-mobile-brand { display: inline-flex; font-size: 15px; }
-  .fnx-mobile-drawer-close { display: inline-flex; }
-  .fnx-sidebar-collapse-desktop { display: none; }
+  .fnx-icon-btn.fnx-mobile-drawer-close { display: inline-flex; }
+  .fnx-icon-btn.fnx-sidebar-collapse-desktop { display: none; }
 }
 
 @media (max-width: 768px) {
@@ -254,10 +254,14 @@ a { color: var(--fnx-accent); }
   }
 }
 
-@media (max-width: 400px) {
-  .fnx-mobile-brand span:last-child { max-width: 112px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 420px) {
+  .fnx-brand-full { display: none; }
+  .fnx-brand-short { display: inline; }
   .fnx-lang-trigger { padding: 0 8px; gap: 5px; height: 34px; font-size: 12px; }
   .fnx-icon-btn { min-width: 30px; height: 30px; padding: 0 5px; }
+}
+@media (min-width: 421px) {
+  .fnx-brand-short { display: none; }
 }
 
 .fnx-brand {
@@ -555,8 +559,11 @@ a { color: var(--fnx-accent); }
     padding-bottom: 6px;
   }
   .fnx-editor-shell > section.is-pinned-mobile .fnx-viewport-wrap {
-    min-height: 220px;
-    height: clamp(220px, 32dvh, 300px);
+    min-height: 210px;
+    height: clamp(210px, 31dvh, 280px);
+  }
+  .fnx-editor-shell > section.is-pinned-mobile .fnx-cad-caption {
+    display: none;
   }
   .fnx-editor-shell > aside {
     max-height: none;
@@ -641,29 +648,73 @@ a { color: var(--fnx-accent); }
 .fnx-viewport-canvas:active { cursor: grabbing; }
 .fnx-viewport-2d { width: 100%; flex: 1 1 auto; min-height: 400px; display: grid; place-items: center; padding: 56px 24px 24px; }
 .fnx-viewport-2d svg { width: 100%; height: 100%; max-height: 480px; display: block; background: #ffffff; border-radius: 10px; padding: 10px; }
+.fnx-hud-view-select {
+  display: none;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(15, 23, 42, 0.86);
+  color: #f1f5f9;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  pointer-events: auto;
+}
 .fnx-cad-caption {
   display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
   margin-top: 8px; padding: 0 4px; font-size: 12.5px; color: var(--fnx-text-muted);
 }
 @media (max-width: 768px) {
-  .fnx-viewport-wrap { min-height: 290px; height: clamp(290px, 42dvh, 420px); }
-  .fnx-viewport-2d { min-height: 260px; padding: 52px 14px 16px; }
-  .fnx-hud-top { top: 8px; left: 8px; right: 8px; gap: 6px; }
-  .fnx-hud-chip { height: 34px; padding: 0 9px; font-size: 12px; }
-  .fnx-hud-btn { min-width: 32px; height: 32px; padding: 0 8px; font-size: 12px; }
-  .fnx-hud-views {
-    max-width: 100%;
+  /* Mobile CAD Viewer: controls sit cleanly in a single slim bar ABOVE the canvas — 0 text covering the 3D model! */
+  .fnx-viewport-wrap { min-height: 310px; height: clamp(310px, 46dvh, 440px); }
+  .fnx-hud-top {
+    position: static;
+    flex-wrap: nowrap;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
-    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: 6px;
+    padding: 6px 8px;
+    background: rgba(15, 23, 42, 0.92);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+    pointer-events: auto;
+    flex-shrink: 0;
   }
-  .fnx-hud-views::-webkit-scrollbar { display: none; }
-  .fnx-hud-views .fnx-hud-btn { flex: 0 0 auto; }
-  .fnx-hud-dims { bottom: 50px; font-size: 11px; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; }
-  .fnx-hud-axes { bottom: 6px; left: 8px; transform: scale(0.85); transform-origin: bottom left; }
-  .fnx-hud-zoom { bottom: 8px; right: 8px; }
+  .fnx-hud-top::-webkit-scrollbar { display: none; }
+  .fnx-hud-left { flex-wrap: nowrap; flex-shrink: 0; gap: 6px; }
+  .fnx-hud-pill { padding: 2px; border-radius: 8px; flex-shrink: 0; }
+  .fnx-hud-btn { min-width: 30px; height: 28px; padding: 0 8px; font-size: 12px; }
+  .fnx-hud-chip { height: 32px; padding: 0 9px; font-size: 12px; border-radius: 8px; flex-shrink: 0; white-space: nowrap; }
+  .fnx-hud-dims-btn { display: none; }
+  .fnx-hud-views { display: none; }
+  .fnx-hud-view-select { display: inline-flex; flex-shrink: 0; }
+  .fnx-hud-dims { display: none; }
+  .fnx-hud-axes { display: none; }
+  .fnx-hud-zoom { bottom: 8px; right: 8px; padding: 2px; opacity: 0.88; }
+  .fnx-viewport-2d { min-height: 240px; padding: 12px; }
+  .fnx-cad-caption { margin-top: 6px; justify-content: center; font-size: 12px; }
+  .fnx-cad-hint-desktop { display: none; }
+  .fnx-guest-banner-long { display: none; }
+  .fnx-guest-banner-short { display: inline; }
+  .fnx-editor-bar { padding: 8px 10px; gap: 8px; margin-bottom: 6px; }
+  .fnx-editor-bar .fnx-btn { min-height: 36px; padding: 0 10px; font-size: 12.5px; }
+  .fnx-editor-bar-title { font-size: 14px !important; line-height: 1.25; }
+  .fnx-editor-bar-badge { display: none; }
+  .fnx-gate-desktop { display: none; }
+  .fnx-gate-mobile { display: block; }
 }
+@media (min-width: 769px) {
+  .fnx-guest-banner-short { display: none; }
+  .fnx-gate-mobile { display: none; }
+  .fnx-gate-desktop { display: grid; gap: 10px; }
+}
+.fnx-gate-mobile summary {
+  cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 12.5px; font-weight: 700; color: var(--fnx-text);
+}
+.fnx-gate-mobile summary::-webkit-details-marker { display: none; }
 
 /* Centered FAQ & Reading Pages */
 .fnx-faq-wrap { width: 100%; max-width: 840px; margin: 0 auto; display: grid; gap: 16px; }
@@ -687,11 +738,16 @@ a { color: var(--fnx-accent); }
 .fnx-faq-item p { margin: 12px 0 0; color: var(--fnx-text-muted); line-height: 1.65; }
 
 .fnx-preview-box {
-  background: var(--fnx-stage-bg); border: 1px solid #cbd5e1;
-  border-radius: var(--fnx-radius-md); padding: 16px;
-  display: grid; place-items: center; min-height: 196px;
+  background: #151e2b;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: var(--fnx-radius-md);
+  padding: 0;
+  overflow: hidden;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
 }
-.fnx-preview-box svg { width: 100%; height: 190px; display: block; }
+.fnx-preview-box svg { width: 100%; height: 100%; display: block; }
 
 .fnx-dialog-backdrop { position: fixed; inset: 0; z-index: 80; background: rgba(5, 8, 15, 0.68); backdrop-filter: blur(4px); display: grid; place-items: center; padding: max(12px, env(safe-area-inset-top, 12px)) 12px max(12px, env(safe-area-inset-bottom, 12px)); }
 .fnx-dialog { width: min(520px, 100%); max-height: 88dvh; overflow-y: auto; -webkit-overflow-scrolling: touch; background: var(--fnx-surface); border: 1px solid var(--fnx-border-strong); border-radius: var(--fnx-radius-lg); padding: clamp(16px, 3vw, 24px); box-shadow: var(--fnx-shadow-md); }

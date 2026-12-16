@@ -14,6 +14,7 @@ import {
   computeInputDigest,
   validateReferenceStandardEntry,
 } from "@funkonext/contracts";
+import { renderIsometricModelPreviewSvg } from "@funkonext/geometry";
 import type { ForgeDatabase } from "./db.js";
 import type { IdentityService } from "./identity.js";
 import type { AuthActor, PolicyService } from "./policy.js";
@@ -113,12 +114,74 @@ export class NotificationService {
   }
 }
 
+export interface VirtualCatalogEntry {
+  slug: string;
+  templateId: string;
+  moduleId: string;
+  moduleVersion: string;
+  title: string;
+  summary: string;
+  useCase: string;
+  category: string;
+  subcategory?: string;
+  approximateDimensionsMm: string;
+  license: string;
+  parameters: Record<string, unknown>;
+  publishedAt: string;
+}
+
+export const CANONICAL_CATALOG_CATEGORIES = [
+  "Beschriftungen & Schilder",
+  "Kleine Ersatzteile",
+  "Steck- & Wechselsysteme",
+  "Stempel, Walzen & Craft",
+  "Garten, Pflanzen & Barista",
+  "Hinge Boxes (Klappboxen)",
+  "Klemmbausteine & Sets",
+] as const;
+
+export function normalizeCatalogCategory(rawCategory: string, moduleId?: string): string {
+  const c = String(rawCategory || "").trim();
+  if ((CANONICAL_CATALOG_CATEGORIES as readonly string[]).includes(c)) return c;
+  const low = c.toLowerCase();
+  if (moduleId === "spare-parts" || low.includes("kappen") || low.includes("stopfen") || low.includes("füße") || low.includes("distanz") || low.includes("knöpf") || low.includes("griff")) {
+    return "Kleine Ersatzteile";
+  }
+  if (moduleId === "swap-tags" || low.includes("wechsel") || low.includes("steck")) {
+    return "Steck- & Wechselsysteme";
+  }
+  if (moduleId === "hinge-box" || low.includes("hinge") || low.includes("klappbox")) {
+    return "Hinge Boxes (Klappboxen)";
+  }
+  if (moduleId === "brick-builder" || low.includes("klemmbaustein")) {
+    return "Klemmbausteine & Sets";
+  }
+  if (low.includes("pflanz") || low.includes("garten") || low.includes("barista") || low.includes("kakao")) {
+    return "Garten, Pflanzen & Barista";
+  }
+  if (low.includes("stempel") || low.includes("walze") || low.includes("plätzchen") || low.includes("knet") || low.includes("craft")) {
+    return "Stempel, Walzen & Craft";
+  }
+  return "Beschriftungen & Schilder";
+}
+
 export class CatalogService {
+  private virtualEntries: VirtualCatalogEntry[] = [];
+  private virtualBySlug = new Map<string, VirtualCatalogEntry>();
+
   constructor(
     private readonly db: ForgeDatabase,
     private readonly policy: PolicyService,
     private readonly audit: AuditService
   ) {}
+
+  public registerVirtualCatalogEntries(entries: VirtualCatalogEntry[]): void {
+    this.virtualEntries = entries;
+    this.virtualBySlug.clear();
+    for (const e of entries) {
+      this.virtualBySlug.set(e.slug, e);
+    }
+  }
 
   public registerStandard(actor: AuthActor, entry: Omit<ReferenceStandardEntry, "revisionId" | "createdAt">) {
     this.policy.assert(actor, "standards.manage");
@@ -179,13 +242,28 @@ export class CatalogService {
     }));
   }
 
+  private renderRowPreview(r: Record<string, unknown>): string {
+    try {
+      const moduleId = String(r.module_id || "");
+      const recipe = JSON.parse(String(r.recipe_snapshot_json || "{}")) as { parameters?: Record<string, unknown> };
+      if (moduleId && recipe?.parameters) {
+        return renderIsometricModelPreviewSvg(
+          moduleId,
+          recipe.parameters as Record<string, any>,
+          String(r.approximate_dimensions_mm || "")
+        );
+      }
+    } catch {}
+    return String(r.preview_svg || "");
+  }
+
   /**
    * Public guest projection: ONLY explicitly published public fields (NO editable parameters, NO meshes, NO private IDs! Section 15, F02).
    */
   public listPublicCollections() {
     const rows = this.db.db
       .prepare(
-        `SELECT slug, title, summary, use_case, category, approximate_dimensions_mm, preview_svg, license, published_at
+        `SELECT slug, module_id, title, summary, use_case, category, approximate_dimensions_mm, preview_svg, recipe_snapshot_json, license, published_at
          FROM public_catalog_entries WHERE status = 'published' ORDER BY sort_order ASC, published_at DESC`
       )
       .all() as Array<Record<string, unknown>>;
@@ -194,51 +272,330 @@ export class CatalogService {
       title: String(r.title),
       summary: String(r.summary),
       useCase: String(r.use_case),
-      category: String(r.category),
+      category: normalizeCatalogCategory(String(r.category), String(r.module_id)),
+      subcategory: String(r.category),
       approximateDimensionsMm: String(r.approximate_dimensions_mm),
-      previewSvg: String(r.preview_svg),
+      previewSvg: this.renderRowPreview(r),
       license: String(r.license),
       publishedAt: r.published_at ? String(r.published_at) : null,
     }));
   }
 
-  public getPublicCollectionDetail(slug: string) {
-    const r = this.db.db
+  public toggleCatalogLike(actor: AuthActor, slug: string) {
+    this.policy.assert(actor, "community.react");
+    const exists = this.getPublicCollectionDetail(slug);
+    if (!exists) throw new Error("CORE.TEMPLATE_NOT_FOUND: Vorlage nicht gefunden.");
+    const existing = this.db.db
+      .prepare("SELECT 1 FROM catalog_likes WHERE slug = ? AND user_id = ?")
+      .get(slug, actor.userId!);
+    let active = false;
+    this.db.transaction(() => {
+      if (existing) {
+        this.db.db.prepare("DELETE FROM catalog_likes WHERE slug = ? AND user_id = ?").run(slug, actor.userId!);
+        active = false;
+      } else {
+        this.db.db
+          .prepare("INSERT INTO catalog_likes (slug, user_id, created_at) VALUES (?, ?, ?)")
+          .run(slug, actor.userId!, new Date().toISOString());
+        active = true;
+      }
+    });
+    const cnt = (this.db.db.prepare("SELECT COUNT(*) as cnt FROM catalog_likes WHERE slug = ?").get(slug) as { cnt: number }).cnt;
+    return { slug, active, likesCount: cnt };
+  }
+
+  private getCatalogEngagementMaps(viewerUserId?: string) {
+    const likeCounts = new Map<string, number>();
+    for (const r of this.db.db.prepare("SELECT slug, COUNT(*) as cnt FROM catalog_likes GROUP BY slug").all() as Array<{ slug: string; cnt: number }>) {
+      likeCounts.set(r.slug, Number(r.cnt));
+    }
+    const saveCounts = new Map<string, number>();
+    for (const r of this.db.db
+      .prepare("SELECT target_id as slug, COUNT(*) as cnt FROM saved_items WHERE item_type = 'catalog_model' GROUP BY target_id")
+      .all() as Array<{ slug: string; cnt: number }>) {
+      saveCounts.set(r.slug, Number(r.cnt));
+    }
+    const likedByMe = new Set<string>();
+    const savedByMe = new Set<string>();
+    const preferredCategories = new Map<string, number>();
+
+    if (viewerUserId) {
+      for (const r of this.db.db.prepare("SELECT slug FROM catalog_likes WHERE user_id = ?").all(viewerUserId) as Array<{ slug: string }>) {
+        likedByMe.add(r.slug);
+      }
+      for (const r of this.db.db
+        .prepare("SELECT target_id as slug FROM saved_items WHERE user_id = ? AND item_type = 'catalog_model'")
+        .all(viewerUserId) as Array<{ slug: string }>) {
+        savedByMe.add(r.slug);
+      }
+      // Infer category affinity from the user's own projects!
+      for (const r of this.db.db
+        .prepare("SELECT module_id, COUNT(*) as cnt FROM projects WHERE owner_id = ? AND trashed_at IS NULL GROUP BY module_id")
+        .all(viewerUserId) as Array<{ module_id: string; cnt: number }>) {
+        const cat = normalizeCatalogCategory("", r.module_id);
+        preferredCategories.set(cat, (preferredCategories.get(cat) || 0) + Number(r.cnt) * 3);
+      }
+    }
+    return { likeCounts, saveCounts, likedByMe, savedByMe, preferredCategories };
+  }
+
+  /**
+   * High-performance paginated & searchable public catalog spanning both DB flagship entries and 3,600+ virtual parametric models.
+   * Supports sort modes: recommended (default), for_you (personalized), top (most liked/saved), newest.
+   */
+  public queryPublicCollections(opts?: {
+    category?: string;
+    q?: string;
+    sort?: "recommended" | "for_you" | "top" | "newest";
+    page?: number;
+    limit?: number;
+    viewerUserId?: string;
+  }) {
+    const dbAllRows = this.db.db
       .prepare(
-        `SELECT slug, title, summary, use_case, category, approximate_dimensions_mm, preview_svg, license, published_at
-         FROM public_catalog_entries WHERE slug = ? AND status = 'published'`
+        `SELECT slug, module_id, title, summary, use_case, category, approximate_dimensions_mm, preview_svg, recipe_snapshot_json, license, status, published_at
+         FROM public_catalog_entries ORDER BY sort_order ASC, published_at DESC`
+      )
+      .all() as Array<Record<string, unknown>>;
+
+    const eng = this.getCatalogEngagementMaps(opts?.viewerUserId);
+    const dbSlugSet = new Set<string>();
+    const combined: Array<{
+      slug: string;
+      title: string;
+      summary: string;
+      useCase: string;
+      category: string;
+      subcategory: string;
+      approximateDimensionsMm: string;
+      license: string;
+      publishedAt: string | null;
+      isFlagship: boolean;
+      baseIndex: number;
+      likesCount: number;
+      savesCount: number;
+      renderSvg: () => string;
+    }> = [];
+
+    let idxCounter = 0;
+    for (const r of dbAllRows) {
+      const slug = String(r.slug);
+      dbSlugSet.add(slug);
+      if (String(r.status) !== "published") continue; // Respect withdrawn/draft DB entries (F05)
+      const cat = normalizeCatalogCategory(String(r.category), String(r.module_id));
+      const likesCount = eng.likeCounts.get(slug) || 0;
+      const savesCount = eng.saveCounts.get(slug) || 0;
+      if (eng.likedByMe.has(slug)) eng.preferredCategories.set(cat, (eng.preferredCategories.get(cat) || 0) + 5);
+      if (eng.savedByMe.has(slug)) eng.preferredCategories.set(cat, (eng.preferredCategories.get(cat) || 0) + 4);
+      combined.push({
+        slug,
+        title: String(r.title),
+        summary: String(r.summary),
+        useCase: String(r.use_case),
+        category: cat,
+        subcategory: String(r.category),
+        approximateDimensionsMm: String(r.approximate_dimensions_mm),
+        license: String(r.license),
+        publishedAt: r.published_at ? String(r.published_at) : null,
+        isFlagship: true,
+        baseIndex: idxCounter++,
+        likesCount,
+        savesCount,
+        renderSvg: () => this.renderRowPreview(r),
+      });
+    }
+
+    for (const v of this.virtualEntries) {
+      if (dbSlugSet.has(v.slug)) continue;
+      const cat = normalizeCatalogCategory(v.category, v.moduleId);
+      const likesCount = eng.likeCounts.get(v.slug) || 0;
+      const savesCount = eng.saveCounts.get(v.slug) || 0;
+      if (eng.likedByMe.has(v.slug)) eng.preferredCategories.set(cat, (eng.preferredCategories.get(cat) || 0) + 5);
+      if (eng.savedByMe.has(v.slug)) eng.preferredCategories.set(cat, (eng.preferredCategories.get(cat) || 0) + 4);
+      combined.push({
+        slug: v.slug,
+        title: v.title,
+        summary: v.summary,
+        useCase: v.useCase,
+        category: cat,
+        subcategory: v.subcategory || v.category,
+        approximateDimensionsMm: v.approximateDimensionsMm,
+        license: v.license,
+        publishedAt: v.publishedAt,
+        isFlagship: false,
+        baseIndex: idxCounter++,
+        likesCount,
+        savesCount,
+        renderSvg: () => renderIsometricModelPreviewSvg(v.moduleId, v.parameters as Record<string, any>, v.approximateDimensionsMm),
+      });
+    }
+
+    const counts = new Map<string, number>();
+    for (const cat of CANONICAL_CATALOG_CATEGORIES) counts.set(cat, 0);
+    for (const item of combined) {
+      counts.set(item.category, (counts.get(item.category) || 0) + 1);
+    }
+    const categories = Array.from(counts.entries())
+      .filter(([, c]) => c > 0)
+      .map(([name, count]) => ({ name, count }));
+
+    const catFilter = (opts?.category || "").trim();
+    const q = (opts?.q || "").trim().toLowerCase();
+    const filtered = combined.filter((item) => {
+      if (catFilter && catFilter !== "all" && item.category !== catFilter) return false;
+      if (!q) return true;
+      return (
+        item.title.toLowerCase().includes(q) ||
+        item.summary.toLowerCase().includes(q) ||
+        item.useCase.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q) ||
+        item.subcategory.toLowerCase().includes(q) ||
+        item.approximateDimensionsMm.toLowerCase().includes(q)
+      );
+    });
+
+    const sort = opts?.sort || "recommended";
+    if (sort === "top") {
+      filtered.sort((a, b) => {
+        const sa = a.likesCount * 3 + a.savesCount * 2 + (a.isFlagship ? 1 : 0);
+        const sb = b.likesCount * 3 + b.savesCount * 2 + (b.isFlagship ? 1 : 0);
+        if (sb !== sa) return sb - sa;
+        return a.baseIndex - b.baseIndex;
+      });
+    } else if (sort === "for_you") {
+      filtered.sort((a, b) => {
+        const affA = eng.preferredCategories.get(a.category) || 0;
+        const affB = eng.preferredCategories.get(b.category) || 0;
+        const scoreA = affA * 10 + a.likesCount * 3 + a.savesCount * 2 + (a.isFlagship ? 12 : 0);
+        const scoreB = affB * 10 + b.likesCount * 3 + b.savesCount * 2 + (b.isFlagship ? 12 : 0);
+        if (scoreB !== scoreA) return scoreB - scoreA;
+        // Interleave across categories when scores tie so "Für dich" is rich & varied!
+        const catIdxA = CANONICAL_CATALOG_CATEGORIES.indexOf(a.category as any);
+        const catIdxB = CANONICAL_CATALOG_CATEGORIES.indexOf(b.category as any);
+        return (a.baseIndex % 40) * 10 + catIdxA - ((b.baseIndex % 40) * 10 + catIdxB);
+      });
+    } else if (sort === "newest") {
+      filtered.sort((a, b) => (b.publishedAt || "").localeCompare(a.publishedAt || "") || b.baseIndex - a.baseIndex);
+    }
+
+    const limit = Math.max(1, Math.min(100, Math.round(Number(opts?.limit) || 48)));
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const page = Math.max(1, Math.min(totalPages, Math.round(Number(opts?.page) || 1)));
+    const start = (page - 1) * limit;
+    const slice = filtered.slice(start, start + limit);
+
+    return {
+      items: slice.map(({ renderSvg, isFlagship: _f, baseIndex: _i, ...meta }) => ({
+        ...meta,
+        ...(opts?.viewerUserId
+          ? {
+              likedByMe: eng.likedByMe.has(meta.slug),
+              savedByMe: eng.savedByMe.has(meta.slug),
+            }
+          : {}),
+        previewSvg: renderSvg(),
+      })),
+      total,
+      totalAll: combined.length,
+      page,
+      limit,
+      totalPages,
+      categories,
+      sort,
+    };
+  }
+
+  public getPublicCollectionDetail(slug: string, viewerUserId?: string) {
+    const likesCount = (
+      this.db.db.prepare("SELECT COUNT(*) as cnt FROM catalog_likes WHERE slug = ?").get(slug) as { cnt: number }
+    ).cnt;
+    const savesCount = (
+      this.db.db.prepare("SELECT COUNT(*) as cnt FROM saved_items WHERE item_type = 'catalog_model' AND target_id = ?").get(slug) as { cnt: number }
+    ).cnt;
+    const viewerFlags = viewerUserId
+      ? {
+          likedByMe: Boolean(
+            this.db.db.prepare("SELECT 1 FROM catalog_likes WHERE slug = ? AND user_id = ?").get(slug, viewerUserId)
+          ),
+          savedByMe: Boolean(
+            this.db.db
+              .prepare("SELECT 1 FROM saved_items WHERE user_id = ? AND item_type = 'catalog_model' AND target_id = ?")
+              .get(viewerUserId, slug)
+          ),
+        }
+      : {};
+
+    const dbRow = this.db.db
+      .prepare(
+        `SELECT slug, module_id, title, summary, use_case, category, approximate_dimensions_mm, preview_svg, recipe_snapshot_json, license, status, published_at
+         FROM public_catalog_entries WHERE slug = ?`
       )
       .get(slug) as Record<string, unknown> | undefined;
-    if (!r) return null;
+    if (dbRow) {
+      if (String(dbRow.status) !== "published") return null;
+      return {
+        slug: String(dbRow.slug),
+        title: String(dbRow.title),
+        summary: String(dbRow.summary),
+        useCase: String(dbRow.use_case),
+        category: normalizeCatalogCategory(String(dbRow.category), String(dbRow.module_id)),
+        subcategory: String(dbRow.category),
+        approximateDimensionsMm: String(dbRow.approximate_dimensions_mm),
+        previewSvg: this.renderRowPreview(dbRow),
+        license: String(dbRow.license),
+        publishedAt: dbRow.published_at ? String(dbRow.published_at) : null,
+        likesCount,
+        savesCount,
+        ...viewerFlags,
+      };
+    }
+    const v = this.virtualBySlug.get(slug);
+    if (!v) return null;
     return {
-      slug: String(r.slug),
-      title: String(r.title),
-      summary: String(r.summary),
-      useCase: String(r.use_case),
-      category: String(r.category),
-      approximateDimensionsMm: String(r.approximate_dimensions_mm),
-      previewSvg: String(r.preview_svg),
-      license: String(r.license),
-      publishedAt: r.published_at ? String(r.published_at) : null,
+      slug: v.slug,
+      title: v.title,
+      summary: v.summary,
+      useCase: v.useCase,
+      category: normalizeCatalogCategory(v.category, v.moduleId),
+      subcategory: v.subcategory || v.category,
+      approximateDimensionsMm: v.approximateDimensionsMm,
+      previewSvg: renderIsometricModelPreviewSvg(v.moduleId, v.parameters as Record<string, any>, v.approximateDimensionsMm),
+      license: v.license,
+      publishedAt: v.publishedAt,
+      likesCount,
+      savesCount,
+      ...viewerFlags,
     };
   }
 
   /**
    * Returns the published recipe snapshot for the stateless public collection customizer (guests + members).
-   * Strictly limited to status='published' catalog entries; never touches private projects or user data.
+   * Strictly limited to published catalog entries; never touches private projects or user data.
    */
   public getPublishedRecipeForPublicCustomizer(slug: string) {
     const row = this.db.db
-      .prepare("SELECT slug, title, module_id, module_version, recipe_snapshot_json FROM public_catalog_entries WHERE slug = ? AND status = 'published'")
+      .prepare("SELECT slug, title, module_id, module_version, recipe_snapshot_json, status FROM public_catalog_entries WHERE slug = ?")
       .get(slug) as Record<string, unknown> | undefined;
-    if (!row) return null;
-    const recipe = JSON.parse(String(row.recipe_snapshot_json)) as { parameters: Record<string, unknown> };
+    if (row) {
+      if (String(row.status) !== "published") return null;
+      const recipe = JSON.parse(String(row.recipe_snapshot_json)) as { parameters: Record<string, unknown> };
+      return {
+        slug: String(row.slug),
+        title: String(row.title),
+        moduleId: String(row.module_id),
+        moduleVersion: String(row.module_version),
+        parameters: recipe.parameters,
+      };
+    }
+    const v = this.virtualBySlug.get(slug);
+    if (!v) return null;
     return {
-      slug: String(row.slug),
-      title: String(row.title),
-      moduleId: String(row.module_id),
-      moduleVersion: String(row.module_version),
-      parameters: recipe.parameters,
+      slug: v.slug,
+      title: v.title,
+      moduleId: v.moduleId,
+      moduleVersion: v.moduleVersion,
+      parameters: structuredClone(v.parameters),
     };
   }
 
@@ -248,23 +605,42 @@ export class CatalogService {
   public copyPublicTemplateForMember(actor: AuthActor, slug: string, projects: ProjectService) {
     this.policy.assert(actor, "project.write.own");
     const row = this.db.db
-      .prepare("SELECT * FROM public_catalog_entries WHERE slug = ? AND status = 'published'")
+      .prepare("SELECT * FROM public_catalog_entries WHERE slug = ?")
       .get(slug) as Record<string, unknown> | undefined;
-    if (!row) {
+    if (row) {
+      if (String(row.status) !== "published") {
+        const err = new Error("CORE.TEMPLATE_WITHDRAWN: Diese Vorlage ist nicht mehr verfügbar oder wurde zurückgezogen.");
+        (err as Error & { statusCode?: number }).statusCode = 404;
+        throw err;
+      }
+      const recipe = JSON.parse(String(row.recipe_snapshot_json)) as { parameters: Record<string, unknown> };
+      return projects.create(actor, {
+        title: `${String(row.title)} (Kopie)`,
+        moduleId: String(row.module_id),
+        moduleVersion: String(row.module_version),
+        parameters: recipe.parameters,
+        sourceOrigin: {
+          publicCatalogSlug: slug,
+          templateId: String(row.template_id),
+          templateRevisionId: String(row.template_revision_id),
+        },
+      });
+    }
+    const v = this.virtualBySlug.get(slug);
+    if (!v) {
       const err = new Error("CORE.TEMPLATE_WITHDRAWN: Diese Vorlage ist nicht mehr verfügbar oder wurde zurückgezogen.");
       (err as Error & { statusCode?: number }).statusCode = 404;
       throw err;
     }
-    const recipe = JSON.parse(String(row.recipe_snapshot_json)) as { parameters: Record<string, unknown> };
     return projects.create(actor, {
-      title: `${String(row.title)} (Kopie)`,
-      moduleId: String(row.module_id),
-      moduleVersion: String(row.module_version),
-      parameters: recipe.parameters,
+      title: `${v.title} (Kopie)`,
+      moduleId: v.moduleId,
+      moduleVersion: v.moduleVersion,
+      parameters: structuredClone(v.parameters),
       sourceOrigin: {
-        publicCatalogSlug: slug,
-        templateId: String(row.template_id),
-        templateRevisionId: String(row.template_revision_id),
+        publicCatalogSlug: v.slug,
+        templateId: v.templateId,
+        templateRevisionId: `${v.templateId}-v1`,
       },
     });
   }
@@ -555,7 +931,10 @@ export class CommunityService {
     };
   }
 
-  public listPublishedPosts(actor: AuthActor) {
+  public listPublishedPosts(
+    actor: AuthActor,
+    opts?: { sort?: "for_you" | "top" | "recommended" | "newest"; category?: string; moduleId?: string; q?: string }
+  ) {
     this.policy.assert(actor, "community.read");
     const rows = this.db.db
       .prepare(
@@ -564,27 +943,127 @@ export class CommunityService {
          WHERE p.publication_state = 'published' ORDER BY p.created_at DESC`
       )
       .all() as Array<Record<string, unknown>>;
-    return rows.map((r) => ({
-      id: String(r.id),
-      submissionId: String(r.submission_id),
-      authorId: String(r.author_id),
-      authorName: String(r.author_name),
-      moduleId: String(r.module_id),
-      postKind: String(r.post_kind),
-      title: String(r.title),
-      description: String(r.description),
-      category: String(r.category),
-      tags: JSON.parse(String(r.tags_json)),
-      license: String(r.license),
-      coverImageUrl: String(r.cover_image_url || ""),
-      snapshot: JSON.parse(String(r.snapshot_json)),
-      snapshotDigest: String(r.snapshot_digest),
-      publicationState: String(r.publication_state) as PublicationState,
-      publicCatalogRecommended: Boolean(r.public_catalog_recommended),
-      likesCount: Number(r.likes_count),
-      remixesCount: Number(r.remixes_count),
-      createdAt: String(r.created_at),
-    }));
+
+    const likedSet = new Set(
+      (
+        this.db.db
+          .prepare("SELECT post_id FROM community_reactions WHERE user_id = ? AND reaction = 'like'")
+          .all(actor.userId!) as Array<{ post_id: string }>
+      ).map((r) => r.post_id)
+    );
+    const savedSet = new Set(
+      (
+        this.db.db
+          .prepare("SELECT target_id FROM saved_items WHERE user_id = ? AND item_type = 'community_post'")
+          .all(actor.userId!) as Array<{ target_id: string }>
+      ).map((r) => r.target_id)
+    );
+    const saveCounts = new Map<string, number>();
+    for (const r of this.db.db
+      .prepare("SELECT target_id, COUNT(*) as cnt FROM saved_items WHERE item_type = 'community_post' GROUP BY target_id")
+      .all() as Array<{ target_id: string; cnt: number }>) {
+      saveCounts.set(r.target_id, Number(r.cnt));
+    }
+
+    // Build user affinity profile for "Für dich"
+    const modAffinity = new Map<string, number>();
+    const catAffinity = new Map<string, number>();
+    for (const r of this.db.db
+      .prepare("SELECT module_id, COUNT(*) as cnt FROM projects WHERE owner_id = ? AND trashed_at IS NULL GROUP BY module_id")
+      .all(actor.userId!) as Array<{ module_id: string; cnt: number }>) {
+      modAffinity.set(r.module_id, (modAffinity.get(r.module_id) || 0) + Number(r.cnt) * 3);
+    }
+
+    const mapped = rows.map((r) => {
+      const id = String(r.id);
+      const moduleId = String(r.module_id);
+      const category = String(r.category);
+      const snapshot = JSON.parse(String(r.snapshot_json));
+      const coverImageUrl = String(r.cover_image_url || "");
+      let previewSvg = "";
+      if (!coverImageUrl && snapshot?.parameters) {
+        try {
+          previewSvg = renderIsometricModelPreviewSvg(moduleId, snapshot.parameters, "");
+        } catch {}
+      }
+      if (likedSet.has(id)) {
+        modAffinity.set(moduleId, (modAffinity.get(moduleId) || 0) + 5);
+        catAffinity.set(category, (catAffinity.get(category) || 0) + 4);
+      }
+      if (savedSet.has(id)) {
+        modAffinity.set(moduleId, (modAffinity.get(moduleId) || 0) + 4);
+        catAffinity.set(category, (catAffinity.get(category) || 0) + 3);
+      }
+      return {
+        id,
+        submissionId: String(r.submission_id),
+        authorId: String(r.author_id),
+        authorName: String(r.author_name),
+        moduleId,
+        postKind: String(r.post_kind),
+        title: String(r.title),
+        description: String(r.description),
+        category,
+        tags: JSON.parse(String(r.tags_json)) as string[],
+        license: String(r.license),
+        coverImageUrl,
+        previewSvg,
+        snapshot,
+        snapshotDigest: String(r.snapshot_digest),
+        publicationState: String(r.publication_state) as PublicationState,
+        publicCatalogRecommended: Boolean(r.public_catalog_recommended),
+        likesCount: Number(r.likes_count),
+        remixesCount: Number(r.remixes_count),
+        savesCount: saveCounts.get(id) || 0,
+        likedByMe: likedSet.has(id),
+        savedByMe: savedSet.has(id),
+        createdAt: String(r.created_at),
+      };
+    });
+
+    const catF = (opts?.category || "").trim();
+    const modF = (opts?.moduleId || "").trim();
+    const q = (opts?.q || "").trim().toLowerCase();
+    const filtered = mapped.filter((p) => {
+      if (catF && catF !== "all" && p.category !== catF) return false;
+      if (modF && modF !== "all" && p.moduleId !== modF) return false;
+      if (!q) return true;
+      return (
+        p.title.toLowerCase().includes(q) ||
+        p.description.toLowerCase().includes(q) ||
+        p.authorName.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q) ||
+        p.tags.some((t) => t.toLowerCase().includes(q))
+      );
+    });
+
+    const sort = opts?.sort || "newest";
+    if (sort === "top") {
+      filtered.sort((a, b) => b.likesCount * 3 + b.remixesCount * 4 + b.savesCount * 2 - (a.likesCount * 3 + a.remixesCount * 4 + a.savesCount * 2));
+    } else if (sort === "recommended") {
+      filtered.sort((a, b) => {
+        const ra = (a.publicCatalogRecommended ? 40 : 0) + a.likesCount * 2 + a.remixesCount * 3 + a.savesCount * 2;
+        const rb = (b.publicCatalogRecommended ? 40 : 0) + b.likesCount * 2 + b.remixesCount * 3 + b.savesCount * 2;
+        return rb - ra;
+      });
+    } else if (sort === "for_you") {
+      const nowMs = Date.now();
+      const score = (p: (typeof filtered)[number]) => {
+        const ageDays = Math.max(0, (nowMs - Date.parse(p.createdAt || "")) / 86_400_000);
+        const freshness = Math.max(0, 14 - ageDays);
+        return (
+          (modAffinity.get(p.moduleId) || 0) * 6 +
+          (catAffinity.get(p.category) || 0) * 5 +
+          p.likesCount * 3 +
+          p.remixesCount * 4 +
+          p.savesCount * 2 +
+          (p.publicCatalogRecommended ? 15 : 0) +
+          freshness
+        );
+      };
+      filtered.sort((a, b) => score(b) - score(a));
+    }
+    return filtered;
   }
 
   /**
@@ -699,11 +1178,426 @@ export class CommunityService {
     return { active: active! };
   }
 
-  public reportContent(actor: AuthActor, input: { targetType: "post" | "comment" | "profile"; targetId: string; reason: string; details?: string }) {
+  public toggleSaveItem(
+    actor: AuthActor,
+    itemType: "catalog_model" | "community_post" | "user_collection",
+    targetId: string
+  ) {
+    this.policy.assert(actor, "community.react");
+    const existing = this.db.db
+      .prepare("SELECT id FROM saved_items WHERE user_id = ? AND item_type = ? AND target_id = ?")
+      .get(actor.userId!, itemType, targetId) as { id: string } | undefined;
+    let active = false;
+    this.db.transaction(() => {
+      if (existing) {
+        this.db.db.prepare("DELETE FROM saved_items WHERE id = ?").run(existing.id);
+        active = false;
+      } else {
+        this.db.db
+          .prepare("INSERT INTO saved_items (id, user_id, item_type, target_id, created_at) VALUES (?, ?, ?, ?, ?)")
+          .run(randomUUID(), actor.userId!, itemType, targetId, new Date().toISOString());
+        active = true;
+      }
+      if (itemType === "user_collection") {
+        const cnt = (
+          this.db.db
+            .prepare("SELECT COUNT(*) as cnt FROM saved_items WHERE item_type = 'user_collection' AND target_id = ?")
+            .get(targetId) as { cnt: number }
+        ).cnt;
+        this.db.db.prepare("UPDATE user_collections SET saves_count = ? WHERE id = ?").run(cnt, targetId);
+      }
+    });
+    const savesCount = (
+      this.db.db
+        .prepare("SELECT COUNT(*) as cnt FROM saved_items WHERE item_type = ? AND target_id = ?")
+        .get(itemType, targetId) as { cnt: number }
+    ).cnt;
+    return { itemType, targetId, active, savesCount };
+  }
+
+  public listSavedItems(actor: AuthActor, catalog: CatalogService) {
+    this.policy.assert(actor, "community.read");
+    const rows = this.db.db
+      .prepare("SELECT item_type, target_id, created_at FROM saved_items WHERE user_id = ? ORDER BY created_at DESC")
+      .all(actor.userId!) as Array<{ item_type: string; target_id: string; created_at: string }>;
+
+    const catalogModels: Array<Record<string, unknown>> = [];
+    const communityPosts: Array<Record<string, unknown>> = [];
+    const userCollections: Array<Record<string, unknown>> = [];
+
+    const allPosts = this.listPublishedPosts(actor);
+    const postsById = new Map(allPosts.map((p) => [p.id, p]));
+    const allCols = this.listUserCollections(actor, { scope: "all" }, catalog);
+    const colsById = new Map(allCols.map((c) => [c.id, c]));
+
+    for (const r of rows) {
+      if (r.item_type === "catalog_model") {
+        const d = catalog.getPublicCollectionDetail(r.target_id, actor.userId!);
+        if (d) catalogModels.push({ ...d, savedAt: r.created_at });
+      } else if (r.item_type === "community_post") {
+        const p = postsById.get(r.target_id);
+        if (p) communityPosts.push({ ...p, savedAt: r.created_at });
+      } else if (r.item_type === "user_collection") {
+        const c = colsById.get(r.target_id);
+        if (c) userCollections.push({ ...c, savedAt: r.created_at });
+      }
+    }
+    return { catalogModels, communityPosts, userCollections };
+  }
+
+  public createUserCollection(
+    actor: AuthActor,
+    input: { title: string; description?: string; category?: string; tags?: string[]; visibility?: "private" | "public" }
+  ) {
+    this.policy.assert(actor, "community.contribute");
+    const title = String(input.title || "").trim();
+    if (title.length < 2 || title.length > 90) {
+      throw new Error("CORE.COLLECTION_TITLE_INVALID: Titel der Kollektion muss zwischen 2 und 90 Zeichen lang sein.");
+    }
+    const id = randomUUID();
+    const baseSlug = title
+      .toLowerCase()
+      .replace(/ä/g, "ae")
+      .replace(/ö/g, "oe")
+      .replace(/ü/g, "ue")
+      .replace(/ß/g, "ss")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 42);
+    const slug = `${baseSlug || "kollektion"}-${id.slice(0, 6)}`;
+    const now = new Date().toISOString();
+    const visibility = input.visibility === "private" ? "private" : "public";
+    this.db.db
+      .prepare(
+        `INSERT INTO user_collections (id, owner_id, slug, title, description, category, tags_json, visibility, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        actor.userId!,
+        slug,
+        title,
+        String(input.description || "").trim().slice(0, 1200),
+        String(input.category || "Allgemein").trim() || "Allgemein",
+        JSON.stringify((input.tags || []).slice(0, 10)),
+        visibility,
+        now,
+        now
+      );
+    return { id, slug, title, visibility, createdAt: now };
+  }
+
+  public updateUserCollection(
+    actor: AuthActor,
+    collectionId: string,
+    input: { title?: string; description?: string; category?: string; visibility?: "private" | "public" }
+  ) {
+    this.policy.assert(actor, "community.contribute");
+    const row = this.db.db
+      .prepare("SELECT * FROM user_collections WHERE id = ?")
+      .get(collectionId) as Record<string, unknown> | undefined;
+    if (!row) throw new Error("CORE.COLLECTION_NOT_FOUND: Nutzer-Kollektion nicht gefunden.");
+    if (String(row.owner_id) !== actor.userId) {
+      throw new Error("CORE.FORBIDDEN_OWNERSHIP: Nur eigene Kollektionen dürfen bearbeitet werden.");
+    }
+    const nextTitle = input.title !== undefined ? input.title.trim() : String(row.title);
+    const nextDesc = input.description !== undefined ? input.description.trim().slice(0, 1200) : String(row.description);
+    const nextCat = input.category !== undefined ? input.category.trim() : String(row.category);
+    const nextVis = input.visibility === "private" || input.visibility === "public" ? input.visibility : String(row.visibility);
+    this.db.db
+      .prepare("UPDATE user_collections SET title = ?, description = ?, category = ?, visibility = ?, updated_at = ? WHERE id = ?")
+      .run(nextTitle, nextDesc, nextCat, nextVis, new Date().toISOString(), collectionId);
+    return { id: collectionId, title: nextTitle, description: nextDesc, category: nextCat, visibility: nextVis };
+  }
+
+  public deleteUserCollection(actor: AuthActor, collectionId: string) {
+    this.policy.assert(actor, "community.contribute");
+    const row = this.db.db.prepare("SELECT owner_id FROM user_collections WHERE id = ?").get(collectionId) as { owner_id: string } | undefined;
+    if (!row) throw new Error("CORE.COLLECTION_NOT_FOUND");
+    if (row.owner_id !== actor.userId && actor.role !== "admin") throw new Error("CORE.FORBIDDEN_OWNERSHIP");
+    this.db.db.prepare("DELETE FROM user_collections WHERE id = ?").run(collectionId);
+    this.db.db.prepare("DELETE FROM saved_items WHERE item_type = 'user_collection' AND target_id = ?").run(collectionId);
+    return { deleted: true };
+  }
+
+  public addItemToUserCollection(
+    actor: AuthActor,
+    collectionId: string,
+    input: { itemType: "catalog_model" | "community_post"; targetId: string; note?: string }
+  ) {
+    this.policy.assert(actor, "community.contribute");
+    const row = this.db.db.prepare("SELECT owner_id FROM user_collections WHERE id = ?").get(collectionId) as { owner_id: string } | undefined;
+    if (!row) throw new Error("CORE.COLLECTION_NOT_FOUND: Kollektion nicht gefunden.");
+    if (row.owner_id !== actor.userId) throw new Error("CORE.FORBIDDEN_OWNERSHIP: Nur eigene Kollektionen dürfen erweitert werden.");
+    const now = new Date().toISOString();
+    const id = randomUUID();
+    this.db.db
+      .prepare(
+        `INSERT INTO user_collection_items (id, collection_id, item_type, target_id, note, added_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(collection_id, item_type, target_id) DO UPDATE SET note = excluded.note`
+      )
+      .run(id, collectionId, input.itemType, input.targetId, String(input.note || "").slice(0, 240), now);
+    this.db.db.prepare("UPDATE user_collections SET updated_at = ? WHERE id = ?").run(now, collectionId);
+    return { ok: true, collectionId, itemType: input.itemType, targetId: input.targetId };
+  }
+
+  public removeItemFromUserCollection(
+    actor: AuthActor,
+    collectionId: string,
+    input: { itemType: "catalog_model" | "community_post"; targetId: string }
+  ) {
+    this.policy.assert(actor, "community.contribute");
+    const row = this.db.db.prepare("SELECT owner_id FROM user_collections WHERE id = ?").get(collectionId) as { owner_id: string } | undefined;
+    if (!row) throw new Error("CORE.COLLECTION_NOT_FOUND");
+    if (row.owner_id !== actor.userId) throw new Error("CORE.FORBIDDEN_OWNERSHIP");
+    this.db.db
+      .prepare("DELETE FROM user_collection_items WHERE collection_id = ? AND item_type = ? AND target_id = ?")
+      .run(collectionId, input.itemType, input.targetId);
+    return { ok: true };
+  }
+
+  public toggleUserCollectionLike(actor: AuthActor, collectionId: string) {
+    this.policy.assert(actor, "community.react");
+    const col = this.db.db
+      .prepare("SELECT id, owner_id, visibility FROM user_collections WHERE id = ?")
+      .get(collectionId) as { id: string; owner_id: string; visibility: string } | undefined;
+    if (!col || (col.visibility !== "public" && col.owner_id !== actor.userId)) {
+      throw new Error("CORE.COLLECTION_NOT_FOUND");
+    }
+    const existing = this.db.db
+      .prepare("SELECT 1 FROM user_collection_likes WHERE collection_id = ? AND user_id = ?")
+      .get(collectionId, actor.userId!);
+    let active = false;
+    let likesCount = 0;
+    this.db.transaction(() => {
+      if (existing) {
+        this.db.db.prepare("DELETE FROM user_collection_likes WHERE collection_id = ? AND user_id = ?").run(collectionId, actor.userId!);
+        active = false;
+      } else {
+        this.db.db
+          .prepare("INSERT INTO user_collection_likes (collection_id, user_id, created_at) VALUES (?, ?, ?)")
+          .run(collectionId, actor.userId!, new Date().toISOString());
+        active = true;
+      }
+      likesCount = (
+        this.db.db.prepare("SELECT COUNT(*) as cnt FROM user_collection_likes WHERE collection_id = ?").get(collectionId) as { cnt: number }
+      ).cnt;
+      this.db.db.prepare("UPDATE user_collections SET likes_count = ? WHERE id = ?").run(likesCount, collectionId);
+    });
+    return { collectionId, active, likesCount };
+  }
+
+  private hydrateCollectionItem(
+    actor: AuthActor,
+    item: { item_type: string; target_id: string; note: string; added_at: string },
+    catalog?: CatalogService
+  ) {
+    if (item.item_type === "catalog_model" && catalog) {
+      const detail = catalog.getPublicCollectionDetail(item.target_id, actor.userId || undefined);
+      if (!detail) return null;
+      return {
+        itemType: "catalog_model" as const,
+        targetId: item.target_id,
+        slug: detail.slug,
+        title: detail.title,
+        summary: detail.summary,
+        category: detail.category,
+        approximateDimensionsMm: detail.approximateDimensionsMm,
+        previewSvg: detail.previewSvg,
+        likesCount: detail.likesCount,
+        likedByMe: Boolean((detail as any).likedByMe),
+        savedByMe: Boolean((detail as any).savedByMe),
+        note: item.note,
+        addedAt: item.added_at,
+      };
+    }
+    if (item.item_type === "community_post") {
+      const p = this.db.db
+        .prepare(
+          `SELECT p.*, u.display_name as author_name FROM community_posts p JOIN users u ON u.id = p.author_id WHERE p.id = ? AND p.publication_state = 'published'`
+        )
+        .get(item.target_id) as Record<string, unknown> | undefined;
+      if (!p) return null;
+      const snap = JSON.parse(String(p.snapshot_json || "{}"));
+      const cover = String(p.cover_image_url || "");
+      let previewSvg = "";
+      if (!cover && snap?.parameters) {
+        try {
+          previewSvg = renderIsometricModelPreviewSvg(String(p.module_id), snap.parameters, "");
+        } catch {}
+      }
+      const savedByMe = Boolean(
+        this.db.db
+          .prepare("SELECT 1 FROM saved_items WHERE user_id = ? AND item_type = 'community_post' AND target_id = ?")
+          .get(actor.userId!, item.target_id)
+      );
+      const likedByMe = Boolean(
+        this.db.db
+          .prepare("SELECT 1 FROM community_reactions WHERE user_id = ? AND post_id = ? AND reaction = 'like'")
+          .get(actor.userId!, item.target_id)
+      );
+      return {
+        itemType: "community_post" as const,
+        targetId: item.target_id,
+        postId: item.target_id,
+        title: String(p.title),
+        summary: String(p.description),
+        category: String(p.category),
+        authorName: String(p.author_name),
+        coverImageUrl: cover,
+        previewSvg,
+        likesCount: Number(p.likes_count),
+        likedByMe,
+        savedByMe,
+        note: item.note,
+        addedAt: item.added_at,
+      };
+    }
+    return null;
+  }
+
+  public listUserCollections(
+    actor: AuthActor,
+    opts?: { scope?: "all" | "own" | "saved"; sort?: "for_you" | "top" | "recommended" | "newest"; category?: string; q?: string },
+    catalog?: CatalogService
+  ) {
+    this.policy.assert(actor, "community.read");
+    const scope = opts?.scope || "all";
+    const rows =
+      scope === "own"
+        ? (this.db.db
+            .prepare(
+              `SELECT c.*, u.display_name as owner_name FROM user_collections c JOIN users u ON u.id = c.owner_id WHERE c.owner_id = ? ORDER BY c.updated_at DESC`
+            )
+            .all(actor.userId!) as Array<Record<string, unknown>>)
+        : (this.db.db
+            .prepare(
+              `SELECT c.*, u.display_name as owner_name FROM user_collections c JOIN users u ON u.id = c.owner_id WHERE c.visibility = 'public' OR c.owner_id = ? ORDER BY c.updated_at DESC`
+            )
+            .all(actor.userId!) as Array<Record<string, unknown>>);
+
+    const likedSet = new Set(
+      (
+        this.db.db.prepare("SELECT collection_id FROM user_collection_likes WHERE user_id = ?").all(actor.userId!) as Array<{
+          collection_id: string;
+        }>
+      ).map((r) => r.collection_id)
+    );
+    const savedSet = new Set(
+      (
+        this.db.db
+          .prepare("SELECT target_id FROM saved_items WHERE user_id = ? AND item_type = 'user_collection'")
+          .all(actor.userId!) as Array<{ target_id: string }>
+      ).map((r) => r.target_id)
+    );
+
+    const result = rows
+      .filter((r) => (scope === "saved" ? savedSet.has(String(r.id)) : true))
+      .map((r) => {
+        const id = String(r.id);
+        const itemRows = this.db.db
+          .prepare("SELECT item_type, target_id, note, added_at FROM user_collection_items WHERE collection_id = ? ORDER BY added_at DESC")
+          .all(id) as Array<{ item_type: string; target_id: string; note: string; added_at: string }>;
+        const previewItems = itemRows
+          .slice(0, 4)
+          .map((ir) => this.hydrateCollectionItem(actor, ir, catalog))
+          .filter(Boolean);
+        return {
+          id,
+          slug: String(r.slug),
+          ownerId: String(r.owner_id),
+          ownerName: String(r.owner_name),
+          title: String(r.title),
+          description: String(r.description),
+          category: String(r.category),
+          tags: JSON.parse(String(r.tags_json || "[]")) as string[],
+          visibility: String(r.visibility) as "private" | "public",
+          likesCount: Number(r.likes_count),
+          savesCount: Number(r.saves_count),
+          likedByMe: likedSet.has(id),
+          savedByMe: savedSet.has(id),
+          itemCount: itemRows.length,
+          previewItems,
+          createdAt: String(r.created_at),
+          updatedAt: String(r.updated_at),
+        };
+      });
+
+    const catF = (opts?.category || "").trim();
+    const q = (opts?.q || "").trim().toLowerCase();
+    const filtered = result.filter((c) => {
+      if (catF && catF !== "all" && c.category !== catF) return false;
+      if (!q) return true;
+      return (
+        c.title.toLowerCase().includes(q) ||
+        c.description.toLowerCase().includes(q) ||
+        c.ownerName.toLowerCase().includes(q) ||
+        c.category.toLowerCase().includes(q) ||
+        c.tags.some((t) => t.toLowerCase().includes(q))
+      );
+    });
+
+    const sort = opts?.sort || "newest";
+    if (sort === "top" || sort === "recommended" || sort === "for_you") {
+      filtered.sort(
+        (a, b) =>
+          b.likesCount * 3 + b.savesCount * 4 + b.itemCount - (a.likesCount * 3 + a.savesCount * 4 + a.itemCount)
+      );
+    }
+    return filtered;
+  }
+
+  public getUserCollectionDetail(actor: AuthActor, collectionId: string, catalog: CatalogService) {
+    this.policy.assert(actor, "community.read");
+    const r = this.db.db
+      .prepare(
+        `SELECT c.*, u.display_name as owner_name FROM user_collections c JOIN users u ON u.id = c.owner_id WHERE c.id = ? OR c.slug = ?`
+      )
+      .get(collectionId, collectionId) as Record<string, unknown> | undefined;
+    if (!r || (String(r.visibility) !== "public" && String(r.owner_id) !== actor.userId)) {
+      throw new Error("CORE.COLLECTION_NOT_FOUND: Nutzer-Kollektion nicht gefunden.");
+    }
+    const id = String(r.id);
+    const itemRows = this.db.db
+      .prepare("SELECT item_type, target_id, note, added_at FROM user_collection_items WHERE collection_id = ? ORDER BY added_at DESC")
+      .all(id) as Array<{ item_type: string; target_id: string; note: string; added_at: string }>;
+    const items = itemRows.map((ir) => this.hydrateCollectionItem(actor, ir, catalog)).filter(Boolean);
+    const likedByMe = Boolean(
+      this.db.db.prepare("SELECT 1 FROM user_collection_likes WHERE collection_id = ? AND user_id = ?").get(id, actor.userId!)
+    );
+    const savedByMe = Boolean(
+      this.db.db
+        .prepare("SELECT 1 FROM saved_items WHERE user_id = ? AND item_type = 'user_collection' AND target_id = ?")
+        .get(actor.userId!, id)
+    );
+    return {
+      id,
+      slug: String(r.slug),
+      ownerId: String(r.owner_id),
+      ownerName: String(r.owner_name),
+      title: String(r.title),
+      description: String(r.description),
+      category: String(r.category),
+      tags: JSON.parse(String(r.tags_json || "[]")) as string[],
+      visibility: String(r.visibility) as "private" | "public",
+      likesCount: Number(r.likes_count),
+      savesCount: Number(r.saves_count),
+      likedByMe,
+      savedByMe,
+      items,
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    };
+  }
+
+  public reportContent(
+    actor: AuthActor,
+    input: { targetType: "post" | "comment" | "profile" | "collection" | "catalog_model"; targetId: string; reason: string; details?: string }
+  ) {
     this.policy.assert(actor, "community.report");
     const reportId = randomUUID();
     const now = new Date().toISOString();
-    // Group multiple reports on the same target into one open moderation case (Section 20)
     const existingCase = this.db.db
       .prepare("SELECT id FROM moderation_cases WHERE case_type = 'report' AND target_id = ? AND case_state NOT IN ('decided','closed')")
       .get(input.targetId) as { id: string } | undefined;
@@ -716,18 +1610,27 @@ export class CommunityService {
     } else if (input.targetType === "comment") {
       const c = this.db.db.prepare("SELECT author_id FROM community_comments WHERE id = ?").get(input.targetId) as { author_id: string } | undefined;
       subjectAuthorId = c?.author_id ?? null;
-    } else {
+    } else if (input.targetType === "collection") {
+      const col = this.db.db.prepare("SELECT owner_id FROM user_collections WHERE id = ?").get(input.targetId) as { owner_id: string } | undefined;
+      subjectAuthorId = col?.owner_id ?? null;
+    } else if (input.targetType === "profile") {
       subjectAuthorId = input.targetId;
     }
+
+    const lowReason = String(input.reason || "").toLowerCase();
+    const priority =
+      lowReason.includes("verfassungsfeindlich") || lowReason.includes("extrem") || lowReason.includes("hass") || lowReason.includes("sicherheit")
+        ? "urgent"
+        : "normal";
 
     this.db.transaction(() => {
       if (!existingCase) {
         this.db.db
           .prepare(
             `INSERT INTO moderation_cases (id, case_type, target_id, subject_author_id, category, priority, case_state, created_at, updated_at)
-             VALUES (?, 'report', ?, ?, ?, 'normal', 'open', ?, ?)`
+             VALUES (?, 'report', ?, ?, ?, ?, 'open', ?, ?)`
           )
-          .run(caseId, input.targetId, subjectAuthorId, input.targetType, now, now);
+          .run(caseId, input.targetId, subjectAuthorId, input.targetType, priority, now, now);
       }
       this.db.db
         .prepare(
@@ -736,7 +1639,7 @@ export class CommunityService {
         )
         .run(reportId, actor.userId!, input.targetType, input.targetId, input.reason, input.details ?? "", caseId, now);
     });
-    return { reportId, caseId };
+    return { reportId, caseId, priority };
   }
 }
 

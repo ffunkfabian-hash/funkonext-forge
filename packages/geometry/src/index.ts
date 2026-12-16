@@ -7,3 +7,4 @@ export * from "./exporters.js";
 export * from "./reference-coupon.js";
 export * from "./icons.js";
 export * from "./plotter-export.js";
+export * from "./thumbnail-iso.js";

@@ -192,7 +192,7 @@ try {
   ]) {
     await cdp("Emulation.setDeviceMetricsOverride", { width: bp.width, height: bp.height, deviceScaleFactor: 2, mobile: bp.mobile }, sessionId);
     await cdp("Page.navigate", { url: `${baseUrl}/collections` }, sessionId);
-    await waitFor(`document.querySelectorAll(".fnx-card--interactive").length >= 25`, 8000);
+    await waitFor(`document.querySelectorAll(".fnx-card--interactive").length >= 24`, 8000);
     const colLayout = await evalJs(`({
       overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
       bottomNavDisplay: getComputedStyle(document.querySelector(".fnx-mobile-bottom-nav")).display,
@@ -203,27 +203,42 @@ try {
       throw new Error(`Mobile Bottom Nav oder FilterBar fehlt bei ${bp.name}: ${JSON.stringify(colLayout)}`);
     }
 
-    // Open Live Guest Customizer on Hinge Box and verify 3D Viewport sits ABOVE parameters & has full width!
+    // Open Live Guest Customizer on Hinge Box and verify 3D Viewport sits ABOVE parameters & HUD never covers canvas!
     await cdp("Page.navigate", { url: `${baseUrl}/collections/hinge-box-klassisch` }, sessionId);
     await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.includes("Direkt bearbeiten"))`, 8000);
     await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Direkt bearbeiten")).click()`);
     const custCheck = await waitFor(`(() => {
       const vp = document.querySelector(".fnx-viewport-wrap");
+      const hud = document.querySelector(".fnx-hud-top");
+      const canvas = document.querySelector(".fnx-viewport-canvas");
       const aside = document.querySelector(".fnx-editor-shell > aside");
-      const views = document.querySelector(".fnx-hud-views");
+      const viewSel = document.querySelector(".fnx-hud-view-select");
       const pinBtn = document.querySelector(".fnx-hud-pin-btn");
-      if (!vp || !aside) return null;
+      if (!vp || !aside || !hud || !canvas) return null;
       const vpR = vp.getBoundingClientRect();
+      const hudR = hud.getBoundingClientRect();
+      const cvR = canvas.getBoundingClientRect();
       const asR = aside.getBoundingClientRect();
       return {
         overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
         vpWidth: Math.round(vpR.width),
+        canvasHeight: Math.round(cvR.height),
+        hudAboveCanvas: hudR.bottom <= cvR.top + 2,
         vpAboveParams: vpR.top < asR.top,
-        viewsVisible: views ? getComputedStyle(views).display !== "none" : false,
+        viewsVisible: viewSel ? getComputedStyle(viewSel).display !== "none" : false,
         pinVisible: pinBtn ? getComputedStyle(pinBtn).display !== "none" : false,
       };
     })()`, 12000);
-    if (!custCheck || custCheck.overflow || custCheck.vpWidth < bp.width - 60 || !custCheck.vpAboveParams || !custCheck.viewsVisible || !custCheck.pinVisible) {
+    if (
+      !custCheck ||
+      custCheck.overflow ||
+      custCheck.vpWidth < bp.width - 60 ||
+      custCheck.canvasHeight < 240 ||
+      !custCheck.hudAboveCanvas ||
+      !custCheck.vpAboveParams ||
+      !custCheck.viewsVisible ||
+      !custCheck.pinVisible
+    ) {
       throw new Error(`Mobile/Tablet Customizer Layout fehlerhaft bei ${bp.name}: ${JSON.stringify(custCheck)}`);
     }
     console.log(`3b. MOBILE/TABLET CUSTOMIZER (${bp.name}):`, JSON.stringify(custCheck));
@@ -334,15 +349,17 @@ try {
   console.log("6f. SPARE-PARTS EDITOR SHELL + DERIVED DIMS + FIT-TEST PANEL:", JSON.stringify(spareEditorLoaded));
   if (!spareEditorLoaded) throw new Error("Spare-Parts-EditorShell wurde nicht korrekt geladen");
 
-  // 6g. Searchable & Filterable Public Collections Hub (>= 25 curated entries)
+  // 6g. Searchable & Paginated 3,600+ Public Collections Hub (24 cards/page + sort tabs)
   await cdp("Page.navigate", { url: `${baseUrl}/collections` }, sessionId);
   const collectionsOk = await waitFor(`(() => {
     const cards = document.querySelectorAll(".fnx-card--interactive").length;
     const search = document.querySelector('input[type="search"]');
-    return cards >= 25 && Boolean(search) ? cards : null;
+    const t = document.body.innerText;
+    const has3500 = t.includes("druckbare 3D-Modelle") && t.includes("Seite 1 von") && t.includes("Für dich") && t.includes("Top (Beliebt)");
+    return cards >= 24 && Boolean(search) && has3500 ? cards : null;
   })()`, 8000);
-  console.log("6g. COLLECTIONS HUB SEARCH & CURATED CARDS:", collectionsOk);
-  if (!collectionsOk) throw new Error("Kollektionen-Hub zeigt < 25 Vorlagen oder Suchfeld fehlt");
+  console.log("6g. COLLECTIONS HUB SEARCH, SORT, PAGINATION & 3D ISO CARDS (PAGE 1):", collectionsOk);
+  if (!collectionsOk) throw new Error("Kollektionen-Hub zeigt < 24 Vorlagen oder Sortierung/Pagination fehlt");
 
   // 6h. Stamp & Craft Studio (/app/create/stamp-craft -> QualityGateBanner G1/G2/G3/G4)
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/stamp-craft` }, sessionId);
@@ -424,6 +441,15 @@ try {
     console.log(`6l. STUDIO RESPONSIVE (${bp.name}):`, JSON.stringify(st));
   }
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+
+  // 6m. Community Hub (/app/community -> Für dich / Top / Empfehlungen / User-Kollektionen / Gespeichert)
+  await cdp("Page.navigate", { url: `${baseUrl}/app/community` }, sessionId);
+  const commOk = await waitFor(`(() => {
+    const t = document.body.innerText;
+    return t.includes("Für dich") && t.includes("Empfehlungen") && t.includes("User-Kollektionen") && t.includes("Gespeichert") ? true : null;
+  })()`, 10000);
+  console.log("6m. COMMUNITY HUB (FÜR DICH / TOP / EMPFEHLUNGEN / KOLLEKTIONEN / GESPEICHERT):", Boolean(commOk));
+  if (!commOk) throw new Error("Community-Hub Tabs fehlen");
 
   // Trigger a draft key and verify logout purges it (F18)
   await evalJs(`localStorage.setItem("fnx-draft:e2e:test", "secret-draft")`);

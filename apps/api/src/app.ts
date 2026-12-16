@@ -45,6 +45,7 @@ import {
   SPARE_MEASUREMENT_SCHEMAS,
   registerSparePartsModule,
 } from "@funkonext/module-spare-parts";
+import { getParametricCatalogLibrary } from "./catalog-library.js";
 
 const SESSION_COOKIE = "fnx_session";
 const OAUTH_STATE_COOKIE = "fnx_oauth_state";
@@ -71,6 +72,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   registerStampCraftModule(platform);
   registerHingeBoxModule(platform);
   registerBrickBuilderModule(platform);
+  platform.catalog.registerVirtualCatalogEntries(getParametricCatalogLibrary());
   const app = Fastify({ logger: false, bodyLimit: 12 * 1024 * 1024 });
 
   app.register(cookie);
@@ -157,20 +159,40 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   app.get("/api/v1/openapi.json", async () => OPENAPI_SPEC);
 
   // === PUBLIC ROUTES (Guest-safe projection ONLY — F02) ===
-  app.get("/api/v1/public/home", async () => ({
-    productName: "Funkonext Forge",
-    freeStatement: "100 % kostenlos · Kein Abo · Keine Wasserzeichen",
-    publicCollectionsCount: platform.catalog.listPublicCollections().length,
-    featuredCollections: platform.catalog.listPublicCollections().slice(0, 6),
-  }));
+  app.get("/api/v1/public/home", async () => {
+    const q = platform.catalog.queryPublicCollections({ page: 1, limit: 6 });
+    return {
+      productName: "Funkonext Forge",
+      freeStatement: "100 % kostenlos · Kein Abo · Keine Wasserzeichen",
+      publicCollectionsCount: q.totalAll,
+      categories: q.categories,
+      featuredCollections: q.items,
+    };
+  });
 
-  app.get("/api/v1/public/collections", async () => ({
-    items: platform.catalog.listPublicCollections(),
-  }));
+  app.get("/api/v1/public/collections", async (req, reply) => {
+    const query = (req.query || {}) as { category?: string; q?: string; sort?: string; page?: string; limit?: string };
+    const viewerUserId = req.actor.userId || undefined;
+    if (viewerUserId) reply.header("Cache-Control", "private, no-store");
+    const sort =
+      query.sort === "for_you" || query.sort === "top" || query.sort === "newest" || query.sort === "recommended"
+        ? query.sort
+        : "recommended";
+    return platform.catalog.queryPublicCollections({
+      category: query.category,
+      q: query.q,
+      sort,
+      page: query.page ? Number(query.page) : 1,
+      limit: query.limit ? Number(query.limit) : 48,
+      viewerUserId,
+    });
+  });
 
   app.get("/api/v1/public/collections/:slug", async (req, reply) => {
     const { slug } = req.params as { slug: string };
-    const item = platform.catalog.getPublicCollectionDetail(slug);
+    const viewerUserId = req.actor.userId || undefined;
+    if (viewerUserId) reply.header("Cache-Control", "private, no-store");
+    const item = platform.catalog.getPublicCollectionDetail(slug, viewerUserId);
     if (!item) {
       return reply.code(404).send({
         code: "CORE.TEMPLATE_NOT_FOUND",
@@ -179,6 +201,11 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       });
     }
     return { item };
+  });
+
+  app.post("/api/v1/catalog/:slug/like", async (req) => {
+    const { slug } = req.params as { slug: string };
+    return platform.catalog.toggleCatalogLike(req.actor, slug);
   });
 
   // Stateless free Public Collection Customizer (Guests & Members — NO DB writes, NO private data)
@@ -880,7 +907,87 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     const { userId } = req.params as { userId: string };
     return platform.community.getMemberProfile(req.actor, userId);
   });
-  app.get("/api/v1/community/posts", async (req) => ({ items: platform.community.listPublishedPosts(req.actor) }));
+  app.get("/api/v1/community/posts", async (req) => {
+    const q = (req.query || {}) as { sort?: string; category?: string; moduleId?: string; q?: string };
+    const sort =
+      q.sort === "for_you" || q.sort === "top" || q.sort === "recommended" || q.sort === "newest" ? q.sort : "newest";
+    return {
+      items: platform.community.listPublishedPosts(req.actor, {
+        sort,
+        category: q.category,
+        moduleId: q.moduleId,
+        q: q.q,
+      }),
+    };
+  });
+
+  // Saved items / Bookmarks (individual catalog models, community models, OR entire user collections)
+  app.get("/api/v1/community/saved", async (req) => platform.community.listSavedItems(req.actor, platform.catalog));
+  app.post("/api/v1/community/saved/toggle", async (req) => {
+    const body = req.body as { itemType: "catalog_model" | "community_post" | "user_collection"; targetId: string };
+    return platform.community.toggleSaveItem(req.actor, body.itemType, body.targetId);
+  });
+
+  // User-created & published Collections (browse, create, manage items, like, save whole or single items)
+  app.get("/api/v1/community/collections", async (req) => {
+    const q = (req.query || {}) as { scope?: string; sort?: string; category?: string; q?: string };
+    const scope = q.scope === "own" || q.scope === "saved" ? q.scope : "all";
+    const sort =
+      q.sort === "for_you" || q.sort === "top" || q.sort === "recommended" || q.sort === "newest" ? q.sort : "newest";
+    return {
+      items: platform.community.listUserCollections(
+        req.actor,
+        { scope, sort, category: q.category, q: q.q },
+        platform.catalog
+      ),
+    };
+  });
+  app.get("/api/v1/community/collections/:collectionId", async (req) => {
+    const { collectionId } = req.params as { collectionId: string };
+    return { collection: platform.community.getUserCollectionDetail(req.actor, collectionId, platform.catalog) };
+  });
+  app.post("/api/v1/community/collections", async (req, reply) => {
+    return reply.code(201).send(
+      platform.community.createUserCollection(
+        req.actor,
+        req.body as Parameters<typeof platform.community.createUserCollection>[1]
+      )
+    );
+  });
+  app.patch("/api/v1/community/collections/:collectionId", async (req) => {
+    const { collectionId } = req.params as { collectionId: string };
+    return platform.community.updateUserCollection(
+      req.actor,
+      collectionId,
+      req.body as Parameters<typeof platform.community.updateUserCollection>[2]
+    );
+  });
+  app.delete("/api/v1/community/collections/:collectionId", async (req) => {
+    const { collectionId } = req.params as { collectionId: string };
+    return platform.community.deleteUserCollection(req.actor, collectionId);
+  });
+  app.post("/api/v1/community/collections/:collectionId/items", async (req, reply) => {
+    const { collectionId } = req.params as { collectionId: string };
+    return reply.code(201).send(
+      platform.community.addItemToUserCollection(
+        req.actor,
+        collectionId,
+        req.body as Parameters<typeof platform.community.addItemToUserCollection>[2]
+      )
+    );
+  });
+  app.delete("/api/v1/community/collections/:collectionId/items", async (req) => {
+    const { collectionId } = req.params as { collectionId: string };
+    return platform.community.removeItemFromUserCollection(
+      req.actor,
+      collectionId,
+      req.body as Parameters<typeof platform.community.removeItemFromUserCollection>[2]
+    );
+  });
+  app.post("/api/v1/community/collections/:collectionId/like", async (req) => {
+    const { collectionId } = req.params as { collectionId: string };
+    return platform.community.toggleUserCollectionLike(req.actor, collectionId);
+  });
   app.get("/api/v1/community/submissions/own", async (req) => ({
     items: platform.community.listOwnSubmissions(req.actor),
   }));
