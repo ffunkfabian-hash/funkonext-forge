@@ -721,6 +721,13 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     googleEnabled: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
   }));
 
+  // The privacy policy names exactly the external services that are switched on
+  app.get("/api/v1/public/services", async () => ({
+    googleLogin: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
+    cloudinary: Boolean(getCloudinaryConfig()),
+    resend: Boolean(process.env.RESEND_API_KEY?.trim()) && !process.env.BREVO_API_KEY?.trim(),
+  }));
+
   const resolvePublicOrigin = (req: FastifyRequest): string =>
     resolvePublicBaseUrl(req.headers, process.env.PUBLIC_APP_URL);
 

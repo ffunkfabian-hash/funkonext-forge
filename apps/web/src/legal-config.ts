@@ -8,11 +8,13 @@ export const LEGAL_OPERATOR = {
   postalCodeCity: "42897 Remscheid",
   country: "Deutschland",
   contactEmail: "ffunk.fabian@googlemail.com",
+  /** Optional: Telefonnummer fürs Impressum. Leer lassen, wenn keine erscheinen soll. */
+  contactPhone: "" as string,
   hostingProvider:
     "Render Services, Inc., San Francisco, USA (Serverregion Frankfurt/EU, AVV & EU-Standardvertragsklauseln), " +
     "Supabase, Inc. (privater Daten- und Dateispeicher, Region EU, AVV & EU-Standardvertragsklauseln) " +
     "sowie optional Cloudflare, Inc. (DNS/SSL-Proxy)",
   mailProvider:
     "Sendinblue GmbH / Brevo, Köpenicker Str. 126, 10179 Berlin, Deutschland (EU-Server, Transaktions-E-Mails, AVV abgeschlossen)",
-  lastUpdated: "2026-12-16",
+  lastUpdated: "2026-12-17",
 } as const;

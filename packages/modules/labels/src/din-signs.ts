@@ -97,10 +97,10 @@ export interface CuratedDinSignTemplate {
   useCase: string;
   category: "Beschriftungen & Schilder";
   subcategory:
-    | "DIN Warnschilder"
-    | "DIN Verbotsschilder"
-    | "DIN Gebotsschilder"
-    | "DIN Rettungs- & Brandschutzschilder"
+    | "Warnschilder"
+    | "Verbotsschilder"
+    | "Gebotsschilder"
+    | "Rettungs- & Brandschutzschilder"
     | "Hinweisschilder & Alltag";
   approximateDimensionsMm: string;
   publishToPublicCatalog: boolean;
@@ -1151,7 +1151,7 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
     summary: "Klassisches gelb-schwarzes Warndreieck (angelehnt an ISO 7010) mit Hitze-Piktogramm und Textleiste für 3D-Drucker-Einhausungen.",
     useCase: "Werkstatt, 3D-Drucker-Regal & Maker-Space",
     category: "Beschriftungen & Schilder",
-    subcategory: "DIN Warnschilder",
+    subcategory: "Warnschilder",
     approximateDimensionsMm: "92 × 121 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: { ...DEFAULT_DIN_SIGN_PARAMS },
@@ -1163,7 +1163,7 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
     summary: "Gelbes Warndreieck mit Blitz-Piktogramm und Beschriftungsfeld für Sicherungskasten, Netzteil oder Schaltschrank.",
     useCase: "Elektroverteilung, Schaltschrank & Werkstatt",
     category: "Beschriftungen & Schilder",
-    subcategory: "DIN Warnschilder",
+    subcategory: "Warnschilder",
     approximateDimensionsMm: "92 × 121 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {
@@ -1180,7 +1180,7 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
     summary: "Laser-Warnschild mit klarem 3D-Strahlen-Piktogramm für Lasergravierer & Werkstatt-Türen.",
     useCase: "Lasergravierer, CNC & Maker-Werkstatt",
     category: "Beschriftungen & Schilder",
-    subcategory: "DIN Warnschilder",
+    subcategory: "Warnschilder",
     approximateDimensionsMm: "92 × 121 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {
@@ -1197,7 +1197,7 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
     summary: "Kompaktes Warndreieck mit Akku-Piktogramm für RC-LiPo-Koffer, Werkzeug-Ladestationen und E-Bike-Ecken.",
     useCase: "Akku-Schrank, Garage & RC-Werkstatt",
     category: "Beschriftungen & Schilder",
-    subcategory: "DIN Warnschilder",
+    subcategory: "Warnschilder",
     approximateDimensionsMm: "86 × 114 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {
@@ -1216,7 +1216,7 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
     summary: "Reines Warndreieck (angelehnt an ISO 7010) mit Ausrufezeichen ohne Textleiste — ideal für Maschinen, Kisten & Türen.",
     useCase: "Universal-Warnung, Maschinen & Lager",
     category: "Beschriftungen & Schilder",
-    subcategory: "DIN Warnschilder",
+    subcategory: "Warnschilder",
     approximateDimensionsMm: "93,8 × 82,5 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {
@@ -1237,7 +1237,7 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
     summary: "Runder Verbotskreis (angelehnt an ISO 7010) mit rotem Schrägbalken, schwarzem Zigaretten-Piktogramm und optionaler Textleiste.",
     useCase: "Eingang, Werkstatt, Garage & Balkon",
     category: "Beschriftungen & Schilder",
-    subcategory: "DIN Verbotsschilder",
+    subcategory: "Verbotsschilder",
     approximateDimensionsMm: "90 × 114 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {
@@ -1257,7 +1257,7 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
     summary: "Verbotsschild mit abwehrender Person (eigenes Symbol, angelehnt an D-P006 aus DIN 4844-2) für Technikräume, Lager und Privatbereiche.",
     useCase: "Technikraum, Lager & Privatbereich",
     category: "Beschriftungen & Schilder",
-    subcategory: "DIN Verbotsschilder",
+    subcategory: "Verbotsschilder",
     approximateDimensionsMm: "90 × 119 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {
@@ -1277,7 +1277,7 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
     summary: "Schützt 3D-Druckbett, frisch lackierte Teile oder Messen-Exponate vor versehentlichem Anfassen.",
     useCase: "3D-Drucker, Ausstellung & Messe",
     category: "Beschriftungen & Schilder",
-    subcategory: "DIN Verbotsschilder",
+    subcategory: "Verbotsschilder",
     approximateDimensionsMm: "84 × 108 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {
@@ -1297,7 +1297,7 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
     summary: "Klassisches blau-weißes Gebotsschild (angelehnt an ISO 7010) mit 3D-Brillen-Piktogramm für Fräse, Säge & Schleifplatz.",
     useCase: "Holz-, Metall- & Laser-Werkstatt",
     category: "Beschriftungen & Schilder",
-    subcategory: "DIN Gebotsschilder",
+    subcategory: "Gebotsschilder",
     approximateDimensionsMm: "90 × 119 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {
@@ -1317,7 +1317,7 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
     summary: "Rundes blaues Sicherheitsgebot mit Kopfhörer-Piktogramm für Kreissäge, Kompressor oder CNC-Fräse.",
     useCase: "Werkstatt, Garage & Maschinenraum",
     category: "Beschriftungen & Schilder",
-    subcategory: "DIN Gebotsschilder",
+    subcategory: "Gebotsschilder",
     approximateDimensionsMm: "90 × 119 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {
@@ -1339,7 +1339,7 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
     summary: "Grünes Erste-Hilfe-Schild mit weißem Schweizer Kreuz & Rahmen für Verbandskasten und Werkstatt.",
     useCase: "Verbandskasten, Büro & Werkstatt",
     category: "Beschriftungen & Schilder",
-    subcategory: "DIN Rettungs- & Brandschutzschilder",
+    subcategory: "Rettungs- & Brandschutzschilder",
     approximateDimensionsMm: "110 × 68 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {
@@ -1360,7 +1360,7 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
     summary: "Querformatiges grünes Fluchtwegschild mit Richtungspfeil und klarer 3D-Beschriftung.",
     useCase: "Flur, Keller, Vereinsheim & Werkstatt",
     category: "Beschriftungen & Schilder",
-    subcategory: "DIN Rettungs- & Brandschutzschilder",
+    subcategory: "Rettungs- & Brandschutzschilder",
     approximateDimensionsMm: "130 × 64 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {
@@ -1381,7 +1381,7 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
     summary: "Signalrotes Brandschutzschild mit weißem Feuerlöscher-Piktogramm für Garage, Heizungskeller & Werkstatt.",
     useCase: "Garage, Werkstatt & Treppenhaus",
     category: "Beschriftungen & Schilder",
-    subcategory: "DIN Rettungs- & Brandschutzschilder",
+    subcategory: "Rettungs- & Brandschutzschilder",
     approximateDimensionsMm: "110 × 68 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {

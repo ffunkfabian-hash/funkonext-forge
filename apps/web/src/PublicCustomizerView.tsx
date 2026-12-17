@@ -1,6 +1,6 @@
 import React from "react";
 import { Badge, Button, Card, ExportBlockNotice, NumberField, ParameterField, startsWithPinnedViewport, Viewport3D } from "@funkonext/ui";
-import { issueUserText } from "@funkonext/contracts";
+import { issueUserText, modelNotice } from "@funkonext/contracts";
 import { apiRequest } from "./api.js";
 import { clearGuestDraft, loadGuestDraft, saveGuestDraft } from "./guest-draft.js";
 import { GuestLabelPanel, GuestSparePartPanel } from "./GuestParameterPanels.js";
@@ -233,6 +233,10 @@ export function PublicCustomizerView({
         <p className="fnx-guest-hint">
           Kostenlos und ohne Konto. Deine Änderungen bleiben 7 Tage in diesem Browser gespeichert. Mit einem Konto findest du sie dauerhaft unter „Mein Studio“.
         </p>
+      )}
+
+      {modelNotice(meta.moduleId, meta.title) && (
+        <p className="fnx-guest-hint">{modelNotice(meta.moduleId, meta.title)}</p>
       )}
 
       {error && <Card role="alert">{error}</Card>}

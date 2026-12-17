@@ -1443,10 +1443,10 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
 
       // Verify all 5 DIN & Hinweis subcategories under "Beschriftungen & Schilder"
       for (const [subName, minExpected] of [
-        ["DIN Warnschilder", 60],
-        ["DIN Verbotsschilder", 50],
-        ["DIN Gebotsschilder", 40],
-        ["DIN Rettungs- & Brandschutzschilder", 40],
+        ["Warnschilder", 60],
+        ["Verbotsschilder", 50],
+        ["Gebotsschilder", 40],
+        ["Rettungs- & Brandschutzschilder", 40],
         ["Hinweisschilder & Alltag", 24],
       ] as const) {
         const subRes = await api.app.inject({

@@ -1,5 +1,5 @@
 import React from "react";
-import { DIN_SIGN_PARAMETER_BOUNDS, ORGANIZER_PARAMETER_BOUNDS, issueUserText } from "@funkonext/contracts";
+import { DIN_SIGN_PARAMETER_BOUNDS, ORGANIZER_PARAMETER_BOUNDS, issueUserText, modelNotice } from "@funkonext/contracts";
 import { NumberField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import type { GeometryResult } from "@funkonext/contracts";
 import { Badge, Button, Card, DataTable, ParameterField } from "@funkonext/ui/primitives";
@@ -118,7 +118,7 @@ export function DinSignsCreateView({
     <div style={{ display: "grid", gap: 18 }}>
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
         <div>
-          <Badge tone="ok">⚠️ ASR A1.3 / ISO 7010 · 104 3D-Piktogramme · Mehrfarb-3MF</Badge>
+          <Badge tone="ok">⚠️ 104 Piktogramme, angelehnt an ISO 7010 · Mehrfarb-3MF</Badge>
           <h1 style={{ margin: "6px 0 4px" }}>Warn- und Hinweisschilder</h1>
           <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
             104 Zeichen zur Auswahl: Warnung, Verbot, Gebot, Rettung, Brandschutz und Hinweise für den Alltag.
@@ -264,7 +264,7 @@ export function DinSignsParameterPanel({
         onMaterialChange={(v) => set({ materialId: v })}
       />
 
-      <ParameterField id="din-kind" label="Schild-Art (DIN / ISO 7010)">
+      <ParameterField id="din-kind" label="Schild-Art">
         <select
           id="din-kind"
           className="fnx-select"
@@ -296,7 +296,7 @@ export function DinSignsParameterPanel({
         />
       </ParameterField>
 
-      <ParameterField id="din-picto" label="3D-Piktogramm (ASR A1.3 / ISO 7010 & Alltag)">
+      <ParameterField id="din-picto" label="Piktogramm (angelehnt an ISO 7010, dazu Alltagszeichen)">
         <select
           id="din-picto"
           className="fnx-select"
@@ -326,7 +326,7 @@ export function DinSignsParameterPanel({
       </label>
 
       <p style={{ margin: 0, fontSize: 12, lineHeight: 1.45, color: "var(--fnx-text-muted)" }}>
-        Hinweis: Eigene prozedurale CC0-3D-Vektorgrafiken, inspiriert von DIN EN ISO 7010 / ASR A1.3 — ideal für Werkstatt, Hobby &amp; Privatbereich (keine amtlich zertifizierte Sicherheitskennzeichnung).
+        {modelNotice("din-signs", "Warnschild")}
       </p>
 
       {/* Echter scannbarer 3D-WLAN-QR-Code */}
@@ -563,8 +563,8 @@ export function DinSignsParameterPanel({
 const ORG_FAMILY_LABELS: Record<string, string> = {
   gridfinity_bin: "📦 Gridfinity-Box (42 mm Raster)",
   gridfinity_baseplate: "▦ Gridfinity-Grundplatte",
-  skadis_hook: "🪝 Skådis Lochwand-Haken (5×15 mm)",
-  skadis_shelf: "📥 Skådis Ablagebox (40 mm Raster)",
+  skadis_hook: "🪝 Lochwand-Haken für IKEA Skådis (5×15 mm)",
+  skadis_shelf: "📥 Ablagebox für IKEA Skådis (40-mm-Raster)",
   cable_clip: "🔌 Kabel-Clip / Kabelkamm",
   cable_tag: "🏷️ Kabel-Markierfahne (Kabelbinder)",
   drawer_label_clip: "📎 Schubladen- & Eurobox-Labelclip",
@@ -615,10 +615,13 @@ export function OrganizerCreateView({
     <div style={{ display: "grid", gap: 18 }}>
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
         <div>
-          <Badge tone="ok">📐 Gridfinity 42 mm · IKEA Skådis · Kabel- &amp; Kisten-Clips</Badge>
+          <Badge tone="ok">📐 Gridfinity 42 mm · passend für IKEA Skådis · Kabel- &amp; Kisten-Clips</Badge>
           <h1 style={{ margin: "6px 0 4px" }}>Ordnung, Gridfinity, Skådis &amp; Kabel</h1>
           <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
             Gridfinity-Boxen und Grundplatten, Haken und Ablagen für Skådis-Lochwände, Kabelhalter und Etikettenclips für Kisten.
+          </p>
+          <p style={{ margin: "6px 0 0", fontSize: 12, lineHeight: 1.45, color: "var(--fnx-text-muted)" }}>
+            {modelNotice("organizer-systems", "Skådis")}
           </p>
         </div>
         <Button size="sm" title="Zurück zu Mein Studio" onClick={onBack}>← Zurück</Button>
@@ -853,7 +856,7 @@ const ORG_CSV_PRESETS: Array<{ label: string; csv: string }> = [
 
 const DIN_CSV_PRESETS: Array<{ label: string; csv: string }> = [
   {
-    label: "⚠️ Werkstatt-DIN-Serie",
+    label: "⚠️ Werkstatt-Schilderserie",
     csv: "Nummer;DIN;Haupttext;Unterzeile;Menge\n01;W017;HEISSE DÜSE;3D-DRUCKER LÄUFT;1\n02;W012;HOCHSPANNUNG;SCHALTSCHRANK;1\n03;M004;SCHUTZBRILLE;TRAGEN PFLICHT;1\n04;P002;RAUCHEN VERBOTEN;WERKSTATT;1",
   },
   {
@@ -923,7 +926,7 @@ export function ModuleCsvBatchPanel({
       const res = await apiRequest(`/projects/${encodeURIComponent(projectId)}/csv-batch/run`, {
         method: "POST",
         body: JSON.stringify({
-          title: isOrg ? "Organizer-CSV-Serie" : "DIN-Schilder-CSV-Serie",
+          title: isOrg ? "Organizer-CSV-Serie" : "Schilder-CSV-Serie",
           format,
           csvText,
         }),
@@ -944,12 +947,12 @@ export function ModuleCsvBatchPanel({
             <h2 style={{ margin: 0, fontSize: 17 }}>
               {isOrg
                 ? "CSV-Serienerstellung (Kabel-Markierer & Schubladen-/Eurobox-Clips)"
-                : "CSV-Serienerstellung (DIN-, Hinweis- & WLAN-QR-Schilder)"}
+                : "CSV-Serienerstellung (Warn-, Hinweis- & WLAN-QR-Schilder)"}
             </h2>
             <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--fnx-text-muted)" }}>
               {isOrg
                 ? "Erzeugt in einem Durchgang beliebig viele beschriftete Kabel-Tags oder Kisten-Clips mit kollisionsfreien Dateinamen, Teilfehler-Isolation & ZIP-Manifest."
-                : "Erzeugt ganze Serien aus DIN-Codes (W001–H011) oder Gäste-WLAN-QR-Schildern (Spalten: Nummer;DIN;Haupttext;Unterzeile;WLAN;Passwort;Menge)."}
+                : "Erzeugt ganze Serien aus Zeichen-Codes (W001–H011) oder Gäste-WLAN-QR-Schildern (Spalten: Nummer;DIN;Haupttext;Unterzeile;WLAN;Passwort;Menge)."}
             </p>
           </div>
           <div style={{ display: "flex", gap: 6, alignItems: "center" }}>

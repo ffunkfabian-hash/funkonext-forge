@@ -1,6 +1,7 @@
 /** Sliding-window limiter. State lives in memory, which is enough for the single-instance deployment. */
 export class RateLimiter {
   private readonly hits = new Map<string, number[]>();
+  private sweep: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly max: number,
@@ -22,6 +23,7 @@ export class RateLimiter {
     this.assertBelow(key);
     if (this.hits.size > 10_000) this.dropExpired(Date.now());
     this.hits.set(key, [...this.recent(key), Date.now()]);
+    this.scheduleSweep();
   }
 
   private recent(key: string): number[] {
@@ -31,6 +33,17 @@ export class RateLimiter {
 
   public reset(key: string): void {
     this.hits.delete(key);
+  }
+
+  /** Keys contain IP addresses, so none may outlive its window by more than one further window. */
+  private scheduleSweep(): void {
+    if (this.sweep) return;
+    this.sweep = setTimeout(() => {
+      this.sweep = null;
+      this.dropExpired(Date.now());
+      if (this.hits.size > 0) this.scheduleSweep();
+    }, this.windowMs);
+    this.sweep.unref();
   }
 
   private dropExpired(now: number): void {

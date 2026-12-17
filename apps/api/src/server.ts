@@ -121,12 +121,14 @@ const shutdown = async (signal: string) => {
 process.once("SIGTERM", () => { void shutdown("SIGTERM"); });
 process.once("SIGINT", () => { void shutdown("SIGINT"); });
 
-// Purges accounts whose withdrawal period is over and drops old backups, also when nobody changes anything.
+// Purges accounts whose withdrawal period is over, expired technical records and old backups, also when nobody changes anything.
 // Runs at startup too, because free instances rarely stay up for long.
 const runMaintenance = async () => {
   try {
     const { purged } = await platform.accounts.purgeDueAccounts();
     if (purged > 0) console.log(`[privacy] ${purged} Konto/Konten nach Ablauf der Widerrufsfrist endgültig gelöscht.`);
+    const { deleted } = platform.accounts.purgeExpiredRecords();
+    if (deleted > 0) console.log(`[privacy] ${deleted} technische Einträge nach Ablauf der Aufbewahrungsfrist gelöscht.`);
     await cloudSync?.pushSnapshotNow(platform.db);
   } catch (err) {
     console.error("[maintenance] Wartungslauf fehlgeschlagen:", err);

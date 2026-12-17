@@ -17,7 +17,9 @@ Mit dieser Einrichtung betreibst du die **komplette** neue Plattform (**Web-App 
 
 1. Öffne `apps/web/src/legal-config.ts`.
 2. Ersetze die 4 `[BITTE AUSFÜLLEN]`-Zeilen (`operatorName`, `streetAddress`, `postalCodeCity`, `contactEmail`).
-3. `hostingProvider` und `mailProvider` sind bereits passend für Render + Supabase + Brevo + Cloudflare ausgefüllt (falls du Resend statt Brevo nutzt, kurz dort anpassen).
+3. `hostingProvider` und `mailProvider` sind bereits passend für Render + Supabase + Brevo + Cloudflare ausgefüllt (lösche, was du nicht nutzt, und lass „AVV“ nur stehen, wenn du den Vertrag wirklich abgeschlossen hast). Resend, Cloudinary und die Google-Anmeldung nennt die Datenschutzerklärung von selbst, sobald ihre Schlüssel gesetzt sind.
+4. Optional `contactPhone`: erscheint im Impressum, wenn du eine Nummer einträgst.
+5. Nach jeder Änderung an den Paketen `npm run licenses` ausführen, sonst schlägt der Test der Lizenzseite fehl.
 
 ---
 

@@ -2,6 +2,7 @@ import React from "react";
 import { resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import {
   categoryLabel,
+  modelNotice,
   moduleLabel,
   resolveSelectableLocale,
   translate,
@@ -1393,6 +1394,9 @@ export function App() {
                     <div><strong>Einsatzbereich:</strong> {item.useCase}</div>
                     <div><strong>Ungefähre Maße:</strong> <span className="fnx-tabular">{item.approximateDimensionsMm}</span></div>
                     <div><strong>Lizenz:</strong> {item.license}</div>
+                    {modelNotice(item.moduleId, item.title) && (
+                      <p style={{ margin: 0, fontSize: 13, color: "var(--fnx-text-muted)" }}>{modelNotice(item.moduleId, item.title)}</p>
+                    )}
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                       <Button variant="primary" onClick={() => openEditor(slug)}>
                         <SlidersIcon size={15} />

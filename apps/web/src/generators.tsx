@@ -43,7 +43,7 @@ export interface GeneratorEntry {
 /** Alle Generatoren, die Mitglieder nutzen können. Menü und „Mein Studio“ zeigen dieselbe Liste. */
 export const GENERATORS: readonly GeneratorEntry[] = [
   { path: "/app/create/labels", label: "Schilder", description: "Türschilder, Beschriftungen, QR-Schilder und Schablonen", Icon: TagIcon },
-  { path: "/app/create/din-signs", label: "Warn- und Hinweisschilder", description: "Warn-, Verbots- und Rettungszeichen nach DIN", Icon: WarningSignIcon },
+  { path: "/app/create/din-signs", label: "Warn- und Hinweisschilder", description: "Warn-, Verbots- und Rettungsschilder, angelehnt an ISO 7010", Icon: WarningSignIcon },
   { path: "/app/create/spare-parts", label: "Ersatzteile", description: "Kappen, Stopfen, Füße, Knöpfe und Griffe nach Maß", Icon: WrenchIcon },
   { path: "/app/create/hinge-box", label: "Klappboxen", description: "Boxen mit Scharnier, in einem Stück gedruckt", Icon: HingeBoxIcon },
   { path: "/app/create/organizer", label: "Gridfinity & Skådis", description: "Boxen, Haken und Kabelhalter zum Aufräumen", Icon: DrawerIcon },

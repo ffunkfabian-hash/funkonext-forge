@@ -21,16 +21,16 @@ export const CATEGORY_META: Record<string, CategoryMeta> = {
   "Beschriftungen & Schilder": {
     icon: "🏷️",
     color: "#3b82f6",
-    shortTag: "Schilder & DIN",
+    shortTag: "Schilder",
     description:
-      "DIN-/ISO-7010 Gefahren-, Warn-, Verbots-, Gebots-, Rettungs- & Hinweisschilder sowie Tür-, Werkstatt-, QR-, Tisch- & Frei/Besetzt-Schilder.",
+      "Warn-, Verbots-, Gebots-, Rettungs- und Hinweisschilder (angelehnt an ISO 7010) sowie Tür-, Werkstatt-, QR-, Tisch- & Frei/Besetzt-Schilder.",
   },
   "Ordnung, Gridfinity, Skådis & Kabel": {
     icon: "📐",
     color: "#0ea5e9",
     shortTag: "Gridfinity & Skådis",
     description:
-      "42-mm-Gridfinity-Boxen & Grundplatten, IKEA-Skådis-Haken & Ablagen, Snap-In-Kabelkämme, Kabel-Markierer & Eurobox-/Schubladen-Labelclips.",
+      "42-mm-Gridfinity-Boxen & Grundplatten, Haken & Ablagen passend für IKEA Skådis, Snap-In-Kabelkämme, Kabel-Markierer & Eurobox-/Schubladen-Labelclips.",
   },
   "Kleine Ersatzteile": {
     icon: "⚙️",

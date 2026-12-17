@@ -422,7 +422,7 @@ try {
   console.log("6g-1. VERTICAL COLLECTION CATEGORY TILES (10 COLLECTIONS WITH 3D SAMPLE IMAGES):", colOverviewCount);
   if (!colOverviewCount) throw new Error("Vertikale 10 Kollektions-Kacheln fehlen");
 
-  // Click "Beschriftungen & Schilder" -> verify Subcategory Chips incl. "DIN Warnschilder" & filter works!
+  // Click "Beschriftungen & Schilder" -> verify Subcategory Chips incl. "Warnschilder" & filter works!
   await evalJs(`[...document.querySelectorAll(".fnx-collection-card")].find(c => c.innerText.includes("Beschriftungen & Schilder")).click()`);
   const collectionsOk = await waitFor(`(() => {
     const cards = document.querySelectorAll(".fnx-card--interactive").length;
@@ -431,7 +431,7 @@ try {
     const t = document.body.innerText;
     const hasAll =
       Boolean(document.querySelector('[title="Zurück zu allen Kollektionen"]')) &&
-      t.includes("DIN Warnschilder") &&
+      t.includes("Warnschilder") &&
       t.includes("Hinweisschilder & Alltag") &&
       t.includes("druckbare 3D-Modelle") &&
       t.includes("Seite 1 von") &&
@@ -446,15 +446,15 @@ try {
   console.log("6g-2. CLICKED COLLECTION MODELS + SUBCATEGORY CHIPS:", JSON.stringify(collectionsOk));
   if (!collectionsOk) throw new Error("Angeklickte Kollektion zeigt < 24 Modelle oder Unterkategorien fehlen");
 
-  // Click "DIN Warnschilder" subcategory pill and confirm filtered results + URL sync!
-  await evalJs(`[...document.querySelectorAll(".fnx-subcat-pill")].find(b => b.textContent.includes("DIN Warnschilder")).click()`);
+  // Click "Warnschilder" subcategory pill and confirm filtered results + URL sync!
+  await evalJs(`[...document.querySelectorAll(".fnx-subcat-pill")].find(b => b.textContent.includes("Warnschilder")).click()`);
   const dinFiltered = await waitFor(`(() => {
-    const urlOk = location.search.includes("subcategory=DIN");
+    const urlOk = location.search.includes("subcategory=Warnschilder");
     const firstTitle = document.querySelector(".fnx-tile-title")?.textContent || "";
     return urlOk && firstTitle.startsWith("Warnschild") ? firstTitle : null;
   })()`, 8000);
-  console.log("6g-3. SUBCATEGORY FILTER (DIN WARNSCHILDER):", dinFiltered);
-  if (!dinFiltered) throw new Error("Unterkategorie-Filter DIN Warnschilder fehlgeschlagen");
+  console.log("6g-3. SUBCATEGORY FILTER (WARNSCHILDER):", dinFiltered);
+  if (!dinFiltered) throw new Error("Unterkategorie-Filter Warnschilder fehlgeschlagen");
 
   // Click "🔗 Kollektion teilen" and verify Share Modal with live OG preview card + QR SVG!
   await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Kollektion teilen")).click()`);

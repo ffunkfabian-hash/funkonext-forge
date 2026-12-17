@@ -73,6 +73,19 @@ const WITHHELD_COLUMNS = new Set([
   "internal_notes_json",
 ]);
 
+const DAY_MS = 24 * 3600_000;
+
+/** How long technical records are kept. The privacy policy states these periods: change both together. */
+export const RETENTION_DAYS = {
+  /** Expired or revoked sessions, used or expired e-mail links, log of sent e-mails */
+  signInRecords: 30,
+  /** Shortened IP hash in the safety log and in takedown reports */
+  ipHash: 90,
+  safetyEvents: 365,
+  /** Counted from the decision. Open reports stay. */
+  closedTakedownReports: 3 * 365,
+} as const;
+
 const LOCAL_MEDIA_RX = /^\/api\/v1\/media\/public\/([a-zA-Z0-9-]+)\.(?:webp|png|jpg)$/;
 
 function toExportRow(row: Row): Row {
@@ -149,6 +162,28 @@ export class AccountLifecycleService {
       }
     }
     return { purged };
+  }
+
+  /** Deletes technical records whose retention period is over. Safe to call as often as you like. */
+  public purgeExpiredRecords(now = new Date()): { deleted: number } {
+    const before = (days: number) => new Date(now.getTime() - days * DAY_MS).toISOString();
+    const signIn = before(RETENTION_DAYS.signInRecords);
+    const ipHash = before(RETENTION_DAYS.ipHash);
+    let deleted = 0;
+    this.db.transaction(() => {
+      const run = (sql: string, ...args: string[]) => Number(this.db.db.prepare(sql).run(...args).changes);
+      deleted += run("DELETE FROM sessions WHERE expires_at < ?1 OR revoked_at < ?1", signIn);
+      deleted += run("DELETE FROM auth_tokens WHERE expires_at < ?1 OR used_at < ?1", signIn);
+      deleted += run("DELETE FROM email_outbox WHERE created_at < ?", signIn);
+      deleted += run("DELETE FROM safety_events WHERE created_at < ?", before(RETENTION_DAYS.safetyEvents));
+      deleted += run(
+        "DELETE FROM takedown_reports WHERE status != 'open' AND updated_at < ?",
+        before(RETENTION_DAYS.closedTakedownReports)
+      );
+      run("UPDATE safety_events SET ip_hash = '' WHERE ip_hash != '' AND created_at < ?", ipHash);
+      run("UPDATE takedown_reports SET ip_hash = '' WHERE ip_hash != '' AND created_at < ?", ipHash);
+    });
+    return { deleted };
   }
 
   private async purgeAccount(userId: string): Promise<void> {

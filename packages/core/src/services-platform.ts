@@ -208,9 +208,30 @@ export function normalizeCatalogCategory(rawCategory: string, moduleId?: string)
   return "Beschriftungen & Schilder";
 }
 
+/** Former subcategory names. Shared links and database entries may still carry them. */
+const RENAMED_SUBCATEGORIES: Record<string, string> = {
+  "DIN Warnschilder": "Warnschilder",
+  "DIN Verbotsschilder": "Verbotsschilder",
+  "DIN Gebotsschilder": "Gebotsschilder",
+  "DIN Rettungs- & Brandschutzschilder": "Rettungs- & Brandschutzschilder",
+  "Skådis Haken & Halter": "Haken für IKEA Skådis",
+  "Skådis Ablagen": "Ablagen für IKEA Skådis",
+};
+const SIGN_SUBCATEGORIES = new Set([
+  "Warnschilder",
+  "Verbotsschilder",
+  "Gebotsschilder",
+  "Rettungs- & Brandschutzschilder",
+  "Hinweisschilder & Alltag",
+]);
+
+function currentSubcategory(name: string): string {
+  return Object.hasOwn(RENAMED_SUBCATEGORIES, name) ? RENAMED_SUBCATEGORIES[name]! : name;
+}
+
 /** Harmonizes flagship & virtual subcategory labels so every category presents crisp, duplicate-free subcategory filter chips. */
 export function normalizeCatalogSubcategory(rawSub: string, category: string, slug = ""): string {
-  const s = String(rawSub || "").trim();
+  const s = currentSubcategory(String(rawSub || "").trim());
   const sl = slug.toLowerCase();
   if (category === "Beschriftungen & Schilder") {
     if (s === "QR-Schilder" || s === "QR-Schild") return "QR-Schilder";
@@ -221,7 +242,7 @@ export function normalizeCatalogSubcategory(rawSub: string, category: string, sl
     if (s === "Schiebeschild" || s === "Schilder & Alltag") return "Schiebeschilder (Frei/Besetzt)";
     if (s === "Werkstatt-Schild" || s === "Flache Schilder" || s === "Fundament-Referenz") return "Werkstatt- & Flache Schilder";
     if (s === "Schablonen") return "Schablonen";
-    if (s.startsWith("DIN ") || s === "Hinweisschilder & Alltag") return s;
+    if (SIGN_SUBCATEGORIES.has(s)) return s;
     return "Werkstatt- & Flache Schilder";
   }
   if (category === "3D-Körper & Gadgets") {
@@ -502,6 +523,7 @@ export class CatalogService {
     const dbSlugSet = new Set<string>();
     const combined: Array<{
       slug: string;
+      moduleId: string;
       title: string;
       summary: string;
       useCase: string;
@@ -531,6 +553,7 @@ export class CatalogService {
       if (eng.savedByMe.has(slug)) eng.preferredCategories.set(cat, (eng.preferredCategories.get(cat) || 0) + 4);
       combined.push({
         slug,
+        moduleId: String(r.module_id),
         title: publicText(String(r.title)),
         summary: publicText(String(r.summary)),
         useCase: publicText(String(r.use_case)),
@@ -558,6 +581,7 @@ export class CatalogService {
       if (eng.savedByMe.has(v.slug)) eng.preferredCategories.set(cat, (eng.preferredCategories.get(cat) || 0) + 4);
       combined.push({
         slug: v.slug,
+        moduleId: v.moduleId,
         title: v.title,
         summary: v.summary,
         useCase: v.useCase,
@@ -610,7 +634,7 @@ export class CatalogService {
       });
 
     const catFilter = (opts?.category || "").trim();
-    const subFilter = (opts?.subcategory || "").trim();
+    const subFilter = currentSubcategory((opts?.subcategory || "").trim());
     const q = (opts?.q || "").trim().toLowerCase();
     const filtered = combined.filter((item) => {
       if (catFilter && catFilter !== "all" && item.category !== catFilter) return false;
@@ -790,7 +814,7 @@ export class CatalogService {
     }
 
     const catFilter = (opts?.category || "").trim();
-    const subFilter = (opts?.subcategory || "").trim();
+    const subFilter = currentSubcategory((opts?.subcategory || "").trim());
     const q = (opts?.q || "").trim().toLowerCase();
     const excl = (opts?.excludeSlug || "").trim();
     let matching = pool.filter((it) => {
@@ -847,6 +871,7 @@ export class CatalogService {
       const cat = normalizeCatalogCategory(String(dbRow.category), String(dbRow.module_id));
       return {
         slug: String(dbRow.slug),
+        moduleId: String(dbRow.module_id),
         title: publicText(String(dbRow.title)),
         summary: publicText(String(dbRow.summary)),
         useCase: publicText(String(dbRow.use_case)),
@@ -867,6 +892,7 @@ export class CatalogService {
     const cat = normalizeCatalogCategory(v.category, v.moduleId);
     return {
       slug: v.slug,
+      moduleId: v.moduleId,
       title: v.title,
       summary: v.summary,
       useCase: v.useCase,

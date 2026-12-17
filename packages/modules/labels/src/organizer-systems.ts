@@ -94,8 +94,8 @@ export interface CuratedOrganizerTemplate {
   subcategory:
     | "Gridfinity Boxen"
     | "Gridfinity Grundplatten"
-    | "Skådis Haken & Halter"
-    | "Skådis Ablagen"
+    | "Haken für IKEA Skådis"
+    | "Ablagen für IKEA Skådis"
     | "Kabel-Clips & Kämme"
     | "Kabel-Markierer"
     | "Schubladen- & Kisten-Clips";
@@ -985,11 +985,11 @@ export const CURATED_ORGANIZER_TEMPLATES: CuratedOrganizerTemplate[] = [
   {
     templateId: "tpl-org-skadis-j-hook",
     slug: "skadis-universal-j-haken-verstaerkt",
-    title: "Skådis Universal-J-Haken (34 mm, liegend druckbar)",
-    summary: "Verstärkter Lochwand-Haken im 5×15-mm-Skådis-Raster — flach auf der Seite gedruckt für maximale Tragkraft ohne Stützen.",
+    title: "Universal-J-Haken für IKEA Skådis (34 mm, liegend druckbar)",
+    summary: "Verstärkter Lochwand-Haken, passend für IKEA Skådis (5×15-mm-Schlitze) — flach auf der Seite gedruckt für maximale Tragkraft ohne Stützen.",
     useCase: "IKEA Skådis Lochwand, Kabel, Scheren & Werkzeuge",
     category: "Ordnung, Gridfinity, Skådis & Kabel",
-    subcategory: "Skådis Haken & Halter",
+    subcategory: "Haken für IKEA Skådis",
     approximateDimensionsMm: "47,5 × 42 × 4,5 mm",
     publishToPublicCatalog: true,
     parameters: {
@@ -1003,11 +1003,11 @@ export const CURATED_ORGANIZER_TEMPLATES: CuratedOrganizerTemplate[] = [
   {
     templateId: "tpl-org-skadis-fork",
     slug: "skadis-doppel-gabelhalter-zangen",
-    title: "Skådis Doppel-Gabelhalter für Zangen & Seitenschneider",
+    title: "Doppel-Gabelhalter für IKEA Skådis (Zangen & Seitenschneider)",
     summary: "Zweizinkiger Lochwand-Halter mit 16 mm Gabelabstand für Seitenschneider, Spitzzange oder Schere.",
     useCase: "3D-Druck-Werkzeugwand & Werkstatt",
     category: "Ordnung, Gridfinity, Skådis & Kabel",
-    subcategory: "Skådis Haken & Halter",
+    subcategory: "Haken für IKEA Skådis",
     approximateDimensionsMm: "49,5 × 42 × 20,5 mm",
     publishToPublicCatalog: true,
     parameters: {
@@ -1021,11 +1021,11 @@ export const CURATED_ORGANIZER_TEMPLATES: CuratedOrganizerTemplate[] = [
   {
     templateId: "tpl-org-skadis-ring",
     slug: "skadis-ring-halter-24mm-werkzeug",
-    title: "Skådis Ring-Halter Ø 24 mm (Schraubendreher & Spachtel)",
+    title: "Ring-Halter Ø 24 mm für IKEA Skådis (Schraubendreher & Spachtel)",
     summary: "Stabiler Werkzeugring für Schraubendreher, Entgrater, Klebestift oder Filzstifte an der Skådis-Wand.",
     useCase: "Schreibtisch- & Bastel-Lochwand",
     category: "Ordnung, Gridfinity, Skådis & Kabel",
-    subcategory: "Skådis Haken & Halter",
+    subcategory: "Haken für IKEA Skådis",
     approximateDimensionsMm: "32,4 × 44,2 × 24 mm",
     publishToPublicCatalog: true,
     parameters: {
@@ -1039,11 +1039,11 @@ export const CURATED_ORGANIZER_TEMPLATES: CuratedOrganizerTemplate[] = [
   {
     templateId: "tpl-org-skadis-shelf",
     slug: "skadis-ablagebox-92x52-beschriftet",
-    title: "Skådis Ablagebox 92×52 mm mit Front-Beschriftung",
+    title: "Ablagebox 92×52 mm für IKEA Skådis mit Front-Beschriftung",
     summary: "Einhängbare Lochwand-Box mit doppeltem 40-mm-Hakenpaar, unterem Kippschutz und frei anpassbarem Front-Label. Die Haken brauchen Stützen vom Druckbett.",
     useCase: "Lochwand-Ordnung für Kleinteile, Stifte & Düsen",
     category: "Ordnung, Gridfinity, Skådis & Kabel",
-    subcategory: "Skådis Ablagen",
+    subcategory: "Ablagen für IKEA Skådis",
     approximateDimensionsMm: "92 × 61 × 42 mm",
     publishToPublicCatalog: true,
     parameters: {

@@ -16,7 +16,7 @@ const MODULE_LABELS: Record<string, string> = {
   "hinge-box": "Klappbox",
   "brick-builder": "Klemmbaustein",
   "gadgets-3d": "3D-Gadget",
-  "din-signs": "DIN-Schild",
+  "din-signs": "Hinweisschild",
   "organizer-systems": "Ordnungssystem",
   "core-reference-coupon": "Prüfkörper",
 };
@@ -28,6 +28,17 @@ function lookup(table: Record<string, string>, key: string | null | undefined): 
 
 export function moduleLabel(moduleId: string | null | undefined): string {
   return lookup(MODULE_LABELS, moduleId) ?? "3D-Modell";
+}
+
+/** Rechtlicher Hinweis zu einem Modell: fremde Marke oder nur an eine Norm angelehnt. Leer, wenn keiner nötig ist. */
+export function modelNotice(moduleId: string | null | undefined, text = ""): string {
+  if (moduleId === "organizer-systems" && /sk[åa]dis/i.test(text)) {
+    return "IKEA ist eine Marke von Inter IKEA Systems B.V., SKÅDIS eine Produktbezeichnung von IKEA. Die Namen stehen hier nur, damit du weißt, wozu das Teil passt. Es ist kein IKEA-Produkt, und es besteht keine Verbindung zu IKEA.";
+  }
+  if (moduleId === "din-signs" && /^(?:Warn|Verbot|Gebot|Rettung|Brandschutz)/.test(text)) {
+    return "Eigene Zeichnung, kein normgeprüftes Schild. Vorgeschriebene Sicherheitskennzeichnung, zum Beispiel im Betrieb, ersetzt es nicht.";
+  }
+  return "";
 }
 
 const BOX_SHAPE_LABELS: Record<string, string> = {
