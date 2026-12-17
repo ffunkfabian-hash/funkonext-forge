@@ -12,4 +12,5 @@ export * from "./content-guard.js";
 export * from "./services-workspace.js";
 export * from "./services-platform.js";
 export * from "./account-lifecycle.js";
+export * from "./content-deletion.js";
 export * from "./platform.js";

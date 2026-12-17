@@ -273,11 +273,14 @@ export class AccountLifecycleService {
 
     // Files last: if one fails, the account is gone anyway and nothing points to the file any more
     for (const key of storageKeys) this.store.delete(key);
-    for (const url of images) {
-      const local = LOCAL_MEDIA_RX.exec(url);
-      if (local) this.store.delete(`public-media/${local[1]}`);
-      else await this.deleteExternalImage?.(url).catch((err) => console.error("[privacy] Externes Bild nicht gelöscht:", err));
-    }
+    for (const url of images) await this.removeImage(url);
+  }
+
+  /** Deletes the file behind an uploaded image, whether it is stored here or at the external provider. */
+  public async removeImage(url: string): Promise<void> {
+    const local = LOCAL_MEDIA_RX.exec(url);
+    if (local) this.store.delete(`public-media/${local[1]}`);
+    else await this.deleteExternalImage?.(url).catch((err) => console.error("[privacy] Externes Bild nicht gelöscht:", err));
   }
 
   /** Images the member uploaded, skipping any that other members' content refers to. */

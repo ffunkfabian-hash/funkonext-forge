@@ -9,6 +9,7 @@ import {
   validateReferenceCouponDomain,
 } from "@funkonext/geometry";
 import { AccountLifecycleService } from "./account-lifecycle.js";
+import { ContentDeletionService } from "./content-deletion.js";
 import { ForgeDatabase } from "./db.js";
 import { SafetyService } from "./content-guard.js";
 import { DevCapturedMailTransport, IdentityService, type MailTransport } from "./identity.js";
@@ -59,6 +60,7 @@ export class ForgePlatform {
   public readonly styles: StyleService;
   public readonly geometry: GeometryService;
   public readonly accounts: AccountLifecycleService;
+  public readonly deletion: ContentDeletionService;
   public readonly projects: ProjectService;
   public readonly exports: ExportService;
   public readonly fitTests: FitTestService;
@@ -82,6 +84,7 @@ export class ForgePlatform {
     this.safety = new SafetyService(this.db, this.policy, this.audit);
     this.identity = new IdentityService(this.db, options.mailTransport ?? new DevCapturedMailTransport(), this.safety);
     this.accounts = new AccountLifecycleService(this.db, this.policy, this.store, this.identity, this.audit);
+    this.deletion = new ContentDeletionService(this.db, this.policy, this.store, this.accounts, this.audit);
     this.notifications = new NotificationService(this.db, this.policy);
     this.assets = new AssetService(this.db, this.policy, this.store, this.safety);
     this.referenceObjects = new ReferenceObjectService(this.db, this.policy);

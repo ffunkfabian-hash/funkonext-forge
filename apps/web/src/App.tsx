@@ -1,5 +1,6 @@
 import React from "react";
 import { resolveThumbnailUrl } from "@funkonext/ui/primitives";
+import { DeleteProjectDialog } from "./DeleteContent.js";
 import {
   categoryLabel,
   modelNotice,
@@ -189,6 +190,7 @@ export function App() {
   const [catalogMakeTarget, setCatalogMakeTarget] = React.useState<{ targetType: "catalog_model"; targetId: string; title: string } | null>(null);
   const [faqItems, setFaqItems] = React.useState<any[]>([]);
   const [projects, setProjects] = React.useState<any[]>([]);
+  const [projectToDelete, setProjectToDelete] = React.useState<{ id: string; title: string } | null>(null);
   const [returnTo, setReturnTo] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState("");
   const [authChecked, setAuthChecked] = React.useState(false);
@@ -1524,6 +1526,18 @@ export function App() {
             {projects.length > 0 && (
               <section style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 10 }} aria-labelledby="studio-projects">
                 <h2 id="studio-projects" style={{ margin: 0, fontSize: 19 }}>Deine Projekte</h2>
+                {projectToDelete && (
+                  <DeleteProjectDialog
+                    project={projectToDelete}
+                    userId={auth.user!.id}
+                    onClose={() => setProjectToDelete(null)}
+                    onDeleted={() => {
+                      setNotice(`„${projectToDelete.title}“ wurde endgültig gelöscht.`);
+                      setProjects((prev) => prev.filter((p) => p.id !== projectToDelete.id));
+                      setProjectToDelete(null);
+                    }}
+                  />
+                )}
                 <DataTable
                   rows={projects}
                   columns={[
@@ -1537,6 +1551,7 @@ export function App() {
                         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                           <Button size="sm" variant="primary" onClick={() => navigate(`/app/projects/${p.id}`)}>Öffnen</Button>
                           <Button size="sm" onClick={() => navigate(`/app/profile?tab=share&projectId=${encodeURIComponent(p.id)}`)}>Teilen</Button>
+                          <Button size="sm" variant="danger" aria-label={`${p.title} löschen`} onClick={() => setProjectToDelete(p)}>Löschen</Button>
                         </div>
                       ),
                     },

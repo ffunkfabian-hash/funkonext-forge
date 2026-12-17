@@ -54,6 +54,11 @@ function revisionNotFound() {
   return err;
 }
 
+/** Building geometry takes a while, and the owner can delete the project in another tab meanwhile. */
+function projectDeletedMeanwhile(): Error {
+  return Object.assign(new Error("CORE.PROJECT_NOT_FOUND: Das Projekt wurde inzwischen gelöscht."), { statusCode: 404 });
+}
+
 export class AssetService {
   constructor(
     private readonly db: ForgeDatabase,
@@ -1546,7 +1551,8 @@ export class ExportService {
              WHERE id = ? AND status = 'running'`
           )
           .run(JSON.stringify(manifest), stored.storageKey, filename, stored.sha256, stored.size, doneAt, jobId);
-        if (res.changes === 1) {
+        if (res.changes !== 1) this.store.delete(stored.storageKey);
+        else {
           emitEvent(this.db, "ExportCompleted", jobId, { jobId, projectId: input.projectId, revisionId: revId, format: input.format });
         }
       });
@@ -1556,7 +1562,9 @@ export class ExportService {
         .run(JSON.stringify({ message: err instanceof Error ? err.message : String(err) }), new Date().toISOString(), jobId);
     }
 
-    return this.mapJob(this.db.db.prepare("SELECT * FROM export_jobs WHERE id = ?").get(jobId) as Record<string, unknown>);
+    const finished = this.db.db.prepare("SELECT * FROM export_jobs WHERE id = ?").get(jobId) as Record<string, unknown> | undefined;
+    if (!finished) throw projectDeletedMeanwhile();
+    return this.mapJob(finished);
   }
 
   public cancelJob(actor: AuthActor, jobId: string) {
@@ -2045,6 +2053,7 @@ export class BatchService {
     };
     zip.add("batch-manifest.json", strToU8(JSON.stringify(manifest, null, 2)));
     const zipBytes = zip.finish();
+    if (!this.db.db.prepare("SELECT 1 FROM projects WHERE id = ?").get(input.projectId)) throw projectDeletedMeanwhile();
     const stored = this.store.available ? this.store.put("batches", zipBytes) : null;
     const status: JobState = succeededCount > 0 ? "succeeded" : "failed";
 

@@ -1,6 +1,7 @@
 import React from "react";
 import { SELECTABLE_LOCALES, accountStateLabel, issueUserText, mmText, moduleLabel, resolveSelectableLocale } from "@funkonext/contracts";
 import { Badge, Button, Card, DataTable, Dialog, NumberField, ParameterField, buildShareLinkPath, formatLongDateDe } from "@funkonext/ui/primitives";
+import { DeleteProjectDialog, OwnFilesCard } from "./DeleteContent.js";
 import { apiRequest } from "./api.js";
 import { uploadCompressedExternalImage } from "./image-upload.js";
 
@@ -392,6 +393,7 @@ export function MemberSettingsView({
     remixes: 0,
   });
   const [projectFilter, setProjectFilter] = React.useState("");
+  const [projectToDelete, setProjectToDelete] = React.useState<{ id: string; title: string } | null>(null);
   const [msg, setMsg] = React.useState("");
 
   // Community Share Form state (Full Description, Category, Tags, License, Kind, External Photo)
@@ -1158,8 +1160,8 @@ export function MemberSettingsView({
             emptyText="Noch keine Projekte vorhanden."
             columns={[
               { key: "title", header: "Projekt", render: (p) => <strong>{p.title}</strong> },
-              { key: "mod", header: "Art", render: (p) => <Badge>{moduleLabel(p.moduleId)}</Badge> },
-              { key: "rev", header: "Version", render: (p) => <span className="fnx-tabular">{p.revisionCounter}</span> },
+              { key: "mod", header: "Art", wideOnly: true, render: (p) => <Badge>{moduleLabel(p.moduleId)}</Badge> },
+              { key: "rev", header: "Version", wideOnly: true, render: (p) => <span className="fnx-tabular">{p.revisionCounter}</span> },
               {
                 key: "act",
                 header: "Aktionen",
@@ -1169,12 +1171,30 @@ export function MemberSettingsView({
                       <Button size="sm" onClick={() => onNavigate(`/app/projects/${p.id}`)}>Öffnen</Button>
                     )}
                     <Button size="sm" variant="primary" onClick={() => selectProjectForSharing(p)}>Teilen →</Button>
+                    <Button size="sm" variant="danger" aria-label={`${p.title} löschen`} onClick={() => setProjectToDelete(p)}>Löschen</Button>
                   </div>
                 ),
               },
             ]}
           />
         </Card>
+      )}
+      {tab === "projects" && <OwnFilesCard refreshKey={projects} />}
+      {projectToDelete && (
+        <DeleteProjectDialog
+          project={projectToDelete}
+          userId={user.id}
+          onClose={() => setProjectToDelete(null)}
+          onDeleted={() => {
+            setMsg(`„${projectToDelete.title}“ wurde endgültig gelöscht.`);
+            // The share forms may still point to the deleted project
+            setShareProjectId((cur) => (cur === projectToDelete.id ? "" : cur));
+            setCodeProjectId((cur) => (cur === projectToDelete.id ? "" : cur));
+            setProjectToDelete(null);
+            void loadAll();
+            onRefresh();
+          }}
+        />
       )}
 
       {/* TAB 4: SICHERHEIT & MFA */}

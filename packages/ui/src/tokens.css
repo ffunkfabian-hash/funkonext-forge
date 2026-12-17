@@ -472,8 +472,8 @@ h1, h2, h3 { overflow-wrap: break-word; hyphens: auto; }
   .fnx-filter-bar::-webkit-scrollbar { display: none; }
   .fnx-filter-bar > * { flex: 0 0 auto; white-space: nowrap; }
   .fnx-feature-grid { grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
-  .fnx-feature-tile { padding: 10px 12px; font-size: 14px; line-height: 1.35; }
-  .fnx-feature-tile > div { display: none; }
+  .fnx-feature-grid > .fnx-feature-tile { padding: 10px 12px; font-size: 14px; line-height: 1.35; }
+  .fnx-feature-grid > .fnx-feature-tile > strong + div { display: none; }
   .fnx-search-input { max-width: 100%; }
   .fnx-btn { min-height: 44px; }
 }

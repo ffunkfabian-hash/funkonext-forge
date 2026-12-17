@@ -288,7 +288,7 @@ export function LegalPageView({
             {services.googleLogin && (
               <li><strong>Anmeldung mit Google:</strong> Wenn du sie wählst, erhalten wir von Google deine E-Mail-Adresse, deinen Namen und deine Google-Kennung. E-Mail-Adresse und Name werden Teil deines Kontos, ein gekürzter Teil der Kennung steht bei der Sitzung (Art. 6 Abs. 1 lit. b DSGVO).</li>
             )}
-            <li><strong>Projekte, Dateien &amp; Gegenstände:</strong> Projekte und Versionen, hochgeladene SVGs, Referenzobjekte („Meine Gegenstände“), Druckprofile, Passproben und Exporte bleiben privat, bis du sie selbst teilst. Gespeichert bis zur Löschung des Kontos (Art. 6 Abs. 1 lit. b DSGVO).</li>
+            <li><strong>Projekte, Dateien &amp; Gegenstände:</strong> Projekte und Versionen, hochgeladene SVGs, Referenzobjekte („Meine Gegenstände“), Druckprofile, Passproben und Exporte bleiben privat, bis du sie selbst teilst. Gespeichert, bis du sie oder dein Konto löschst. Referenzobjekte, Druckprofile und Einträge im Drucktagebuch werden mit dem Konto gelöscht (Art. 6 Abs. 1 lit. b DSGVO).</li>
             <li><strong>Community:</strong> Beiträge, Kommentare, Kollektionen und Druckfotos sind mit deinem Anzeigenamen öffentlich. Reichst du ein Projekt ein, wird eine Kopie ohne private Notizen, Originalfotos und private Referenz-IDs geprüft. Bestätigst du Rechte an Inhalten, speichern wir Zeitpunkt und Fassung der Bestätigung (Art. 6 Abs. 1 lit. b und f DSGVO).</li>
             <li><strong>Hilfe-Anfragen:</strong> Dein Text und unsere Antworten, gespeichert bis zur Löschung des Kontos (Art. 6 Abs. 1 lit. b DSGVO).</li>
             <li><strong>E-Mails an dich:</strong> Empfänger, Betreff und Versandstatus. Gelöscht nach 30 Tagen (Art. 6 Abs. 1 lit. b DSGVO).</li>
@@ -321,6 +321,7 @@ export function LegalPageView({
           </p>
           <ul>
             <li><strong>Datenexport (Art. 15 / 20 DSGVO):</strong> Im angemeldeten Bereich unter <em>Konto &amp; Sicherheit → DSGVO-Datenexport (JSON)</em> jederzeit selbst abrufbar.</li>
+            <li><strong>Projekte und Dateien löschen (Art. 17 DSGVO):</strong> In <em>Mein Studio</em> oder unter <em>Mein Profil → Meine Projekte</em>. Mit dem Projekt verschwinden alle Versionen, erzeugten Druckdateien, Freigaben und Community-Beiträge daraus, dazu Dateien, die kein anderes Projekt benutzt. Das gilt sofort; Sicherungskopien werden nach 7 Tagen entfernt, spätestens beim nächsten Start danach.</li>
             <li><strong>Kontolöschung (Art. 17 DSGVO):</strong> Im angemeldeten Bereich unter <em>Konto &amp; Sicherheit → Kontolöschung beantragen</em> direkt auslösbar. Nach der ausdrücklichen Bestätigung bleibt dein Konto 30 Tage gesperrt und kann in dieser Zeit wiederhergestellt werden. Danach werden Konto, Projekte, Dateien und Community-Beiträge endgültig gelöscht. Sicherungskopien werden nach 7 Tagen entfernt; ruht der Dienst in dieser Zeit, beim nächsten Start. Nachdrucke, die andere Mitglieder zu deinen Beiträgen dokumentiert haben, gehören ihnen und bleiben ohne Verweis auf dich bestehen. Entscheidungen der Moderation bleiben ohne Bezug zu deiner Person erhalten.</li>
           </ul>
         </Card>

@@ -1017,6 +1017,16 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     return platform.projects.updateMeta(req.actor, projectId, req.body as Record<string, unknown>);
   });
 
+  app.get("/api/v1/projects/:projectId/deletion-preview", async (req) => {
+    const { projectId } = req.params as { projectId: string };
+    return platform.deletion.previewProject(req.actor, projectId);
+  });
+
+  app.delete("/api/v1/projects/:projectId", async (req) => {
+    const { projectId } = req.params as { projectId: string };
+    return platform.deletion.deleteProject(req.actor, projectId);
+  });
+
   app.post("/api/v1/projects/:projectId/revisions", async (req, reply) => {
     const { projectId } = req.params as { projectId: string };
     return reply.code(201).send(platform.projects.saveRevision(req.actor, projectId, req.body as Parameters<typeof platform.projects.saveRevision>[2]));
@@ -1161,6 +1171,11 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
 
   // === ASSETS, REFERENCE OBJECTS, PROFILES, FIT TESTS, BATCHES, JOURNAL ===
   app.get("/api/v1/assets", async (req) => ({ items: platform.assets.listOwn(req.actor) }));
+  app.get("/api/v1/assets/usage", async (req) => ({ items: platform.deletion.listFiles(req.actor) }));
+  app.delete("/api/v1/assets/:assetId", async (req) => {
+    const { assetId } = req.params as { assetId: string };
+    return platform.deletion.deleteFile(req.actor, assetId);
+  });
   app.post("/api/v1/assets", async (req, reply) => {
     const file = await req.file();
     if (!file) throw new Error("CORE.ASSET_MISSING: Keine Datei im Upload enthalten.");
