@@ -25,8 +25,11 @@ ENV HOST=0.0.0.0
 ENV PORT=3081
 ENV FORGE_DB_PATH=/data/funkonext-forge.sqlite
 ENV FORGE_STORAGE_DIR=/data/private-store
+# Keeps V8 from holding on to unused heap, so the API fits into a 512 MB instance
+ENV NODE_OPTIONS="--max-old-space-size=256 --max-semi-space-size=8"
 
 VOLUME ["/data"]
 EXPOSE 3081
 
-CMD ["npx", "tsx", "apps/api/src/server.ts"]
+# One process instead of npx -> tsx -> node: saves memory and delivers SIGTERM straight to the server
+CMD ["node", "--import", "tsx", "apps/api/src/server.ts"]

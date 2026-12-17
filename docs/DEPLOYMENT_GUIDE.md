@@ -79,6 +79,8 @@ Mit dieser Einrichtung betreibst du die **komplette** neue Plattform (**Web-App 
    - `MAIL_FROM_NAME` = `Funkonext Forge`
    - `PUBLIC_APP_URL` = `https://<dein-render-name>.onrender.com` *(nach dem Erstellen ggf. auf deine echte URL anpassen)*
    - `FORGE_ADMIN_BOOTSTRAP_TOKEN` = `<langes-zufälliges-Geheimnis>` *(nach Schritt 6 wieder löschen!)*
+   - Optional `FORGE_ALLOWED_ORIGINS`: weitere Adressen (kommagetrennt), deren Seiten die API mit Anmeldung nutzen dürfen. `PUBLIC_APP_URL` ist immer erlaubt.
+   - Optional `FORGE_CLIENT_IP_HEADER`: Header mit der echten Besucheradresse. Auf Render gilt automatisch `cf-connecting-ip`. Nur setzen, wenn der Proxy davor diesen Header selbst überschreibt.
 5. **Deploy Web Service** klicken. Render baut das Docker-Image automatisch und stellt dir sofort eine HTTPS-URL bereit!
 6. **Auto-Deploy** ist bei Render standardmäßig aktiv: **Ab sofort aktualisiert sich deine Live-Website bei jedem `git push` auf `main` vollautomatisch!**
 
@@ -92,11 +94,12 @@ Einmalig in PowerShell ausführen (mit deiner Render-URL und deinem `FORGE_ADMIN
 ```powershell
 Invoke-RestMethod -Method Post -Uri "https://<DEINE-RENDER-URL>/api/v1/auth/bootstrap-admin" `
   -ContentType "application/json" `
-  -Body '{"email":"deine@email.de","password":"<StarkesPasswortMind14Zeichen!>","displayName":"Admin","bootstrapToken":"<DEIN-BOOTSTRAP-TOKEN>"}'
+  -Body '{"email":"deine@email.de","password":"<StarkesPasswortMind14Zeichen!>","displayName":"Admin","bootstrapToken":"<DEIN-BOOTSTRAP-TOKEN>"}' | ConvertTo-Json
 ```
 Danach:
-1. Auf deiner Website einloggen → **Konto & Sicherheit** → **TOTP-MFA einrichten** (Authenticator-App scannen & Recovery-Codes sichern).
-2. `FORGE_ADMIN_BOOTSTRAP_TOKEN` in Render aus den Environment Variables wieder löschen.
+1. **Ausgabe sofort sichern:** `totpSecret` in deine Authenticator-App eintragen und die `recoveryCodes` sicher ablegen. Beides wird nur dieses eine Mal angezeigt; ohne sie kommst du nicht in den Admin-Bereich.
+2. Auf deiner Website einloggen → **Konto & Sicherheit** → Sitzung mit dem 6-stelligen Code bestätigen. Ein neues MFA-Secret lässt sich nur aus einer so bestätigten Sitzung erzeugen.
+3. `FORGE_ADMIN_BOOTSTRAP_TOKEN` in Render aus den Environment Variables wieder löschen.
 
 ---
 

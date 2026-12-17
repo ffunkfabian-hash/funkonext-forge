@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ModuleManifest, ModuleRelease } from "@funkonext/contracts";
 import { CORE_CONTRACT_VERSION } from "@funkonext/contracts";
+import { REFRESH_BUILTIN_CATALOG_ENTRY_SQL } from "@funkonext/core";
 import type { ForgePlatform, RegisteredModuleImplementation } from "@funkonext/core";
 import { GEOMETRY_ENGINE_VERSION } from "@funkonext/geometry";
 import { buildSparePartsGeometry, type ReferenceObjectResolver } from "./geometry.js";
@@ -134,15 +135,11 @@ export function registerSparePartsModule(platform: ForgePlatform): void {
   const now = new Date().toISOString();
   for (let i = 0; i < CURATED_SPARE_PART_TEMPLATES.length; i++) {
     const tpl = CURATED_SPARE_PART_TEMPLATES[i]!;
-    const existing = platform.db.db
-      .prepare("SELECT slug FROM public_catalog_entries WHERE slug = ?")
-      .get(tpl.slug) as { slug: string } | undefined;
-    if (existing) continue;
-
     platform.db.db
       .prepare(
         `INSERT INTO public_catalog_entries (slug, template_id, template_revision_id, module_id, module_version, title, summary, use_case, category, approximate_dimensions_mm, preview_svg, recipe_snapshot_json, license, status, sort_order, published_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?, ?, ?)
+         ${REFRESH_BUILTIN_CATALOG_ENTRY_SQL}`
       )
       .run(
         tpl.slug,

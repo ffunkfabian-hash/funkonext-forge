@@ -10,6 +10,33 @@ export interface QrGeometryInput {
   frame: { xMm: number; yMm: number; widthMm: number; heightMm: number; rotationDeg: number };
   nozzleMm?: number;
   fieldPathPrefix: string;
+  /**
+   * Printed colours of the modules and of the surface around them (G9). The readback test renders exactly these
+   * luminances; without colours it assumes dark modules on a light surface (e.g. engraved or cut-out codes).
+   */
+  colors?: { moduleHex: string; backgroundHex: string };
+}
+
+/** Minimum luminance contrast ratio between modules and background that phone cameras read reliably. */
+export const QR_MIN_CONTRAST_RATIO = 3;
+
+/** WCAG relative luminance of a #RRGGBB colour (0 = black, 1 = white). */
+export function relativeLuminance(hex: string): number {
+  const long = hex.trim().replace(/^#?([0-9a-f])([0-9a-f])([0-9a-f])$/i, "$1$1$2$2$3$3");
+  const m = /^#?([0-9a-f]{6})$/i.exec(long);
+  if (!m) throw new Error(`Farbe „${hex}“ ist kein Hexwert wie #1E293B.`);
+  const v = parseInt(m[1]!, 16);
+  const ch = [(v >> 16) & 255, (v >> 8) & 255, v & 255].map((c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * ch[0]! + 0.7152 * ch[1]! + 0.0722 * ch[2]!;
+}
+
+export function contrastRatio(hexA: string, hexB: string): number {
+  const a = relativeLuminance(hexA);
+  const b = relativeLuminance(hexB);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
 export interface QrGeometryBuildResult {
@@ -141,10 +168,21 @@ export function buildAndVerifyQrGeometry(input: QrGeometryInput): QrGeometryBuil
   }
 
   // Independent digital readback test from a bitmap rasterized out of the actual geometric squares! (Abnahme #13)
+  // Rendered with the real printed luminances and polarity (G9): a white-on-black assumption hid unreadable codes.
+  const moduleHex = input.colors?.moduleHex ?? "#000000";
+  const backgroundHex = input.colors?.backgroundHex ?? "#FFFFFF";
+  const toGray = (hex: string) => Math.round(Math.min(1, Math.max(0, relativeLuminance(hex))) ** (1 / 2.2) * 255);
+  const moduleGray = toGray(moduleHex);
+  const backgroundGray = toGray(backgroundHex);
   const pxPerModule = 4;
   const imgSize = totalModules * pxPerModule;
   const rgba = new Uint8ClampedArray(imgSize * imgSize * 4);
-  rgba.fill(255); // White quiet zone & background
+  for (let i = 0; i < rgba.length; i += 4) {
+    rgba[i] = backgroundGray;
+    rgba[i + 1] = backgroundGray;
+    rgba[i + 2] = backgroundGray;
+    rgba[i + 3] = 255;
+  }
 
   for (const sq of localSquares) {
     const u0 = Math.round(((sq.x0 + input.frame.widthMm / 2) / input.frame.widthMm) * imgSize);
@@ -154,19 +192,44 @@ export function buildAndVerifyQrGeometry(input: QrGeometryInput): QrGeometryBuil
     for (let py = Math.max(0, v0); py < Math.min(imgSize, v1); py++) {
       for (let px = Math.max(0, u0); px < Math.min(imgSize, u1); px++) {
         const idx = (py * imgSize + px) * 4;
-        rgba[idx] = 0;
-        rgba[idx + 1] = 0;
-        rgba[idx + 2] = 0;
+        rgba[idx] = moduleGray;
+        rgba[idx + 1] = moduleGray;
+        rgba[idx + 2] = moduleGray;
         rgba[idx + 3] = 255;
       }
     }
   }
 
-  const decoded = jsQR(rgba, imgSize, imgSize, { inversionAttempts: "dontInvert" });
-  const decodedPayload = decoded?.data ?? null;
+  const contrast = contrastRatio(moduleHex, backgroundHex);
+  const inverted = relativeLuminance(moduleHex) > relativeLuminance(backgroundHex);
+  const decoded = contrast >= QR_MIN_CONTRAST_RATIO ? jsQR(rgba, imgSize, imgSize, { inversionAttempts: "dontInvert" }) : null;
+  // Light modules on a dark surface only decode with inversion, which many phone cameras do not attempt
+  const decodedInverted =
+    !decoded && inverted && contrast >= QR_MIN_CONTRAST_RATIO ? jsQR(rgba, imgSize, imgSize, { inversionAttempts: "attemptBoth" }) : null;
+  const decodedPayload = decoded?.data ?? decodedInverted?.data ?? null;
   const digitalDecodePassed = decodedPayload === input.payload;
 
-  if (!digitalDecodePassed) {
+  if (contrast < QR_MIN_CONTRAST_RATIO) {
+    issues.push({
+      code: "LABEL.QR_LOW_CONTRAST",
+      severity: "blocker",
+      fieldPaths: [`${input.fieldPathPrefix}/colors`, "/parameters/materials"],
+      messageKey: `QR-Code nicht lesbar: Modul- und Untergrundfarbe unterscheiden sich zu wenig (Kontrast ${contrast.toFixed(1).replace(".", ",")} : 1, nötig mindestens ${QR_MIN_CONTRAST_RATIO} : 1).`,
+      messageParams: { contrastRatio: Number(contrast.toFixed(2)), minContrastRatio: QR_MIN_CONTRAST_RATIO, moduleHex, backgroundHex },
+      suggestedAction: "Für die QR-Module eine deutlich dunklere Farbe als für den Untergrund wählen, z. B. Schwarz auf Weiß.",
+    });
+  } else if (inverted && digitalDecodePassed) {
+    issues.push({
+      code: "LABEL.QR_INVERTED_POLARITY",
+      severity: "warning",
+      fieldPaths: [`${input.fieldPathPrefix}/colors`, "/parameters/materials"],
+      messageKey: "QR-Code ist invertiert (helle Module auf dunklem Grund): viele Handykameras und Scanner-Apps lesen ihn nicht.",
+      messageParams: { moduleHex, backgroundHex },
+      suggestedAction: "Farben tauschen, sodass dunkle Module auf hellem Untergrund liegen.",
+    });
+  }
+
+  if (!digitalDecodePassed && contrast >= QR_MIN_CONTRAST_RATIO) {
     issues.push({
       code: "LABEL.QR_DECODE_FAILED",
       severity: "blocker",

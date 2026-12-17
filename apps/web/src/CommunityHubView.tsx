@@ -1,5 +1,7 @@
 import React from "react";
-import { Badge, Button, Card, ParameterField } from "@funkonext/ui/primitives";
+import { categoryLabel, mmText, moduleLabel } from "@funkonext/contracts";
+import { resolveThumbnailUrl } from "@funkonext/ui/primitives";
+import { Badge, Button, Card, Dialog, ParameterField } from "@funkonext/ui/primitives";
 import { apiRequest } from "./api.js";
 
 const REPORT_REASONS = [
@@ -52,7 +54,7 @@ export function LogMakeModal({
   onClose: () => void;
   onLogged?: (msg: string) => void;
 }) {
-  const [printerName, setPrinterName] = React.useState("Bambu Lab A1 mini");
+  const [printerName, setPrinterName] = React.useState("");
   const [materialName, setMaterialName] = React.useState("PLA");
   const [nozzleMm, setNozzleMm] = React.useState("0.4");
   const [fitRating, setFitRating] = React.useState<"perfect" | "slightly_tight" | "slightly_loose" | "needs_tuning">("perfect");
@@ -93,8 +95,7 @@ export function LogMakeModal({
   };
 
   return (
-    <div className="fnx-dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="fnx-make-modal-title" onClick={onClose}>
-      <div className="fnx-dialog" onClick={(e) => e.stopPropagation()}>
+    <Dialog onClose={onClose} labelledBy="fnx-make-modal-title">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 10 }}>
           <h2 id="fnx-make-modal-title" style={{ margin: 0, fontSize: 19 }}>🖨️ Ich habe das gedruckt (Make)</h2>
           <Button size="sm" onClick={onClose} aria-label="Schließen">✕</Button>
@@ -106,7 +107,7 @@ export function LogMakeModal({
         <form onSubmit={submit} style={{ display: "grid", gap: 10 }}>
           <div className="fnx-grid fnx-grid-2">
             <ParameterField id="mk-printer" label="3D-Drucker">
-              <input id="mk-printer" className="fnx-input" required maxLength={60} value={printerName} onChange={(e) => setPrinterName(e.target.value)} />
+              <input id="mk-printer" className="fnx-input" required maxLength={60} placeholder="z. B. Ender-3 V3, Prusa MK4" value={printerName} onChange={(e) => setPrinterName(e.target.value)} />
             </ParameterField>
             <ParameterField id="mk-mat" label="Filament / Material">
               <select id="mk-mat" className="fnx-select" value={materialName} onChange={(e) => setMaterialName(e.target.value)}>
@@ -157,8 +158,7 @@ export function LogMakeModal({
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -203,8 +203,7 @@ export function ReportContentModal({
   };
 
   return (
-    <div className="fnx-dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="fnx-report-title" onClick={onClose}>
-      <div className="fnx-dialog" onClick={(e) => e.stopPropagation()}>
+    <Dialog onClose={onClose} labelledBy="fnx-report-title">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 12 }}>
           <h2 id="fnx-report-title" style={{ margin: 0, fontSize: 19 }}>🚩 Inhalt melden</h2>
           <Button size="sm" onClick={onClose} aria-label="Schließen">✕</Button>
@@ -238,8 +237,7 @@ export function ReportContentModal({
             </Button>
           </div>
         </form>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -331,8 +329,7 @@ export function AddToCollectionModal({
   };
 
   return (
-    <div className="fnx-dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="fnx-col-modal-title" onClick={onClose}>
-      <div className="fnx-dialog" onClick={(e) => e.stopPropagation()}>
+    <Dialog onClose={onClose} labelledBy="fnx-col-modal-title">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 10 }}>
           <h2 id="fnx-col-modal-title" style={{ margin: 0, fontSize: 19 }}>➕ In eigene Kollektion</h2>
           <Button size="sm" onClick={onClose} aria-label="Schließen">✕</Button>
@@ -392,8 +389,7 @@ export function AddToCollectionModal({
             {busy ? "Speichere …" : "Kollektion erstellen & Modell hinzufügen"}
           </Button>
         </form>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -445,7 +441,10 @@ export function CommunityHubView({
   const [logMakeTarget, setLogMakeTarget] = React.useState<LogMakeTarget | null>(null);
   const [msg, setMsg] = React.useState("");
 
+  // Nur die zuletzt gestartete Abfrage darf die Anzeige setzen (späte Antworten alter Suchen werden verworfen).
+  const loadSeq = React.useRef(0);
   const load = React.useCallback(async () => {
+    const seq = ++loadSeq.current;
     const sortParam =
       tab === "for_you"
         ? "for_you"
@@ -475,6 +474,7 @@ export function CommunityHubView({
         apiRequest("/community/makers?limit=10"),
         apiRequest(`/community/makes?${makesQs.toString()}`),
       ]);
+      if (seq !== loadSeq.current) return;
       setPosts(postsRes.items || []);
       setUserCols(colsRes.items || []);
       setOwnCols(ownColsRes.items || []);
@@ -482,7 +482,7 @@ export function CommunityHubView({
       setMakers(makersRes.items || []);
       setMakesData(makesRes || { items: [], total: 0, perfectPct: null });
     } catch (err: any) {
-      setMsg(err.message);
+      if (seq === loadSeq.current) setMsg(err.message);
     }
   }, [tab, categoryFilter, moduleFilter, search, makeMaterialFilter, makeFitFilter]);
 
@@ -639,7 +639,7 @@ export function CommunityHubView({
             <div className="fnx-grid fnx-grid-2">
               <ParameterField id="uc-cat" label="Kategorie">
                 <select id="uc-cat" className="fnx-select" value={colCat} onChange={(e) => setColCat(e.target.value)}>
-                  {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                  {CATEGORIES.map((c) => <option key={c} value={c}>{categoryLabel(c)}</option>)}
                 </select>
               </ParameterField>
               <ParameterField id="uc-vis" label="Sichtbarkeit">
@@ -715,7 +715,7 @@ export function CommunityHubView({
           />
           <select className="fnx-select" style={{ width: "auto", minWidth: 180 }} aria-label="Kategorie filtern" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
             <option value="all">Alle Kategorien</option>
-            {CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+            {CATEGORIES.map((c) => <option key={c} value={c}>{categoryLabel(c)}</option>)}
           </select>
           {tab !== "collections" && (
             <select className="fnx-select" style={{ width: "auto", minWidth: 160 }} aria-label="Modul filtern" value={moduleFilter} onChange={(e) => setModuleFilter(e.target.value)}>
@@ -725,7 +725,7 @@ export function CommunityHubView({
               <option value="spare-parts">Kleine Ersatzteile</option>
               <option value="swap-tags">Wechselsysteme</option>
               <option value="stamp-craft">Stempel, Walzen &amp; Garten</option>
-              <option value="hinge-box">Hinge Boxes</option>
+              <option value="hinge-box">Klappboxen</option>
               <option value="brick-builder">Klemmbausteine</option>
             </select>
           )}
@@ -736,7 +736,7 @@ export function CommunityHubView({
       {openColDetail && (
         <Card style={{ display: "grid", gap: 14 }}>
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-            <Button size="sm" onClick={() => setOpenColDetail(null)}>← Zurück zur Übersicht</Button>
+            <Button size="sm" onClick={() => setOpenColDetail(null)}>← Zurück</Button>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
               <Button size="sm" variant={openColDetail.likedByMe ? "primary" : "default"} onClick={() => handleToggleColLike(openColDetail.id)}>
                 ♥ {openColDetail.likesCount}
@@ -786,8 +786,6 @@ export function CommunityHubView({
                     <div className="fnx-preview-box">
                       <img src={it.thumbnailUrl} alt={`3D-Vorschau: ${it.title}`} loading="lazy" decoding="async" />
                     </div>
-                  ) : it.previewSvg ? (
-                    <div className="fnx-preview-box" dangerouslySetInnerHTML={{ __html: it.previewSvg }} />
                   ) : null}
                   <h4 style={{ margin: "10px 0 6px" }}>{it.title}</h4>
                   <p style={{ margin: "0 0 10px", fontSize: 13, color: "var(--fnx-text-muted)" }}>{it.summary}</p>
@@ -879,12 +877,12 @@ export function CommunityHubView({
                 <span style={{ color: "var(--fnx-text-muted)", fontSize: 14 }}>
                   {tab === "following"
                     ? "Folge oben aktiven Makern oder entdecke neue Entwürfe im „Für dich“-Feed — sobald sie ein Modell teilen, erscheint es hier!"
-                    : "Veröffentliche dein erstes eigenes Modell oder entdecke unsere 5.300+ offiziellen Kollektionsmodelle — deine Likes, Makes & gefolgten Maker trainieren automatisch deinen „Für dich“-Feed!"}
+                    : "Veröffentliche dein erstes eigenes Modell oder entdecke die fertigen Vorlagen. Was dir gefällt und wem du folgst, bestimmt, was du unter „Für dich“ siehst."}
                 </span>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                   {onShareOwn && <Button size="sm" variant="primary" onClick={onShareOwn}>+ Eigenes Modell veröffentlichen</Button>}
                   {onOpenCatalogSlug && (
-                    <Button size="sm" onClick={() => onOpenCatalogSlug("")}>Zu den 5.300+ Kollektionen →</Button>
+                    <Button size="sm" onClick={() => onOpenCatalogSlug("")}>Vorlagen ansehen</Button>
                   )}
                 </div>
               </div>
@@ -899,12 +897,10 @@ export function CommunityHubView({
                     <div className="fnx-preview-box" style={{ marginBottom: 10 }}>
                       <img src={p.thumbnailUrl} alt={`3D-Vorschau: ${p.title}`} loading="lazy" decoding="async" />
                     </div>
-                  ) : p.previewSvg ? (
-                    <div className="fnx-preview-box" style={{ marginBottom: 10 }} dangerouslySetInnerHTML={{ __html: p.previewSvg }} />
                   ) : null}
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
-                    <Badge>{p.moduleId}</Badge>
-                    {p.category && <Badge>{p.category}</Badge>}
+                    <Badge>{moduleLabel(p.moduleId)}</Badge>
+                    {p.category && <Badge>{categoryLabel(p.category)}</Badge>}
                     {p.publicCatalogRecommended && <Badge tone="ok">⭐ Empfohlen</Badge>}
                     {p.originPostId && <Badge tone="neutral">🔀 Remix</Badge>}
                     {p.makesCount > 0 && (
@@ -1049,7 +1045,7 @@ export function CommunityHubView({
                     ) : null}
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8 }}>
                       <Badge tone={fit.tone}>{fit.label}</Badge>
-                      <Badge>{mk.materialName} · {mk.nozzleMm} mm</Badge>
+                      <Badge>{mk.materialName} · {mmText(mk.nozzleMm)} mm</Badge>
                     </div>
                     <h3 style={{ margin: "0 0 4px", fontSize: 16 }}>{mk.targetTitle}</h3>
                     <div style={{ fontSize: 12.5, color: "var(--fnx-text-muted)", marginBottom: 6 }}>
@@ -1067,10 +1063,10 @@ export function CommunityHubView({
                       <p style={{ margin: "0 0 10px", fontSize: 13, color: "var(--fnx-text-muted)" }}>{mk.printNote}</p>
                     )}
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                      {mk.targetType === "catalog_model" && onOpenCatalogSlug && (
+                      {mk.targetExists && mk.targetType === "catalog_model" && onOpenCatalogSlug && (
                         <Button size="sm" variant="primary" onClick={() => onOpenCatalogSlug(mk.targetId)}>Zur Vorlage →</Button>
                       )}
-                      {mk.targetType === "community_post" && (
+                      {mk.targetExists && mk.targetType === "community_post" && (
                         <Button size="sm" variant="primary" onClick={() => handleRemix(mk.targetId)}>Remixen</Button>
                       )}
                       {mk.canDelete && (
@@ -1116,10 +1112,8 @@ export function CommunityHubView({
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, marginBottom: 10 }}>
                       {c.previewItems.slice(0, 4).map((pi: any) => (
                         <div key={`${pi.itemType}-${pi.targetId}`} className="fnx-preview-box">
-                          {pi.coverImageUrl || pi.thumbnailUrl ? (
+                          {(pi.coverImageUrl || pi.thumbnailUrl) && (
                             <img src={pi.coverImageUrl || pi.thumbnailUrl} alt={pi.title || "Vorschau"} loading="lazy" decoding="async" />
-                          ) : (
-                            <div dangerouslySetInnerHTML={{ __html: pi.previewSvg || "" }} />
                           )}
                         </div>
                       ))}
@@ -1230,7 +1224,7 @@ export function CommunityHubView({
                   <Card key={m.slug}>
                     <div className="fnx-preview-box" style={{ marginBottom: 10 }}>
                       <img
-                        src={m.thumbnailUrl || `/api/v1/public/collections/${encodeURIComponent(m.slug)}/thumbnail.png?v=v5`}
+                        src={resolveThumbnailUrl(m, "collection")}
                         alt={`3D-Vorschau: ${m.title}`}
                         loading="lazy"
                         decoding="async"
@@ -1249,8 +1243,6 @@ export function CommunityHubView({
                       <div className="fnx-preview-box" style={{ marginBottom: 10 }}>
                         <img src={p.coverImageUrl || p.thumbnailUrl} alt={`3D-Vorschau: ${p.title}`} loading="lazy" decoding="async" />
                       </div>
-                    ) : p.previewSvg ? (
-                      <div className="fnx-preview-box" style={{ marginBottom: 10 }} dangerouslySetInnerHTML={{ __html: p.previewSvg }} />
                     ) : null}
                     <h4 style={{ margin: "0 0 6px" }}>{p.title}</h4>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>

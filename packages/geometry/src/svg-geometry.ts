@@ -12,6 +12,12 @@ export interface SvgImportReport {
   issues: StructuredIssue[];
 }
 
+/**
+ * Upper bound for any SVG handed to the parser. Every pattern below must also stay linear in the input length:
+ * no two adjacent quantifiers may match the same characters, and an unclosed token must not be rescanned.
+ */
+export const MAX_SVG_PARSE_CHARS = 2_000_000;
+
 type Mat2D = [number, number, number, number, number, number]; // [a, b, c, d, e, f]
 const IDENTITY_2D: Mat2D = [1, 0, 0, 1, 0, 0];
 
@@ -33,7 +39,7 @@ function applyMat(m: Mat2D, x: number, y: number): [number, number] {
 function parseTransform(attr: string | undefined): Mat2D {
   if (!attr) return IDENTITY_2D;
   let mat: Mat2D = IDENTITY_2D;
-  const re = /(translate|scale|rotate|matrix)\s*\(([^)]+)\)/gi;
+  const re = /(translate|scale|rotate|matrix)\s*\(([^()]+)\)/gi;
   for (const m of attr.matchAll(re)) {
     const fn = m[1]!.toLowerCase();
     const nums = m[2]!
@@ -66,7 +72,7 @@ function parseTransform(attr: string | undefined): Mat2D {
 
 function parseAttributes(tagContent: string): Record<string, string> {
   const attrs: Record<string, string> = {};
-  const re = /([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+  const re = /(?<![\w:.-])([a-zA-Z_:][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
   for (const m of tagContent.matchAll(re)) {
     attrs[m[1]!.toLowerCase()] = m[2] ?? m[3] ?? "";
   }
@@ -152,6 +158,51 @@ function parseSvgPathData(d: string, curveSteps = 8): Array<Array<[number, numbe
   return polys;
 }
 
+const MAX_SVG_POINTS = 60_000;
+const MAX_SVG_CROSSINGS = 2_000;
+const MAX_SVG_PAIR_TESTS = 4_000_000;
+
+/**
+ * True when outlines cross each other so often that building the solid would stall the server. A 3 KB scribble
+ * already yields tens of thousands of crossings, so the file size alone says nothing about the cost.
+ */
+function isSvgTooComplex(polys: ReadonlyArray<ReadonlyArray<[number, number]>>): boolean {
+  let points = 0;
+  for (const poly of polys) points += poly.length;
+  if (points > MAX_SVG_POINTS) return true;
+
+  type Edge = { ax: number; ay: number; bx: number; by: number; minX: number; maxX: number; minY: number; maxY: number };
+  const edges: Edge[] = [];
+  for (const poly of polys) {
+    for (let i = 0; i < poly.length; i++) {
+      const [ax, ay] = poly[i]!;
+      const [bx, by] = poly[(i + 1) % poly.length]!;
+      edges.push({
+        ax, ay, bx, by,
+        minX: Math.min(ax, bx), maxX: Math.max(ax, bx),
+        minY: Math.min(ay, by), maxY: Math.max(ay, by),
+      });
+    }
+  }
+  edges.sort((p, q) => p.minX - q.minX);
+
+  const side = (e: Edge, x: number, y: number) => (e.bx - e.ax) * (y - e.ay) - (e.by - e.ay) * (x - e.ax);
+  let crossings = 0;
+  let tests = 0;
+  for (let i = 0; i < edges.length; i++) {
+    const p = edges[i]!;
+    for (let j = i + 1; j < edges.length && edges[j]!.minX <= p.maxX; j++) {
+      if (++tests > MAX_SVG_PAIR_TESTS) return true;
+      const q = edges[j]!;
+      if (q.minY > p.maxY || q.maxY < p.minY) continue;
+      if (side(p, q.ax, q.ay) * side(p, q.bx, q.by) < 0 && side(q, p.ax, p.ay) * side(q, p.bx, p.by) < 0) {
+        if (++crossings > MAX_SVG_CROSSINGS) return true;
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Safely parses restricted SVG 2D geometry into normalized RH_Z_UP (+Y up) centered polygons
  * with a full SvgImportReport (imported, converted, rejected). Zero network access, zero code execution (Section 11, Abnahme #5).
@@ -162,6 +213,28 @@ export function parseSafeSvgGeometry(rawSvg: string, fieldPath = "/parameters/lo
   const rejected: string[] = [];
   const issues: StructuredIssue[] = [];
 
+  if (rawSvg.length > MAX_SVG_PARSE_CHARS) {
+    return {
+      ok: false,
+      imported,
+      converted,
+      rejected: [`SVG überschreitet das Limit von ${MAX_SVG_PARSE_CHARS / 1_000_000} MB.`],
+      fillRule: "evenodd",
+      viewBox: null,
+      polygons: [],
+      bounds: { minX: 0, minY: 0, maxX: 0, maxY: 0, width: 0, height: 0 },
+      issues: [
+        {
+          code: "LABEL.SVG_TOO_LARGE",
+          severity: "blocker",
+          fieldPaths: [fieldPath],
+          messageKey: "errors.label.svgTooLarge",
+          suggestedAction: "Bitte vereinfache das SVG (z. B. Pfade in Inkscape reduzieren).",
+        },
+      ],
+    };
+  }
+
   const securityChecks: Array<[RegExp, string]> = [
     [/<script[\s>]/i, "Skript-Element (<script>) abgelehnt"],
     [/\son[a-z]+\s*=/i, "Ereignisattribut (on*=) abgelehnt"],
@@ -169,7 +242,7 @@ export function parseSafeSvgGeometry(rawSvg: string, fieldPath = "/parameters/lo
     [/<foreignObject[\s>]/i, "foreignObject abgelehnt"],
     [/<!(?:ENTITY|DOCTYPE)/i, "DTD / XML-Entity abgelehnt"],
     [/(?:xlink:)?href\s*=\s*["']\s*https?:\/\//i, "Externe Ressourcen-URL abgelehnt"],
-    [/url\(\s*["']?\s*https?:\/\//i, "Externe CSS-Ressource abgelehnt"],
+    [/url\(\s*(?:["']\s*)?https?:\/\//i, "Externe CSS-Ressource abgelehnt"],
   ];
 
   for (const [re, reason] of securityChecks) {
@@ -223,7 +296,7 @@ export function parseSafeSvgGeometry(rawSvg: string, fieldPath = "/parameters/lo
     };
   }
 
-  const svgTagMatch = rawSvg.match(/<svg([^>]*)>/i);
+  const svgTagMatch = rawSvg.match(/<svg([^<>]*)>/i);
   const svgAttrs = parseAttributes(svgTagMatch?.[1] ?? "");
   let viewBox: { x: number; y: number; width: number; height: number } | null = null;
   if (svgAttrs.viewbox) {
@@ -239,13 +312,14 @@ export function parseSafeSvgGeometry(rawSvg: string, fieldPath = "/parameters/lo
   const rawPolys: Array<Array<[number, number]>> = [];
 
   // Tokenize SVG tags sequentially to honor nested <g transform="...">
-  const tagRe = /<\/?([a-zA-Z][\w:-]*)([^>]*?)(\/?)>/g;
-  for (const m of rawSvg.matchAll(tagRe)) {
-    const full = m[0]!;
-    const tag = m[1]!.toLowerCase();
-    const attrStr = m[2] ?? "";
-    const selfClose = m[3] === "/";
-    const isClosing = full.startsWith("</");
+  for (const m of rawSvg.matchAll(/<([^<>]+)>/g)) {
+    const inner = m[1]!;
+    const name = /^\/?([a-zA-Z][\w:-]*)/.exec(inner);
+    if (!name) continue;
+    const tag = name[1]!.toLowerCase();
+    const attrStr = inner.slice(name[0].length);
+    const selfClose = inner.endsWith("/");
+    const isClosing = inner.startsWith("/");
 
     if (isClosing) {
       if (tag === "g" && transformStack.length > 1) transformStack.pop();
@@ -333,6 +407,28 @@ export function parseSafeSvgGeometry(rawSvg: string, fieldPath = "/parameters/lo
       imported,
       converted,
       rejected,
+      fillRule,
+      viewBox,
+      polygons: [],
+      bounds: { minX: 0, minY: 0, maxX: 0, maxY: 0, width: 0, height: 0 },
+      issues,
+    };
+  }
+
+  if (isSvgTooComplex(rawPolys)) {
+    issues.push({
+      code: "LABEL.SVG_TOO_COMPLEX",
+      severity: "blocker",
+      fieldPaths: [fieldPath],
+      messageKey: "errors.label.svgTooComplex",
+      suggestedAction:
+        "Das SVG hat zu viele Punkte oder sich kreuzende Linien. Vereinige überlappende Pfade (z. B. in Inkscape: Pfad › Vereinigung) und reduziere die Punkte.",
+    });
+    return {
+      ok: false,
+      imported,
+      converted,
+      rejected: [...rejected, "SVG ist geometrisch zu komplex."],
       fillRule,
       viewBox,
       polygons: [],

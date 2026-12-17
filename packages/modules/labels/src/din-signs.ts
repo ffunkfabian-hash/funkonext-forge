@@ -11,10 +11,17 @@ import type {
 } from "@funkonext/contracts";
 import {
   CORE_CONTRACT_VERSION,
+  DIN_SIGN_PARAMETER_BOUNDS,
   RISK_CLASS_NOTICES,
+  clampToBounds,
   computeInputDigest,
+  DEFAULT_PRINTER_PROFILE_ID,
+  resolvePrinterProfileId,
   evaluatePrintabilityG2,
+  readNum,
+  reportClampedParameters,
 } from "@funkonext/contracts";
+import { REFRESH_BUILTIN_CATALOG_ENTRY_SQL } from "@funkonext/core";
 import type { ForgePlatform, RegisteredModuleImplementation } from "@funkonext/core";
 import {
   GEOMETRY_ENGINE_VERSION,
@@ -23,7 +30,10 @@ import {
   buildTextContoursMm,
   buildWifiQrPayload,
   extractSolidFromManifold,
-  getManifoldWasm,
+  fitTextLinesInBox,
+  relativeLuminance,
+  withManifoldScope,
+  type ManifoldWasm,
   scaleSafeSvgPolygonsMm,
   validateGeometryParts,
   type WifiQrSecurity,
@@ -37,6 +47,12 @@ import {
 
 export const DIN_SIGNS_MODULE_ID = "din-signs" as const;
 export const DIN_SIGNS_MODULE_VERSION = "1.0.0" as const;
+/** Smallest caption font size that still prints legibly with a 0.4 mm nozzle; below it text wraps or blocks. */
+export const DIN_MIN_TEXT_SIZE_MM = 3.2;
+/** Minimum plate sizes the layouts need; larger entries are kept, smaller ones are raised and reported. */
+export const INFO_MIN_WIDTH_MM = 80;
+export const INFO_MIN_HEIGHT_MM = 42;
+export const RESCUE_MIN_HEIGHT_WITH_TEXT_MM = 62;
 
 export type DinSignMounting = "none" | "corner_holes" | "magnet_pockets" | "hanging_top";
 
@@ -55,6 +71,7 @@ export interface DinSignParameters {
   subText: string;
   mountingKind: DinSignMounting;
   holeDiameterMm: number;
+  countersinkHoles?: boolean;
   magnetDiameterMm: number;
   /** Optional real scannable 3D WiFi QR code directly on the sign (especially for H004 / info signs) */
   wifiQrEnabled?: boolean;
@@ -94,7 +111,7 @@ export const DIN_PICTOGRAM_OPTIONS: Array<{ id: DinPictogramId; label: string; g
   DIN_PICTOGRAM_SPECS.map((s) => ({ id: s.id, label: s.label, group: s.group }));
 
 export const DEFAULT_DIN_SIGN_PARAMS: DinSignParameters = {
-  printerProfileId: "bambu-a1-mini",
+  printerProfileId: DEFAULT_PRINTER_PROFILE_ID,
   materialId: "PLA",
   signKind: "warning",
   pictogram: "hot_surface",
@@ -108,6 +125,7 @@ export const DEFAULT_DIN_SIGN_PARAMS: DinSignParameters = {
   subText: "3D-DRUCKER LÄUFT",
   mountingKind: "corner_holes",
   holeDiameterMm: 4.0,
+  countersinkHoles: false,
   magnetDiameterMm: 6.2,
   materials: {
     plateHex: "#FACC15",
@@ -118,12 +136,6 @@ export const DEFAULT_DIN_SIGN_PARAMS: DinSignParameters = {
 
 type Pt2 = [number, number];
 type Poly2 = Pt2[];
-
-function clampNum(v: unknown, fallback: number, min: number, max: number): number {
-  const n = typeof v === "number" ? v : Number(String(v ?? "").replace(",", "."));
-  if (!Number.isFinite(n)) return fallback;
-  return Math.max(min, Math.min(max, n));
-}
 
 function normalizeHex(raw: unknown, fallback: string): string {
   const s = String(raw || "").trim();
@@ -163,21 +175,22 @@ export function normalizeDinSignParams(raw: Record<string, unknown>): DinSignPar
   const customSvgName = typeof raw.customSvgName === "string" ? raw.customSvgName.trim().slice(0, 80) : "";
 
   return {
-    printerProfileId: (raw.printerProfileId as PrinterProfileId) || "bambu-a1-mini",
+    printerProfileId: resolvePrinterProfileId(raw.printerProfileId),
     materialId: (raw.materialId as MaterialId) || "PLA",
     signKind,
     pictogram: validPicto,
-    widthMm: clampNum(raw.widthMm, DEFAULT_DIN_SIGN_PARAMS.widthMm, 45, 220),
-    heightMm: clampNum(raw.heightMm, DEFAULT_DIN_SIGN_PARAMS.heightMm, 36, 220),
-    plateThicknessMm: clampNum(raw.plateThicknessMm, DEFAULT_DIN_SIGN_PARAMS.plateThicknessMm, 1.6, 8.0),
-    reliefHeightMm: clampNum(raw.reliefHeightMm, DEFAULT_DIN_SIGN_PARAMS.reliefHeightMm, 0.4, 2.5),
-    cornerRadiusMm: clampNum(raw.cornerRadiusMm, DEFAULT_DIN_SIGN_PARAMS.cornerRadiusMm, 1.5, 16.0),
+    widthMm: clampToBounds(raw.widthMm, DEFAULT_DIN_SIGN_PARAMS.widthMm, DIN_SIGN_PARAMETER_BOUNDS.widthMm),
+    heightMm: clampToBounds(raw.heightMm, DEFAULT_DIN_SIGN_PARAMS.heightMm, DIN_SIGN_PARAMETER_BOUNDS.heightMm),
+    plateThicknessMm: clampToBounds(raw.plateThicknessMm, DEFAULT_DIN_SIGN_PARAMS.plateThicknessMm, DIN_SIGN_PARAMETER_BOUNDS.plateThicknessMm),
+    reliefHeightMm: clampToBounds(raw.reliefHeightMm, DEFAULT_DIN_SIGN_PARAMS.reliefHeightMm, DIN_SIGN_PARAMETER_BOUNDS.reliefHeightMm),
+    cornerRadiusMm: clampToBounds(raw.cornerRadiusMm, DEFAULT_DIN_SIGN_PARAMS.cornerRadiusMm, DIN_SIGN_PARAMETER_BOUNDS.cornerRadiusMm),
     includeCaption: raw.includeCaption === undefined ? true : Boolean(raw.includeCaption),
     captionText: String(raw.captionText ?? "").trim().slice(0, 32),
     subText: String(raw.subText ?? "").trim().slice(0, 36),
     mountingKind,
-    holeDiameterMm: clampNum(raw.holeDiameterMm, 4.0, 2.5, 8.0),
-    magnetDiameterMm: clampNum(raw.magnetDiameterMm, 6.2, 4.0, 12.4),
+    holeDiameterMm: clampToBounds(raw.holeDiameterMm, 4.0, DIN_SIGN_PARAMETER_BOUNDS.holeDiameterMm),
+    countersinkHoles: Boolean(raw.countersinkHoles),
+    magnetDiameterMm: clampToBounds(raw.magnetDiameterMm, 6.2, DIN_SIGN_PARAMETER_BOUNDS.magnetDiameterMm),
     wifiQrEnabled: Boolean(raw.wifiQrEnabled),
     wifiSsid: String(raw.wifiSsid ?? "").trim().slice(0, 64),
     wifiPassword: String(raw.wifiPassword ?? "").slice(0, 64),
@@ -195,6 +208,7 @@ export function normalizeDinSignParams(raw: Record<string, unknown>): DinSignPar
 export function validateDinSignParameters(raw: Record<string, unknown>): StructuredIssue[] {
   const issues: StructuredIssue[] = [];
   const p = normalizeDinSignParams(raw);
+  issues.push(...reportClampedParameters(raw, p, DIN_SIGN_PARAMETER_BOUNDS, "SIGN.PARAMETER_CLAMPED", ["widthMm"]));
   if (p.mountingKind === "magnet_pockets" && p.plateThicknessMm < 2.6) {
     issues.push({
       code: "SIGN.MAGNET_PLATE_TOO_THIN",
@@ -204,7 +218,17 @@ export function validateDinSignParameters(raw: Record<string, unknown>): Structu
       suggestedAction: "Für rückseitige Magnettaschen mindestens 2,6 mm Grundplatte wählen (wird automatisch auf sichere Restwand begrenzt).",
     });
   }
-  if (p.widthMm < 45 || p.widthMm > 220) {
+  if (p.countersinkHoles && (p.mountingKind === "corner_holes" || p.mountingKind === "hanging_top") && p.plateThicknessMm < 2.2) {
+    issues.push({
+      code: "SIGN.COUNTERSINK_PLATE_TOO_THIN",
+      severity: "warning",
+      fieldPaths: ["plateThicknessMm"],
+      messageKey: "errors.sign.countersinkPlateTooThin",
+      suggestedAction: "Für 90°-Senkbohrungen mindestens 2,2 mm Plattenstärke wählen, damit genug Restwand bleibt.",
+    });
+  }
+  const enteredWidthMm = readNum(raw.widthMm) ?? p.widthMm;
+  if (enteredWidthMm < DIN_SIGN_PARAMETER_BOUNDS.widthMm.min || enteredWidthMm > DIN_SIGN_PARAMETER_BOUNDS.widthMm.max) {
     issues.push({
       code: "SIGN.WIDTH_OUT_OF_RANGE",
       severity: "blocker",
@@ -283,6 +307,25 @@ function rotatedRectPoly(cx: number, cy: number, w: number, h: number, deg: numb
   return rectPoly(0, 0, w, h).map(([x, y]) => [cx + x * c - y * s, cy + x * s + y * c]);
 }
 
+/** Clean rounded stadium / capsule polygon connecting (x1,y1) -> (x2,y2) with outer radius r (used for integrated mounting lugs) */
+function mountingLugPoly(x1: number, y1: number, x2: number, y2: number, r: number, capSegs = 12): Poly2 {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-4) return circlePoly(x1, y1, r, 24);
+  const baseAng = Math.atan2(dy, dx);
+  const pts: Poly2 = [];
+  for (let i = 0; i <= capSegs; i++) {
+    const a = baseAng - Math.PI / 2 + (Math.PI * i) / capSegs;
+    pts.push([x2 + Math.cos(a) * r, y2 + Math.sin(a) * r]);
+  }
+  for (let i = 0; i <= capSegs; i++) {
+    const a = baseAng + Math.PI / 2 + (Math.PI * i) / capSegs;
+    pts.push([x1 + Math.cos(a) * r, y1 + Math.sin(a) * r]);
+  }
+  return ensureCCW(pts);
+}
+
 /** Smoothly rounded equilateral triangle centered horizontally at cx, with bottom edge at yBottom and height h */
 function roundedTrianglePoly(cx: number, yBottom: number, width: number, cornerR: number, segs = 10): Poly2 {
   const h = (width * Math.sqrt(3)) / 2;
@@ -313,12 +356,15 @@ function roundedTrianglePoly(cx: number, yBottom: number, width: number, cornerR
 }
 
 export async function buildDinSignGeometry(req: GeometryRequest): Promise<GeometryResult> {
+  return withManifoldScope((wasm) => buildDinSignGeometrySync(req, wasm));
+}
+
+function buildDinSignGeometrySync(req: GeometryRequest, wasm: ManifoldWasm): GeometryResult {
   const started = Date.now();
   const p = normalizeDinSignParams(req.parameters);
   const issues = validateDinSignParameters(req.parameters);
   const inputDigest = computeInputDigest(p as unknown as Record<string, unknown>);
 
-  const wasm = await getManifoldWasm();
   const { Manifold, CrossSection } = wasm;
 
   const tBase = p.plateThicknessMm;
@@ -363,194 +409,362 @@ export async function buildDinSignGeometry(req: GeometryRequest): Promise<Geomet
   const holeCenters: Pt2[] = [];
 
   const hasCaption = p.includeCaption && (p.captionText.length > 0 || p.subText.length > 0);
-  const captionH = hasCaption ? (p.subText.length > 0 ? 28 : 20) : 0;
+  // The info sign falls back to "HINWEIS" when no text is entered, but honours a switched-off text field
+  const infoShowsText = p.signKind === "info" && p.includeCaption;
+  const rHole = p.holeDiameterMm / 2;
+  // Countersink depth and the radius the drill occupies on the front face (bore or countersink rim)
+  const sinkDepthMm = p.countersinkHoles ? Math.min(Math.max(0.6, tBase - 0.8), rHole * 0.85) : 0;
+  const holeOuterRadiusMm = rHole + (p.countersinkHoles ? sinkDepthMm + 0.15 : 0);
+  const lugR = rHole + Math.max(2.8, rHole * 0.72);
+  const lugOutOffset = rHole + 1.8; // Keeps the entire hole >= 1.8 mm OUTSIDE the sign plate & border!
+
+  /** Attaches a solid rounded mounting lug extending along unit vector (ux,uy) from an outer edge point (ex,ey) */
+  const attachMountingLug = (ex: number, ey: number, ux: number, uy: number, outOffset = lugOutOffset) => {
+    const hx = ex + ux * outOffset;
+    const hy = ey + uy * outOffset;
+    const ax = ex - ux * Math.max(4.0, lugR * 0.85);
+    const ay = ey - uy * Math.max(4.0, lugR * 0.85);
+    platePolys.push(mountingLugPoly(ax, ay, hx, hy, lugR, 14));
+    holeCenters.push([hx, hy]);
+  };
+
+
+  // Reports a plate dimension the layout had to raise above the entered value (never silently)
+  const reportRaisedSize = (field: "widthMm" | "heightMm", entered: number, used: number, reason: string) => {
+    if (used <= entered + 0.05) return;
+    const fmt = (n: number) => String(Number(n.toFixed(1))).replace(".", ",");
+    issues.push({
+      code: "SIGN.SIZE_RAISED",
+      severity: "info",
+      fieldPaths: [`/parameters/${field}`],
+      messageKey: `${field === "widthMm" ? "Breite" : "Höhe"} wurde von ${fmt(entered)} mm auf ${fmt(used)} mm angehoben: ${reason}`,
+      messageParams: { field, enteredMm: entered, usedMm: used },
+      suggestedAction: `Mindestens ${fmt(used)} mm eintragen, dann entspricht das Schild genau der Eingabe.`,
+    });
+  };
 
   let pictoCx = 0;
   let pictoCy = 0;
   let pictoScale = 22;
   let captionCenterX = 0;
   let captionCenterY = 0;
-  let captionBoxW = p.widthMm - 10;
-  let captionBoxH = captionH;
+  let captionBoxW = p.widthMm - 14;
+  let captionBoxH = 22;
   let totalW = p.widthMm;
   let totalH = p.heightMm;
 
-  if (p.signKind === "warning") {
-    const triW = p.widthMm;
-    const triH = (triW * Math.sqrt(3)) / 2;
-    const triYBottom = hasCaption ? captionH - triH * 0.5 + 1.5 : -triH * 0.5;
-    const cr = Math.min(p.cornerRadiusMm, triW * 0.1);
-    platePolys.push(roundedTrianglePoly(0, triYBottom, triW, cr, 10));
-
-    const insetOuter = Math.max(1.8, triW * 0.025);
-    const bandW = Math.max(3.4, triW * 0.052);
-    const bOut = roundedTrianglePoly(0, triYBottom + insetOuter, triW - insetOuter * 2 * Math.sqrt(3), Math.max(1.2, cr * 0.72), 10);
-    const bIn = roundedTrianglePoly(
-      0,
-      triYBottom + insetOuter + bandW,
-      triW - (insetOuter + bandW) * 2 * Math.sqrt(3),
-      Math.max(0.8, cr * 0.45),
-      10
-    );
-    borderRings.push({ outer: bOut, inner: ensureCW(bIn) });
-
-    pictoCx = 0;
-    pictoCy = triYBottom + triH * 0.36;
-    pictoScale = triW * 0.215;
-
+  if (p.signKind === "warning" || p.signKind === "prohibition" || p.signKind === "mandatory") {
     if (hasCaption) {
-      const capY = triYBottom - captionH * 0.5 + 1.0;
-      const capW = triW;
-      platePolys.push(roundedRectPoly(0, capY, capW, captionH + 3.0, Math.min(4.0, cr), 6));
+      // =========================================================================
+      // DIN EN ISO 7010 / ASR A1.3 KOMBISCHILD (einheitliche Rechteck-Trägerplatte)
+      // - Oben: Vollständiges, 100 % unverletztes Warndreieck / Verbots- / Gebotskreis
+      // - Unten: Klar getrenntes Textfeld mit durchgängigem Sicherheitsrahmen
+      // - 4 Eckbohrungen sitzen garantiert frei von Rahmen, Symbol & Text!
+      // =========================================================================
+      const w = p.widthMm;
+      const h = Math.max(Math.round(w * (p.subText.length > 0 ? 1.32 : 1.24)), w + 24);
+      const cr = Math.min(p.cornerRadiusMm, w * 0.085);
+      platePolys.push(roundedRectPoly(0, 0, w, h, cr, 8));
+
+      const frameInset = 2.0;
+      const frameW = 2.0;
+      const innerEdge = frameInset + frameW; // 4.0 mm from plate edge
       borderRings.push({
-        outer: roundedRectPoly(0, capY, capW - insetOuter * 2, captionH - insetOuter * 1.4, 2.6, 5),
-        inner: ensureCW(roundedRectPoly(0, capY, capW - insetOuter * 2 - 4.4, captionH - insetOuter * 1.4 - 4.4, 1.5, 5)),
+        outer: roundedRectPoly(0, 0, w - frameInset * 2, h - frameInset * 2, Math.max(1.2, cr - 1.2), 8),
+        inner: ensureCW(roundedRectPoly(0, 0, w - innerEdge * 2, h - innerEdge * 2, Math.max(0.8, cr - 2.4), 8)),
       });
-      captionCenterX = 0;
-      captionCenterY = capY;
-      captionBoxW = capW - 14;
-      captionBoxH = captionH - 6;
-    }
 
-    totalW = triW;
-    totalH = triH + (hasCaption ? captionH : 0);
-    if (p.mountingKind === "corner_holes") {
-      if (hasCaption) {
-        holeCenters.push([-triW * 0.42, triYBottom - captionH + 5.5], [triW * 0.42, triYBottom - captionH + 5.5], [0, triYBottom + triH - 7.5]);
-      } else {
-        holeCenters.push([0, triYBottom + triH - 7.5], [-triW * 0.36, triYBottom + 5.5], [triW * 0.36, triYBottom + 5.5]);
-      }
-    } else if (p.mountingKind === "hanging_top") {
-      holeCenters.push([0, triYBottom + triH - 6.8]);
-    } else if (p.mountingKind === "magnet_pockets") {
-      holeCenters.push([-triW * 0.22, triYBottom + triH * 0.28], [triW * 0.22, triYBottom + triH * 0.28], [0, triYBottom + triH * 0.62]);
-    }
-  } else if (p.signKind === "prohibition" || p.signKind === "mandatory") {
-    const diam = p.widthMm;
-    const R = diam / 2;
-    const discCy = hasCaption ? captionH * 0.5 - 1.5 : 0;
-    platePolys.push(circlePoly(0, discCy, R, 48));
+      const holeInset = Math.min(w * 0.2, Math.max(innerEdge + rHole + 2.4, 8.4));
+      const hasCornerHoles = p.mountingKind === "corner_holes";
 
-    const inset = Math.max(1.8, diam * 0.025);
-    const ringW = p.signKind === "prohibition" ? Math.max(5.5, diam * 0.105) : Math.max(2.6, diam * 0.042);
-    borderRings.push({ outer: circlePoly(0, discCy, R - inset, 44), inner: ensureCW(circlePoly(0, discCy, R - inset - ringW, 44)) });
-
-    if (p.signKind === "prohibition") {
-      borderRings.push({ outer: rotatedRectPoly(0, discCy, (R - inset - ringW * 0.45) * 1.92, Math.max(4.6, ringW * 0.85), -45) });
-    }
-
-    pictoCx = 0;
-    pictoCy = discCy;
-    pictoScale = (R - inset - ringW) * 0.68;
-
-    if (hasCaption) {
-      const capY = discCy - R - captionH * 0.5 + 3.8;
-      const capW = diam;
-      platePolys.push(roundedRectPoly(0, capY, capW, captionH + 6.0, Math.min(4.5, p.cornerRadiusMm), 6));
+      const yInnerBot = -h / 2 + innerEdge;
+      const yInnerTop = h / 2 - innerEdge;
+      const capZoneH = Math.max(
+        p.subText.length > 0 ? 25 : 19,
+        Math.min(h * (p.subText.length > 0 ? 0.265 : 0.21), h - w * 0.72)
+      );
+      const yDiv = yInnerBot + capZoneH;
+      const divW = 2.0;
       borderRings.push({
-        outer: roundedRectPoly(0, capY, capW - inset * 2, captionH - 2.4, 3.0, 5),
-        inner: ensureCW(roundedRectPoly(0, capY, capW - inset * 2 - 4.0, captionH - 6.4, 1.8, 5)),
+        outer: rectPoly(0, yDiv, w - innerEdge * 2 + 0.6, divW),
       });
-      captionCenterX = 0;
-      captionCenterY = capY;
-      captionBoxW = capW - 14;
-      captionBoxH = captionH - 7;
-    }
 
-    totalW = diam;
-    totalH = diam + (hasCaption ? captionH - 1 : 0);
-    if (p.mountingKind === "corner_holes") {
-      if (hasCaption) {
-        holeCenters.push([0, discCy + R - 5.2], [-diam * 0.42, discCy - R - captionH + 6.8], [diam * 0.42, discCy - R - captionH + 6.8]);
+      captionCenterX = 0;
+      captionCenterY = (yInnerBot + yDiv - divW * 0.5) * 0.5;
+      // Drill holes are kept clear per text line by fitTextLinesInBox, so the box itself spans the inner frame.
+      captionBoxW = Math.max(0, w - (innerEdge + 2.0) * 2);
+      captionBoxH = Math.max(12, capZoneH - divW - 4.0);
+
+      // Upper symbol zone cleanly above divider and below top frame
+      const symBot = yDiv + divW * 0.5 + 3.2;
+      const symTop = yInnerTop - 3.0;
+      const symZoneH = Math.max(24, symTop - symBot);
+      const symZoneW = Math.max(24, w - innerEdge * 2 - 8.0);
+      const symMidY = (symBot + symTop) * 0.5;
+
+      if (p.signKind === "warning") {
+        const triW = Math.min(symZoneW, (symZoneH * 2) / Math.sqrt(3));
+        const triH = (triW * Math.sqrt(3)) / 2;
+        const triYBottom = symMidY - triH * 0.5;
+        const triCr = Math.max(1.6, Math.min(p.cornerRadiusMm * 0.85, triW * 0.085));
+        const bandW = Math.max(3.2, triW * 0.062);
+
+        const bOut = roundedTrianglePoly(0, triYBottom, triW, triCr, 10);
+        const bIn = roundedTrianglePoly(
+          0,
+          triYBottom + bandW,
+          triW - bandW * 2 * Math.sqrt(3),
+          Math.max(0.8, triCr * 0.45),
+          10
+        );
+        borderRings.push({ outer: bOut, inner: ensureCW(bIn) });
+
+        pictoCx = 0;
+        pictoCy = triYBottom + triH * 0.35;
+        pictoScale = triW * 0.21;
       } else {
-        holeCenters.push([0, discCy + R - 5.2], [0, discCy - R + 5.2]);
+        // Prohibition / Mandatory full circular safety sign centered in upper field
+        let symR = Math.min(symZoneW / 2, symZoneH / 2);
+        if (hasCornerHoles) {
+          // Guarantee >= 2.5 mm air between the circular safety ring and both top corner holes!
+          const topHoleDist = Math.hypot(w / 2 - holeInset, h / 2 - holeInset - symMidY);
+          symR = Math.min(symR, Math.max(10, topHoleDist - rHole - 2.6));
+        }
+        const ringW = p.signKind === "prohibition" ? Math.max(4.8, symR * 0.21) : Math.max(2.4, symR * 0.085);
+        borderRings.push({
+          outer: circlePoly(0, symMidY, symR, 48),
+          inner: ensureCW(circlePoly(0, symMidY, symR - ringW, 48)),
+        });
+        if (p.signKind === "prohibition") {
+          borderRings.push({
+            outer: rotatedRectPoly(0, symMidY, (symR - ringW * 0.45) * 1.92, Math.max(4.0, ringW * 0.84), -45),
+          });
+        }
+        pictoCx = 0;
+        pictoCy = symMidY;
+        pictoScale = (symR - ringW) * 0.72;
       }
-    } else if (p.mountingKind === "hanging_top") {
-      holeCenters.push([0, discCy + R - 5.0]);
-    } else if (p.mountingKind === "magnet_pockets") {
-      holeCenters.push([-R * 0.45, discCy], [R * 0.45, discCy]);
+
+      totalW = w;
+      totalH = h;
+      if (hasCornerHoles) {
+        const hx = w / 2 - holeInset;
+        const hy = h / 2 - holeInset;
+        holeCenters.push([-hx, hy], [hx, hy], [-hx, -hy], [hx, -hy]);
+      } else if (p.mountingKind === "hanging_top") {
+        attachMountingLug(0, h / 2, 0, 1);
+        totalH = h + lugOutOffset + lugR;
+      } else if (p.mountingKind === "magnet_pockets") {
+        holeCenters.push([-w * 0.28, h * 0.28], [w * 0.28, h * 0.28], [-w * 0.28, -h * 0.28], [w * 0.28, -h * 0.28]);
+      }
+    } else if (p.signKind === "warning") {
+      // =========================================================================
+      // REINES WARNDREIECK (ohne Text) — Bohrungen/Öse in echten Außen-Laschen!
+      // =========================================================================
+      const triW = p.widthMm;
+      const triH = (triW * Math.sqrt(3)) / 2;
+      const triYBottom = -triH * 0.44;
+      const cr = Math.min(p.cornerRadiusMm, triW * 0.1);
+      platePolys.push(roundedTrianglePoly(0, triYBottom, triW, cr, 10));
+
+      const insetOuter = Math.max(1.8, triW * 0.025);
+      const bandW = Math.max(3.4, triW * 0.056);
+      const bOut = roundedTrianglePoly(0, triYBottom + insetOuter, triW - insetOuter * 2 * Math.sqrt(3), Math.max(1.2, cr * 0.72), 10);
+      const bIn = roundedTrianglePoly(
+        0,
+        triYBottom + insetOuter + bandW,
+        triW - (insetOuter + bandW) * 2 * Math.sqrt(3),
+        Math.max(0.8, cr * 0.45),
+        10
+      );
+      borderRings.push({ outer: bOut, inner: ensureCW(bIn) });
+
+      pictoCx = 0;
+      pictoCy = triYBottom + triH * 0.36;
+      pictoScale = triW * 0.215;
+
+      // Exact apex & lower-corner rounded outer edge points of roundedTrianglePoly
+      const yApexEdge = triYBottom + triH - cr;
+      const cLeftX = -triW / 2 + cr * Math.sqrt(3);
+      const cLeftY = triYBottom + cr;
+      const cRightX = triW / 2 - cr * Math.sqrt(3);
+      const cRightY = triYBottom + cr;
+      const cos30 = Math.sqrt(3) / 2;
+      const sin30 = 0.5;
+
+      const triLugOut = rHole + 0.8;
+      totalW = triW;
+      totalH = triH;
+      if (p.mountingKind === "corner_holes") {
+        // 3 symmetric 120° compact integrated outer mounting lugs — black triangle border stays 100 % UNTOUCHED!
+        attachMountingLug(0, yApexEdge, 0, 1, triLugOut);
+        attachMountingLug(cLeftX - cos30 * cr, cLeftY - sin30 * cr, -cos30, -sin30, triLugOut);
+        attachMountingLug(cRightX + cos30 * cr, cRightY - sin30 * cr, cos30, -sin30, triLugOut);
+        totalW = triW + (triLugOut + lugR) * 2;
+        totalH = triH + (triLugOut + lugR) * 1.6;
+      } else if (p.mountingKind === "hanging_top") {
+        attachMountingLug(0, yApexEdge, 0, 1, triLugOut);
+        totalH = triH + triLugOut + lugR;
+      } else if (p.mountingKind === "magnet_pockets") {
+        holeCenters.push([-triW * 0.22, triYBottom + triH * 0.28], [triW * 0.22, triYBottom + triH * 0.28], [0, triYBottom + triH * 0.62]);
+      }
+    } else {
+      // =========================================================================
+      // REINER VERBOTS- / GEBOTSKREIS (ohne Text) — Bohrungen/Öse in Außen-Laschen!
+      // =========================================================================
+      const diam = p.widthMm;
+      const R = diam / 2;
+      platePolys.push(circlePoly(0, 0, R, 52));
+
+      const inset = Math.max(1.8, diam * 0.025);
+      const ringW = p.signKind === "prohibition" ? Math.max(5.2, diam * 0.105) : Math.max(2.6, diam * 0.044);
+      borderRings.push({ outer: circlePoly(0, 0, R - inset, 48), inner: ensureCW(circlePoly(0, 0, R - inset - ringW, 48)) });
+
+      if (p.signKind === "prohibition") {
+        borderRings.push({ outer: rotatedRectPoly(0, 0, (R - inset - ringW * 0.45) * 1.92, Math.max(4.4, ringW * 0.85), -45) });
+      }
+
+      pictoCx = 0;
+      pictoCy = 0;
+      pictoScale = (R - inset - ringW) * 0.68;
+
+      totalW = diam;
+      totalH = diam;
+      if (p.mountingKind === "corner_holes") {
+        // 2 symmetric top & bottom integrated mounting ears — red/white DIN ring stays 100 % UNTOUCHED!
+        attachMountingLug(0, R, 0, 1);
+        attachMountingLug(0, -R, 0, -1);
+        totalH = diam + (lugOutOffset + lugR) * 2;
+      } else if (p.mountingKind === "hanging_top") {
+        attachMountingLug(0, R, 0, 1);
+        totalH = diam + lugOutOffset + lugR;
+      } else if (p.mountingKind === "magnet_pockets") {
+        holeCenters.push([-R * 0.44, 0], [R * 0.44, 0]);
+      }
     }
   } else if (p.signKind === "rescue") {
     const w = p.widthMm;
-    const h = hasCaption ? Math.max(p.heightMm, 62) : Math.max(p.heightMm, w * 0.85);
+    const h = hasCaption ? Math.max(p.heightMm, RESCUE_MIN_HEIGHT_WITH_TEXT_MM) : Math.max(p.heightMm, w * 0.85);
+    reportRaisedSize(
+      "heightMm",
+      p.heightMm,
+      h,
+      hasCaption ? "Rettungsschilder mit Text brauchen diese Höhe für Symbol und Schrift." : "das Rettungszeichen braucht ohne Text eine fast quadratische Fläche."
+    );
     const cr = Math.min(p.cornerRadiusMm, Math.min(w, h) * 0.14);
     platePolys.push(roundedRectPoly(0, 0, w, h, cr, 8));
 
-    const inset = 2.6;
-    const frameW = 2.6;
+    const inset = 2.0;
+    const frameW = 2.2;
+    const innerEdge = inset + frameW; // 4.2 mm from edge
     borderRings.push({
-      outer: roundedRectPoly(0, 0, w - inset * 2, h - inset * 2, Math.max(1.4, cr - 1.5), 7),
-      inner: ensureCW(roundedRectPoly(0, 0, w - (inset + frameW) * 2, h - (inset + frameW) * 2, Math.max(0.8, cr - 3.0), 7)),
+      outer: roundedRectPoly(0, 0, w - inset * 2, h - inset * 2, Math.max(1.4, cr - 1.2), 7),
+      inner: ensureCW(roundedRectPoly(0, 0, w - innerEdge * 2, h - innerEdge * 2, Math.max(0.8, cr - 2.6), 7)),
     });
 
+    const hasCornerHoles = p.mountingKind === "corner_holes";
+    const holeInset = Math.min(Math.min(w, h) * 0.22, Math.max(innerEdge + rHole + 2.4, 8.6));
+    const safePadX = hasCornerHoles ? holeInset + rHole + 2.6 : innerEdge + 4.5;
+    const safeW = Math.max(26, w - safePadX * 2);
+
     if (hasCaption && w >= h * 1.25) {
-      pictoCx = -w * 0.27;
+      const pictoZoneW = Math.min(h - innerEdge * 2 - 8, safeW * 0.34);
+      pictoCx = -safeW / 2 + pictoZoneW * 0.5;
       pictoCy = 0;
-      pictoScale = Math.min(w * 0.17, h * 0.34);
-      captionCenterX = w * 0.15;
+      pictoScale = Math.min(pictoZoneW * 0.44, (h - innerEdge * 2 - 12) * 0.36);
+      const textLeft = -safeW / 2 + pictoZoneW + 4.5;
+      const textRight = w / 2 - innerEdge - 2.0;
+      captionCenterX = (textLeft + textRight) * 0.5;
       captionCenterY = 0;
-      captionBoxW = w * 0.56;
-      captionBoxH = h - 18;
+      captionBoxW = Math.max(0, textRight - textLeft);
+      captionBoxH = h - innerEdge * 2 - 10;
     } else if (hasCaption) {
       pictoCx = 0;
-      pictoCy = h * 0.14;
-      pictoScale = Math.min(w * 0.26, h * 0.23);
+      pictoCy = h * 0.15;
+      pictoScale = Math.min(safeW * 0.28, (h - innerEdge * 2) * 0.24);
       captionCenterX = 0;
-      captionCenterY = -h * 0.28;
-      captionBoxW = w - 18;
-      captionBoxH = h * 0.28;
+      captionCenterY = -h * 0.26;
+      captionBoxW = Math.max(0, w - (innerEdge + 2.0) * 2);
+      captionBoxH = Math.max(14, (h - innerEdge * 2) * 0.28);
     } else {
       pictoCx = 0;
       pictoCy = 0;
-      pictoScale = Math.min(w, h) * 0.32;
+      pictoScale = Math.min(safeW, h - innerEdge * 2 - 8) * 0.34;
     }
 
     totalW = w;
     totalH = h;
-    if (p.mountingKind === "corner_holes") {
-      const mx = w / 2 - 6.8;
-      const my = h / 2 - 6.8;
+    if (hasCornerHoles) {
+      const mx = w / 2 - holeInset;
+      const my = h / 2 - holeInset;
       holeCenters.push([-mx, my], [mx, my], [-mx, -my], [mx, -my]);
     } else if (p.mountingKind === "hanging_top") {
-      holeCenters.push([0, h / 2 - 6.0]);
+      attachMountingLug(0, h / 2, 0, 1);
+      totalH = h + lugOutOffset + lugR;
     } else if (p.mountingKind === "magnet_pockets") {
       holeCenters.push([-w * 0.3, 0], [w * 0.3, 0]);
     }
   } else {
-    const w = Math.max(p.widthMm, 80);
-    const h = Math.max(p.heightMm, 42);
+    // =========================================================================
+    // HINWEISSCHILD & ALLTAG (inkl. 3D-WLAN-QR-Code & Custom SVG Logo)
+    // =========================================================================
+    const w = Math.max(p.widthMm, INFO_MIN_WIDTH_MM);
+    const h = Math.max(p.heightMm, INFO_MIN_HEIGHT_MM);
+    reportRaisedSize("widthMm", p.widthMm, w, "Hinweisschilder brauchen diese Breite für Symbol und Textfeld.");
+    reportRaisedSize("heightMm", p.heightMm, h, "Hinweisschilder brauchen diese Höhe für Symbol und Textfeld.");
     const cr = Math.min(p.cornerRadiusMm, Math.min(w, h) * 0.18);
     platePolys.push(roundedRectPoly(0, 0, w, h, cr, 8));
 
-    const inset = 2.4;
-    const frameW = 2.4;
+    const inset = 2.0;
+    const frameW = 2.2;
+    const innerEdge = inset + frameW; // 4.2 mm from edge
     borderRings.push({
       outer: roundedRectPoly(0, 0, w - inset * 2, h - inset * 2, Math.max(1.2, cr - 1.2), 7),
-      inner: ensureCW(roundedRectPoly(0, 0, w - (inset + frameW) * 2, h - (inset + frameW) * 2, Math.max(0.8, cr - 2.6), 7)),
+      inner: ensureCW(roundedRectPoly(0, 0, w - innerEdge * 2, h - innerEdge * 2, Math.max(0.8, cr - 2.6), 7)),
     });
 
-    const iconZoneW = p.wifiQrEnabled
-      ? Math.min(h - (inset + frameW) * 2 - 4, w * 0.42)
-      : Math.min(h * 0.72, w * 0.28);
-    pictoCx = -w / 2 + inset + frameW + iconZoneW * 0.52 + 2.5;
-    pictoCy = 0;
-    pictoScale = p.wifiQrEnabled ? iconZoneW * 0.5 : iconZoneW * 0.36;
+    const hasCornerHoles = p.mountingKind === "corner_holes";
+    const holeInset = Math.min(Math.min(w, h) * 0.22, Math.max(innerEdge + rHole + 2.4, 8.6));
+    const safePadX = hasCornerHoles ? holeInset + rHole + 2.6 : innerEdge + 3.5;
+    const safeLeft = -w / 2 + safePadX;
+    const safeRight = w / 2 - safePadX;
+    const safeW = Math.max(36, safeRight - safeLeft);
 
-    borderRings.push({ outer: rectPoly(pictoCx + iconZoneW * 0.55, 0, 1.6, h - 18) });
+    const innerH = h - innerEdge * 2 - 4.0;
+    if (infoShowsText) {
+      const iconZoneW = p.wifiQrEnabled
+        ? Math.min(innerH - 2.0, safeW * 0.44)
+        : Math.min(innerH * 0.80, safeW * 0.30);
+      pictoCx = safeLeft + iconZoneW * 0.5;
+      pictoCy = 0;
+      pictoScale = p.wifiQrEnabled ? iconZoneW * 0.5 : iconZoneW * 0.37;
 
-    captionCenterX = (pictoCx + iconZoneW * 0.60 + (w / 2 - inset - frameW - 3)) * 0.5;
-    captionCenterY = 0;
-    captionBoxW = Math.max(24, w / 2 - inset - frameW - (pictoCx + iconZoneW * 0.64) - 3);
-    captionBoxH = h - 16;
+      const divX = safeLeft + iconZoneW + 3.2;
+      borderRings.push({ outer: rectPoly(divX, 0, 1.6, Math.max(16, innerH - 6.0)) });
+
+      const textLeft = divX + 3.6;
+      const textRight = w / 2 - innerEdge - 2.0;
+      captionCenterX = (textLeft + textRight) * 0.5;
+      captionCenterY = 0;
+      captionBoxW = Math.max(0, textRight - textLeft);
+      captionBoxH = Math.max(18, innerH - 4.0);
+    } else {
+      // Without text field the symbol or QR code sits centred on the plate (no divider)
+      const iconZoneW = p.wifiQrEnabled ? Math.min(innerH - 2.0, safeW) : Math.min(innerH * 0.8, safeW * 0.6);
+      pictoCx = 0;
+      pictoCy = 0;
+      pictoScale = p.wifiQrEnabled ? iconZoneW * 0.5 : iconZoneW * 0.37;
+    }
 
     totalW = w;
     totalH = h;
-    if (p.mountingKind === "corner_holes") {
-      const mx = w / 2 - 6.8;
-      const my = h / 2 - 6.8;
+    if (hasCornerHoles) {
+      const mx = w / 2 - holeInset;
+      const my = h / 2 - holeInset;
       holeCenters.push([-mx, my], [mx, my], [-mx, -my], [mx, -my]);
     } else if (p.mountingKind === "hanging_top") {
-      holeCenters.push([0, h / 2 - 5.8]);
+      attachMountingLug(0, h / 2, 0, 1);
+      totalH = h + lugOutOffset + lugR;
     } else if (p.mountingKind === "magnet_pockets") {
       holeCenters.push([-w * 0.32, 0], [w * 0.32, 0]);
     }
@@ -570,6 +784,9 @@ export async function buildDinSignGeometry(req: GeometryRequest): Promise<Geomet
       hidden: Boolean(p.wifiHidden),
     });
     const qrFrameMm = Math.max(22, Number((pictoScale * 1.96).toFixed(2)));
+    // Phone cameras expect dark modules on a light surface (G9). When the symbol colour is the lighter one, the
+    // code is printed as a light symbol-coloured field with the modules left open, so the darker plate shows through.
+    const qrAsLightField = relativeLuminance(p.materials.symbolHex) > relativeLuminance(p.materials.plateHex);
     const qrRes = buildAndVerifyQrGeometry({
       id: "din-wifi-qr",
       payloadKind: "text",
@@ -578,10 +795,18 @@ export async function buildDinSignGeometry(req: GeometryRequest): Promise<Geomet
       frame: { xMm: pictoCx, yMm: pictoCy, widthMm: qrFrameMm, heightMm: qrFrameMm, rotationDeg: 0 },
       nozzleMm: 0.4,
       fieldPathPrefix: "/parameters/wifiQr",
+      colors: qrAsLightField
+        ? { moduleHex: p.materials.plateHex, backgroundHex: p.materials.symbolHex }
+        : { moduleHex: p.materials.symbolHex, backgroundHex: p.materials.plateHex },
     });
     issues.push(...qrRes.issues);
-    for (const sq of qrRes.polygons) {
-      symbolAddPolys.push(ensureCCW(sq));
+    if (qrAsLightField && qrRes.polygons.length > 0) {
+      symbolAddPolys.push(rectPoly(pictoCx, pictoCy, qrFrameMm, qrFrameMm));
+      for (const sq of qrRes.polygons) symbolCutPolys.push(ensureCCW(sq));
+    } else {
+      for (const sq of qrRes.polygons) {
+        symbolAddPolys.push(ensureCCW(sq));
+      }
     }
     wifiQrCheck = {
       ssid,
@@ -592,6 +817,7 @@ export async function buildDinSignGeometry(req: GeometryRequest): Promise<Geomet
       quietZoneModules: qrRes.quietZoneModules,
       frameMm: qrFrameMm,
       digitalDecodePassed: qrRes.digitalDecodePassed,
+      polarity: qrAsLightField ? "dark_modules_open_in_light_field" : "dark_modules_raised",
     };
   } else if (p.customSvg && p.customSvg.trim().length > 0) {
     const svgRes = scaleSafeSvgPolygonsMm({
@@ -626,42 +852,49 @@ export async function buildDinSignGeometry(req: GeometryRequest): Promise<Geomet
     symbolOverlayPolys.push(...picto.overlay);
   }
 
-  // Build crisp OpenType text contours fitted cleanly into captionBoxW
+  // Text is fitted into the caption box and kept clear of every drill hole incl. its countersink (G2/G3): it shrinks
+  // down to the minimum size, then wraps, and is reported as a blocker instead of running over QR, frame or holes.
+  const drilled = p.mountingKind === "corner_holes" || p.mountingKind === "hanging_top";
   const textPolys: Poly2[] = [];
-  const addTextLine = (txt: string, cx: number, cy: number, maxW: number, targetSizeMm: number) => {
-    const clean = txt.trim();
-    if (!clean) return;
-    const probe = buildTextContoursMm(clean, targetSizeMm);
-    if (!probe.polygons.length) return;
-    const bw = Math.max(1e-3, probe.boundsMm.maxX - probe.boundsMm.minX);
-    const bh = Math.max(1e-3, probe.boundsMm.maxY - probe.boundsMm.minY);
-    const scale = Math.min(1, Math.max(16, maxW) / bw);
-    const built = scale < 0.99 ? buildTextContoursMm(clean, Math.max(3.2, targetSizeMm * scale)) : probe;
-    const fw = built.boundsMm.maxX - built.boundsMm.minX;
-    const fh = built.boundsMm.maxY - built.boundsMm.minY;
-    const ox = cx - (built.boundsMm.minX + fw / 2);
-    const oy = cy - (built.boundsMm.minY + fh / 2);
-    void bh;
-    for (const poly of built.polygons) {
-      if (poly.length >= 3) {
-        textPolys.push(poly.map(([x, y]) => [x + ox, y + oy]));
-      }
-    }
-  };
-
-  if (hasCaption || p.signKind === "info") {
+  const textKeepOuts = drilled ? holeCenters.map(([xMm, yMm]) => ({ xMm, yMm, radiusMm: holeOuterRadiusMm })) : [];
+  const captionLines: Array<{ text: string; targetSizeMm: number; centerYMm: number; slotHeightMm: number }> = [];
+  if (hasCaption || infoShowsText) {
     const mainTxt = p.captionText || (p.signKind === "info" ? "HINWEIS" : "");
     const subTxt = p.subText;
     if (mainTxt && subTxt) {
       const mainSize = Math.min(10.5, captionBoxH * 0.38);
       const subSize = Math.min(7.2, captionBoxH * 0.27);
       const lineOffset = Math.min(captionBoxH * 0.22, mainSize * 0.82);
-      addTextLine(mainTxt, captionCenterX, captionCenterY + lineOffset, captionBoxW, mainSize);
-      addTextLine(subTxt, captionCenterX, captionCenterY - lineOffset, captionBoxW, subSize);
+      const slotH = captionBoxH / 2;
+      captionLines.push({ text: mainTxt, targetSizeMm: mainSize, centerYMm: captionCenterY + lineOffset, slotHeightMm: slotH });
+      captionLines.push({ text: subTxt, targetSizeMm: subSize, centerYMm: captionCenterY - lineOffset, slotHeightMm: slotH });
     } else if (mainTxt) {
       const mainSize = Math.min(11.5, captionBoxH * 0.54);
-      addTextLine(mainTxt, captionCenterX, captionCenterY, captionBoxW, mainSize);
+      captionLines.push({ text: mainTxt, targetSizeMm: mainSize, centerYMm: captionCenterY, slotHeightMm: captionBoxH });
     }
+  }
+  const fittedText = fitTextLinesInBox({
+    lines: captionLines,
+    centerXMm: captionCenterX,
+    maxWidthMm: Math.max(0, captionBoxW),
+    minSizeMm: DIN_MIN_TEXT_SIZE_MM,
+    keepOuts: textKeepOuts,
+    clearanceMm: 1.0,
+  });
+  for (const poly of fittedText.polygons) {
+    if (poly.length >= 3) textPolys.push(poly);
+  }
+  for (const line of fittedText.lines) {
+    if (line.fits) continue;
+    const fmt = (n: number) => String(Number(n.toFixed(1))).replace(".", ",");
+    issues.push({
+      code: "SIGN.TEXT_OVERFLOW",
+      severity: "blocker",
+      fieldPaths: [line.text === p.subText ? "/parameters/subText" : "/parameters/captionText"],
+      messageKey: `Text „${line.text}“ passt nicht auf das Schild: bei ${fmt(DIN_MIN_TEXT_SIZE_MM)} mm Schrift braucht er ${fmt(line.neededWidthMm)} mm, frei sind ${fmt(line.availableWidthMm)} mm${textKeepOuts.length ? " (Rahmen und Bohrungen ausgenommen)" : ""}.`,
+      messageParams: { text: line.text, neededWidthMm: line.neededWidthMm, availableWidthMm: line.availableWidthMm, minSizeMm: DIN_MIN_TEXT_SIZE_MM },
+      suggestedAction: "Text kürzen, Schild breiter wählen oder kleinere Bohrungen bzw. Aufhängung ohne Eckbohrungen verwenden.",
+    });
   }
 
   let baseM = toManifold(platePolys, 0, tBase);
@@ -670,10 +903,19 @@ export async function buildDinSignGeometry(req: GeometryRequest): Promise<Geomet
   }
 
   if (holeCenters.length > 0 && (p.mountingKind === "corner_holes" || p.mountingKind === "hanging_top")) {
-    const rHole = p.holeDiameterMm / 2;
-    const drills = holeCenters.map(([hx, hy]) => Manifold.cylinder(zTop + 2.0, rHole, rHole, 24).translate([hx, hy, -1.0]));
-    const drillUnion = Manifold.union(drills);
-    drills.forEach((d) => d.delete());
+    const drillSolids: any[] = [];
+    for (const [hx, hy] of holeCenters) {
+      drillSolids.push(Manifold.cylinder(zTop + 2.0, rHole, rHole, 28).translate([hx, hy, -1.0]));
+      if (p.countersinkHoles) {
+        const sinkDepth = sinkDepthMm;
+        // True 90° full-angle countersink cone (radius expands 1:1 with depth) on the front face
+        drillSolids.push(
+          Manifold.cylinder(sinkDepth + 0.15, rHole, rHole + sinkDepth + 0.15, 28).translate([hx, hy, tBase - sinkDepth])
+        );
+      }
+    }
+    const drillUnion = Manifold.union(drillSolids);
+    drillSolids.forEach((d) => d.delete());
     const nextBase = baseM.subtract(drillUnion);
     baseM.delete();
     drillUnion.delete();
@@ -695,6 +937,7 @@ export async function buildDinSignGeometry(req: GeometryRequest): Promise<Geomet
   );
 
   let borderM: any | null = null;
+  let holeBorderOverlapMm3 = 0;
   if (borderRings.length > 0) {
     const ringSolids: any[] = [];
     for (const r of borderRings) {
@@ -705,14 +948,19 @@ export async function buildDinSignGeometry(req: GeometryRequest): Promise<Geomet
     borderM = ringSolids.length === 1 ? ringSolids[0]! : Manifold.union(ringSolids);
     if (ringSolids.length > 1) ringSolids.forEach((s) => s.delete());
     if (holeCenters.length > 0 && (p.mountingKind === "corner_holes" || p.mountingKind === "hanging_top")) {
-      const rHole = p.holeDiameterMm / 2 + 0.4;
-      const drills = holeCenters.map(([hx, hy]) => Manifold.cylinder(zTop + 2.0, rHole, rHole, 20).translate([hx, hy, -1.0]));
+      const checkR = holeOuterRadiusMm + 0.4;
+      const drills = holeCenters.map(([hx, hy]) => Manifold.cylinder(zTop + 2.0, checkR, checkR, 20).translate([hx, hy, -1.0]));
       const drillUnion = Manifold.union(drills);
       drills.forEach((d) => d.delete());
-      const trimmed = borderM.subtract(drillUnion);
-      borderM.delete();
+      const overlap = borderM.intersect(drillUnion);
+      holeBorderOverlapMm3 = Number(overlap.volume().toFixed(4));
+      overlap.delete();
+      if (holeBorderOverlapMm3 > 0.001) {
+        const trimmed = borderM.subtract(drillUnion);
+        borderM.delete();
+        borderM = trimmed;
+      }
       drillUnion.delete();
-      borderM = trimmed;
     }
   }
 
@@ -795,7 +1043,7 @@ export async function buildDinSignGeometry(req: GeometryRequest): Promise<Geomet
 
   baseM.delete();
 
-  const geomIssues = validateGeometryParts(parts);
+  const geomIssues = validateGeometryParts(parts, {}, req);
   issues.push(...geomIssues);
 
   let minX = Infinity, minY = Infinity, minZ = Infinity;
@@ -845,6 +1093,12 @@ export async function buildDinSignGeometry(req: GeometryRequest): Promise<Geomet
     ...symbolCutPolys.map((pl) => `<path d="${polyToSvgPath(pl)}" fill="${p.materials.plateHex}" />`),
     ...symbolOverlayPolys.map((pl) => `<path d="${polyToSvgPath(pl)}" fill="${p.materials.symbolHex}" />`),
     textPolys.length ? `<path d="${textPolys.map(polyToSvgPath).join(" ")}" fill="${p.materials.symbolHex}" fill-rule="evenodd" />` : "",
+    ...(p.mountingKind === "corner_holes" || p.mountingKind === "hanging_top"
+      ? holeCenters.map(
+          ([hx, hy]) =>
+            `<circle cx="${hx.toFixed(2)}" cy="${(-hy).toFixed(2)}" r="${rHole.toFixed(2)}" fill="#ffffff" stroke="#475569" stroke-width="0.6" />`
+        )
+      : []),
     "</svg>",
   ].join("");
 
@@ -860,6 +1114,10 @@ export async function buildDinSignGeometry(req: GeometryRequest): Promise<Geomet
     metadata: {
       signKind: p.signKind,
       pictogram: p.pictogram,
+      mountingKind: p.mountingKind,
+      holeCount: p.mountingKind === "corner_holes" || p.mountingKind === "hanging_top" ? holeCenters.length : 0,
+      holeBorderOverlapMm3,
+      countersinkHoles: Boolean(p.countersinkHoles),
       wifiQrEnabled: Boolean(p.wifiQrEnabled),
       ...(wifiQrCheck ? { wifiQrCheck } : {}),
       ...(svgImportReport ? { svgImportReport } : {}),
@@ -889,24 +1147,24 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
   {
     templateId: "tpl-din-warn-heisse-duese",
     slug: "din-warnschild-heisse-duese-3d-drucker",
-    title: "DIN Warnschild „Heiße Düse · 3D-Drucker“ (W017)",
-    summary: "Klassisches gelb-schwarzes ISO-7010 Warndreieck mit Hitze-Piktogramm und Textleiste für 3D-Drucker-Einhausungen.",
+    title: "Warnschild „Heiße Düse · 3D-Drucker“ (angelehnt an ISO 7010 W017)",
+    summary: "Klassisches gelb-schwarzes Warndreieck (angelehnt an ISO 7010) mit Hitze-Piktogramm und Textleiste für 3D-Drucker-Einhausungen.",
     useCase: "Werkstatt, 3D-Drucker-Regal & Maker-Space",
     category: "Beschriftungen & Schilder",
     subcategory: "DIN Warnschilder",
-    approximateDimensionsMm: "92 × 108 × 3,4 mm",
+    approximateDimensionsMm: "92 × 121 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: { ...DEFAULT_DIN_SIGN_PARAMS },
   },
   {
     templateId: "tpl-din-warn-spannung",
     slug: "din-warnschild-elektrische-spannung-w012",
-    title: "DIN Warnschild „Elektrische Spannung“ (W012)",
+    title: "Warnschild „Elektrische Spannung“ (angelehnt an ISO 7010 W012)",
     summary: "Gelbes Warndreieck mit Blitz-Piktogramm und Beschriftungsfeld für Sicherungskasten, Netzteil oder Schaltschrank.",
     useCase: "Elektroverteilung, Schaltschrank & Werkstatt",
     category: "Beschriftungen & Schilder",
     subcategory: "DIN Warnschilder",
-    approximateDimensionsMm: "92 × 108 × 3,4 mm",
+    approximateDimensionsMm: "92 × 121 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_DIN_SIGN_PARAMS,
@@ -918,12 +1176,12 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
   {
     templateId: "tpl-din-warn-laser",
     slug: "din-warnschild-laserstrahl-w004",
-    title: "DIN Warnschild „Warnung vor Laserstrahl“ (W004)",
+    title: "Warnschild „Warnung vor Laserstrahl“ (angelehnt an ISO 7010 W004)",
     summary: "Laser-Warnschild mit klarem 3D-Strahlen-Piktogramm für Lasergravierer & Werkstatt-Türen.",
     useCase: "Lasergravierer, CNC & Maker-Werkstatt",
     category: "Beschriftungen & Schilder",
     subcategory: "DIN Warnschilder",
-    approximateDimensionsMm: "92 × 108 × 3,4 mm",
+    approximateDimensionsMm: "92 × 121 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_DIN_SIGN_PARAMS,
@@ -935,12 +1193,12 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
   {
     templateId: "tpl-din-warn-lipo-akku",
     slug: "din-warnschild-akku-ladestation-w026",
-    title: "DIN Warnschild „LiPo / Akku-Ladestation“ (W026)",
+    title: "Warnschild „LiPo / Akku-Ladestation“ (angelehnt an ISO 7010 W026)",
     summary: "Kompaktes Warndreieck mit Akku-Piktogramm für RC-LiPo-Koffer, Werkzeug-Ladestationen und E-Bike-Ecken.",
     useCase: "Akku-Schrank, Garage & RC-Werkstatt",
     category: "Beschriftungen & Schilder",
     subcategory: "DIN Warnschilder",
-    approximateDimensionsMm: "86 × 98 × 3,4 mm",
+    approximateDimensionsMm: "86 × 114 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_DIN_SIGN_PARAMS,
@@ -954,12 +1212,12 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
   {
     templateId: "tpl-din-warn-allgemein",
     slug: "din-warnschild-achtung-allgemein-w001",
-    title: "DIN Warnschild „Achtung Gefahr!“ (W001 Pur)",
-    summary: "Reines ISO-7010 Warndreieck mit Ausrufezeichen ohne Textleiste — ideal für Maschinen, Kisten & Türen.",
+    title: "Warnschild „Achtung Gefahr!“ (angelehnt an ISO 7010 W001)",
+    summary: "Reines Warndreieck (angelehnt an ISO 7010) mit Ausrufezeichen ohne Textleiste — ideal für Maschinen, Kisten & Türen.",
     useCase: "Universal-Warnung, Maschinen & Lager",
     category: "Beschriftungen & Schilder",
     subcategory: "DIN Warnschilder",
-    approximateDimensionsMm: "88 × 76 × 3,4 mm",
+    approximateDimensionsMm: "93,8 × 82,5 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_DIN_SIGN_PARAMS,
@@ -975,12 +1233,12 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
   {
     templateId: "tpl-din-verbot-rauchen",
     slug: "din-verbotsschild-rauchen-verboten-p002",
-    title: "DIN Verbotsschild „Rauchen verboten“ (P002)",
-    summary: "Runder ISO-7010 Verbotskreis mit rotem Schrägbalken, schwarzem Zigaretten-Piktogramm und optionaler Textleiste.",
+    title: "Verbotsschild „Rauchen verboten“ (angelehnt an ISO 7010 P002)",
+    summary: "Runder Verbotskreis (angelehnt an ISO 7010) mit rotem Schrägbalken, schwarzem Zigaretten-Piktogramm und optionaler Textleiste.",
     useCase: "Eingang, Werkstatt, Garage & Balkon",
     category: "Beschriftungen & Schilder",
     subcategory: "DIN Verbotsschilder",
-    approximateDimensionsMm: "90 × 110 × 3,4 mm",
+    approximateDimensionsMm: "90 × 114 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_DIN_SIGN_PARAMS,
@@ -995,12 +1253,12 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
   {
     templateId: "tpl-din-verbot-zutritt",
     slug: "din-verbotsschild-zutritt-verboten-p006",
-    title: "DIN Verbotsschild „Zutritt verboten“ (P006)",
-    summary: "Klares Stopp-Hand-Verbotsschild für Technikräume, Lager und Privatbereiche.",
+    title: "Verbotsschild „Zutritt verboten“ (angelehnt an DIN 4844-2 D-P006)",
+    summary: "Verbotsschild mit abwehrender Person (eigenes Symbol, angelehnt an D-P006 aus DIN 4844-2) für Technikräume, Lager und Privatbereiche.",
     useCase: "Technikraum, Lager & Privatbereich",
     category: "Beschriftungen & Schilder",
     subcategory: "DIN Verbotsschilder",
-    approximateDimensionsMm: "90 × 114 × 3,4 mm",
+    approximateDimensionsMm: "90 × 119 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_DIN_SIGN_PARAMS,
@@ -1015,12 +1273,12 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
   {
     templateId: "tpl-din-verbot-nicht-beruehren",
     slug: "din-verbotsschild-nicht-beruehren-p010",
-    title: "DIN Verbotsschild „Nicht berühren“ (P010)",
+    title: "Verbotsschild „Nicht berühren“ (angelehnt an ISO 7010 P010)",
     summary: "Schützt 3D-Druckbett, frisch lackierte Teile oder Messen-Exponate vor versehentlichem Anfassen.",
     useCase: "3D-Drucker, Ausstellung & Messe",
     category: "Beschriftungen & Schilder",
     subcategory: "DIN Verbotsschilder",
-    approximateDimensionsMm: "84 × 104 × 3,4 mm",
+    approximateDimensionsMm: "84 × 108 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_DIN_SIGN_PARAMS,
@@ -1035,12 +1293,12 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
   {
     templateId: "tpl-din-gebot-schutzbrille",
     slug: "din-gebotsschild-schutzbrille-tragen-m004",
-    title: "DIN Gebotsschild „Schutzbrille tragen“ (M004)",
-    summary: "Klassisches blau-weißes ISO-7010 Gebotsschild mit 3D-Brillen-Piktogramm für Fräse, Säge & Schleifplatz.",
+    title: "Gebotsschild „Schutzbrille tragen“ (angelehnt an ISO 7010 M004)",
+    summary: "Klassisches blau-weißes Gebotsschild (angelehnt an ISO 7010) mit 3D-Brillen-Piktogramm für Fräse, Säge & Schleifplatz.",
     useCase: "Holz-, Metall- & Laser-Werkstatt",
     category: "Beschriftungen & Schilder",
     subcategory: "DIN Gebotsschilder",
-    approximateDimensionsMm: "90 × 110 × 3,4 mm",
+    approximateDimensionsMm: "90 × 119 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_DIN_SIGN_PARAMS,
@@ -1055,12 +1313,12 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
   {
     templateId: "tpl-din-gebot-gehoerschutz",
     slug: "din-gebotsschild-gehoerschutz-m003",
-    title: "DIN Gebotsschild „Gehörschutz tragen“ (M003)",
+    title: "Gebotsschild „Gehörschutz tragen“ (angelehnt an ISO 7010 M003)",
     summary: "Rundes blaues Sicherheitsgebot mit Kopfhörer-Piktogramm für Kreissäge, Kompressor oder CNC-Fräse.",
     useCase: "Werkstatt, Garage & Maschinenraum",
     category: "Beschriftungen & Schilder",
     subcategory: "DIN Gebotsschilder",
-    approximateDimensionsMm: "90 × 110 × 3,4 mm",
+    approximateDimensionsMm: "90 × 119 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_DIN_SIGN_PARAMS,
@@ -1077,7 +1335,7 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
   {
     templateId: "tpl-din-rettung-erste-hilfe",
     slug: "din-rettungsschild-erste-hilfe-e003",
-    title: "DIN Rettungsschild „Erste Hilfe“ (E003)",
+    title: "Rettungsschild „Erste Hilfe“ (angelehnt an ISO 7010 E003)",
     summary: "Grünes Erste-Hilfe-Schild mit weißem Schweizer Kreuz & Rahmen für Verbandskasten und Werkstatt.",
     useCase: "Verbandskasten, Büro & Werkstatt",
     category: "Beschriftungen & Schilder",
@@ -1098,7 +1356,7 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
   {
     templateId: "tpl-din-rettung-notausgang",
     slug: "din-rettungsschild-notausgang-pfeil-e001",
-    title: "DIN Rettungsschild „Notausgang →“ (E001)",
+    title: "Rettungsschild „Notausgang →“ (angelehnt an ISO 7010 E002)",
     summary: "Querformatiges grünes Fluchtwegschild mit Richtungspfeil und klarer 3D-Beschriftung.",
     useCase: "Flur, Keller, Vereinsheim & Werkstatt",
     category: "Beschriftungen & Schilder",
@@ -1119,7 +1377,7 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
   {
     templateId: "tpl-din-brandschutz-feuerloescher",
     slug: "din-brandschutzschild-feuerloescher-f001",
-    title: "DIN Brandschutzschild „Feuerlöscher“ (F001)",
+    title: "Brandschutzschild „Feuerlöscher“ (angelehnt an ISO 7010 F001)",
     summary: "Signalrotes Brandschutzschild mit weißem Feuerlöscher-Piktogramm für Garage, Heizungskeller & Werkstatt.",
     useCase: "Garage, Werkstatt & Treppenhaus",
     category: "Beschriftungen & Schilder",
@@ -1191,7 +1449,7 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
     useCase: "Homeoffice, Büro & Zimmertür",
     category: "Beschriftungen & Schilder",
     subcategory: "Hinweisschilder & Alltag",
-    approximateDimensionsMm: "126 × 52 × 3,4 mm",
+    approximateDimensionsMm: "126 × 60,6 × 3,4 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_DIN_SIGN_PARAMS,
@@ -1208,7 +1466,7 @@ export const CURATED_DIN_SIGN_TEMPLATES: CuratedDinSignTemplate[] = [
   {
     templateId: "tpl-hinweis-wlan-3d-qr",
     slug: "hinweisschild-wlan-gaeste-3d-qr-code",
-    title: "WLAN-Hinweisschild mit echtem 3D-QR-Code (H004)",
+    title: "WLAN-Hinweisschild mit echtem 3D-QR-Code",
     summary: "Direkt scannbares Gäste-WLAN-Schild: SSID & Passwort eingeben → erzeugt geprüften 3D-WiFi-QR-Code inkl. Ruhezone & Rücklesetest.",
     useCase: "Gästezimmer, Ferienwohnung, Büro, Café & Werkstatt",
     category: "Beschriftungen & Schilder",
@@ -1285,13 +1543,12 @@ export function registerDinSignsModule(platform: ForgePlatform): void {
   let sort = 18;
   for (const tpl of CURATED_DIN_SIGN_TEMPLATES) {
     if (!tpl.publishToPublicCatalog) continue;
-    const existing = platform.db.db.prepare("SELECT 1 FROM public_catalog_entries WHERE slug = ?").get(tpl.slug);
-    if (existing) continue;
     platform.db.db
       .prepare(
         `INSERT INTO public_catalog_entries
          (slug, template_id, template_revision_id, module_id, module_version, title, summary, use_case, category, approximate_dimensions_mm, preview_svg, recipe_snapshot_json, license, status, sort_order, published_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CC0 1.0 (Frei nutzbar)', 'published', ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CC0 1.0 (Frei nutzbar)', 'published', ?, ?, ?, ?)
+         ${REFRESH_BUILTIN_CATALOG_ENTRY_SQL}`
       )
       .run(
         tpl.slug,

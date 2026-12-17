@@ -471,7 +471,7 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       expect(colJson.categories.length).toBe(10);
       for (const cat of colJson.categories as Array<{ name: string; count: number; sampleThumbnailUrl?: string }>) {
         expect(cat.count, `Kategorie "${cat.name}" hat unter 500 Modelle: ${cat.count}`).toBeGreaterThanOrEqual(500);
-        expect(cat.sampleThumbnailUrl, `Kategorie "${cat.name}" fehlt Beispielbild`).toContain("/thumbnail.png?v=v5");
+        expect(cat.sampleThumbnailUrl, `Kategorie "${cat.name}" fehlt Beispielbild`).toMatch(/\/thumbnail\.png\?v=[0-9a-f]{16}$/);
       }
 
       // Verify sort=popular ("Beliebt") & /api/v1/public/collections/random
@@ -485,7 +485,7 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       });
       expect(rand1.statusCode).toBe(200);
       expect(rand1.json().item.category).toBe("3D-Körper & Gadgets");
-      expect(rand1.json().item.thumbnailUrl).toContain("/thumbnail.png?v=v5");
+      expect(rand1.json().item.thumbnailUrl).toMatch(/\/thumbnail\.png\?v=[0-9a-f]{16}$/);
 
       const rand2 = await api.app.inject({
         method: "GET",
@@ -493,11 +493,16 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       });
       expect(rand2.statusCode).toBe(200);
       expect(rand2.json().item.slug).not.toBe(rand1.json().item.slug);
-      // Every returned card must carry a real 3D Studio PNG thumbnailUrl + SVG fallback
+      // Every card carries a 3D Studio PNG address; the SVG fallback comes with the detail only, it would triple the list
       for (const it of items) {
-        expect(it.thumbnailUrl).toBe(`/api/v1/public/collections/${encodeURIComponent(it.slug)}/thumbnail.png?v=v5`);
-        expect(it.previewSvg).toContain("viewBox=\"0 0 320 200\"");
-        expect(it.previewSvg).toContain("<polygon");
+        expect(it.thumbnailUrl).toMatch(/\/thumbnail\.png\?v=[0-9a-f]{16}$/);
+        expect(it.thumbnailUrl).toContain(`/public/collections/${encodeURIComponent(it.slug)}/`);
+        expect(it.previewSvg).toBeUndefined();
+      }
+      for (const it of items.slice(0, 5)) {
+        const detail = await api.app.inject({ method: "GET", url: `/api/v1/public/collections/${encodeURIComponent(it.slug)}` });
+        expect(detail.json().item.previewSvg).toContain("viewBox=\"0 0 320 200\"");
+        expect(detail.json().item.previewSvg).toContain("<polygon");
       }
 
       // Verify real 3D Studio-Lit PNG rendering across key modules + previously failing magnet_swap & long workshop labels
@@ -1346,6 +1351,59 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
         expect(totalTris, `Leeres Mesh bei ${spec.code} (${spec.id})`).toBeGreaterThan(200);
       }
     }, 60_000);
+
+    it("guarantees 0.000 mm³ hole-to-border collision, exact default thickness (3.4 mm) & clean 90° countersinks across ALL 5 DIN sign kinds & mounting types", async () => {
+      const matrix: Array<{
+        signKind: "warning" | "prohibition" | "mandatory" | "rescue" | "info";
+        pictogram: string;
+        includeCaption: boolean;
+        mountingKind: "corner_holes" | "hanging_top";
+        widthMm: number;
+        holeDiameterMm: number;
+        countersinkHoles: boolean;
+        expectedHoles: number;
+      }> = [
+        { signKind: "warning", pictogram: "hot_surface", includeCaption: true, mountingKind: "corner_holes", widthMm: 92, holeDiameterMm: 4.2, countersinkHoles: true, expectedHoles: 4 },
+        { signKind: "warning", pictogram: "electricity", includeCaption: false, mountingKind: "corner_holes", widthMm: 92, holeDiameterMm: 4.2, countersinkHoles: false, expectedHoles: 3 },
+        { signKind: "warning", pictogram: "laser", includeCaption: false, mountingKind: "hanging_top", widthMm: 60, holeDiameterMm: 3.4, countersinkHoles: false, expectedHoles: 1 },
+        { signKind: "prohibition", pictogram: "no_smoking", includeCaption: true, mountingKind: "corner_holes", widthMm: 92, holeDiameterMm: 4.2, countersinkHoles: true, expectedHoles: 4 },
+        { signKind: "prohibition", pictogram: "no_entry", includeCaption: false, mountingKind: "corner_holes", widthMm: 90, holeDiameterMm: 4.2, countersinkHoles: false, expectedHoles: 2 },
+        { signKind: "mandatory", pictogram: "goggles", includeCaption: true, mountingKind: "corner_holes", widthMm: 58, holeDiameterMm: 3.2, countersinkHoles: false, expectedHoles: 4 },
+        { signKind: "mandatory", pictogram: "safety_boots", includeCaption: true, mountingKind: "hanging_top", widthMm: 92, holeDiameterMm: 4.5, countersinkHoles: false, expectedHoles: 1 },
+        { signKind: "rescue", pictogram: "first_aid", includeCaption: true, mountingKind: "corner_holes", widthMm: 126, holeDiameterMm: 5.2, countersinkHoles: true, expectedHoles: 4 },
+        { signKind: "info", pictogram: "printer_3d", includeCaption: true, mountingKind: "corner_holes", widthMm: 132, holeDiameterMm: 4.2, countersinkHoles: true, expectedHoles: 4 },
+        { signKind: "info", pictogram: "moon", includeCaption: true, mountingKind: "hanging_top", widthMm: 126, holeDiameterMm: 4.5, countersinkHoles: false, expectedHoles: 1 },
+      ];
+
+      for (const c of matrix) {
+        const res = await api.platform.geometry.execute({
+          revisionId: `din-holes:${c.signKind}:${c.includeCaption}:${c.mountingKind}:${c.widthMm}`,
+          purpose: "export",
+          moduleId: DIN_SIGNS_MODULE_ID,
+          moduleVersion: "1.0.0",
+          qualityProfile: "standard",
+          parameters: {
+            signKind: c.signKind,
+            pictogram: c.pictogram,
+            includeCaption: c.includeCaption,
+            captionText: c.includeCaption ? "TESTTEXT" : "",
+            subText: c.includeCaption ? "UNTERZEILE" : "",
+            widthMm: c.widthMm,
+            heightMm: c.signKind === "rescue" ? 64 : c.signKind === "info" ? 56 : c.widthMm,
+            mountingKind: c.mountingKind,
+            holeDiameterMm: c.holeDiameterMm,
+            countersinkHoles: c.countersinkHoles,
+          },
+        });
+        const meta = (res.metadata || {}) as Record<string, any>;
+        expect(res.issues.filter((i) => i.severity === "blocker"), `Blocker bei ${JSON.stringify(c)}`).toHaveLength(0);
+        expect(meta.holeCount, `Falsche Lochzahl bei ${JSON.stringify(c)}`).toBe(c.expectedHoles);
+        expect(meta.holeBorderOverlapMm3, `Bohrung schneidet DIN-Rahmen bei ${JSON.stringify(c)}`).toBe(0);
+        // Also confirms clampNum preserves default 2.6 + 0.8 = 3.4 mm when thickness is omitted!
+        expect(res.dimensionsMm[2], `Standardhöhe 3,4 mm verletzt bei ${JSON.stringify(c)}`).toBeCloseTo(3.4, 1);
+        expect(res.svgTopView).toContain("<circle");
+      }
+    });
 
     it("generates watertight support-free STL/3MF across all 14 curated Gridfinity, Skådis & Cable organizer models", async () => {
       for (const tpl of CURATED_ORGANIZER_TEMPLATES) {

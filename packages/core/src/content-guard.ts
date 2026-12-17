@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { StructuredIssue } from "@funkonext/contracts";
 import type { ForgeDatabase } from "./db.js";
 import type { AuthActor, PolicyService } from "./policy.js";
+import { RateLimiter } from "./rate-limit.js";
 import type { AuditService } from "./services-platform.js";
 
 export const RIGHTS_STATEMENT_VERSION = "2026-12-v1";
@@ -14,6 +15,9 @@ export type SafetySurface =
   | "svg_upload"
   | "community_submit"
   | "community_make"
+  | "community_comment"
+  | "profile"
+  | "csv_batch"
   | "user_collection"
   | "takedown_report";
 
@@ -104,10 +108,6 @@ function decodeLeetspeak(norm: string): string {
     .replace(/\|/g, "i");
 }
 
-function compactLetters(text: string): string {
-  return text.replace(/[^a-z0-9]+/g, "");
-}
-
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -115,6 +115,46 @@ function escapeRegex(s: string): string {
 function hasWordBoundaryMatch(haystack: string, needle: string): boolean {
   const rx = new RegExp(`(^|[^a-z0-9])${escapeRegex(needle)}($|[^a-z0-9])`, "i");
   return rx.test(haystack);
+}
+
+/** Matches in leetspeak-decoded text only count if letters were involved: "1515" is a number, not "isis". */
+function leetMatchUsesLetters(rx: RegExp, leet: string, norm: string): boolean {
+  const m = rx.exec(leet);
+  return m !== null && /[a-z]/.test(norm.slice(m.index, m.index + m[0].length));
+}
+
+/** Letters following `index`; a repeated letter counts once, so "heillll" is still "heil". */
+function countLettersFrom(text: string, index: number): number {
+  let n = 0;
+  for (let i = index; /[a-z]/.test(text[i] ?? ""); i++) if (text[i] !== text[i - 1]) n++;
+  return n;
+}
+
+/**
+ * Finds a phrase even when it is split by separators ("H.A.K.E.N..."). A match that runs across a separator
+ * and then stops in the middle of a word is a coincidence ("Mein Kampfsport", "White Powerbank") and does not
+ * count. Up to two more letters are an inflection ("Haken-Kreuze") and still do.
+ */
+function hasPhraseMatch(text: string, phrase: string): boolean {
+  let compact = "";
+  const origin: number[] = [];
+  for (let i = 0; i < text.length; i++) {
+    if (/[a-z0-9]/.test(text[i]!)) {
+      compact += text[i];
+      origin.push(i);
+    }
+  }
+  for (let at = compact.indexOf(phrase); at !== -1; at = compact.indexOf(phrase, at + 1)) {
+    const start = origin[at]!;
+    const end = origin[at + phrase.length - 1]!;
+    if (end - start + 1 === phrase.length) return true;
+    const startsMidWord = /[a-z]/.test(text[start - 1] ?? "");
+    const endsMidWord = /[0-9]/.test(phrase.slice(-1))
+      ? /[0-9]/.test(text[end + 1] ?? "")
+      : countLettersFrom(text, end + 1) > 2;
+    if (!startsMidWord && !endsMidWord) return true;
+  }
+  return false;
 }
 
 /**
@@ -376,17 +416,27 @@ export function extractTextFromSvgBytes(bytes: Uint8Array, originalFilename = ""
   if (originalFilename.trim()) texts.push(originalFilename.trim());
   const raw = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
 
-  const tagRx = /<(?:title|desc|text|tspan)\b[^>]*>([\s\S]*?)<\/(?:title|desc|text|tspan)>/gi;
-  let m: RegExpExecArray | null;
-  while ((m = tagRx.exec(raw)) !== null) {
-    const inner = (m[1] || "").replace(/<[^>]+>/g, " ").trim();
+  // Walks forward once and stops at the first unclosed element, so crafted files cannot cause rescans.
+  const openRx = /<(?:title|desc|text|tspan)\b/gi;
+  const closeRx = /<\/(?:title|desc|text|tspan)>/gi;
+  while (openRx.exec(raw) !== null) {
+    const openEnd = raw.indexOf(">", openRx.lastIndex);
+    if (openEnd === -1) break;
+    closeRx.lastIndex = openEnd + 1;
+    const close = closeRx.exec(raw);
+    if (!close) break;
+    const inner = raw.slice(openEnd + 1, close.index).replace(/<[^<>]+>/g, " ").trim();
     if (inner) texts.push(inner);
+    openRx.lastIndex = closeRx.lastIndex;
   }
-  const commentRx = /<!--([\s\S]*?)-->/g;
-  while ((m = commentRx.exec(raw)) !== null) {
-    const c = (m[1] || "").trim();
+  for (let start = raw.indexOf("<!--"); start !== -1; ) {
+    const end = raw.indexOf("-->", start + 4);
+    if (end === -1) break;
+    const c = raw.slice(start + 4, end).trim();
     if (c) texts.push(c);
+    start = raw.indexOf("<!--", end + 3);
   }
+  let m: RegExpExecArray | null;
   const attrRx = /\b(?:id|aria-label|inkscape:label|data-name)\s*=\s*["']([^"']{2,120})["']/gi;
   while ((m = attrRx.exec(raw)) !== null) {
     const a = (m[1] || "").trim();
@@ -431,12 +481,10 @@ export function evaluateContentSafety(inputs: Array<string | null | undefined>):
 
     const norm = stripInvisibleAndHomoglyphs(seg);
     const leet = decodeLeetspeak(norm);
-    const compactNorm = compactLetters(norm);
-    const compactLeet = compactLetters(leet);
 
     // 1b. Hard-block unambiguous phrases (catches leetspeak & separator evasion)
     for (const rule of HARD_BLOCK_COMPACT_PHRASES) {
-      if (compactNorm.includes(rule.phrase) || compactLeet.includes(rule.phrase)) {
+      if (hasPhraseMatch(norm, rule.phrase) || hasPhraseMatch(leet, rule.phrase)) {
         addMatch({ severity: "blocked", category: rule.category, ruleId: rule.ruleId, label: rule.label, excerpt });
       }
     }
@@ -445,8 +493,8 @@ export function evaluateContentSafety(inputs: Array<string | null | undefined>):
     for (const rule of HARD_BLOCK_BOUNDARY_RULES) {
       if (
         hasWordBoundaryMatch(norm, rule.token) ||
-        hasWordBoundaryMatch(leet, rule.token) ||
-        (rule.spacedRx && (rule.spacedRx.test(norm) || rule.spacedRx.test(leet)))
+        leetMatchUsesLetters(new RegExp(`(^|[^a-z0-9])${rule.token}($|[^a-z0-9])`), leet, norm) ||
+        (rule.spacedRx && (rule.spacedRx.test(norm) || leetMatchUsesLetters(rule.spacedRx, leet, norm)))
       ) {
         addMatch({ severity: "blocked", category: rule.category, ruleId: rule.ruleId, label: rule.label, excerpt });
       }
@@ -456,7 +504,7 @@ export function evaluateContentSafety(inputs: Array<string | null | undefined>):
     for (const rule of SUSPICIOUS_REVIEW_RULES) {
       const hit = rule.boundaryOnly
         ? hasWordBoundaryMatch(norm, rule.phrase) || hasWordBoundaryMatch(leet, rule.phrase)
-        : compactNorm.includes(rule.phrase) || compactLeet.includes(rule.phrase);
+        : hasPhraseMatch(norm, rule.phrase) || hasPhraseMatch(leet, rule.phrase);
       if (hit) {
         addMatch({
           severity: "review_flag",
@@ -472,7 +520,7 @@ export function evaluateContentSafety(inputs: Array<string | null | undefined>):
     for (const rule of TRADEMARK_RULES) {
       const hit =
         hasWordBoundaryMatch(norm, rule.token) ||
-        (rule.compactPhrase ? compactNorm.includes(rule.compactPhrase) : false);
+        (rule.compactPhrase ? hasPhraseMatch(norm, rule.compactPhrase) : false);
       if (hit) {
         addMatch({
           severity: "trademark_notice",
@@ -538,7 +586,12 @@ function hashIp(ip?: string): string {
  * Central Safety, Rights Confirmation & Public DSA Notice-and-Takedown Service.
  */
 export class SafetyService {
-  private readonly takedownRateMap = new Map<string, number[]>();
+  private readonly takedownLimit = new RateLimiter(
+    12,
+    3_600_000,
+    "CORE.RATE_LIMIT",
+    "Zu viele Meldungen in kurzer Zeit. Bitte versuche es später erneut."
+  );
 
   constructor(
     private readonly db: ForgeDatabase,
@@ -638,16 +691,6 @@ export class SafetyService {
     },
     meta: { ip?: string; actorUserId?: string | null } = {}
   ) {
-    const ipKey = meta.ip || "unknown";
-    const nowMs = Date.now();
-    const recent = (this.takedownRateMap.get(ipKey) || []).filter((ts) => nowMs - ts < 3_600_000);
-    if (recent.length >= 12) {
-      const err = new Error("CORE.RATE_LIMIT: Zu viele Meldungen in kurzer Zeit. Bitte versuche es später erneut.");
-      (err as Error & { statusCode?: number; code?: string }).statusCode = 429;
-      (err as Error & { code?: string }).code = "CORE.RATE_LIMIT";
-      throw err;
-    }
-
     const name = String(input.reporterName || "").trim();
     const email = String(input.reporterEmail || "").trim().toLowerCase();
     const target = String(input.targetUrlOrSlug || "").trim();
@@ -675,8 +718,7 @@ export class SafetyService {
       );
     }
 
-    recent.push(nowMs);
-    this.takedownRateMap.set(ipKey, recent);
+    this.takedownLimit.hit(meta.ip || "unknown");
 
     const reportId = randomUUID();
     const referenceCode = `TD-${reportId.slice(0, 8).toUpperCase()}`;

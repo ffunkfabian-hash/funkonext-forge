@@ -1,20 +1,5 @@
 import type { LocaleCode } from "./types.js";
 
-export const GLOSSARY_DE: Record<string, string> = {
-  projekt: "Veränderlicher Arbeitsbehälter mit Titel, Ordner, Tags und aktueller Revision.",
-  arbeitsstand: "Aktuelle, noch bearbeitbare Eingaben im Editor vor oder zwischen Revisionen.",
-  revision: "Unveränderlicher, gespeicherter Stand mit Parametern, Abhängigkeiten und Generatorversion.",
-  vorlage: "Wiederverwendbare geprüfte Ausgangskonfiguration, aus der eine eigene private Kopie entsteht.",
-  variante: "Gezielte Abwandlung innerhalb einer Serie oder Passprobe auf derselben Basisrevision.",
-  serie: "Gebündelte Erzeugung mehrerer Varianten mit gemeinsamer Grundlage und Exportmanifest.",
-  bauteil: "Ein einzelner 3D-Körper (z. B. body, insert, fit_coupon oder hardware_reference).",
-  referenzobjekt: "Privat gespeichertes Messprofil eines realen Gegenstands in Millimetern.",
-  passprobe: "Kleine versionsgebundene Druckprobe zur Prüfung einer konkreten Passung.",
-  einreichung: "Unveränderlicher Snapshot einer Revision zur Prüfung durch die Moderation.",
-  veroeffentlichung: "Für verifizierte Mitglieder sichtbarer Community-Beitrag einer freigegebenen Version.",
-  freigabe: "Widerrufbarer, optional befristeter Zugriff für definierte angemeldete Empfänger.",
-};
-
 type Dict = Record<string, string>;
 
 const DE: Dict = {
@@ -26,7 +11,7 @@ const DE: Dict = {
   "nav.login": "Anmelden",
   "nav.register": "Kostenlos registrieren",
   "nav.logout": "Abmelden",
-  "nav.app": "Mein Bereich",
+  "nav.app": "Mein Studio",
   "nav.createLabels": "Beschriftungen",
   "nav.createSpareParts": "Ersatzteile",
   "spare.title": "Kleine Ersatzteile",
@@ -70,13 +55,15 @@ const DE: Dict = {
   "theme.dark": "Dunkel",
   "home.hero.title": "Passgenaue 3D-Druckteile ohne CAD-Hürde",
   "home.hero.subtitle":
-    "Erstelle maßhaltige Schilder, Beschriftungen und kleine Ersatzteile auf einem gemeinsamen, kostenlosen Fundament — mit klaren Millimetermaßen, reproduzierbaren Revisionen und echtem STL-/3MF-Export.",
-  "home.hero.ctaPrimary": "Kostenlos Konto erstellen",
-  "home.hero.ctaSecondary": "Öffentliche Kollektionen ansehen",
+    "Such dir eine Vorlage aus, passe Maße, Text und Farben an und lade die Druckdatei herunter: Schilder, Klappboxen, Ersatzteile und mehr. Kostenlos und ohne Konto.",
+  "home.hero.ctaPrimary": "Vorlage aussuchen und anpassen",
+  "home.hero.ctaSecondary": "Konto erstellen",
   "home.free.badge": "100 % kostenlos · Kein Abo · Keine Wasserzeichen",
   "collections.title": "Öffentliche Kollektionen",
   "collections.subtitle": "Kuratierte, redaktionell freigegebene Vorschauen. Melde dich an, um eine eigene private Kopie anzupassen.",
   "collections.customize": "Kostenlos anpassen",
+  "collections.resume": "Anpassung fortsetzen",
+  "collections.saveCopy": "Als Projekt speichern",
   "collections.back": "Zurück zu den Kollektionen",
   "collections.publicNotice":
     "Öffentliche Katalogvorschau ohne Editor oder Druckdatei-Download. Nach kostenloser Anmeldung wird diese Vorlage als dein eigenes privates Projekt geöffnet.",
@@ -158,12 +145,14 @@ const EN: Dict = {
   "home.hero.title": "Precise 3D-printable parts without CAD friction",
   "home.hero.subtitle":
     "Design dimensionally accurate labels, signs, and small spare parts on one shared, free foundation — with clear millimeter units, immutable revisions, and genuine STL/3MF export.",
-  "home.hero.ctaPrimary": "Create free account",
-  "home.hero.ctaSecondary": "Browse public collections",
+  "home.hero.ctaPrimary": "Browse and customize templates",
+  "home.hero.ctaSecondary": "Create free account",
   "home.free.badge": "100% free · No subscription · No watermarks",
   "collections.title": "Public Collections",
   "collections.subtitle": "Curated public previews. Sign in to customize your own private copy.",
   "collections.customize": "Customize for free",
+  "collections.resume": "Continue customizing",
+  "collections.saveCopy": "Save as project",
   "collections.back": "Back to collections",
   "collections.publicNotice":
     "Public catalog preview without editor or print file download. After signing in for free, this template opens as your own private project.",
@@ -235,8 +224,8 @@ const FR: Dict = {
   "theme.light": "Clair",
   "theme.dark": "Sombre",
   "home.hero.title": "Des pièces 3D précises sans barrière CAO",
-  "home.hero.ctaPrimary": "Créer un compte gratuit",
-  "home.hero.ctaSecondary": "Voir les collections publiques",
+  "home.hero.ctaPrimary": "Voir les collections publiques",
+  "home.hero.ctaSecondary": "Créer un compte gratuit",
   "collections.title": "Collections publiques",
   "collections.customize": "Personnaliser gratuitement",
   "collections.back": "Retour aux collections",
@@ -292,8 +281,8 @@ const ES: Dict = {
   "theme.light": "Claro",
   "theme.dark": "Oscuro",
   "home.hero.title": "Piezas imprimibles en 3D precisas sin barreras CAD",
-  "home.hero.ctaPrimary": "Crear cuenta gratuita",
-  "home.hero.ctaSecondary": "Ver colecciones públicas",
+  "home.hero.ctaPrimary": "Ver colecciones públicas",
+  "home.hero.ctaSecondary": "Crear cuenta gratuita",
   "collections.title": "Colecciones públicas",
   "collections.customize": "Personalizar gratis",
   "collections.back": "Volver a colecciones",
@@ -348,8 +337,8 @@ const NL: Dict = {
   "theme.light": "Licht",
   "theme.dark": "Donker",
   "home.hero.title": "Nauwkeurige 3D-printonderdelen zonder CAD-drempel",
-  "home.hero.ctaPrimary": "Gratis account maken",
-  "home.hero.ctaSecondary": "Openbare collecties bekijken",
+  "home.hero.ctaPrimary": "Openbare collecties bekijken",
+  "home.hero.ctaSecondary": "Gratis account maken",
   "collections.title": "Openbare collecties",
   "collections.customize": "Gratis aanpassen",
   "collections.back": "Terug naar collecties",
@@ -370,4 +359,94 @@ export function translate(locale: LocaleCode, key: string, overrides?: Record<st
   const fallbackDe = TRANSLATIONS.de[key];
   if (fallbackDe && fallbackDe.trim()) return fallbackDe;
   return key;
+}
+
+/**
+ * Sprachen, die in der Sprachauswahl angeboten werden: nur vollständig übersetzte.
+ * EN/FR/ES/NL bleiben in TRANSLATIONS erhalten, werden aber erst angeboten, wenn sie komplett sind
+ * (dann hier ergänzen).
+ */
+export const SELECTABLE_LOCALES: readonly LocaleCode[] = ["de"];
+
+/** Gespeicherte Sprachwahl -> angebotene Sprache; alles andere fällt auf Deutsch zurück. */
+export function resolveSelectableLocale(saved: string | null | undefined): LocaleCode {
+  return saved && (SELECTABLE_LOCALES as readonly string[]).includes(saved) ? (saved as LocaleCode) : "de";
+}
+
+/** Verständliche deutsche Texte für Fehler- und Prüfcodes (Rohcodes sehen Nutzer nicht). */
+export const ISSUE_TEXTS_DE: Record<string, string> = {
+  "CORE.RATE_LIMIT": "Zu viele Anfragen in kurzer Zeit. Bitte warte einen Moment und versuche es dann erneut.",
+  "CORE.RATE_LIMIT_LOGIN": "Zu viele Anmeldeversuche. Bitte warte einige Minuten, bevor du es erneut versuchst.",
+  "CORE.RATE_LIMIT_MFA": "Zu viele falsche Bestätigungscodes. Bitte warte einige Minuten und gib dann einen neuen Code aus deiner Authenticator-App ein.",
+  "CORE.RATE_LIMIT_RESEND": "Die Bestätigungs-E-Mail wurde gerade erst versendet. Bitte warte kurz, bevor du eine neue anforderst.",
+  "CORE.MFA_REQUIRED": "Für diese Aktion ist eine Bestätigung mit Zwei-Faktor-Authentifizierung nötig. Richte sie unter Profil → Sicherheit ein oder gib deinen aktuellen Code ein.",
+  "CORE.REVISION_NOT_FOUND": "Diese Version ist nicht (mehr) verfügbar. Der Freigabe-Link ist möglicherweise abgelaufen oder wurde widerrufen.",
+  "CORE.SHARE_NOT_FOUND": "Dieser Freigabe-Link ist ungültig, abgelaufen oder wurde widerrufen.",
+  "CORE.PROJECT_NOT_FOUND": "Dieses Projekt wurde nicht gefunden oder ist für dich nicht freigegeben.",
+  "CORE.BATCH_TOO_LARGE": "Die Serie ist zu groß. Reduziere die Zahl der Zeilen oder teile die Datei in mehrere kleinere Serien.",
+  "LABEL.SVG_TOO_COMPLEX": "Die SVG-Grafik ist zu detailreich (zu viele Pfade oder Punkte). Vereinfache sie im Grafikprogramm, zum Beispiel mit „Pfad vereinfachen“, und lade sie erneut hoch.",
+  "LABEL.SVG_TOO_LARGE": "Die SVG-Datei ist zu groß. Entferne eingebettete Bilder und unnötige Details oder speichere sie als schlankes „Normales SVG“.",
+  "LABEL.SVG_EMPTY": "In der SVG-Datei wurden keine druckbaren Flächen gefunden.",
+  "LABEL.SVG_UNSAFE_CONTENT": "Die SVG-Datei enthält unzulässige Inhalte (zum Beispiel Skripte) und wurde abgelehnt.",
+  "LABEL.SVG_UNSUPPORTED_FEATURE": "Die SVG-Datei nutzt Funktionen, die nicht unterstützt werden. Wandle Texte und Effekte in Pfade um.",
+  "LABEL.TEXT_OVERFLOW": "Der Text passt nicht auf das Schild. Verkürze ihn, verkleinere die Schrift oder vergrößere das Schild.",
+  "LABEL.TEXT_EMPTY": "Bitte gib einen Text ein.",
+  "LABEL.HOLDER_FIT_INVALID": "Das Schild ist zu klein für diesen Halter. Vergrößere es.",
+  "LABEL.CSV_NUMBER_INVALID": "In der Tabelle steht an einer Stelle keine gültige Zahl.",
+  "LABEL.CSV_QUANTITY_INVALID": "In der Tabelle steht eine ungültige Menge. Erlaubt sind ganze Zahlen ab 1.",
+  "LABEL.THROUGH_CUT_ONLY_STENCIL": "Durchgehende Schrift gibt es nur bei Schablonen.",
+  "SPARE.NONPOSITIVE_WALL": "Die Maße lassen keine ausreichende Wand übrig. Vergrößere die Außenmaße oder verkleinere die Öffnung.",
+  "SPARE.OFFSET_COLLAPSE": "Mit diesen Maßen bleibt von der Form nichts übrig. Verringere Spiel oder Wandstärke.",
+  "SPARE.REFERENCE_INCOMPLETE": "Es fehlt noch ein Maß deines Gegenstücks. Trage es ein.",
+  "SPARE.DRIVER_VALUE_MISSING": "Es fehlt noch ein Maß, zum Beispiel Wandstärke oder Außendurchmesser.",
+  "SPARE.ENGAGEMENT_DEPTH_REQUIRED": "Trage ein, wie tief das Teil stecken soll.",
+  "SPARE.SLEEVE_LENGTH_REQUIRED": "Trage die Länge der Hülse ein.",
+  "SPARE.CAP_END_THICKNESS_REQUIRED": "Trage die Bodenstärke der Kappe ein.",
+  "SPARE.FIT_ZONE_TOO_SHORT": "Die gerade Passfläche ist zu kurz. Erhöhe die Einstecktiefe.",
+  "SPARE.TESSELLATION_BUDGET_EXCEEDED": "Die Rundung ist bei dieser engen Passung etwas zu grob. Plane etwas mehr Spiel ein.",
+  "BOX.HINGE_CLEARANCE": "Das Scharnierspiel liegt außerhalb des zulässigen Bereichs (0,22–0,60 mm). Passe den Wert an.",
+  "BOX.HINGE_TIGHT_WARN": "Das Scharnierspiel ist knapp. Das Scharnier kann beim Drucken verkleben – erhöhe das Spiel leicht.",
+  "BOX.WALL_RANGE": "Die Wandstärke liegt außerhalb des zulässigen Bereichs.",
+  "BOX.WIDTH_RANGE": "Die Breite liegt außerhalb des zulässigen Bereichs.",
+  "BOX.DEPTH_RANGE": "Die Tiefe liegt außerhalb des zulässigen Bereichs.",
+  "BOX.HEIGHT_RANGE": "Die Höhe liegt außerhalb des zulässigen Bereichs.",
+  "CORE.BUILD_VOLUME_EXCEEDED": "Das Modell ist größer als der Bauraum des Druckers. Verkleinere es oder teile es in Teile.",
+  "CORE.WALL_TOO_THIN": "Eine Wand ist zu dünn zum Drucken. Erhöhe die Wandstärke.",
+  "CORE.GEOMETRY_BLOCKED": "Aus diesen Werten lässt sich kein druckbares Modell erzeugen. Bitte passe die markierten Werte an.",
+  "CORE.NUMBER_BELOW_MIN": "Der Wert ist kleiner als der erlaubte Mindestwert.",
+  "CORE.NUMBER_ABOVE_MAX": "Der Wert ist größer als der erlaubte Höchstwert.",
+  "CORE.NUMBER_REQUIRED": "Bitte gib einen Wert ein.",
+  "CORE.NUMBER_INVALID_FORMAT": "Bitte gib eine gültige Zahl ein (Komma oder Punkt als Dezimaltrenner).",
+  "CORE.REVISION_CONFLICT": "Dieses Projekt wurde zwischenzeitlich anderswo gespeichert. Lade die gespeicherte Version oder behalte deine Werte.",
+  "CORE.CSRF_INVALID": "Die Sitzung ist abgelaufen. Bitte lade die Seite neu und melde dich ggf. erneut an.",
+  "CORE.ACCOUNT_DELETION_PENDING": "Dieses Konto ist zur Löschung vorgemerkt. Du kannst es innerhalb der Frist wiederherstellen.",
+  "CORE.INTERNAL_ERROR": "Es ist ein unerwarteter Fehler aufgetreten. Bitte versuche es erneut.",
+};
+
+function looksLikeSentence(text: string | undefined): text is string {
+  return Boolean(text && /\s/.test(text.trim()) && !/^[A-Z]+\.[A-Z0-9_]+$/.test(text.trim()));
+}
+
+/** Text für Nutzer zu einem Prüfbefund: Handlungsempfehlung, lesbarer Meldetext, Tabelle, sonst Allgemeintext – nie der Rohcode. */
+export function issueUserText(issue: { code: string; messageKey?: string; suggestedAction?: string }): string {
+  if (looksLikeSentence(issue.suggestedAction)) return issue.suggestedAction.trim();
+  // Nennt die konkreten Maße und den Drucker – genauer als der allgemeine Text der Tabelle.
+  if (issue.code === "CORE.BUILD_VOLUME_EXCEEDED" && looksLikeSentence(issue.messageKey)) return issue.messageKey.trim();
+  const mapped = ISSUE_TEXTS_DE[issue.code];
+  if (mapped) return mapped;
+  if (looksLikeSentence(issue.messageKey)) return issue.messageKey.trim();
+  return "Diese Einstellung passt nicht zusammen. Prüfe die markierten Werte und passe sie an.";
+}
+
+/**
+ * Fehlermeldung einer API-Antwort: bekannte Codes bekommen den deutschen Text, sonst die Meldung des Servers.
+ * Steht als Meldung nur ein Rohcode (z. B. "CORE.PROJECT_NOT_FOUND"), wird er nie angezeigt.
+ */
+export function friendlyErrorMessage(code: string | undefined, serverMessage: string | undefined): string {
+  const msg = serverMessage?.trim() ?? "";
+  if (/^[A-Z]+\.[A-Z0-9_]+$/.test(msg)) {
+    return ISSUE_TEXTS_DE[msg] ?? "Es ist ein Fehler aufgetreten. Bitte versuche es erneut.";
+  }
+  if (code && code !== "CORE.INTERNAL_ERROR" && ISSUE_TEXTS_DE[code]) return ISSUE_TEXTS_DE[code];
+  return msg || (code && ISSUE_TEXTS_DE[code]) || "Es ist ein Fehler aufgetreten. Bitte versuche es erneut.";
 }

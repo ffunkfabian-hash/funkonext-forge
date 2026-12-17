@@ -64,13 +64,10 @@ describe("Masterprompt 02 — Beschriftungen & Schilder (Abnahme L01–L27)", ()
       bootstrapToken: "labels-bootstrap-secret-2026",
       expectedBootstrapToken: "labels-bootstrap-secret-2026",
     });
-    const adminLogin1 = platform.identity.login({ email: "admin-lbl@funkonext.test", password: "AdminStrongPassword!2026" });
-    const adminMfa = platform.identity.enrollMfa(boot.userId);
-    platform.identity.verifyAndActivateMfa(boot.userId, adminLogin1.sessionId, generateTotpCode(adminMfa.secret));
     const adminLogin2 = platform.identity.login({
       email: "admin-lbl@funkonext.test",
       password: "AdminStrongPassword!2026",
-      totpCode: generateTotpCode(adminMfa.secret),
+      totpCode: generateTotpCode(boot.totpSecret),
     });
     adminActor = platform.identity.authenticateSession(adminLogin2.sessionToken)!.actor;
 
@@ -974,13 +971,13 @@ describe("Masterprompt 02 — Beschriftungen & Schilder (Abnahme L01–L27)", ()
       parameters: CURATED_LABEL_TEMPLATES[3]!.parameters as unknown as Record<string, unknown>,
       referenceObjectRevisionIds: [refObj.revisionId],
     });
-    const revBefore = platform.projects.getRevisionRow(refProj.revisionId);
+    const revBefore = platform.projects.getRevisionRow(refProj.projectId, refProj.revisionId);
     platform.referenceObjects.createRevision(aliceActor, refObj.referenceObjectId, {
       measuredValues: { slotWidthMm: 95, slotHeightMm: 36 },
       measurementMethod: "Messschieber Nachmessung",
       uncertaintyMm: 0.1,
     });
-    const revAfter = platform.projects.getRevisionRow(refProj.revisionId);
+    const revAfter = platform.projects.getRevisionRow(refProj.projectId, refProj.revisionId);
     expect(revAfter.dependencyManifest.referenceObjects[0]!.snapshot.measuredValues.slotWidthMm).toBe(92);
     expect(revAfter.inputDigest).toBe(revBefore.inputDigest);
 

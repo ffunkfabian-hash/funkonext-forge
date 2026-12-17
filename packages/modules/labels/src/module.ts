@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ModuleManifest, ModuleRelease } from "@funkonext/contracts";
-import { CORE_CONTRACT_VERSION } from "@funkonext/contracts";
+import { CORE_CONTRACT_VERSION, mmText } from "@funkonext/contracts";
+import { REFRESH_BUILTIN_CATALOG_ENTRY_SQL } from "@funkonext/core";
 import type { AuthActor, ForgePlatform, RegisteredModuleImplementation } from "@funkonext/core";
 import { GEOMETRY_ENGINE_VERSION } from "@funkonext/geometry";
 import { buildLabelsGeometry, type SvgAssetResolver } from "./geometry.js";
@@ -125,16 +126,12 @@ export function registerLabelsModule(platform: ForgePlatform): void {
   const now = new Date().toISOString();
   for (let i = 0; i < CURATED_LABEL_TEMPLATES.length; i++) {
     const tpl = CURATED_LABEL_TEMPLATES[i]!;
-    const existing = platform.db.db
-      .prepare("SELECT slug FROM public_catalog_entries WHERE slug = ?")
-      .get(tpl.slug) as { slug: string } | undefined;
-    if (existing) continue;
-
-    const dims = `${tpl.parameters.size.widthMm} × ${tpl.parameters.size.heightMm} × ${tpl.parameters.size.thicknessMm} mm`;
+    const dims = `${mmText(tpl.parameters.size.widthMm)} × ${mmText(tpl.parameters.size.heightMm)} × ${mmText(tpl.parameters.size.thicknessMm)} mm`;
     platform.db.db
       .prepare(
         `INSERT INTO public_catalog_entries (slug, template_id, template_revision_id, module_id, module_version, title, summary, use_case, category, approximate_dimensions_mm, preview_svg, recipe_snapshot_json, license, status, sort_order, published_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?, ?, ?)
+         ${REFRESH_BUILTIN_CATALOG_ENTRY_SQL}`
       )
       .run(
         tpl.slug,

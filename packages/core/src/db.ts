@@ -702,7 +702,7 @@ export const CORE_MIGRATIONS: Migration[] = [
         author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         target_type TEXT NOT NULL CHECK (target_type IN ('catalog_model','community_post')),
         target_id TEXT NOT NULL,
-        printer_name TEXT NOT NULL DEFAULT 'Bambu Lab A1 mini',
+        printer_name TEXT NOT NULL DEFAULT '3D-Drucker',
         material_name TEXT NOT NULL DEFAULT 'PLA',
         nozzle_mm REAL NOT NULL DEFAULT 0.4,
         fit_rating TEXT NOT NULL CHECK (fit_rating IN ('perfect','slightly_tight','slightly_loose','needs_tuning')) DEFAULT 'perfect',
@@ -729,6 +729,32 @@ export const CORE_MIGRATIONS: Migration[] = [
       SELECT id, reporter_id, target_type, target_id, reason, details, case_id, created_at FROM community_reports;
       DROP TABLE community_reports;
       ALTER TABLE community_reports_v3 RENAME TO community_reports;
+    `,
+  },
+  {
+    id: "009_state_before_deletion",
+    sql: `
+      ALTER TABLE users ADD COLUMN state_before_deletion TEXT;
+    `,
+  },
+  {
+    id: "010_media_uploads",
+    sql: `
+      CREATE TABLE IF NOT EXISTS media_uploads (
+        url TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        purpose TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_media_uploads_owner ON media_uploads(owner_id);
+    `,
+  },
+  {
+    // A renewed second factor waits here until its first code was entered; the old one stays valid meanwhile
+    id: "011_mfa_pending",
+    sql: `
+      ALTER TABLE users ADD COLUMN mfa_pending_secret TEXT;
+      ALTER TABLE users ADD COLUMN mfa_pending_recovery_json TEXT NOT NULL DEFAULT '[]';
     `,
   },
 ];

@@ -8,6 +8,7 @@ import {
   buildReferenceCouponGeometry,
   validateReferenceCouponDomain,
 } from "@funkonext/geometry";
+import { AccountLifecycleService } from "./account-lifecycle.js";
 import { ForgeDatabase } from "./db.js";
 import { SafetyService } from "./content-guard.js";
 import { DevCapturedMailTransport, IdentityService, type MailTransport } from "./identity.js";
@@ -57,6 +58,7 @@ export class ForgePlatform {
   public readonly printProfiles: PrintProfileService;
   public readonly styles: StyleService;
   public readonly geometry: GeometryService;
+  public readonly accounts: AccountLifecycleService;
   public readonly projects: ProjectService;
   public readonly exports: ExportService;
   public readonly fitTests: FitTestService;
@@ -76,9 +78,10 @@ export class ForgePlatform {
 
     this.registry = new ModuleRegistry(this.db);
     this.policy = new PolicyService(this.db);
-    this.identity = new IdentityService(this.db, options.mailTransport ?? new DevCapturedMailTransport());
     this.audit = new AuditService(this.db, this.policy);
     this.safety = new SafetyService(this.db, this.policy, this.audit);
+    this.identity = new IdentityService(this.db, options.mailTransport ?? new DevCapturedMailTransport(), this.safety);
+    this.accounts = new AccountLifecycleService(this.db, this.policy, this.store, this.identity, this.audit);
     this.notifications = new NotificationService(this.db, this.policy);
     this.assets = new AssetService(this.db, this.policy, this.store, this.safety);
     this.referenceObjects = new ReferenceObjectService(this.db, this.policy);
@@ -88,7 +91,7 @@ export class ForgePlatform {
     this.projects = new ProjectService(this.db, this.policy, this.registry, this.store, this.safety);
     this.exports = new ExportService(this.db, this.policy, this.projects, this.geometry, this.registry, this.store);
     this.fitTests = new FitTestService(this.db, this.policy, this.projects, this.geometry);
-    this.batches = new BatchService(this.db, this.policy, this.projects, this.geometry, this.store);
+    this.batches = new BatchService(this.db, this.policy, this.projects, this.geometry, this.store, this.safety);
     this.journal = new PrintJournalService(this.db, this.policy);
     this.catalog = new CatalogService(this.db, this.policy, this.audit);
     this.community = new CommunityService(this.db, this.policy, this.projects, this.referenceObjects, this.store, this.safety);
@@ -135,11 +138,8 @@ export class ForgePlatform {
         .run(key, JSON.stringify(val), now);
     }
 
-    // Default system print profiles (PLA 0.4 mm Standard, Bambu A1 mini, Bambu P1S)
-    const presetCount = (
-      this.db.db.prepare("SELECT COUNT(*) as cnt FROM print_profiles WHERE is_system_preset = 1").get() as { cnt: number }
-    ).cnt;
-    if (presetCount === 0) {
+    // Default system print profiles for printers of several vendors; missing ones are added to existing databases too.
+    {
       const presets = [
         {
           id: "preset-generic-pla",
@@ -147,6 +147,39 @@ export class ForgePlatform {
           name: "Standard FDM · 0,4 mm Düse · PLA",
           printer: "Allgemeiner FDM-Drucker",
           vol: [220, 220, 220],
+          nozzle: 0.4,
+          layer: 0.2,
+          matRevId: "mat-rev-pla-generic-1",
+          matName: "PLA Standard",
+        },
+        {
+          id: "preset-generic-petg",
+          revId: "preset-rev-generic-petg-1",
+          name: "Standard FDM · 0,4 mm Düse · PETG",
+          printer: "Allgemeiner FDM-Drucker",
+          vol: [220, 220, 220],
+          nozzle: 0.4,
+          layer: 0.2,
+          matRevId: "mat-rev-petg-generic-1",
+          matName: "PETG Standard",
+        },
+        {
+          id: "preset-creality-ender3",
+          revId: "preset-rev-creality-ender3-1",
+          name: "Creality Ender-3 V3 SE · 0,4 mm · PLA",
+          printer: "Creality Ender-3 V3 SE",
+          vol: [220, 220, 250],
+          nozzle: 0.4,
+          layer: 0.2,
+          matRevId: "mat-rev-pla-generic-1",
+          matName: "PLA Standard",
+        },
+        {
+          id: "preset-prusa-mk4",
+          revId: "preset-rev-prusa-mk4-1",
+          name: "Prusa MK4 · 0,4 mm · PLA",
+          printer: "Prusa MK4",
+          vol: [250, 210, 220],
           nozzle: 0.4,
           layer: 0.2,
           matRevId: "mat-rev-pla-generic-1",
@@ -175,7 +208,9 @@ export class ForgePlatform {
           matName: "PETG HF",
         },
       ];
+      const hasPreset = this.db.db.prepare("SELECT 1 FROM print_profiles WHERE id = ?");
       for (const p of presets) {
+        if (hasPreset.get(p.id)) continue;
         this.db.db
           .prepare(
             "INSERT INTO print_profiles (id, owner_id, name, is_system_preset, current_revision_id, created_at, updated_at) VALUES (?, NULL, ?, 1, ?, ?, ?)"

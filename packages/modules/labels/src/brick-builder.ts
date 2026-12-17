@@ -11,18 +11,27 @@ import type {
 } from "@funkonext/contracts";
 import {
   CONNECTOR_REGISTRY,
+  BRICK_BUILDER_PARAMETER_BOUNDS,
   CORE_CONTRACT_VERSION,
   RISK_CLASS_NOTICES,
+  clampNum,
+  clampToBounds,
   computeInputDigest,
+  DEFAULT_PRINTER_PROFILE_ID,
+  resolvePrinterProfileId,
   evaluatePrintabilityG2,
+  readNum,
+  reportUnreadableParameters,
 } from "@funkonext/contracts";
+import { REFRESH_BUILTIN_CATALOG_ENTRY_SQL } from "@funkonext/core";
 import type { ForgePlatform, RegisteredModuleImplementation } from "@funkonext/core";
 import {
   GEOMETRY_ENGINE_VERSION,
   buildGeometryPart,
   buildTextContoursMm,
   extractSolidFromManifold,
-  getManifoldWasm,
+  withManifoldScope,
+  type ManifoldWasm,
   validateGeometryParts,
 } from "@funkonext/geometry";
 
@@ -242,7 +251,7 @@ const PHONE_STAND_SET: BrickPlacement[] = [
 const DEFAULT_BRICK_PARAMS: BrickBuilderParameters = {
   mode: "assembly_set",
   layoutMode: "assembled",
-  printerProfileId: "bambu-a1-mini",
+  printerProfileId: DEFAULT_PRINTER_PROFILE_ID,
   materialId: "PLA",
   studDiameterMm: 4.82,
   wallThicknessMm: 1.5,
@@ -263,10 +272,10 @@ export const CURATED_BRICK_TEMPLATES: CuratedBrickTemplate[] = [
     slug: "klemmbaustein-kalibrierpaar-2x2",
     title: "Klemmbaustein 2×2 Klemmkraft-Kalibrierpaar (Männlich + Weiblich)",
     summary:
-      "Reproduzierbares 2×2-Testpaar für unser 8,0-mm-Noppenstein-System (fnx.conn.brick-8mm@1.0) zum Einstellen der idealen Klemmkraft auf deinem Drucker.",
+      "Reproduzierbares 2×2-Testpaar für unser 8,0-mm-Noppenstein-System zum Einstellen der idealen Klemmkraft auf deinem Drucker.",
     useCase: "Toleranz-Kalibrierung in X/Y-Orientierung vor dem Druck ganzer Sets",
     category: "Klemmbausteine & Sets",
-    approximateDimensionsMm: "38 × 16 × 11,3 mm (2 Steine)",
+    approximateDimensionsMm: "37,8 × 15,8 × 11,2 mm (2 Steine)",
     publishToPublicCatalog: true,
     parameters: { ...DEFAULT_BRICK_PARAMS, mode: "calibration_pair" },
   },
@@ -278,7 +287,7 @@ export const CURATED_BRICK_TEMPLATES: CuratedBrickTemplate[] = [
       "Parametrischer 8-mm-Noppenstein (1×1 bis 8×8) mit echten Unterseiten-Klemmröhren, Anti-Elephant-Foot-Fase und wählbarer Steinform.",
     useCase: "Ersatzsteine, eigene Bauprojekte & Sondergrößen",
     category: "Klemmbausteine & Sets",
-    approximateDimensionsMm: "15,8 × 31,8 × 11,3 mm",
+    approximateDimensionsMm: "15,8 × 31,8 × 11,2 mm",
     publishToPublicCatalog: true,
     parameters: { ...DEFAULT_BRICK_PARAMS, mode: "single_brick" },
   },
@@ -289,7 +298,7 @@ export const CURATED_BRICK_TEMPLATES: CuratedBrickTemplate[] = [
     summary: "Glatte 2×4 Fliese mit erhabenem Wunschtext als eigenem Farbkörper – ideal für Namens-Aufsteller & beschriftete Modelle.",
     useCase: "Personalisierte Namensfliesen, Schildsteine & Geschenke",
     category: "Klemmbausteine & Sets",
-    approximateDimensionsMm: "15,8 × 31,8 × 3,8 mm",
+    approximateDimensionsMm: "31,8 × 15,8 × 3,8 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_BRICK_PARAMS,
@@ -300,12 +309,12 @@ export const CURATED_BRICK_TEMPLATES: CuratedBrickTemplate[] = [
   {
     templateId: "brick-set-penholder",
     slug: "klemmbaustein-set-stiftehalter",
-    title: "Klemmbaustein-Set: Schreibtisch-Stiftehalter (10 Steine + BOM)",
+    title: "Klemmbaustein-Set: Schreibtisch-Stiftehalter (10 Steine)",
     summary:
-      "Fertiges, im 3D-Builder bearbeitbares 10-Steine-Set inkl. beschrifteter Frontfliese, Stückliste (BOM), Connector-Graph-Prüfung & Druckplatten-Layout!",
+      "Fertiges Set aus 10 Steinen mit beschrifteter Frontfliese und Stückliste. Du kannst jeden Stein ändern.",
     useCase: "Schreibtisch-Organizer & Demo-Set für den interaktiven 3D-Klemmbaustein-Builder",
     category: "Klemmbausteine & Sets",
-    approximateDimensionsMm: "48 × 48 × 27 mm (10 Steine)",
+    approximateDimensionsMm: "47,8 × 47,8 × 26,2 mm (10 Steine)",
     publishToPublicCatalog: true,
     parameters: { ...DEFAULT_BRICK_PARAMS, mode: "assembly_set", bricks: PEN_HOLDER_SET },
   },
@@ -316,7 +325,7 @@ export const CURATED_BRICK_TEMPLATES: CuratedBrickTemplate[] = [
     summary: "Minimalistischer Smartphone-Aufsteller mit 45°-Schrägstein-Rückenlehne – direkt im Builder erweiterbar.",
     useCase: "Schreibtisch, Nachttisch & Werkstatt-Handyhalter",
     category: "Klemmbausteine & Sets",
-    approximateDimensionsMm: "48 × 48 × 24 mm (4 Steine)",
+    approximateDimensionsMm: "47,8 × 47,8 × 22,4 mm (4 Steine)",
     publishToPublicCatalog: true,
     parameters: { ...DEFAULT_BRICK_PARAMS, mode: "assembly_set", bricks: PHONE_STAND_SET },
   },
@@ -363,8 +372,7 @@ export const BRICK_BUILDER_MODERATION_CHECKLIST = [
 ];
 
 function safeInt(v: unknown, fb: number, min: number, max: number): number {
-  const n = Math.round(Number(v));
-  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fb;
+  return Math.round(clampNum(v, fb, min, max));
 }
 
 export function normalizeBrickBuilderParameters(raw: Record<string, unknown>): BrickBuilderParameters {
@@ -372,7 +380,6 @@ export function normalizeBrickBuilderParameters(raw: Record<string, unknown>): B
   const modes: BrickMode[] = ["single_brick", "calibration_pair", "assembly_set"];
   const layouts: BrickLayoutMode[] = ["assembled", "print_plates"];
   const kinds: BrickKind[] = ["brick", "plate", "tile", "slope", "round", "technic", "labeled_tile"];
-  const printers: PrinterProfileId[] = ["bambu-a1-mini", "bambu-p1s", "prusa-mk4", "generic-220"];
   const mats: MaterialId[] = ["PLA", "PETG", "TPU_95A", "ASA"];
 
   const sb = (raw.singleBrick && typeof raw.singleBrick === "object" ? raw.singleBrick : {}) as Record<string, unknown>;
@@ -380,9 +387,9 @@ export function normalizeBrickBuilderParameters(raw: Record<string, unknown>): B
   const bricks: BrickPlacement[] = rawBricks.slice(0, 64).map((item: any, idx: number) => ({
     id: typeof item?.id === "string" && item.id ? item.id : `b-${idx + 1}`,
     kind: (kinds.includes(String(item?.kind) as BrickKind) ? String(item.kind) : "brick") as BrickKind,
-    studsX: safeInt(item?.studsX, 2, 1, 10),
-    studsY: safeInt(item?.studsY, 4, 1, 10),
-    platesH: safeInt(item?.platesH, 3, 1, 6),
+    studsX: safeInt(item?.studsX, 2, BRICK_BUILDER_PARAMETER_BOUNDS.studsX.min, BRICK_BUILDER_PARAMETER_BOUNDS.studsX.max),
+    studsY: safeInt(item?.studsY, 4, BRICK_BUILDER_PARAMETER_BOUNDS.studsY.min, BRICK_BUILDER_PARAMETER_BOUNDS.studsY.max),
+    platesH: safeInt(item?.platesH, 3, BRICK_BUILDER_PARAMETER_BOUNDS.platesH.min, BRICK_BUILDER_PARAMETER_BOUNDS.platesH.max),
     x: safeInt(item?.x, 0, -16, 16),
     y: safeInt(item?.y, 0, -16, 16),
     z: safeInt(item?.z, 0, 0, 24),
@@ -391,21 +398,18 @@ export function normalizeBrickBuilderParameters(raw: Record<string, unknown>): B
     labelText: typeof item?.labelText === "string" ? item.labelText.slice(0, 16) : undefined,
   }));
 
-  const studD = Number(raw.studDiameterMm);
-  const wallT = Number(raw.wallThicknessMm);
-
   return {
     mode: (modes.includes(String(raw.mode) as BrickMode) ? String(raw.mode) : d.mode) as BrickMode,
     layoutMode: (layouts.includes(String(raw.layoutMode) as BrickLayoutMode) ? String(raw.layoutMode) : d.layoutMode) as BrickLayoutMode,
-    printerProfileId: (printers.includes(String(raw.printerProfileId) as PrinterProfileId) ? String(raw.printerProfileId) : d.printerProfileId) as PrinterProfileId,
+    printerProfileId: resolvePrinterProfileId(raw.printerProfileId),
     materialId: (mats.includes(String(raw.materialId) as MaterialId) ? String(raw.materialId) : d.materialId) as MaterialId,
-    studDiameterMm: Number.isFinite(studD) ? studD : d.studDiameterMm,
-    wallThicknessMm: Number.isFinite(wallT) ? wallT : d.wallThicknessMm,
+    studDiameterMm: clampToBounds(raw.studDiameterMm, d.studDiameterMm, BRICK_BUILDER_PARAMETER_BOUNDS.studDiameterMm),
+    wallThicknessMm: clampToBounds(raw.wallThicknessMm, d.wallThicknessMm, BRICK_BUILDER_PARAMETER_BOUNDS.wallThicknessMm),
     singleBrick: {
       kind: (kinds.includes(String(sb.kind) as BrickKind) ? String(sb.kind) : d.singleBrick.kind) as BrickKind,
-      studsX: safeInt(sb.studsX, d.singleBrick.studsX, 1, 10),
-      studsY: safeInt(sb.studsY, d.singleBrick.studsY, 1, 10),
-      platesH: safeInt(sb.platesH, d.singleBrick.platesH, 1, 6),
+      studsX: safeInt(sb.studsX, d.singleBrick.studsX, BRICK_BUILDER_PARAMETER_BOUNDS.studsX.min, BRICK_BUILDER_PARAMETER_BOUNDS.studsX.max),
+      studsY: safeInt(sb.studsY, d.singleBrick.studsY, BRICK_BUILDER_PARAMETER_BOUNDS.studsY.min, BRICK_BUILDER_PARAMETER_BOUNDS.studsY.max),
+      platesH: safeInt(sb.platesH, d.singleBrick.platesH, BRICK_BUILDER_PARAMETER_BOUNDS.platesH.min, BRICK_BUILDER_PARAMETER_BOUNDS.platesH.max),
       colorHex: typeof sb.colorHex === "string" ? sb.colorHex : d.singleBrick.colorHex,
       labelText: typeof sb.labelText === "string" ? sb.labelText.slice(0, 16) : d.singleBrick.labelText,
     },
@@ -416,8 +420,31 @@ export function normalizeBrickBuilderParameters(raw: Record<string, unknown>): B
 export function validateBrickBuilderParameters(raw: Record<string, unknown>): { valid: boolean; params: BrickBuilderParameters; issues: StructuredIssue[] } {
   const p = normalizeBrickBuilderParameters(raw);
   const issues: StructuredIssue[] = [];
+  // Range checks look at the entered value: the geometry is built from the clamped one, so nothing passes silently.
+  const entered = {
+    studDiameterMm: readNum(raw.studDiameterMm) ?? p.studDiameterMm,
+    wallThicknessMm: readNum(raw.wallThicknessMm) ?? p.wallThicknessMm,
+  };
 
-  if (p.studDiameterMm < 4.7 || p.studDiameterMm > 4.98) {
+  issues.push(...reportUnreadableParameters(raw, p, BRICK_BUILDER_PARAMETER_BOUNDS, "BRICK.PARAMETER_UNREADABLE"));
+  const rawSingle = (raw.singleBrick && typeof raw.singleBrick === "object" ? raw.singleBrick : {}) as Record<string, unknown>;
+  issues.push(...reportUnreadableParameters(rawSingle, p.singleBrick, BRICK_BUILDER_PARAMETER_BOUNDS, "BRICK.PARAMETER_UNREADABLE"));
+  const unevenRound = [
+    ...(p.mode === "single_brick" ? [{ path: "/parameters/singleBrick", ...p.singleBrick }] : []),
+    ...(p.mode === "assembly_set" ? p.bricks.map((b, i) => ({ path: `/parameters/bricks/${i}`, ...b })) : []),
+  ].filter((b) => b.kind === "round" && b.studsX !== b.studsY);
+  for (const b of unevenRound) {
+    const side = Math.min(b.studsX, b.studsY);
+    issues.push({
+      code: "BRICK.ROUND_NOT_SQUARE",
+      severity: "warning",
+      fieldPaths: [b.path],
+      messageKey: `Runde Steine haben gleich viele Noppen in beide Richtungen; statt ${b.studsX}×${b.studsY} wird ${side}×${side} gebaut.`,
+      suggestedAction: "Für beide Richtungen dieselbe Noppenzahl wählen.",
+    });
+  }
+
+  if (entered.studDiameterMm < 4.7 || entered.studDiameterMm > 4.98) {
     issues.push({
       code: "BRICK.STUD_DIAMETER_RANGE",
       severity: "blocker",
@@ -425,7 +452,7 @@ export function validateBrickBuilderParameters(raw: Record<string, unknown>): { 
       messageKey: "Kalibrierter Noppen-Ø muss zwischen 4,70 mm und 4,98 mm liegen (Standard: 4,82 mm).",
     });
   }
-  if (p.wallThicknessMm < 1.1 || p.wallThicknessMm > 2.2) {
+  if (entered.wallThicknessMm < 1.1 || entered.wallThicknessMm > 2.2) {
     issues.push({
       code: "BRICK.WALL_RANGE",
       severity: "blocker",
@@ -456,7 +483,7 @@ export function validateBrickBuilderParameters(raw: Record<string, unknown>): { 
           code: "BRICK.FLOATING_UNCONNECTED",
           severity: "warning",
           fieldPaths: ["/parameters/bricks"],
-          messageKey: `Unverbundene / schwebende Steine erkannt (${analysis.floatingBrickIds.join(", ")}): Bitte auf vorhandene Noppen setzen oder am Boden (Z=0) abstützen.`,
+          messageKey: `Unverbundene / schwebende Steine erkannt (${analysis.floatingBrickIds.join(", ")}): Bitte auf vorhandene Noppen setzen oder auf der untersten Ebene aufstellen.`,
         });
       }
     }
@@ -498,6 +525,28 @@ function buildSingleBrickSolid(
       body.delete?.();
       cav.delete?.();
       body = h;
+      const side = Math.min(spec.studsX, spec.studsY); // the outline follows the shorter side, so the grid does too
+      if (side >= 2) {
+        // The studs of the brick below reach through the round wall: notches for them, and the clutch tube between them
+        const notch = Manifold.cylinder(STUD_H + 0.4, studR + 0.1, studR + 0.1, 18).translate([0, 0, -0.1]);
+        const notches: any[] = [];
+        const tubes: any[] = [];
+        const tube = Manifold.cylinder(bodyH - roofT + 0.15, TUBE_OUTER_D / 2, TUBE_OUTER_D / 2, 20)
+          .subtract(Manifold.cylinder(bodyH + 1, studR + 0.04, studR + 0.04, 20).translate([0, 0, -0.2]).intersect(
+            Manifold.cylinder(bodyH - roofT + 0.1, r, r, 20).translate([0, 0, -0.1])
+          ));
+        for (let ix = 0; ix < side; ix++) {
+          for (let iy = 0; iy < side; iy++) {
+            const x = (ix - (side - 1) / 2) * PITCH;
+            const y = (iy - (side - 1) / 2) * PITCH;
+            notches.push(notch.translate([x, y, 0]));
+            if (ix < side - 1 && iy < side - 1 && Math.hypot(x + PITCH / 2, y + PITCH / 2) + TUBE_OUTER_D / 2 <= r - wall) {
+              tubes.push(tube.translate([x + PITCH / 2, y + PITCH / 2, 0]));
+            }
+          }
+        }
+        body = Manifold.union([body.subtract(Manifold.union(notches)), ...tubes]);
+      }
     }
   } else {
     body = Manifold.cube([outerW, outerD, bodyH], true).translate([0, 0, bodyH / 2]);
@@ -508,8 +557,12 @@ function buildSingleBrickSolid(
       const slopeCut = Manifold.cube([outerW + 2, outerD * 1.4, bodyH * 1.4], true)
         .rotate([36, 0, 0])
         .translate([0, -outerD * 0.34, bodyH * 0.96]);
-      const sloped = body.subtract(slopeCut);
+      // A one-plate vertical base under the slope (like the moulded original) keeps room for the studs of the brick
+      // below; without it the slope roof sank to the bed and studs underneath ran through it (G6, 77 mm³)
+      const studBase = Manifold.cube([outerW, outerD, Math.min(bodyH, PLATE_H)], true).translate([0, 0, Math.min(bodyH, PLATE_H) / 2]);
+      const sloped = Manifold.union([body.subtract(slopeCut), studBase]);
       slopeCut.delete?.();
+      studBase.delete?.();
       body.delete?.();
       body = sloped;
       slopeBodyRef = body.translate([0, 0, -1.35]);
@@ -521,8 +574,11 @@ function buildSingleBrickSolid(
     if (innerW > 2.0 && innerD > 2.0 && bodyH > roofT + 0.6) {
       let cav = Manifold.cube([innerW, innerD, bodyH - roofT + 0.1], true).translate([0, 0, (bodyH - roofT) / 2 - 0.05]);
       if (slopeBodyRef) {
-        const safeCav = cav.intersect(slopeBodyRef);
+        // Roof-following cavity, but never lower than the stud height plus play
+        const studRoom = Manifold.cube([innerW, innerD, STUD_H + 0.3 + 0.1], true).translate([0, 0, (STUD_H + 0.3 + 0.1) / 2 - 0.1]);
+        const safeCav = Manifold.union([cav.intersect(slopeBodyRef), studRoom]);
         cav.delete?.();
+        studRoom.delete?.();
         cav = safeCav;
       }
       const hollowed = body.subtract(cav);
@@ -594,11 +650,23 @@ function buildSingleBrickSolid(
     // Technic horizontal Ø 4.90 mm cross-holes along Y (placed midway between studs on 1×N beams!)
     if (spec.kind === "technic" && spec.platesH >= 3) {
       const holes: any[] = [];
-      if (spec.studsX >= 2 && spec.studsY === 1) {
-        for (let ix = 0; ix < spec.studsX - 1; ix++) {
-          const hx = (ix - (spec.studsX - 2) / 2) * PITCH;
-          holes.push(Manifold.cylinder(outerD + 4, 2.45, 2.45, 20).rotate([90, 0, 0]).translate([hx, outerD / 2 + 2, 5.8]));
+      const alongX = spec.studsY === 1;
+      const length = Math.max(spec.studsX, spec.studsY);
+      if (length >= 2 && (alongX || spec.studsX === 1)) {
+        // 1×N beam: holes run across the beam between two studs. Each bore sits in its own sleeve, which also carries
+        // the clutch pin below it; without the sleeve the bore cut the pin off and it fell out of the brick
+        const sleeves: any[] = [];
+        const across = (radius: number, len: number) => {
+          const lying = Manifold.cylinder(len, radius, radius, 20, true).rotate([90, 0, 0]);
+          return alongX ? lying : lying.rotate([0, 0, 90]);
+        };
+        for (let i = 0; i < length - 1; i++) {
+          const at = (i - (length - 2) / 2) * PITCH;
+          const pos: [number, number, number] = alongX ? [at, 0, 5.8] : [0, at, 5.8];
+          holes.push(across(2.45, PITCH + 4).translate(pos));
+          sleeves.push(across(2.45 + 1.2, PITCH - SIDE_PLAY * 2 - 0.4).translate(pos));
         }
+        body = Manifold.union([body, ...sleeves]);
       } else {
         for (let ix = 0; ix < spec.studsX; ix++) {
           const hx = (ix - (spec.studsX - 1) / 2) * PITCH;
@@ -650,6 +718,10 @@ function buildSingleBrickSolid(
       const cs = CrossSection.evenOdd(scaled);
       labelSolid = Manifold.extrude(cs, 0.65, 1).translate([0, 0, bodyH - 0.05]);
       cs.delete?.();
+      // The label is sunk 0.05 mm for a closed contact; that volume belongs to the label only (G6)
+      const cleanBody = body.subtract(labelSolid);
+      body.delete?.();
+      body = cleanBody;
     }
   }
 
@@ -657,6 +729,10 @@ function buildSingleBrickSolid(
 }
 
 export async function buildBrickBuilderGeometry(request: GeometryRequest): Promise<GeometryResult> {
+  return withManifoldScope((wasm) => buildBrickBuilderGeometrySync(request, wasm));
+}
+
+function buildBrickBuilderGeometrySync(request: GeometryRequest, mod: ManifoldWasm): GeometryResult {
   const started = Date.now();
   const validation = validateBrickBuilderParameters(request.parameters);
   const p = validation.params;
@@ -682,7 +758,6 @@ export async function buildBrickBuilderGeometry(request: GeometryRequest): Promi
     };
   }
 
-  const mod = await getManifoldWasm();
   const { Manifold, CrossSection } = mod;
   const parts: GeometryPart[] = [];
   let analysis: BrickAssemblyAnalysis | null = null;
@@ -710,7 +785,7 @@ export async function buildBrickBuilderGeometry(request: GeometryRequest): Promi
     a.bodySolid.delete?.();
     b.bodySolid.delete?.();
     parts.push(
-      buildGeometryPart("brick_cal_a", `Kalibrierstein A 2×2 (Ø ${p.studDiameterMm.toFixed(2)} mm)`, "fit_coupon", extractSolidFromManifold(placedA), "#F97316", ["brick_cal_a"]),
+      buildGeometryPart("brick_cal_a", `Kalibrierstein A 2×2 (Ø ${p.studDiameterMm.toFixed(2).replace(".", ",")} mm)`, "fit_coupon", extractSolidFromManifold(placedA), "#F97316", ["brick_cal_a"]),
       buildGeometryPart("brick_cal_b", "Kalibrier-Gegenstein B 2×2", "fit_coupon", extractSolidFromManifold(placedB), "#1E293B", ["brick_cal_b"])
     );
     placedA.delete?.();
@@ -819,7 +894,7 @@ export async function buildBrickBuilderGeometry(request: GeometryRequest): Promi
     }
   }
 
-  const geomIssues = validateGeometryParts(parts);
+  const geomIssues = validateGeometryParts(parts, {}, request);
   issues.push(...geomIssues);
 
   let minX = Infinity, minY = Infinity, minZ = Infinity;
@@ -915,12 +990,11 @@ export function registerBrickBuilderModule(platform: ForgePlatform): void {
   let sort = 90;
   for (const tpl of CURATED_BRICK_TEMPLATES) {
     if (!tpl.publishToPublicCatalog) continue;
-    const exists = platform.db.db.prepare("SELECT 1 FROM public_catalog_entries WHERE slug = ?").get(tpl.slug);
-    if (exists) continue;
     platform.db.db
       .prepare(
         `INSERT INTO public_catalog_entries (slug, template_id, template_revision_id, module_id, module_version, title, summary, use_case, category, approximate_dimensions_mm, preview_svg, recipe_snapshot_json, license, status, sort_order, published_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CC-BY-4.0', 'published', ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CC-BY-4.0', 'published', ?, ?, ?, ?)
+         ${REFRESH_BUILTIN_CATALOG_ENTRY_SQL}`
       )
       .run(
         tpl.slug,

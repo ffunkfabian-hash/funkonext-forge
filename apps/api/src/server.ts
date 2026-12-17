@@ -9,6 +9,7 @@ import {
   type MailTransport,
 } from "@funkonext/core";
 import { createApiApp } from "./app.js";
+import { compressBytes, pickEncoding } from "./compression.js";
 import { injectSeoIntoHtml, parseValidHttpOrigin, resolvePublicBaseUrl, resolveRouteSeo } from "./seo.js";
 
 const port = Number(process.env.PORT || 3081);
@@ -48,7 +49,7 @@ if (supabaseUrl && supabaseServiceKey) {
     bucket: supabaseBucket,
   });
   cloudSync = new SupabaseSqliteSync(dbPath, cloudStore);
-  const hydrated = await cloudSync.hydrateBeforeOpen();
+  const hydrated = await cloudSync.hydrateBeforeOpen({ allowFreshDatabase: process.env.FORGE_ALLOW_FRESH_DB === "1" });
   console.log(
     `[cloud-sync] Supabase-Bucket '${supabaseBucket}' verbunden (DB wiederhergestellt=${hydrated.restoredDb}, Dateien=${hydrated.restoredObjects})`
   );
@@ -117,11 +118,26 @@ if (cloudSync) {
   process.on("SIGINT", () => { void shutdown("SIGINT"); });
 }
 
+// Purges accounts whose withdrawal period is over and drops old backups, also when nobody changes anything.
+// Runs at startup too, because free instances rarely stay up for long.
+const runMaintenance = async () => {
+  try {
+    const { purged } = await platform.accounts.purgeDueAccounts();
+    if (purged > 0) console.log(`[privacy] ${purged} Konto/Konten nach Ablauf der Widerrufsfrist endgültig gelöscht.`);
+    await cloudSync?.pushSnapshotNow(platform.db);
+  } catch (err) {
+    console.error("[maintenance] Wartungslauf fehlgeschlagen:", err);
+  }
+};
+void runMaintenance();
+setInterval(() => void runMaintenance(), 6 * 3600_000).unref();
+
 // 3. Single-origin production hosting: serve built Vite SPA + server-side SEO meta/JSON-LD injection
 const indexHtmlPath = path.join(webDistDir, "index.html");
 if (existsSync(indexHtmlPath)) {
   const indexHtmlTemplate = readFileSync(indexHtmlPath, "utf8");
-  app.setNotFoundHandler((req, reply) => {
+  const compressedAssets = new Map<string, Buffer>();
+  app.setNotFoundHandler(async (req, reply) => {
     if (req.url.startsWith("/api/")) {
       return reply.code(404).send({ code: "CORE.NOT_FOUND", message: "API-Endpunkt nicht gefunden." });
     }
@@ -132,7 +148,7 @@ if (existsSync(indexHtmlPath)) {
       // Ignore malformed percent-encoding from bots/scanners
     }
     const candidate = path.resolve(webDistDir, cleanPath);
-    const safeInsideDist = candidate.startsWith(webDistDir);
+    const safeInsideDist = candidate.startsWith(webDistDir + path.sep);
 
     reply.header("X-Content-Type-Options", "nosniff");
     reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -141,7 +157,20 @@ if (existsSync(indexHtmlPath)) {
       const isImmutableAsset = cleanPath.startsWith("assets/");
       reply.header("Cache-Control", isImmutableAsset ? "public, max-age=31536000, immutable" : "public, max-age=3600");
       reply.type(MIME_TYPES[path.extname(candidate)] || "application/octet-stream");
+      const encoding = pickEncoding(req.headers["accept-encoding"]);
+      if (isImmutableAsset && encoding && /\.(?:js|css|svg|json)$/.test(candidate)) {
+        const key = `${encoding}:${candidate}`;
+        const body = compressedAssets.get(key) ?? (await compressBytes(readFileSync(candidate), encoding, 9));
+        compressedAssets.set(key, body);
+        reply.header("Vary", "Accept-Encoding").header("Content-Encoding", encoding);
+        return reply.send(body);
+      }
       return reply.send(createReadStream(candidate));
+    }
+
+    // A missing bundle must fail as such. HTML in its place would leave the page blank after a deployment.
+    if (/^assets\/|\.(?:js|css|map|png|svg|ico|woff2|json|webmanifest)$/.test(cleanPath)) {
+      return reply.code(404).header("Cache-Control", "no-store").type("text/plain; charset=utf-8").send("Datei nicht gefunden.");
     }
 
     // Dynamic server-side SEO tags (title, description, canonical, OG, Twitter Card, JSON-LD & real 404 status)

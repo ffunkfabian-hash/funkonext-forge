@@ -2,7 +2,9 @@ import type { StructuredIssue } from "@funkonext/contracts";
 import {
   makeCollisionFreeFilename,
   neutralizeSpreadsheetFormulaCell,
-  parseCsvTable,
+  evaluateContentSafety,
+  extractUserTextFromParameters,
+  parseBatchCsv,
   type AuthActor,
   type ForgePlatform,
 } from "@funkonext/core";
@@ -78,7 +80,7 @@ export function previewLabelsCsvBatch(input: {
   manualOverrides?: CsvManualOverride[];
   rowKeyColumn?: string;
 }): CsvBatchPreviewResult {
-  const parsed = parseCsvTable(input.csvText);
+  const parsed = parseBatchCsv(input.csvText);
   const ext = input.format ?? input.mapping.defaultFormat ?? "stl";
   const usedNames = new Set<string>();
   const overrideMap = new Map<string, CsvManualOverride>();
@@ -215,6 +217,7 @@ export function previewLabelsCsvBatch(input: {
 
     const val = validateLabelsParameters(params);
     issues.push(...val.issues);
+    issues.push(...evaluateContentSafety(extractUserTextFromParameters(params)).issues);
 
     const filename = makeCollisionFreeFilename(labelHint, ext, usedNames);
 
@@ -274,8 +277,8 @@ export async function runLabelsCsvBatch(
   }
 ) {
   const proj = platform.projects.getProject(actor, input.projectId);
-  const revId = input.baseRevisionId || proj.currentRevisionId;
-  const rev = platform.projects.getRevisionRow(revId);
+  const rev = platform.projects.getAccessibleRevision(proj, input.baseRevisionId);
+  const revId = rev.revisionId;
   if (rev.moduleId !== "labels") {
     throw new Error("LABEL.BATCH_WRONG_MODULE: CSV-Seriendienst für Schilder erfordert ein labels-Projekt.");
   }

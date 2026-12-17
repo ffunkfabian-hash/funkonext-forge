@@ -1,5 +1,5 @@
 import React from "react";
-import type { ExportFormat, GeometryResult, LocaleCode, ReferenceCouponParameters } from "@funkonext/contracts";
+import { moduleLabel, issueUserText, type ExportFormat, type GeometryResult, type LocaleCode, type ReferenceCouponParameters } from "@funkonext/contracts";
 import { Badge, Button, Card, DimensionInput, EditorShell, ExportDialog, ParameterField } from "@funkonext/ui";
 import { apiRequest } from "./api.js";
 import { LabelsCsvBatchPanel, LabelsParameterPanel } from "./LabelsStudioView.js";
@@ -19,11 +19,14 @@ export function StudioProjectView({
   userId,
   locale,
   onBack,
+  shareCode = null,
 }: {
   projectId: string;
   userId: string;
   locale: LocaleCode;
   onBack: () => void;
+  /** Freigabe-Code aus dem Link: Empfänger sehen genau die freigegebene Version, nur lesend. */
+  shareCode?: string | null;
 }) {
   const [project, setProject] = React.useState<any>(null);
   const [params, setParams] = React.useState<any>(null);
@@ -38,22 +41,40 @@ export function StudioProjectView({
   const [submitOpen, setSubmitOpen] = React.useState(false);
   const [submitRightsConfirmed, setSubmitRightsConfirmed] = React.useState(false);
   const previewAbort = React.useRef<AbortController | null>(null);
+  const [loadError, setLoadError] = React.useState("");
+  // Empfänger einer Freigabe (nicht Eigentümer): nur ansehen.
+  const readOnly = Boolean(shareCode) && Boolean(project) && project.ownerId !== userId;
 
   const draftKey = `fnx-draft:${userId}:${projectId}`;
 
   const loadProject = React.useCallback(async () => {
-    const res = await apiRequest(`/projects/${encodeURIComponent(projectId)}`);
+    const qs = shareCode ? `?shareCode=${encodeURIComponent(shareCode)}` : "";
+    const res = await apiRequest(`/projects/${encodeURIComponent(projectId)}${qs}`);
     setProject(res.project);
     setRevisionCounter(res.project.revisionCounter);
     const currentRev = res.project.revisions.find((r: any) => r.revisionId === res.project.currentRevisionId) || res.project.revisions[0];
     if (currentRev) {
       setParams(currentRev.parameters);
     }
-  }, [projectId]);
+  }, [projectId, shareCode]);
 
   React.useEffect(() => {
-    loadProject().catch((e) => setMessage(e.message));
-  }, [loadProject]);
+    let cancelled = false;
+    setLoadError("");
+    loadProject().catch((e) => {
+      if (cancelled) return;
+      if (shareCode && [403, 404].includes(e?.status)) {
+        setLoadError(
+          "Dieser Freigabe-Link ist nicht mehr gültig: Er ist abgelaufen, wurde widerrufen oder gehört zu einem anderen Konto. Bitte frage den Absender nach einem neuen Link."
+        );
+      } else {
+        setLoadError(e.message);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadProject, shareCode]);
 
   React.useEffect(() => {
     if (!params) return;
@@ -64,7 +85,12 @@ export function StudioProjectView({
       try {
         const res = await apiRequest<GeometryResult>(`/projects/${encodeURIComponent(projectId)}/geometry/preview`, {
           method: "POST",
-          body: JSON.stringify({ parameters: params, qualityProfile: "preview" }),
+          // Empfänger einer Freigabe senden keine eigenen Parameter: der Server rechnet die freigegebene Version.
+          body: JSON.stringify(
+            readOnly
+              ? { shareCode, qualityProfile: "preview" }
+              : { parameters: params, qualityProfile: "preview" }
+          ),
           signal: ctrl.signal,
         });
         if (!ctrl.signal.aborted) setGeometry(res);
@@ -76,7 +102,7 @@ export function StudioProjectView({
       clearTimeout(timer);
       ctrl.abort();
     };
-  }, [params, projectId]);
+  }, [params, projectId, readOnly, shareCode]);
 
   const updateParam = <K extends keyof ReferenceCouponParameters>(key: K, value: ReferenceCouponParameters[K]) => {
     setParams((prev: any) => {
@@ -141,7 +167,7 @@ export function StudioProjectView({
         window.location.href = `/api/v1/exports/${encodeURIComponent(job.jobId)}/download`;
         setMessage(`Export (${job.filename}) erfolgreich erzeugt.`);
       } else {
-        setMessage(`Export fehlgeschlagen: ${job.error?.message || job.status}`);
+        setMessage(`Export fehlgeschlagen: ${job.error?.message || "Bitte versuche es erneut."}`);
       }
     } catch (err: any) {
       setMessage(err.message);
@@ -155,7 +181,7 @@ export function StudioProjectView({
       await apiRequest(`/projects/${encodeURIComponent(projectId)}/restore/${encodeURIComponent(revId)}`, { method: "POST" });
       await loadProject();
       setSaveStatus("saved");
-      setMessage("Historische Revision als neue Revision wiederhergestellt.");
+      setMessage("Die frühere Version ist wiederhergestellt.");
     } catch (err: any) {
       setMessage(err.message);
     }
@@ -173,7 +199,7 @@ export function StudioProjectView({
         body: JSON.stringify({
           projectId,
           title: project.title,
-          description: "Aus dem persönlichen Studio eingereichte geprüfte Revision.",
+          description: "Aus dem persönlichen Studio eingereichte Version.",
           category: "referenz",
           license: "CC-BY-4.0",
           rightsConfirmed: true,
@@ -181,7 +207,7 @@ export function StudioProjectView({
       });
       const notices =
         Array.isArray(res.safetyNotices) && res.safetyNotices.length > 0
-          ? ` Hinweis: ${res.safetyNotices.map((n: any) => n.messageKey || n.message || "").join(" ")}`
+          ? ` Hinweis: ${res.safetyNotices.map((n: any) => issueUserText({ code: String(n.code || ""), messageKey: n.messageKey || n.message, suggestedAction: n.suggestedAction })).join(" ")}`
           : "";
       setSubmitOpen(false);
       setSubmitRightsConfirmed(false);
@@ -191,6 +217,17 @@ export function StudioProjectView({
     }
   };
 
+  if (loadError) {
+    return (
+      <Card role="alert" style={{ display: "grid", gap: 10 }}>
+        <h1 style={{ margin: 0, fontSize: 22 }}>{shareCode ? "Freigabe nicht verfügbar" : "Projekt nicht verfügbar"}</h1>
+        <p style={{ margin: 0 }}>{loadError}</p>
+        <div>
+          <Button size="sm" title="Zurück zu Mein Studio" onClick={onBack}>← Zurück</Button>
+        </div>
+      </Card>
+    );
+  }
   if (!project || !params) {
     return <Card>Projekt wird geladen … {message && <p role="alert">{message}</p>}</Card>;
   }
@@ -198,16 +235,25 @@ export function StudioProjectView({
   return (
     <div style={{ display: "grid", gap: 16 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-        <Button size="sm" onClick={onBack}>← Zurück zu Projekten</Button>
-        <div style={{ display: "flex", gap: 8 }}>
-          <Button size="sm" onClick={() => setSubmitOpen((v) => !v)}>Zur Community einreichen</Button>
-        </div>
+        <Button size="sm" title="Zurück zu Mein Studio" onClick={onBack}>← Zurück</Button>
+        {!readOnly && (
+          <div style={{ display: "flex", gap: 8 }}>
+            <Button size="sm" onClick={() => setSubmitOpen((v) => !v)}>Zur Community einreichen</Button>
+          </div>
+        )}
       </div>
 
-      {submitOpen && (
+      {readOnly && (
+        <div className="fnx-card" role="status" data-testid="fnx-share-readonly" style={{ padding: 12, borderColor: "var(--fnx-accent)" }}>
+          <strong>Freigegebene Version, nur ansehen.</strong>{" "}
+          Dieses Projekt wurde mit dir geteilt. Du siehst genau den freigegebenen Stand und kannst ihn nicht ändern, speichern oder exportieren.
+        </div>
+      )}
+
+      {submitOpen && !readOnly && (
         <Card>
           <div style={{ display: "grid", gap: 10 }}>
-            <strong>Veröffentlichung in der Community · Rechtebestätigung</strong>
+            <strong>In der Community veröffentlichen</strong>
             <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 13.5, cursor: "pointer" }}>
               <input
                 type="checkbox"
@@ -222,7 +268,7 @@ export function StudioProjectView({
             </label>
             <div style={{ display: "flex", gap: 8 }}>
               <Button size="sm" variant="primary" disabled={!submitRightsConfirmed} onClick={handleSubmitCommunity}>
-                Verbindlich zur Moderation einreichen →
+                Zur Prüfung einreichen →
               </Button>
               <Button size="sm" onClick={() => setSubmitOpen(false)}>Abbrechen</Button>
             </div>
@@ -238,7 +284,7 @@ export function StudioProjectView({
 
       <EditorShell
         title={project.title}
-        moduleLabel={`Modul: ${project.moduleId} · Stand #${revisionCounter}`}
+        moduleLabel={`${moduleLabel(project.moduleId)} · Version ${revisionCounter}`}
         locale={locale}
         saveStatus={saveStatus}
         geometry={geometry}
@@ -246,15 +292,16 @@ export function StudioProjectView({
         onToggleAdvanced={() => setAdvancedMode((v) => !v)}
         onSaveRevision={() => saveRevision()}
         onOpenExport={() => setExportOpen(true)}
+        readOnly={readOnly}
         conflictNotice={
           conflictState && (
             <div className="fnx-card" role="alert" style={{ marginBottom: 16, borderColor: "var(--fnx-error)" }}>
-              <strong>Speicherkonflikt erkannt</strong>
-              <p>Ein anderer Tab hat zwischenzeitlich Stand #{conflictState.revisionCounter} gespeichert. Beide Stände bleiben erhalten.</p>
+              <strong>Dieses Projekt wurde anderswo geändert</strong>
+              <p>In einem anderen Fenster wurde inzwischen Version {conflictState.revisionCounter} gespeichert. Beide Versionen bleiben erhalten.</p>
               <div style={{ display: "flex", gap: 8 }}>
-                <Button size="sm" onClick={() => loadProject()}>Server-Stand übernehmen</Button>
+                <Button size="sm" onClick={() => loadProject()}>Gespeicherte Version laden</Button>
                 <Button size="sm" variant="primary" onClick={() => { setRevisionCounter(conflictState.revisionCounter); }}>
-                  Eigene Werte behalten &amp; erneut speichern
+                  Meine Werte behalten
                 </Button>
               </div>
             </div>
@@ -293,18 +340,18 @@ export function StudioProjectView({
             />
           ) : (
             <>
-              <h2 style={{ margin: 0, fontSize: 16 }}>Konstruktionsmaße (mm)</h2>
+              <h2 style={{ margin: 0, fontSize: 16 }}>Maße</h2>
               <DimensionInput id="p-len" label="Länge" fieldPath="/parameters/lengthMm" valueMm={params.lengthMm} locale={locale} min={12} max={220} onChangeMm={(v) => updateParam("lengthMm", v)} />
               <DimensionInput id="p-wid" label="Breite" fieldPath="/parameters/widthMm" valueMm={params.widthMm} locale={locale} min={10} max={180} onChangeMm={(v) => updateParam("widthMm", v)} />
               <DimensionInput id="p-hei" label="Höhe" fieldPath="/parameters/heightMm" valueMm={params.heightMm} locale={locale} min={2} max={60} onChangeMm={(v) => updateParam("heightMm", v)} />
-              <DimensionInput id="p-hole" label="Bohrungs-Ø (Referenz)" fieldPath="/parameters/holeDiameterMm" valueMm={params.holeDiameterMm} locale={locale} min={0} max={40} onChangeMm={(v) => updateParam("holeDiameterMm", v)} />
-              <ParameterField id="p-text" label="Beschriftung (mit Umlauten)">
+              <DimensionInput id="p-hole" label="Bohrungs-Ø" fieldPath="/parameters/holeDiameterMm" valueMm={params.holeDiameterMm} locale={locale} min={0} max={40} onChangeMm={(v) => updateParam("holeDiameterMm", v)} />
+              <ParameterField id="p-text" label="Beschriftung">
                 <input id="p-text" className="fnx-input" maxLength={24} value={params.labelText} onChange={(e) => updateParam("labelText", e.target.value)} />
               </ParameterField>
               {advancedMode && (
                 <>
                   <DimensionInput id="p-depth" label="Prägehöhe" fieldPath="/parameters/labelDepthMm" valueMm={params.labelDepthMm} locale={locale} min={0.2} max={3} step={0.1} onChangeMm={(v) => updateParam("labelDepthMm", v)} />
-                  <ParameterField id="p-hw" label="Referenzschraube (hardware_reference) anzeigen">
+                  <ParameterField id="p-hw" label="Schraube als Vergleich anzeigen">
                     <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
                       <input id="p-hw" type="checkbox" checked={params.includeHardwareReference} onChange={(e) => updateParam("includeHardwareReference", e.target.checked)} />
                       <span>Nur Vorschau (nie im STL/3MF-Export)</span>
@@ -319,40 +366,40 @@ export function StudioProjectView({
 
       <QualityGateBanner geometry={geometry} filePrefix={project.title.replace(/[^a-zA-Z0-9_-]/g, "_")} />
 
-      {project.moduleId === "labels" && (
+      {!readOnly && project.moduleId === "labels" && (
         <LabelsCsvBatchPanel projectId={projectId} textBlockId={params.textBlocks?.[0]?.id || "text-main"} />
       )}
 
-      {(project.moduleId === "organizer-systems" || project.moduleId === "din-signs") && (
+      {!readOnly && (project.moduleId === "organizer-systems" || project.moduleId === "din-signs") && (
         <ModuleCsvBatchPanel projectId={projectId} moduleId={project.moduleId} params={params} />
       )}
 
-      {project.moduleId === "spare-parts" && (
+      {!readOnly && project.moduleId === "spare-parts" && (
         <SparePartsFitTestPanel projectId={projectId} params={params} onRevisionApplied={loadProject} />
       )}
 
       <Card>
-        <h2 style={{ marginTop: 0, fontSize: 17 }}>Unveränderliche Revisionen ({project.revisions.length})</h2>
+        <h2 style={{ marginTop: 0, fontSize: 17 }}>{readOnly ? "Freigegebene Version" : "Gespeicherte Versionen"} ({project.revisions.length})</h2>
         <div style={{ display: "grid", gap: 8 }}>
-          {project.revisions.map((r: any) => (
+          {project.revisions.map((r: any, idx: number) => (
             <div key={r.revisionId} style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8, padding: 10, border: "1px solid var(--fnx-border)", borderRadius: 10 }}>
               <div>
-                <strong>{r.revisionId.slice(0, 12)}</strong> · <Badge>{r.moduleId}@{r.moduleVersion}</Badge>
-                <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>
-                  {r.units} · {r.coordinateSystem} · {new Date(r.createdAt).toLocaleString("de-DE")}
+                <strong>Version {r.revisionNumber ?? project.revisions.length - idx}</strong>
+                <div style={{ fontSize: 12.5, color: "var(--fnx-text-muted)" }}>
+                  {new Date(r.createdAt).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })} Uhr
                 </div>
               </div>
               {r.revisionId === project.currentRevisionId ? (
-                <Badge tone="ok">Aktueller Stand</Badge>
-              ) : (
-                <Button size="sm" onClick={() => handleRestore(r.revisionId)}>Als neue Revision wiederherstellen</Button>
+                <Badge tone="ok">{readOnly ? "Freigegebene Version" : "Aktuelle Version"}</Badge>
+              ) : readOnly ? null : (
+                <Button size="sm" onClick={() => handleRestore(r.revisionId)}>Wiederherstellen</Button>
               )}
             </div>
           ))}
         </div>
       </Card>
 
-      <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} onExport={handleExport} busy={exportBusy} />
+      <ExportDialog open={exportOpen && !readOnly} onClose={() => setExportOpen(false)} onExport={handleExport} busy={exportBusy} />
     </div>
   );
 }

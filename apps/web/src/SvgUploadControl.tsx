@@ -1,4 +1,5 @@
 import React from "react";
+import { issueUserText } from "@funkonext/contracts";
 import { Badge, Button, ParameterField } from "@funkonext/ui/primitives";
 import { apiRequest } from "./api.js";
 
@@ -213,7 +214,7 @@ export function SvgUploadControl({
                 fontSize: 12,
               }}
             >
-              ⚠️ {w.suggestedAction || w.messageKey}
+              ⚠️ {issueUserText(w)}
             </div>
           ))}
 
@@ -230,7 +231,7 @@ export function SvgUploadControl({
                 fontSize: 12,
               }}
             >
-              ✕ {b.suggestedAction || b.messageKey}
+              ✕ {issueUserText(b)}
             </div>
           ))}
 

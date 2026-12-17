@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+import { DEFAULT_PRINTER_PROFILE_ID, PRINTER_CHOICES, PRINTER_PROFILES, printerBedText } from "@funkonext/contracts";
 import type { VirtualCatalogEntry } from "@funkonext/core";
-import { CURATED_VECTOR_ICONS } from "@funkonext/geometry";
+import { CURATED_VECTOR_ICONS, contrastRatio, relativeLuminance } from "@funkonext/geometry";
 import {
   BRICK_BUILDER_MODULE_ID,
   CURATED_BRICK_TEMPLATES,
@@ -61,6 +63,14 @@ function applySafeLabelText(p: Record<string, any>, text: string): void {
   if (!tb) return;
   tb.text = text;
   tb.minFontSizeMm = Math.min(Number(tb.minFontSizeMm) || 4.5, 3.0);
+  if (p.qrBlocks?.length && tb.frame && p.size) {
+    // The text sits right of the code: grow the plate to the right and move the code along, so its quiet zone stays free
+    const delta = Math.max(0, Math.ceil(text.length * 4.4 - tb.frame.widthMm));
+    tb.frame.widthMm += delta;
+    p.size.widthMm += delta;
+    for (const qr of p.qrBlocks) qr.frame.xMm -= delta / 2;
+    return;
+  }
   if (tb.frame && typeof tb.frame.widthMm === "number") {
     const needed = Math.max(tb.frame.widthMm, text.length * 4.4);
     if (needed > tb.frame.widthMm) {
@@ -105,6 +115,72 @@ const PALETTES = [
   { name: "Petrol-Mint", a: "#134E4A", b: "#14B8A6", c: "#F0FDFA" },
   { name: "Creme-Anthrazit", a: "#F1ECE1", b: "#334155", c: "#EA580C" },
 ];
+
+/** Below this luminance ratio a text or motif practically disappears in front of its plate. */
+const MIN_LEGIBLE_CONTRAST = 2;
+/** Dark modules on a light plate with this ratio scan reliably. */
+const MIN_QR_CONTRAST = 4.5;
+
+function pickByContrast(against: string, candidates: string[]): string {
+  return [...candidates].sort((a, b) => contrastRatio(b, against) - contrastRatio(a, against))[0]!;
+}
+
+/** Palettes are combined freely with products, so colours that end up next to each other are checked here once. */
+function ensureLegibleColors(entry: VirtualCatalogEntry): void {
+  const m = entry.parameters.materials as Record<string, string> | undefined;
+  if (!m) return;
+  const swapIfTooClose = (front: string, back: string, spare: string) => {
+    if (contrastRatio(m[front]!, m[back]!) >= MIN_LEGIBLE_CONTRAST) return;
+    m[front] = pickByContrast(m[back]!, contrastRatio(m[spare]!, m[back]!) >= 3 ? [m[spare]!] : ["#0F172A", "#F8FAFC"]);
+  };
+  if (entry.moduleId === "labels") {
+    if ((entry.parameters.qrBlocks as unknown[] | undefined)?.length) {
+      // Phone cameras expect dark modules on a light plate
+      const colors = [m.baseHex!, m.markingHex!, m.holderHex!].sort((a, b) => relativeLuminance(a) - relativeLuminance(b));
+      m.markingHex = colors[0]!;
+      m.baseHex = contrastRatio(colors[0]!, colors[2]!) >= MIN_QR_CONTRAST ? colors[2]! : "#F8FAFC";
+    } else {
+      swapIfTooClose("markingHex", "baseHex", "holderHex");
+    }
+  } else if (entry.moduleId === SWAP_TAGS_MODULE_ID) {
+    swapIfTooClose("textHex", "plateHex", "carrierHex");
+  } else if (entry.moduleId === HINGE_BOX_MODULE_ID) {
+    swapIfTooClose("motifHex", "lidAccentHex", "boxHex");
+  }
+}
+
+/**
+ * Measured sizes of every entry: templateId -> [x, y, z, separately printed bodies].
+ * Written by `npx tsx scripts/measure-catalog.ts`; tests/catalog-library.test.ts fails when geometry and file drift apart.
+ */
+const MEASURED: Record<string, [number, number, number, number]> = (() => {
+  try {
+    return JSON.parse(readFileSync(new URL("./catalog-dimensions.json", import.meta.url), "utf8"));
+  } catch (err) {
+    console.warn("[katalog] catalog-dimensions.json fehlt oder ist beschädigt, es gelten die ungefähren Maße:", err);
+    return {};
+  }
+})();
+
+function applyMeasuredSize(entry: VirtualCatalogEntry): void {
+  const measured = MEASURED[entry.templateId];
+  if (!measured) return;
+  const [x, y, z, bodies] = measured;
+  const mm = (v: number) => String(v).replace(".", ",");
+  const round = entry.approximateDimensionsMm.startsWith("Ø") && bodies === 1 && x === y;
+  const note = /\((?:\d+ Steine|offen)\)$/.exec(entry.approximateDimensionsMm)?.[0] ?? (bodies > 1 ? `(${bodies} Teile)` : "");
+  entry.approximateDimensionsMm = `${round ? `Ø ${mm(x)}` : `${mm(x)} × ${mm(y)}`} × ${mm(z)} mm${note ? ` ${note}` : ""}`;
+
+  if (!("printerProfileId" in entry.parameters)) return;
+  const fits = PRINTER_CHOICES.find(({ id }) => {
+    const [bedX, bedY, height] = PRINTER_PROFILES[id].usableVolumeMm;
+    return z <= height && ((x <= bedX && y <= bedY) || (y <= bedX && x <= bedY));
+  });
+  if (fits && fits.id !== DEFAULT_PRINTER_PROFILE_ID) {
+    entry.parameters.printerProfileId = fits.id;
+    entry.summary = `${entry.summary} Braucht ein Druckbett ab ${printerBedText(fits.id)}.`;
+  }
+}
 
 let cachedLibrary: VirtualCatalogEntry[] | null = null;
 
@@ -560,7 +636,7 @@ function buildSwapTagsCatalog(): VirtualCatalogEntry[] {
       }
       p.labelText = isPad ? "" : labelText;
       p.holeKind = isPad ? "none" : i % 3 === 0 ? "slot" : i % 3 === 1 ? "single_hole" : "dual_hole";
-      p.textVertical = i % 2 === 0;
+      p.textVertical = i % 2 === 0 || labelText.length > 3; // longer words do not fit across the narrow plate
       p.widthMm = isPad ? 30 : 24 + (i % 3) * 4;
       p.lengthMm = isPad ? 50 : 76 + (i % 4) * 6;
       p.materials = { carrierHex: pal.a, plateHex: pal.b, textHex: pal.c };
@@ -712,7 +788,7 @@ function buildStampCraftCatalog(): VirtualCatalogEntry[] {
           moduleVersion: "1.0.0",
           title: `Papier-Prägeordner „${word}“ · ${pat.label} (${cf.label})`,
           summary: `2-teilige Trockenpräge-Klappform inkl. passendem 1:1 2D-Plotter-Schnittbogen (SVG & DXF) für ${cf.label}.`,
-          useCase: "Bambu-Plotter / Cricut / Silhouette: erst plotten, dann blindprägen",
+          useCase: "Schneideplotter wie Cricut oder Silhouette: erst plotten, dann blindprägen",
           category: cat,
           subcategory: "Prägeordner + Plotter",
           approximateDimensionsMm: `${cf.w} × ${cf.h} mm (Karte)`,
@@ -770,7 +846,7 @@ function buildStampCraftCatalog(): VirtualCatalogEntry[] {
         moduleId: STAMP_CRAFT_MODULE_ID,
         moduleVersion: "1.0.0",
         title: `Knete-Klappform „${icon.labelDe}“ (${shapeNames[sh]} · 2-tlg.)`,
-        summary: `Aufklappbare 2-Halbschalen-Knetform mit Print-in-Place-Scharnier und Motiv „${icon.labelDe}“.`,
+        summary: `Aufklappbare 2-Halbschalen-Knetform mit fertigem Scharnier und Motiv „${icon.labelDe}“.`,
         useCase: "Knete, Modelliermasse & Kreativ-Basteln",
         category: cat,
         subcategory: "Knete-Klappform",
@@ -853,13 +929,13 @@ function buildGardenBaristaCatalog(): VirtualCatalogEntry[] {
   }
 
   // 2. Barista Cocoa & Baking Stencils: 26 CC0 icons × 6 real cup/cake diameters = 156 stencils!
-  const cupSizes: Array<{ label: string; d: number; printer: "bambu-a1-mini" | "bambu-p1s" }> = [
-    { label: "Espresso 68 mm", d: 68, printer: "bambu-a1-mini" },
-    { label: "Flat White 82 mm", d: 82, printer: "bambu-a1-mini" },
-    { label: "Cappuccino 92 mm", d: 92, printer: "bambu-a1-mini" },
-    { label: "Latte Macchiato 105 mm", d: 105, printer: "bambu-a1-mini" },
-    { label: "Jumbo-Tasse 120 mm", d: 120, printer: "bambu-a1-mini" },
-    { label: "Kuchen/Torte 165 mm", d: 165, printer: "bambu-a1-mini" },
+  const cupSizes: Array<{ label: string; d: number }> = [
+    { label: "Espresso 68 mm", d: 68 },
+    { label: "Flat White 82 mm", d: 82 },
+    { label: "Cappuccino 92 mm", d: 92 },
+    { label: "Latte Macchiato 105 mm", d: 105 },
+    { label: "Jumbo-Tasse 120 mm", d: 120 },
+    { label: "Kuchen/Torte 165 mm", d: 165 },
   ];
   for (let i = 0; i < CURATED_VECTOR_ICONS.length; i++) {
     const icon = CURATED_VECTOR_ICONS[i]!;
@@ -870,7 +946,6 @@ function buildGardenBaristaCatalog(): VirtualCatalogEntry[] {
       p.iconId = icon.id;
       p.diameterOrWidthMm = cs.d;
       p.lengthOrHeightMm = cs.d;
-      p.printerProfileId = cs.printer;
       p.materials = { primaryHex: pal.a, secondaryHex: pal.b, accentHex: pal.c };
       entries.push({
         slug: `barista-schablone-${slugify(icon.id)}-${cs.d}mm`,
@@ -954,7 +1029,7 @@ function buildHingeBoxesCatalog(): VirtualCatalogEntry[] {
         moduleId: HINGE_BOX_MODULE_ID,
         moduleVersion: "1.0.0",
         title: `${bp.name} „${icon.labelDe}“ (${bp.w} × ${bp.d} mm)`,
-        summary: `Print-in-Place Klappbox (180° flach auf Z=0, 45°-Scharnier) mit Face-Down-Deckelmotiv „${icon.labelDe}“ (${pal.name}).`,
+        summary: `Klappbox mit Deckelmotiv „${icon.labelDe}“ (${pal.name}). Wird aufgeklappt in einem Stück gedruckt, ohne Stützen.`,
         useCase: bp.useCase,
         category: cat,
         subcategory: bp.name,
@@ -1349,7 +1424,7 @@ function buildSportsClubsCatalog(): VirtualCatalogEntry[] {
           moduleId: HINGE_BOX_MODULE_ID,
           moduleVersion: "1.0.0",
           title: `${bName} „${icon.labelDe}“ · ${pal.name}`,
-          summary: `Print-in-Place Klappbox in ${pal.name} mit lizenzfreiem CC0-Wappen/Sportmotiv „${icon.labelDe}“ (Face-Down-Deckel).`,
+          summary: `Klappbox in ${pal.name} mit lizenzfreiem Motiv „${icon.labelDe}“ im Deckel. Wird in einem Stück gedruckt.`,
           useCase: "Vereinsfest, Kabine, Medaillen, Einkaufschips & Fan-Geschenk",
           category: cat,
           subcategory: "Vereins-Klappbox",
@@ -1824,7 +1899,11 @@ function buildDinSignsCatalog(): VirtualCatalogEntry[] {
   // Generate complete ASR A1.3 / DIN EN ISO 7010 inspired library covering ALL 104 original 3D pictograms!
   for (let idx = 0; idx < DIN_PICTOGRAM_SPECS.length; idx++) {
     const spec = DIN_PICTOGRAM_SPECS[idx]!;
-    const cleanName = spec.label.replace(/^[A-Z0-9-]+\s*·\s*/, "");
+    const cleanName = spec.label.replace(/^[A-Z0-9-]+\s*·\s*/, "").replace(/\s*\([^()]*(?:Normcode|eigener Code|ASR A1\.3)\)$/, "");
+    // Addresses keep the code they were published with: links, likes and bookmarks refer to them
+    const addressCode = spec.legacyCodes?.[0] ?? spec.code;
+    const titleCode = spec.code ? `${spec.code} · ` : "";
+    const origin = spec.code ? `${spec.code}, angelehnt an ASR A1.3 / ISO 7010` : "eigenes Symbol ohne Normcode";
 
     if (spec.group === "warning") {
       const variants: Array<{ withCap: boolean; mount: DinSignMounting; tag: string }> = [
@@ -1843,12 +1922,12 @@ function buildDinSignsCatalog(): VirtualCatalogEntry[] {
         p.mountingKind = v.mount;
         p.materials = { plateHex: "#FACC15", borderHex: "#111827", symbolHex: "#111827" };
         entries.push({
-          slug: `din-w-${slugify(spec.code)}-${slugify(spec.id)}-${v.withCap ? "text" : "pur"}-${v.mount}`,
+          slug: `din-w-${slugify(addressCode)}-${slugify(spec.id)}-${v.withCap ? "text" : "pur"}-${v.mount}`,
           templateId: `cat-din-w-${idx}-${v.withCap ? "t" : "p"}-${v.mount}`,
           moduleId: DIN_SIGNS_MODULE_ID,
           moduleVersion: "1.0.0",
-          title: `DIN Warnschild „${cleanName}“ (${spec.code} · ${v.tag})`,
-          summary: `Gelb-schwarzes Warndreieck (${spec.code}, ASR-A1.3-/ISO-7010-inspiriert, eigene CC0-3D-Vektorgrafik) — mehrfarbig als AMS/MMU-3MF druckbar.`,
+          title: `Warnschild „${cleanName}“ (${titleCode}${v.tag})`,
+          summary: `Gelb-schwarzes Warndreieck (${origin}, eigene CC0-3D-Vektorgrafik) — auch mehrfarbig druckbar.`,
           useCase: spec.useCase,
           category: cat,
           subcategory: "DIN Warnschilder",
@@ -1875,12 +1954,12 @@ function buildDinSignsCatalog(): VirtualCatalogEntry[] {
         p.mountingKind = v.mount;
         p.materials = { plateHex: "#F8FAFC", borderHex: "#DC2626", symbolHex: "#111827" };
         entries.push({
-          slug: `din-p-${slugify(spec.code)}-${slugify(spec.id)}-${v.withCap ? "text" : "pur"}-${v.mount}`,
+          slug: `din-p-${slugify(addressCode)}-${slugify(spec.id)}-${v.withCap ? "text" : "pur"}-${v.mount}`,
           templateId: `cat-din-p-${idx}-${v.withCap ? "t" : "p"}-${v.mount}`,
           moduleId: DIN_SIGNS_MODULE_ID,
           moduleVersion: "1.0.0",
-          title: `DIN Verbotsschild „${cleanName}“ (${spec.code} · ${v.tag})`,
-          summary: `Weiß-rot-schwarzes Verbotsschild (${spec.code}, ASR-A1.3-/ISO-7010-inspiriert) mit überlappungsfreiem 45°-Schrägbalken für sauberen Mehrfarb-3MF-Druck.`,
+          title: `Verbotsschild „${cleanName}“ (${titleCode}${v.tag})`,
+          summary: `Weiß-rot-schwarzes Verbotsschild (${origin}) mit überlappungsfreiem 45°-Schrägbalken für sauberen Mehrfarb-3MF-Druck.`,
           useCase: spec.useCase,
           category: cat,
           subcategory: "DIN Verbotsschilder",
@@ -1907,12 +1986,12 @@ function buildDinSignsCatalog(): VirtualCatalogEntry[] {
         p.mountingKind = v.mount;
         p.materials = { plateHex: "#1D4ED8", borderHex: "#F8FAFC", symbolHex: "#F8FAFC" };
         entries.push({
-          slug: `din-m-${slugify(spec.code)}-${slugify(spec.id)}-${v.withCap ? "text" : "pur"}-${v.mount}`,
+          slug: `din-m-${slugify(addressCode)}-${slugify(spec.id)}-${v.withCap ? "text" : "pur"}-${v.mount}`,
           templateId: `cat-din-m-${idx}-${v.withCap ? "t" : "p"}-${v.mount}`,
           moduleId: DIN_SIGNS_MODULE_ID,
           moduleVersion: "1.0.0",
-          title: `DIN Gebotsschild „${cleanName}“ (${spec.code} · ${v.tag})`,
-          summary: `Blau-weißes Gebotsschild (${spec.code}, ASR-A1.3-/ISO-7010-inspiriert) mit erhabenem 3D-Piktogramm für Werkstatt, Garage & Hobbyraum.`,
+          title: `Gebotsschild „${cleanName}“ (${titleCode}${v.tag})`,
+          summary: `Blau-weißes Gebotsschild (${origin}) mit erhabenem 3D-Piktogramm für Werkstatt, Garage & Hobbyraum.`,
           useCase: spec.useCase,
           category: cat,
           subcategory: "DIN Gebotsschilder",
@@ -1941,12 +2020,12 @@ function buildDinSignsCatalog(): VirtualCatalogEntry[] {
         p.mountingKind = fmt.mount;
         p.materials = { plateHex: hex, borderHex: "#F8FAFC", symbolHex: "#F8FAFC" };
         entries.push({
-          slug: `din-ef-${slugify(spec.code)}-${slugify(spec.id)}-${fmt.w}x${fmt.h}-${fmt.mount}`,
+          slug: `din-ef-${slugify(addressCode)}-${slugify(spec.id)}-${fmt.w}x${fmt.h}-${fmt.mount}`,
           templateId: `cat-din-r-${idx}-${fmt.w}-${fmt.mount}`,
           moduleId: DIN_SIGNS_MODULE_ID,
           moduleVersion: "1.0.0",
-          title: `DIN ${isFire ? "Brandschutzschild" : "Rettungsschild"} „${cleanName}“ (${spec.code} · ${fmt.tag})`,
-          summary: `Kontrastreiches ${isFire ? "rot-weißes Brandschutzzeichen" : "grün-weißes Rettungszeichen"} (${spec.code}) im ${fmt.tag} — supportfrei & mehrfarbig.`,
+          title: `${isFire ? "Brandschutzschild" : "Rettungsschild"} „${cleanName}“ (${titleCode}${fmt.tag})`,
+          summary: `Kontrastreiches ${isFire ? "rot-weißes Brandschutzzeichen" : "grün-weißes Rettungszeichen"} (${origin}) im ${fmt.tag} — supportfrei & mehrfarbig.`,
           useCase: spec.useCase,
           category: cat,
           subcategory: "DIN Rettungs- & Brandschutzschilder",
@@ -1970,7 +2049,7 @@ function buildDinSignsCatalog(): VirtualCatalogEntry[] {
         p.mountingKind = pi % 2 === 0 ? "corner_holes" : "none";
         p.materials = { plateHex: pal.plate, borderHex: pal.border, symbolHex: pal.sym };
         entries.push({
-          slug: `hinweis-${slugify(spec.code)}-${slugify(spec.id)}-${slugify(pal.name)}`,
+          slug: `hinweis-${slugify(addressCode)}-${slugify(spec.id)}-${slugify(pal.name)}`,
           templateId: `cat-din-i-${idx}-${pi}`,
           moduleId: DIN_SIGNS_MODULE_ID,
           moduleVersion: "1.0.0",
@@ -2215,7 +2294,7 @@ function buildOrganizerCatalog(): VirtualCatalogEntry[] {
         moduleId: ORGANIZER_MODULE_ID,
         moduleVersion: "1.0.0",
         title: `Skådis Ablagebox „${sh.lbl}“ (${sh.w}×${sh.d} mm · ${pal.name})`,
-        summary: `Einhängbare Lochwand-Box mit 40-mm-Doppelhaken, Kippschutz und erhabener Front-Beschriftung „${sh.lbl}“.`,
+        summary: `Einhängbare Lochwand-Box mit 40-mm-Doppelhaken, Kippschutz und erhabener Front-Beschriftung „${sh.lbl}“. Die Haken brauchen Stützen vom Druckbett.`,
         useCase: "IKEA Skådis Wandregal, Büro & Maker-Arbeitsplatz",
         category: cat,
         subcategory: "Skådis Ablagen",
@@ -2369,5 +2448,9 @@ export function getParametricCatalogLibrary(): VirtualCatalogEntry[] {
     ...buildBrickCatalog(),
     ...buildSportsClubsCatalog(),
   ];
+  for (const entry of cachedLibrary) {
+    ensureLegibleColors(entry);
+    applyMeasuredSize(entry);
+  }
   return cachedLibrary;
 }

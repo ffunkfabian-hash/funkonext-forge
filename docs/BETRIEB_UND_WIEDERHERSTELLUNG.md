@@ -12,12 +12,14 @@
 ## 2. Backup, Restore & Rollback
 - **Datenbank-Backup:** `db.backupTo(targetPath)` führt `PRAGMA wal_checkpoint(TRUNCATE)` aus und erzeugt eine konsistente Sicherung.
 - **Restore:** `ForgeDatabase.restoreFrom(backupPath, targetPath)` stellt die Datenbank wieder her; Kontozustände (`deletion_pending`, `suspended`), Rollenentzüge und widerrufene Freigaben bleiben erhalten (verifiziert in Test `F44`).
-- **Schema-Migrationen:** Geordnet und idempotent über `_migrations` (`001`–`004`). Bei Anwendungs-Rollback bleiben neuere Revisionen über `schemaVersion` geschützt (`CORE.IMPORT_SCHEMA_INVALID` / Schreibschutz statt stiller Datenvernichtung).
+- **Schema-Migrationen:** Geordnet und idempotent über `_migrations` (`001`–`011`). Bei Anwendungs-Rollback bleiben neuere Revisionen über `schemaVersion` geschützt (`CORE.IMPORT_SCHEMA_INVALID` / Schreibschutz statt stiller Datenvernichtung).
+- **Cloud-Sicherung (Supabase):** Nach Änderungen wird spätestens nach 15 Sekunden der aktuelle Stand als `db/funkonext-forge.sqlite` gesichert, dazu je Tag eine Kopie unter `db-history/JJJJ-MM-TT.sqlite` (die letzten 7 Tage). Ist die aktuelle Datei beim Start beschädigt, nimmt der Server die neueste lesbare Tagessicherung.
+- **Startabbruch statt Datenverlust:** Antwortet der Speicher mit einem Fehler oder liegen dort Dateien, aber keine lesbare Datenbank, startet der Server nicht (`CORE.CLOUD_DB_MISSING`). Ein leerer Start würde die Sicherung sonst überschreiben. Nur wer wirklich neu anfangen will, setzt einmalig `FORGE_ALLOW_FRESH_DB=1` und entfernt die Variable danach wieder.
 
 ## 3. Tatsächliche Datenlandkarte
 | Kategorie | Tabellen / Speicher | Sichtbarkeit | Lösch- / Aufbewahrungsregel |
 |---|---|---|---|
-| Konto & Sitzungen | `users`, `sessions`, `auth_tokens` | Eigentümer / zweckgebunden Admin | Bei Kontolöschung Widerruf aller Sitzungen; `deletion_pending` sperrt Zugriff sofort |
+| Konto & Sitzungen | `users`, `sessions`, `auth_tokens` | Eigentümer / zweckgebunden Admin | `deletion_pending` sperrt die Nutzung sofort. 30 Tage nach dem Antrag löscht der Server Konto, Projekte, Dateien, Beiträge und Kommentare endgültig (Prüfung beim Start und alle 6 Stunden); Tagessicherungen älter als 7 Tage entfernt derselbe Wartungslauf (ruht der Server, beim nächsten Start). Eine Sperre durch das Team hält einen laufenden Löschantrag nicht auf. Moderationsentscheidungen bleiben ohne Personenbezug (`deleted-user`). Der letzte Admin wird nie gelöscht |
 | Private Projekte & Assets | `projects`, `project_revisions`, `assets`, privater Objektspeicher | Nur Eigentümer (+ explizite widerrufbare Freigabe) | Nie in öffentlichen Caches (`Cache-Control: private, no-store`), nie in öffentlichen Kollektionen |
 | Private Messprofile & Druckjournal | `reference_objects`, `reference_object_revisions`, `fit_tests`, `print_journal` | Nur Eigentümer | Bei Community-Einreichung entsteht ein bereinigter Mess-Snapshot ohne private Fotos/Notizen/Original-IDs |
 | Community & Moderation | `community_submissions`, `community_posts`, `moderation_cases`, `moderation_decisions`, `community_restrictions`, `moderation_appeals` | Verifizierte Mitglieder / Moderation | Getrennte interne Notizen vs. Autor-/Melder-Nachrichten |

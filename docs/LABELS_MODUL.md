@@ -51,3 +51,15 @@ Gemäß Masterprompt 01 & 02 wurden alle übergreifenden Fähigkeiten zentral im
 2. **Kein SVG-`<text>`-Rendering und keine Raster-Vektorisierung:** SVG-Text muss vor dem Upload in Pfade umgewandelt sein; `<image>` wird bewusst mit klarem Importbericht abgelehnt.
 3. **Einschubhalter-Kontur:** In Version 1 auf `rectangle` und `rounded_rectangle` beschränkt (Einschuböffnung oben `+Y`).
 4. **RTL-/komplexe Ligatur-Skripte (Arabisch/Hebräisch):** Die aktuelle `opentype.js`-Shaping-Strecke deckt lateinische Schriften inkl. Umlauten, Akzenten und kombinierenden NFC-Zeichen ab; komplexe BiDi-Formung ist als Ausbaupunkt markiert.
+
+## 5. Prüfungen und Verhalten der Generatoren
+
+- **3MF:** Farbkörper, deren Begrenzungsboxen sich berühren, bilden ein Druckobjekt mit mehreren Bestandteilen (`groupTouchingParts`). Getrennte Teile hält der Generator auf mindestens einer Achse 0,1 mm auseinander.
+- **Baugruppenprüfung** (`validatePartAssembly`, nur in den Qualitäten `standard` und `export`, nicht in der Vorschau): meldet überschnittene Farbkörper, schwebende Teile und lose Bruchstücke als Warnung.
+- **Begrenzte Eingaben:** Die Grenzen stehen in `packages/contracts/src/platform-foundation.ts` und gelten für Oberfläche und Generator. Weicht der verwendete Wert von der Eingabe ab, erscheint `…PARAMETER_CLAMPED` oder, bei Klappbox, Wechselschild, Stempel und Klemmbaustein, eine Bereichssperre. Unlesbare Zahlen („abc“, „1.000,5“) meldet `…PARAMETER_UNREADABLE` bzw. `…PARAMETER_CLAMPED`; gebaut wird dann mit dem Standardwert.
+- **Text:** passt er auch in kleinster Schrift nicht, sperrt `…TEXT_OVERFLOW` den Export.
+- **Piktogramm-Codes:** E001 ist Notausgang links, E002 rechts (ISO 7010). Frühere Versionen hatten beide vertauscht, deshalb warnt der CSV-Import mit `SIGN.CSV_CODE_REASSIGNED`. Andere frühere Codes (`legacyCodes`) gelten weiter.
+- **Katalogmaße:** `apps/api/src/catalog-dimensions.json` enthält die gemessenen Maße aller Einträge. Nach jeder Änderung an einem Generator oder am Katalog neu erzeugen: `npx tsx scripts/measure-catalog.ts` (etwa 2,5 Minuten). `tests/catalog-library.test.ts` schlägt fehl, wenn Maß und Geometrie auseinanderlaufen.
+- **Skådis-Ablage:** Die Haken brauchen im Slicer Stützen, alle anderen Organizer drucken ohne.
+- **Klappbox:** Die Scharnierachse liegt auf halber Höhe von Boden plus Deckel. Arme oberhalb des eigenen Randes müssen im Spalt bleiben, sonst schließt die Box nicht. `tests/catalog-library.test.ts` klappt jede Form in mehreren Größen rechnerisch zu. `BOX.SNAP_FINGER_STRESS` warnt, wenn sich der Verschlussfinger rechnerisch um mehr als 2,5 % dehnt, `BOX.SNAP_FINGER_WEAK`, wenn er bei sehr hohem Deckel kaum hält. Ein Scharnierglied ist höchstens 10 mm lang, weil der Bolzen darin frei überbrückt gedruckt wird; breite Boxen bekommen deshalb mehr Glieder. An den runden Gelenkgliedern gibt es kleine Überhänge über 45°, die ohne Stützen gedruckt werden.
+- **Schablonen:** Innenteile werden mit 1,4 mm breiten Stegen gehalten. Geht das nicht, sperrt `CRAFT.STENCIL_LOOSE_ISLANDS` den Export.

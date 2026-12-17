@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { strToU8, zipSync } from "fflate";
+import { Zip, ZipDeflate, strToU8, zipSync } from "fflate";
 import type {
   AssetReference,
   DependencyManifest,
@@ -34,6 +34,7 @@ import {
 } from "@funkonext/geometry";
 import type { ForgeDatabase } from "./db.js";
 import { extractTextFromSvgBytes, extractUserTextFromParameters, type SafetyService } from "./content-guard.js";
+import { assertBatchSize } from "./csv.js";
 import type { AuthActor, PolicyService } from "./policy.js";
 import type { ModuleRegistry } from "./registry.js";
 import { sha256Hex, validateUploadedAsset, type ObjectStore } from "./storage.js";
@@ -45,6 +46,12 @@ function emitEvent(db: ForgeDatabase, eventType: string, aggregateId: string, pa
        VALUES (?, ?, ?, ?, ?, ?)`
     )
     .run(randomUUID(), eventType, CORE_CONTRACT_VERSION, aggregateId, JSON.stringify(payload), new Date().toISOString());
+}
+
+function revisionNotFound() {
+  const err = new Error("CORE.REVISION_NOT_FOUND: Diese Projektversion existiert nicht oder ist nicht für dich freigegeben.");
+  (err as Error & { statusCode?: number }).statusCode = 404;
+  return err;
 }
 
 export class AssetService {
@@ -843,7 +850,7 @@ export class ProjectService {
 
     const currentCounter = Number(project.revision_counter);
     if (currentCounter !== input.expectedRevisionCounter) {
-      const currentRev = this.getRevisionRow(String(project.current_revision_id));
+      const currentRev = this.getRevisionRow(projectId, String(project.current_revision_id));
       const err = new Error(
         `CORE.REVISION_CONFLICT: Speicherkonflikt erkannt (erwartet Stand ${input.expectedRevisionCounter}, aktuell ${currentCounter}). Beide Stände bleiben erhalten.`
       );
@@ -856,7 +863,7 @@ export class ProjectService {
       throw err;
     }
 
-    const parentRev = this.getRevisionRow(String(project.current_revision_id));
+    const parentRev = this.getRevisionRow(projectId, String(project.current_revision_id));
     const targetVersion = input.moduleVersion ?? parentRev.moduleVersion;
     const impl = this.registry.get(String(project.module_id), targetVersion);
     if (!impl) throw new Error(`CORE.ENGINE_UNAVAILABLE: Modul ${project.module_id}@${targetVersion} nicht verfügbar.`);
@@ -956,8 +963,7 @@ export class ProjectService {
     if (!project) throw new Error("CORE.PROJECT_NOT_FOUND");
     this.policy.assert(actor, "project.write.own", { ownerId: String(project.owner_id), resourceId: projectId });
 
-    const historical = this.getRevisionRow(targetRevisionId);
-    if (historical.projectId !== projectId) throw new Error("CORE.REVISION_MISMATCH");
+    const historical = this.getRevisionRow(projectId, targetRevisionId);
 
     return this.saveRevision(actor, projectId, {
       expectedRevisionCounter: Number(project.revision_counter),
@@ -1024,13 +1030,15 @@ export class ProjectService {
     });
 
     const isOwner = String(project.owner_id) === actor.userId;
+    // Share recipients only ever see the revisions that were shared with them, never the owner's newer work.
+    const sharedIds = isOwner ? [] : this.policy.listSharedRevisionIds(actor, projectId, opts.revisionId, opts.shareCode);
+    const allRevRows = this.db.db
+      .prepare("SELECT * FROM project_revisions WHERE project_id = ? ORDER BY revision_number DESC")
+      .all(projectId) as Array<Record<string, unknown>>;
     const revRows = isOwner
-      ? (this.db.db
-          .prepare("SELECT * FROM project_revisions WHERE project_id = ? ORDER BY revision_number DESC")
-          .all(projectId) as Array<Record<string, unknown>>)
-      : (this.db.db
-          .prepare("SELECT * FROM project_revisions WHERE project_id = ? AND revision_id = ?")
-          .all(projectId, opts.revisionId || String(project.current_revision_id)) as Array<Record<string, unknown>>);
+      ? allRevRows
+      : sharedIds.flatMap((id) => allRevRows.filter((row) => String(row.revision_id) === id));
+    if (revRows.length === 0) throw revisionNotFound();
 
     return {
       id: String(project.id),
@@ -1040,8 +1048,8 @@ export class ProjectService {
       folder: String(project.folder),
       tags: JSON.parse(String(project.tags_json)) as string[],
       favorite: Boolean(project.favorite),
-      currentRevisionId: String(project.current_revision_id),
-      revisionCounter: Number(project.revision_counter),
+      currentRevisionId: isOwner ? String(project.current_revision_id) : String(revRows[0]!.revision_id),
+      revisionCounter: isOwner ? Number(project.revision_counter) : Number(revRows[0]!.revision_number),
       archivedAt: project.archived_at ? String(project.archived_at) : null,
       trashedAt: project.trashed_at ? String(project.trashed_at) : null,
       revisions: revRows.map((row) => this.mapRevisionRow(row)),
@@ -1056,6 +1064,7 @@ export class ProjectService {
     const project = this.db.db.prepare("SELECT * FROM projects WHERE id = ?").get(projectId) as Record<string, unknown> | undefined;
     if (!project) throw new Error("CORE.PROJECT_NOT_FOUND");
     this.policy.assert(actor, "project.write.own", { ownerId: String(project.owner_id), resourceId: projectId });
+    this.safety?.checkAndLog(actor, "project_save", [patch.title, patch.folder, ...(patch.tags ?? [])], { targetId: projectId });
     const now = new Date().toISOString();
     this.db.db
       .prepare(
@@ -1270,7 +1279,7 @@ export class ProjectService {
     this.policy.assert(actor, "share.manage.own", { ownerId: project.owner_id });
     const id = randomUUID();
     const shareCode = `FF-${randomBytes(5).toString("hex").toUpperCase()}`;
-    const revId = input.revisionId || project.current_revision_id;
+    const revId = this.getRevisionRow(projectId, input.revisionId || project.current_revision_id).revisionId;
     const now = new Date().toISOString();
     this.db.db
       .prepare(
@@ -1326,11 +1335,28 @@ export class ProjectService {
     }));
   }
 
-  public getRevisionRow(revisionId: string): ProjectRevision & { dependencyManifest: DependencyManifest; inputDigest: string } {
-    const row = this.db.db.prepare("SELECT * FROM project_revisions WHERE revision_id = ?").get(revisionId) as
-      | Record<string, unknown>
-      | undefined;
-    if (!row) throw new Error("CORE.REVISION_NOT_FOUND");
+  /**
+   * Picks a revision out of a project returned by `getProject`. Use this for any revision ID that comes from a
+   * client: it accepts only revisions the actor was allowed to see there.
+   */
+  public getAccessibleRevision(
+    project: { id: string; currentRevisionId: string; revisions: ReadonlyArray<{ revisionId: string }> },
+    requestedRevisionId?: string
+  ) {
+    const revisionId = requestedRevisionId || project.currentRevisionId;
+    if (!project.revisions.some((r) => r.revisionId === revisionId)) throw revisionNotFound();
+    return this.getRevisionRow(project.id, revisionId);
+  }
+
+  /** Loads a revision of exactly this project. Performs no permission check of its own. */
+  public getRevisionRow(
+    projectId: string,
+    revisionId: string
+  ): ProjectRevision & { dependencyManifest: DependencyManifest; inputDigest: string } {
+    const row = this.db.db
+      .prepare("SELECT * FROM project_revisions WHERE revision_id = ? AND project_id = ?")
+      .get(revisionId, projectId) as Record<string, unknown> | undefined;
+    if (!row) throw revisionNotFound();
     return {
       ...this.mapRevisionRow(row),
       dependencyManifest: JSON.parse(String(row.dependency_manifest_json)),
@@ -1395,8 +1421,8 @@ export class ExportService {
       }
     }
 
-    const revId = input.revisionId || proj.currentRevisionId;
-    const rev = this.projects.getRevisionRow(revId);
+    const rev = this.projects.getAccessibleRevision(proj, input.revisionId);
+    const revId = rev.revisionId;
     const impl = this.registry.get(rev.moduleId, rev.moduleVersion);
 
     // F24: Never silently export an old revision with a different engine!
@@ -1666,8 +1692,8 @@ export class FitTestService {
       resolvedVariants.push({ ...v, resolvedTargetMm: applied.effectiveValueMm });
     }
 
-    const basisRevId = input.basisRevisionId || proj.currentRevisionId;
-    const rev = this.projects.getRevisionRow(basisRevId);
+    const rev = this.projects.getAccessibleRevision(proj, input.basisRevisionId);
+    const basisRevId = rev.revisionId;
     const geo = await this.geometry.execute({
       revisionId: basisRevId,
       actorUserId: actor.userId ?? undefined,
@@ -1755,7 +1781,7 @@ export class FitTestService {
 
     const applied = applyFitDeltaToFitDefinition(fitDef, chosen.delta, { allowExplicitBasisConversion: false });
     const proj = this.projects.getProject(actor, String(row.project_id));
-    const currentRev = this.projects.getRevisionRow(proj.currentRevisionId);
+    const currentRev = this.projects.getAccessibleRevision(proj);
 
     const nextParams = structuredClone(currentRev.parameters);
     const pointer = chosen.delta.parameterPath;
@@ -1830,32 +1856,113 @@ export class FitTestService {
   }
 }
 
+export interface BatchInput {
+  projectId: string;
+  baseRevisionId?: string;
+  title: string;
+  format: "stl" | "3mf";
+  variants: Array<{ itemId: string; filename: string; parameterOverrides: Record<string, unknown> }>;
+}
+
+/** The finished archive is held in memory, so it has to leave room in a 512 MB instance. */
+const MAX_BATCH_ZIP_BYTES = 60 * 1024 * 1024;
+
+/** Compresses file by file, so only the packed data of a batch stays in memory. */
+class StreamingZip {
+  private readonly chunks: Uint8Array[] = [];
+  private size = 0;
+  private readonly names = new Set<string>();
+  private readonly zip: Zip;
+
+  constructor(private readonly maxBytes: number) {
+    this.zip = new Zip((err, chunk) => {
+      if (err) throw err;
+      this.chunks.push(chunk);
+      this.size += chunk.byteLength;
+    });
+  }
+
+  /** Returns `name`, or a numbered variant if the folder already holds a file of that name. */
+  public freeName(folder: string, name: string): string {
+    const dot = name.lastIndexOf(".");
+    const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+    let candidate = name;
+    for (let n = 2; this.names.has(`${folder}${candidate}`.toLowerCase()); n++) candidate = `${stem}_${n}${ext}`;
+    return candidate;
+  }
+
+  public add(name: string, bytes: Uint8Array): void {
+    this.names.add(name.toLowerCase());
+    const entry = new ZipDeflate(name, { level: 6 });
+    this.zip.add(entry);
+    entry.push(bytes, true);
+    if (this.size > this.maxBytes) {
+      throw new Error(
+        `CORE.BATCH_TOO_LARGE: Das fertige Archiv wäre größer als ${Math.round(this.maxBytes / 1048576)} MB. Bitte teile die Serie auf.`
+      );
+    }
+  }
+
+  public finish(): Uint8Array {
+    this.zip.end();
+    const out = new Uint8Array(this.size);
+    let offset = 0;
+    for (const chunk of this.chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return out;
+  }
+}
+
+/** Batches share one queue; beyond this many, requests would wait longer than a browser does. */
+const MAX_OPEN_BATCHES = 4;
+
 export class BatchService {
   constructor(
     private readonly db: ForgeDatabase,
     private readonly policy: PolicyService,
     private readonly projects: ProjectService,
     private readonly geometry: GeometryService,
-    private readonly store: ObjectStore
+    private readonly store: ObjectStore,
+    private readonly safety?: SafetyService
   ) {}
+
+  private readonly runningFor = new Set<string>();
+  private queue: Promise<unknown> = Promise.resolve();
 
   /**
    * Runs a batch of variants; partial errors are isolated per item while valid items succeed & export cleanly (Section 11, F26).
+   * Batches run one after the other, one per member, and hand control back between items so the API stays responsive.
    */
-  public async runBatch(
-    actor: AuthActor,
-    input: {
-      projectId: string;
-      baseRevisionId?: string;
-      title: string;
-      format: "stl" | "3mf";
-      variants: Array<{ itemId: string; filename: string; parameterOverrides: Record<string, unknown> }>;
+  public async runBatch(actor: AuthActor, input: BatchInput) {
+    const userId = actor.userId ?? "";
+    assertBatchSize(Array.isArray(input.variants) ? input.variants.length : 0);
+    if (this.runningFor.has(userId)) {
+      const err = new Error("CORE.BATCH_BUSY: Es läuft bereits eine Serie von dir. Bitte warte, bis sie fertig ist.");
+      (err as Error & { statusCode?: number }).statusCode = 429;
+      throw err;
     }
-  ) {
+    if (this.runningFor.size >= MAX_OPEN_BATCHES) {
+      const err = new Error("CORE.BATCH_BUSY: Gerade laufen schon mehrere Serien. Bitte versuche es in ein paar Minuten erneut.");
+      (err as Error & { statusCode?: number }).statusCode = 429;
+      throw err;
+    }
+    this.runningFor.add(userId);
+    const job = this.queue.then(() => this.processBatch(actor, input));
+    this.queue = job.catch(() => {});
+    try {
+      return await job;
+    } finally {
+      this.runningFor.delete(userId);
+    }
+  }
+
+  private async processBatch(actor: AuthActor, input: BatchInput) {
     const proj = this.projects.getProject(actor, input.projectId);
     this.policy.assert(actor, "batches.manage.own", { ownerId: proj.ownerId });
-    const baseRevId = input.baseRevisionId || proj.currentRevisionId;
-    const baseRev = this.projects.getRevisionRow(baseRevId);
+    const baseRev = this.projects.getAccessibleRevision(proj, input.baseRevisionId);
+    const baseRevId = baseRev.revisionId;
 
     const batchId = randomUUID();
     const now = new Date().toISOString();
@@ -1866,10 +1973,30 @@ export class BatchService {
       issues?: StructuredIssue[];
       sha256?: string;
     }> = [];
-    const files: Record<string, Uint8Array> = {};
+    const zip = new StreamingZip(MAX_BATCH_ZIP_BYTES);
+    let previous: { key: string; bytes: Uint8Array; sha256: string } = { key: "", bytes: new Uint8Array(), sha256: "" };
 
     for (const v of input.variants) {
+      await new Promise((resolve) => setImmediate(resolve));
       const mergedParams = { ...baseRev.parameters, ...v.parameterOverrides };
+      const safeFile = zip.freeName("items/", v.filename.replace(/[^a-zA-Z0-9._-]/g, "_"));
+
+      // Copies of one row follow each other and need to be built only once
+      const key = JSON.stringify(mergedParams);
+      if (previous.key === key) {
+        zip.add(`items/${safeFile}`, previous.bytes);
+        itemResults.push({ itemId: v.itemId, filename: safeFile, status: "succeeded", sha256: previous.sha256 });
+        continue;
+      }
+      try {
+        this.safety?.checkAndLog(actor, "csv_batch", extractUserTextFromParameters(mergedParams), { targetId: input.projectId });
+      } catch (err) {
+        const issues = (err as { issues?: StructuredIssue[] }).issues;
+        if (!issues) throw err;
+        itemResults.push({ itemId: v.itemId, filename: v.filename, status: "failed", issues });
+        continue;
+      }
+
       const geo = await this.geometry.execute({
         requestId: `batch-${batchId}-${v.itemId}`,
         revisionId: baseRevId,
@@ -1896,14 +2023,9 @@ export class BatchService {
             })
           : exportBinaryStl(geo.parts, `Funkonext Batch ${v.itemId}`);
 
-      const safeFile = v.filename.replace(/[^a-zA-Z0-9._-]/g, "_");
-      files[`items/${safeFile}`] = bytes;
-      itemResults.push({
-        itemId: v.itemId,
-        filename: safeFile,
-        status: "succeeded",
-        sha256: sha256Hex(bytes),
-      });
+      previous = { key, bytes, sha256: sha256Hex(bytes) };
+      zip.add(`items/${safeFile}`, bytes);
+      itemResults.push({ itemId: v.itemId, filename: safeFile, status: "succeeded", sha256: previous.sha256 });
     }
 
     const succeededCount = itemResults.filter((r) => r.status === "succeeded").length;
@@ -1919,9 +2041,8 @@ export class BatchService {
       items: itemResults,
       createdAt: now,
     };
-    files["batch-manifest.json"] = strToU8(JSON.stringify(manifest, null, 2));
-
-    const zipBytes = zipSync(files, { level: 6 });
+    zip.add("batch-manifest.json", strToU8(JSON.stringify(manifest, null, 2)));
+    const zipBytes = zip.finish();
     const stored = this.store.available ? this.store.put("batches", zipBytes) : null;
     const status: JobState = succeededCount > 0 ? "succeeded" : "failed";
 

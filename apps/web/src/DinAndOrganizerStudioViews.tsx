@@ -1,7 +1,10 @@
 import React from "react";
+import { DIN_SIGN_PARAMETER_BOUNDS, ORGANIZER_PARAMETER_BOUNDS, issueUserText } from "@funkonext/contracts";
+import { NumberField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import type { GeometryResult } from "@funkonext/contracts";
 import { Badge, Button, Card, DataTable, ParameterField } from "@funkonext/ui/primitives";
 import { apiRequest } from "./api.js";
+import { PrinterMaterialPicker } from "./PrinterMaterialPicker.js";
 import { SvgUploadControl } from "./SvgUploadControl.js";
 
 const DIN_KIND_LABELS: Record<string, string> = {
@@ -23,11 +26,11 @@ interface DinPictogramOption {
 }
 
 const DIN_PICTOGRAM_GROUP_TITLES: Record<DinPictogramOption["group"], string> = {
-  warning: "⚠️ Warnzeichen (W001–W029)",
-  prohibition: "🚫 Verbotszeichen (P001–P031)",
-  mandatory: "🔵 Gebotszeichen (M001–M025)",
+  warning: "⚠️ Warnzeichen (W)",
+  prohibition: "🚫 Verbotszeichen (P)",
+  mandatory: "🔵 Gebotszeichen (M)",
   rescue: "🟢 Rettungs- & Brandschutzzeichen (E / F)",
-  info: "ℹ️ Hinweisschilder & Alltag (H001–H011)",
+  info: "ℹ️ Hinweisschilder & Alltag",
 };
 
 const FALLBACK_DIN_PICTOGRAMS: DinPictogramOption[] = [
@@ -36,7 +39,7 @@ const FALLBACK_DIN_PICTOGRAMS: DinPictogramOption[] = [
   { id: "laser", code: "W004", label: "W004 · Warnung vor Laserstrahl", caption: "LASERSTRAHL", sub: "SCHUTZBRILLE PFLICHT", group: "warning" },
   { id: "exclamation", code: "W001", label: "W001 · Allgemeines Warnzeichen (!)", caption: "ACHTUNG GEFAHR", sub: "VORSICHT", group: "warning" },
   { id: "no_smoking", code: "P002", label: "P002 · Rauchen verboten", caption: "RAUCHEN VERBOTEN", sub: "NICHTRAUCHERZONE", group: "prohibition" },
-  { id: "no_entry", code: "P006", label: "P006 · Zutritt für Unbefugte verboten", caption: "ZUTRITT VERBOTEN", sub: "NUR FÜR BEFUGTE", group: "prohibition" },
+  { id: "no_entry", code: "D-P006", label: "D-P006 · Zutritt für Unbefugte verboten", caption: "ZUTRITT VERBOTEN", sub: "NUR FÜR BEFUGTE", group: "prohibition" },
   { id: "goggles", code: "M004", label: "M004 · Augenschutz benutzen", caption: "SCHUTZBRILLE", sub: "TRAGEN PFLICHT", group: "mandatory" },
   { id: "first_aid", code: "E003", label: "E003 · Erste Hilfe", caption: "ERSTE HILFE", sub: "VERBANDKASTEN", group: "rescue" },
   { id: "fire_extinguisher", code: "F001", label: "F001 · Feuerlöschgerät", caption: "FEUERLÖSCHER", sub: "FREIHALTEN", group: "rescue", rescueColorHex: "#DC2626" },
@@ -117,12 +120,12 @@ export function DinSignsCreateView({
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
         <div>
           <Badge tone="ok">⚠️ ASR A1.3 / ISO 7010 · 104 3D-Piktogramme · Mehrfarb-3MF</Badge>
-          <h1 style={{ margin: "6px 0 4px" }}>DIN-, Gefahren- &amp; Hinweisschilder</h1>
+          <h1 style={{ margin: "6px 0 4px" }}>Warn- und Hinweisschilder</h1>
           <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
-            Komplette 104-Zeichen-Bibliothek: Warnzeichen (W), Verbote (P), Gebote (M), Rettung &amp; Brandschutz (E/F) sowie Alltagshinweise (H) als eigene CC0-3D-Vektorgrafiken.
+            104 Zeichen zur Auswahl: Warnung, Verbot, Gebot, Rettung, Brandschutz und Hinweise für den Alltag.
           </p>
         </div>
-        <Button size="sm" onClick={onBack}>← Zur Übersicht</Button>
+        <Button size="sm" title="Zurück zu Mein Studio" onClick={onBack}>← Zurück</Button>
       </div>
 
       <div className="fnx-filter-bar">
@@ -143,7 +146,7 @@ export function DinSignsCreateView({
           <article key={tpl.templateId} className="fnx-tile fnx-card--interactive">
             <div className="fnx-tile-media" onClick={() => startTemplate(tpl)}>
               <img
-                src={`/api/v1/studio/templates/${encodeURIComponent(tpl.slug)}/thumbnail.png?v=v5`}
+                src={resolveThumbnailUrl(tpl, "studio")}
                 alt={`3D-Vorschau: ${tpl.title}`}
                 loading="lazy"
               />
@@ -159,7 +162,7 @@ export function DinSignsCreateView({
               <p className="fnx-tile-desc">{tpl.summary}</p>
               <div className="fnx-tile-footer">
                 <Button size="sm" variant="primary" disabled={busyId === tpl.templateId} onClick={() => startTemplate(tpl)}>
-                  {busyId === tpl.templateId ? "Starte …" : "Schild im Studio öffnen →"}
+                  {busyId === tpl.templateId ? "Wird angelegt …" : "Vorlage anpassen →"}
                 </Button>
               </div>
             </div>
@@ -197,10 +200,6 @@ export function DinSignsParameterPanel({
 
   const set = (patch: Record<string, unknown>) => onChange({ ...params, ...patch });
   const setMat = (k: string, v: string) => onChange({ ...params, materials: { ...(params.materials || {}), [k]: v } });
-  const num = (raw: string, fb: number) => {
-    const n = Number(raw.replace(",", "."));
-    return Number.isFinite(n) ? n : fb;
-  };
 
   const q = pictoQuery.trim().toLowerCase();
   const filteredPictos = q
@@ -243,10 +242,12 @@ export function DinSignsParameterPanel({
       const nextMaterials = spec.rescueColorHex
         ? { ...basePreset, plateHex: spec.rescueColorHex }
         : { ...basePreset };
+      const isPortrait = spec.group === "warning" || spec.group === "prohibition" || spec.group === "mandatory";
       set({
         pictogram: nextId,
         signKind: spec.group,
         materials: nextMaterials,
+        ...(isPortrait && Number(params.widthMm || 92) > 116 ? { widthMm: 96 } : {}),
         customSvg: "",
         customSvgName: "",
       });
@@ -257,6 +258,13 @@ export function DinSignsParameterPanel({
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
+      <PrinterMaterialPicker
+        printerProfileId={params.printerProfileId}
+        materialId={params.materialId}
+        onPrinterChange={(v) => set({ printerProfileId: v })}
+        onMaterialChange={(v) => set({ materialId: v })}
+      />
+
       <ParameterField id="din-kind" label="Schild-Art (DIN / ISO 7010)">
         <select
           id="din-kind"
@@ -264,7 +272,12 @@ export function DinSignsParameterPanel({
           value={params.signKind || "warning"}
           onChange={(e) => {
             const nextKind = e.target.value;
-            set({ signKind: nextKind, materials: DIN_COLOR_PRESETS[nextKind] || params.materials });
+            const isPortrait = nextKind === "warning" || nextKind === "prohibition" || nextKind === "mandatory";
+            set({
+              signKind: nextKind,
+              materials: DIN_COLOR_PRESETS[nextKind] || params.materials,
+              ...(isPortrait && Number(params.widthMm || 92) > 116 ? { widthMm: 96 } : {}),
+            });
           }}
         >
           {Object.entries(DIN_KIND_LABELS).map(([k, label]) => (
@@ -480,42 +493,64 @@ export function DinSignsParameterPanel({
 
       <div className="fnx-grid fnx-grid-2">
         <ParameterField id="din-w" label="Breite / Ø (mm)">
-          <input id="din-w" className="fnx-input" type="number" min={45} max={220} step={2} value={params.widthMm ?? 92} onChange={(e) => set({ widthMm: num(e.target.value, 92) })} />
+          <NumberField id="din-w" {...DIN_SIGN_PARAMETER_BOUNDS.widthMm} unit="mm" value={params.widthMm ?? 92} onValue={(v) => set({ widthMm: v })} />
         </ParameterField>
         {(params.signKind === "rescue" || params.signKind === "info") && (
           <ParameterField id="din-h" label="Höhe (mm)">
-            <input id="din-h" className="fnx-input" type="number" min={36} max={220} step={2} value={params.heightMm ?? 64} onChange={(e) => set({ heightMm: num(e.target.value, 64) })} />
+            <NumberField id="din-h" {...DIN_SIGN_PARAMETER_BOUNDS.heightMm} unit="mm" value={params.heightMm ?? 64} onValue={(v) => set({ heightMm: v })} />
           </ParameterField>
         )}
       </div>
 
       <div className="fnx-grid fnx-grid-2">
         <ParameterField id="din-pt" label="Plattenstärke (mm)">
-          <input id="din-pt" className="fnx-input" type="number" min={1.6} max={8} step={0.2} value={params.plateThicknessMm ?? 2.6} onChange={(e) => set({ plateThicknessMm: num(e.target.value, 2.6) })} />
+          <NumberField id="din-pt" {...DIN_SIGN_PARAMETER_BOUNDS.plateThicknessMm} unit="mm" value={params.plateThicknessMm ?? 2.6} onValue={(v) => set({ plateThicknessMm: v })} />
         </ParameterField>
         <ParameterField id="din-rh" label="Reliefhöhe (mm)">
-          <input id="din-rh" className="fnx-input" type="number" min={0.4} max={2.5} step={0.2} value={params.reliefHeightMm ?? 0.8} onChange={(e) => set({ reliefHeightMm: num(e.target.value, 0.8) })} />
+          <NumberField id="din-rh" {...DIN_SIGN_PARAMETER_BOUNDS.reliefHeightMm} unit="mm" value={params.reliefHeightMm ?? 0.8} onValue={(v) => set({ reliefHeightMm: v })} />
         </ParameterField>
       </div>
 
       <ParameterField id="din-mount" label="Befestigung">
         <select id="din-mount" className="fnx-select" value={params.mountingKind || "corner_holes"} onChange={(e) => set({ mountingKind: e.target.value })}>
-          <option value="corner_holes">Schraublöcher (M4 in Ecken)</option>
-          <option value="magnet_pockets">Magnettaschen (Rückseite 6×2 mm)</option>
-          <option value="hanging_top">Aufhängeloch oben</option>
+          <option value="corner_holes">Schraublöcher (sauber frei vom Rahmen)</option>
+          <option value="magnet_pockets">Magnettaschen (Rückseite)</option>
+          <option value="hanging_top">Angeformte Aufhängelasche oben</option>
           <option value="none">Glatte Rückseite (Klebeband)</option>
         </select>
       </ParameterField>
 
+      {(params.mountingKind === "corner_holes" || params.mountingKind === "hanging_top" || !params.mountingKind) && (
+        <div style={{ display: "grid", gap: 8 }}>
+          <ParameterField id="din-hole-d" label="Bohrungs-Ø (mm · z. B. 3,2 M3 · 4,2 M4 · 5,2 M5)">
+            <NumberField id="din-hole-d" {...DIN_SIGN_PARAMETER_BOUNDS.holeDiameterMm} unit="mm" value={params.holeDiameterMm ?? 4.0} onValue={(v) => set({ holeDiameterMm: v })} />
+          </ParameterField>
+          <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
+            <input
+              type="checkbox"
+              checked={Boolean(params.countersinkHoles)}
+              onChange={(e) => set({ countersinkHoles: e.target.checked })}
+            />
+            90°-Senkbohrung (für bündige Senkkopfschrauben)
+          </label>
+        </div>
+      )}
+
+      {params.mountingKind === "magnet_pockets" && (
+        <ParameterField id="din-mag-d" label="Magnet-Ø (mm · inkl. +0,2 mm Spiel)">
+          <NumberField id="din-mag-d" {...DIN_SIGN_PARAMETER_BOUNDS.magnetDiameterMm} unit="mm" value={params.magnetDiameterMm ?? 6.2} onValue={(v) => set({ magnetDiameterMm: v })} />
+        </ParameterField>
+      )}
+
       <div className="fnx-grid fnx-grid-3">
         <ParameterField id="din-c1" label="Grundplatte">
-          <input id="din-c1" type="color" style={{ width: "100%", height: 38 }} value={params.materials?.plateHex || "#FACC15"} onChange={(e) => setMat("plateHex", e.target.value)} />
+          <input id="din-c1" type="color" style={{ width: "100%", height: 40 }} value={params.materials?.plateHex || "#FACC15"} onChange={(e) => setMat("plateHex", e.target.value)} />
         </ParameterField>
         <ParameterField id="din-c2" label="Rahmen / Ring">
-          <input id="din-c2" type="color" style={{ width: "100%", height: 38 }} value={params.materials?.borderHex || "#111827"} onChange={(e) => setMat("borderHex", e.target.value)} />
+          <input id="din-c2" type="color" style={{ width: "100%", height: 40 }} value={params.materials?.borderHex || "#111827"} onChange={(e) => setMat("borderHex", e.target.value)} />
         </ParameterField>
         <ParameterField id="din-c3" label="Symbol & Text">
-          <input id="din-c3" type="color" style={{ width: "100%", height: 38 }} value={params.materials?.symbolHex || "#111827"} onChange={(e) => setMat("symbolHex", e.target.value)} />
+          <input id="din-c3" type="color" style={{ width: "100%", height: 40 }} value={params.materials?.symbolHex || "#111827"} onChange={(e) => setMat("symbolHex", e.target.value)} />
         </ParameterField>
       </div>
     </div>
@@ -585,10 +620,10 @@ export function OrganizerCreateView({
           <Badge tone="ok">📐 Gridfinity 42 mm · IKEA Skådis · Kabel- &amp; Kisten-Clips</Badge>
           <h1 style={{ margin: "6px 0 4px" }}>Ordnung, Gridfinity, Skådis &amp; Kabel</h1>
           <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
-            Maßgeschneiderte Gridfinity-Boxen &amp; Grundplatten, liegend druckbare Skådis-Haken &amp; Ablagen, Kabel-Kämme, Kabel-Markierer und Eurobox-Clips.
+            Gridfinity-Boxen und Grundplatten, Haken und Ablagen für Skådis-Lochwände, Kabelhalter und Etikettenclips für Kisten.
           </p>
         </div>
-        <Button size="sm" onClick={onBack}>← Zur Übersicht</Button>
+        <Button size="sm" title="Zurück zu Mein Studio" onClick={onBack}>← Zurück</Button>
       </div>
 
       <div className="fnx-filter-bar">
@@ -609,7 +644,7 @@ export function OrganizerCreateView({
           <article key={tpl.templateId} className="fnx-tile fnx-card--interactive">
             <div className="fnx-tile-media" onClick={() => startTemplate(tpl)}>
               <img
-                src={`/api/v1/studio/templates/${encodeURIComponent(tpl.slug)}/thumbnail.png?v=v5`}
+                src={resolveThumbnailUrl(tpl, "studio")}
                 alt={`3D-Vorschau: ${tpl.title}`}
                 loading="lazy"
               />
@@ -625,7 +660,7 @@ export function OrganizerCreateView({
               <p className="fnx-tile-desc">{tpl.summary}</p>
               <div className="fnx-tile-footer">
                 <Button size="sm" variant="primary" disabled={busyId === tpl.templateId} onClick={() => startTemplate(tpl)}>
-                  {busyId === tpl.templateId ? "Starte …" : "Im Studio öffnen →"}
+                  {busyId === tpl.templateId ? "Wird angelegt …" : "Vorlage anpassen →"}
                 </Button>
               </div>
             </div>
@@ -645,14 +680,17 @@ export function OrganizerParameterPanel({
 }) {
   const set = (patch: Record<string, unknown>) => onChange({ ...params, ...patch });
   const setMat = (k: string, v: string) => onChange({ ...params, materials: { ...(params.materials || {}), [k]: v } });
-  const num = (raw: string, fb: number) => {
-    const n = Number(raw.replace(",", "."));
-    return Number.isFinite(n) ? n : fb;
-  };
   const fam = params.organizerFamily || "gridfinity_bin";
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
+      <PrinterMaterialPicker
+        printerProfileId={params.printerProfileId}
+        materialId={params.materialId}
+        onPrinterChange={(v) => set({ printerProfileId: v })}
+        onMaterialChange={(v) => set({ materialId: v })}
+      />
+
       <ParameterField id="org-fam" label="Ordnungs-Typ">
         <select id="org-fam" className="fnx-select" value={fam} onChange={(e) => set({ organizerFamily: e.target.value })}>
           {Object.entries(ORG_FAMILY_LABELS).map(([k, label]) => (
@@ -665,23 +703,23 @@ export function OrganizerParameterPanel({
         <>
           <div className="fnx-grid fnx-grid-2">
             <ParameterField id="org-ux" label="Raster X (42 mm)">
-              <input id="org-ux" className="fnx-input" type="number" min={1} max={5} step={1} value={params.unitsX ?? 2} onChange={(e) => set({ unitsX: num(e.target.value, 2) })} />
+              <NumberField id="org-ux" {...ORGANIZER_PARAMETER_BOUNDS.unitsX} value={params.unitsX ?? 2} onValue={(v) => set({ unitsX: v })} />
             </ParameterField>
             <ParameterField id="org-uy" label="Raster Y (42 mm)">
-              <input id="org-uy" className="fnx-input" type="number" min={1} max={5} step={1} value={params.unitsY ?? 1} onChange={(e) => set({ unitsY: num(e.target.value, 1) })} />
+              <NumberField id="org-uy" {...ORGANIZER_PARAMETER_BOUNDS.unitsY} value={params.unitsY ?? 1} onValue={(v) => set({ unitsY: v })} />
             </ParameterField>
           </div>
           {fam === "gridfinity_bin" && (
             <>
               <div className="fnx-grid fnx-grid-3">
                 <ParameterField id="org-hu" label="Höhe (U · 7 mm)">
-                  <input id="org-hu" className="fnx-input" type="number" min={2} max={8} step={1} value={params.heightUnits ?? 4} onChange={(e) => set({ heightUnits: num(e.target.value, 4) })} />
+                  <NumberField id="org-hu" {...ORGANIZER_PARAMETER_BOUNDS.heightUnits} value={params.heightUnits ?? 4} onValue={(v) => set({ heightUnits: v })} />
                 </ParameterField>
                 <ParameterField id="org-dx" label="Trenner X">
-                  <input id="org-dx" className="fnx-input" type="number" min={0} max={3} step={1} value={params.dividersX ?? 1} onChange={(e) => set({ dividersX: num(e.target.value, 1) })} />
+                  <NumberField id="org-dx" {...ORGANIZER_PARAMETER_BOUNDS.dividersX} value={params.dividersX ?? 1} onValue={(v) => set({ dividersX: v })} />
                 </ParameterField>
                 <ParameterField id="org-dy" label="Trenner Y">
-                  <input id="org-dy" className="fnx-input" type="number" min={0} max={3} step={1} value={params.dividersY ?? 0} onChange={(e) => set({ dividersY: num(e.target.value, 0) })} />
+                  <NumberField id="org-dy" {...ORGANIZER_PARAMETER_BOUNDS.dividersY} value={params.dividersY ?? 0} onValue={(v) => set({ dividersY: v })} />
                 </ParameterField>
               </div>
               <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, fontWeight: 600 }}>
@@ -709,11 +747,11 @@ export function OrganizerParameterPanel({
           </ParameterField>
           {params.hookStyle === "ring_holder" ? (
             <ParameterField id="org-ring" label="Ring-Innendurchmesser (mm)">
-              <input id="org-ring" className="fnx-input" type="number" min={12} max={46} step={1} value={params.ringDiameterMm ?? 22} onChange={(e) => set({ ringDiameterMm: num(e.target.value, 22) })} />
+              <NumberField id="org-ring" {...ORGANIZER_PARAMETER_BOUNDS.ringDiameterMm} unit="mm" value={params.ringDiameterMm ?? 22} onValue={(v) => set({ ringDiameterMm: v })} />
             </ParameterField>
           ) : (
             <ParameterField id="org-hlen" label="Ausladung / Hakenlänge (mm)">
-              <input id="org-hlen" className="fnx-input" type="number" min={16} max={65} step={2} value={params.hookLengthMm ?? 34} onChange={(e) => set({ hookLengthMm: num(e.target.value, 34) })} />
+              <NumberField id="org-hlen" {...ORGANIZER_PARAMETER_BOUNDS.hookLengthMm} unit="mm" value={params.hookLengthMm ?? 34} onValue={(v) => set({ hookLengthMm: v })} />
             </ParameterField>
           )}
         </>
@@ -722,13 +760,13 @@ export function OrganizerParameterPanel({
       {fam === "skadis_shelf" && (
         <div className="fnx-grid fnx-grid-3">
           <ParameterField id="org-sw" label="Breite (mm)">
-            <input id="org-sw" className="fnx-input" type="number" min={48} max={160} step={2} value={params.shelfWidthMm ?? 92} onChange={(e) => set({ shelfWidthMm: num(e.target.value, 92) })} />
+            <NumberField id="org-sw" {...ORGANIZER_PARAMETER_BOUNDS.shelfWidthMm} unit="mm" value={params.shelfWidthMm ?? 92} onValue={(v) => set({ shelfWidthMm: v })} />
           </ParameterField>
           <ParameterField id="org-sd" label="Tiefe (mm)">
-            <input id="org-sd" className="fnx-input" type="number" min={34} max={80} step={2} value={params.shelfDepthMm ?? 52} onChange={(e) => set({ shelfDepthMm: num(e.target.value, 52) })} />
+            <NumberField id="org-sd" {...ORGANIZER_PARAMETER_BOUNDS.shelfDepthMm} unit="mm" value={params.shelfDepthMm ?? 52} onValue={(v) => set({ shelfDepthMm: v })} />
           </ParameterField>
           <ParameterField id="org-sh" label="Höhe (mm)">
-            <input id="org-sh" className="fnx-input" type="number" min={26} max={85} step={2} value={params.shelfHeightMm ?? 42} onChange={(e) => set({ shelfHeightMm: num(e.target.value, 42) })} />
+            <NumberField id="org-sh" {...ORGANIZER_PARAMETER_BOUNDS.shelfHeightMm} unit="mm" value={params.shelfHeightMm ?? 42} onValue={(v) => set({ shelfHeightMm: v })} />
           </ParameterField>
         </div>
       )}
@@ -737,10 +775,10 @@ export function OrganizerParameterPanel({
         <>
           <div className="fnx-grid fnx-grid-2">
             <ParameterField id="org-sc" label="Anzahl Kabel-Kanäle">
-              <input id="org-sc" className="fnx-input" type="number" min={1} max={6} step={1} value={params.slotCount ?? 4} onChange={(e) => set({ slotCount: num(e.target.value, 4) })} />
+              <NumberField id="org-sc" {...ORGANIZER_PARAMETER_BOUNDS.slotCount} value={params.slotCount ?? 4} onValue={(v) => set({ slotCount: v })} />
             </ParameterField>
             <ParameterField id="org-cd" label="Kabel-Ø (mm)">
-              <input id="org-cd" className="fnx-input" type="number" min={3.5} max={12} step={0.5} value={params.cableDiameterMm ?? 5.5} onChange={(e) => set({ cableDiameterMm: num(e.target.value, 5.5) })} />
+              <NumberField id="org-cd" {...ORGANIZER_PARAMETER_BOUNDS.cableDiameterMm} unit="mm" value={params.cableDiameterMm ?? 5.5} onValue={(v) => set({ cableDiameterMm: v })} />
             </ParameterField>
           </div>
           <ParameterField id="org-ms" label="Befestigung">
@@ -752,7 +790,7 @@ export function OrganizerParameterPanel({
           </ParameterField>
           {params.mountStyle === "desk_clamp" && (
             <ParameterField id="org-dt" label="Tischplattenstärke (mm)">
-              <input id="org-dt" className="fnx-input" type="number" min={14} max={38} step={1} value={params.deskThicknessMm ?? 22} onChange={(e) => set({ deskThicknessMm: num(e.target.value, 22) })} />
+              <NumberField id="org-dt" {...ORGANIZER_PARAMETER_BOUNDS.deskThicknessMm} unit="mm" value={params.deskThicknessMm ?? 22} onValue={(v) => set({ deskThicknessMm: v })} />
             </ParameterField>
           )}
         </>
@@ -761,17 +799,17 @@ export function OrganizerParameterPanel({
       {(fam === "cable_tag" || fam === "drawer_label_clip") && (
         <div className="fnx-grid fnx-grid-2">
           <ParameterField id="org-lw" label="Schildbreite (mm)">
-            <input id="org-lw" className="fnx-input" type="number" min={32} max={95} step={2} value={params.labelWidthMm ?? 58} onChange={(e) => set({ labelWidthMm: num(e.target.value, 58) })} />
+            <NumberField id="org-lw" {...ORGANIZER_PARAMETER_BOUNDS.labelWidthMm} unit="mm" value={params.labelWidthMm ?? 58} onValue={(v) => set({ labelWidthMm: v })} />
           </ParameterField>
           <ParameterField id="org-lh" label="Schildhöhe (mm)">
-            <input id="org-lh" className="fnx-input" type="number" min={14} max={32} step={1} value={params.labelHeightMm ?? 20} onChange={(e) => set({ labelHeightMm: num(e.target.value, 20) })} />
+            <NumberField id="org-lh" {...ORGANIZER_PARAMETER_BOUNDS.labelHeightMm} unit="mm" value={params.labelHeightMm ?? 20} onValue={(v) => set({ labelHeightMm: v })} />
           </ParameterField>
         </div>
       )}
 
       {fam === "drawer_label_clip" && (
         <ParameterField id="org-cw" label="Kisten- / Regal-Wandstärke (mm)">
-          <input id="org-cw" className="fnx-input" type="number" min={1.6} max={9} step={0.2} value={params.clipWallThicknessMm ?? 3.2} onChange={(e) => set({ clipWallThicknessMm: num(e.target.value, 3.2) })} />
+          <NumberField id="org-cw" {...ORGANIZER_PARAMETER_BOUNDS.clipWallThicknessMm} unit="mm" value={params.clipWallThicknessMm ?? 3.2} onValue={(v) => set({ clipWallThicknessMm: v })} />
         </ParameterField>
       )}
 
@@ -790,10 +828,10 @@ export function OrganizerParameterPanel({
 
       <div className="fnx-grid fnx-grid-2">
         <ParameterField id="org-c1" label="Körperfarbe">
-          <input id="org-c1" type="color" style={{ width: "100%", height: 38 }} value={params.materials?.bodyHex || "#1E293B"} onChange={(e) => setMat("bodyHex", e.target.value)} />
+          <input id="org-c1" type="color" style={{ width: "100%", height: 40 }} value={params.materials?.bodyHex || "#1E293B"} onChange={(e) => setMat("bodyHex", e.target.value)} />
         </ParameterField>
         <ParameterField id="org-c2" label="Schriftfarbe">
-          <input id="org-c2" type="color" style={{ width: "100%", height: 38 }} value={params.materials?.labelHex || "#F97316"} onChange={(e) => setMat("labelHex", e.target.value)} />
+          <input id="org-c2" type="color" style={{ width: "100%", height: 40 }} value={params.materials?.labelHex || "#F97316"} onChange={(e) => setMat("labelHex", e.target.value)} />
         </ParameterField>
       </div>
     </div>
@@ -988,7 +1026,7 @@ export function ModuleCsvBatchPanel({
                 header: "Status",
                 render: (r: any) => (
                   <Badge tone={r.status === "valid" ? "ok" : "error"}>
-                    {r.status === "valid" ? "OK" : r.issues?.[0]?.messageKey || "Ungültig"}
+                    {r.status === "valid" ? "OK" : r.issues?.[0] ? issueUserText(r.issues[0]) : "Ungültig"}
                   </Badge>
                 ),
               },

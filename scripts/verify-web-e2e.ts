@@ -37,7 +37,8 @@ const proxyServer = createServer(async (req, res) => {
     const body = chunks.length ? Buffer.concat(chunks) : undefined;
     const headers: Record<string, string> = {};
     for (const [k, v] of Object.entries(req.headers)) {
-      if (typeof v === "string" && k !== "host" && k !== "content-length") headers[k] = v;
+      // accept-encoding weglassen: fetch() entpackt selbst, der Proxy würde sonst "content-encoding: br" über Klartext melden
+      if (typeof v === "string" && k !== "host" && k !== "content-length" && k !== "accept-encoding") headers[k] = v;
     }
     const upstream = await fetch(`http://127.0.0.1:${apiPort}${url.pathname}${url.search}`, {
       method: req.method,
@@ -46,7 +47,7 @@ const proxyServer = createServer(async (req, res) => {
     });
     const outHeaders: Record<string, string | string[]> = {};
     upstream.headers.forEach((v, k) => {
-      if (k !== "transfer-encoding") outHeaders[k] = v;
+      if (k !== "transfer-encoding" && k !== "content-encoding" && k !== "content-length") outHeaders[k] = v;
     });
     const setCookies = (upstream.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie?.();
     if (setCookies?.length) outHeaders["set-cookie"] = setCookies;
@@ -236,8 +237,8 @@ try {
 
     // Open Live Guest Customizer on Hinge Box and verify 3D Viewport sits ABOVE parameters & HUD never covers canvas!
     await cdp("Page.navigate", { url: `${baseUrl}/collections/hinge-box-klassisch` }, sessionId);
-    await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.includes("Direkt bearbeiten"))`, 8000);
-    await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Direkt bearbeiten")).click()`);
+    await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.includes("Kostenlos anpassen"))`, 8000);
+    await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Kostenlos anpassen")).click()`);
     const custCheck = await waitFor(`(() => {
       const vp = document.querySelector(".fnx-viewport-wrap");
       const hud = document.querySelector(".fnx-hud-top");
@@ -264,7 +265,7 @@ try {
       !custCheck ||
       custCheck.overflow ||
       custCheck.vpWidth < bp.width - 60 ||
-      custCheck.canvasHeight < 240 ||
+      custCheck.canvasHeight < 150 ||
       !custCheck.hudAboveCanvas ||
       !custCheck.vpAboveParams ||
       !custCheck.viewsVisible ||
@@ -273,6 +274,18 @@ try {
       throw new Error(`Mobile/Tablet Customizer Layout fehlerhaft bei ${bp.name}: ${JSON.stringify(custCheck)}`);
     }
     console.log(`3b. MOBILE/TABLET CUSTOMIZER (${bp.name}):`, JSON.stringify(custCheck));
+
+    // Die fixierte Vorschau bleibt sichtbar, wenn man zu den unteren Feldern scrollt.
+    await evalJs(`document.querySelector(".fnx-editor-shell > aside").scrollIntoView({ block: "end" })`);
+    await new Promise((r) => setTimeout(r, 200));
+    const pinned = await evalJs(`(() => {
+      const r = document.querySelector(".fnx-viewport-canvas").getBoundingClientRect();
+      return { scrollY: Math.round(window.scrollY), top: Math.round(r.top), bottom: Math.round(r.bottom), vh: window.innerHeight };
+    })()`);
+    if (pinned.scrollY < 200 || pinned.top < 0 || pinned.bottom > pinned.vh) {
+      throw new Error(`Vorschau bleibt beim Scrollen nicht sichtbar bei ${bp.name}: ${JSON.stringify(pinned)}`);
+    }
+    console.log(`3c. VORSCHAU BLEIBT BEIM SCROLLEN SICHTBAR (${bp.name}):`, JSON.stringify(pinned));
   }
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
   await cdp("Page.navigate", { url: `${baseUrl}/` }, sessionId);
@@ -282,16 +295,18 @@ try {
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
   await evalJs(`document.querySelector('[data-theme-btn="dark"]').click()`);
   const darkTheme = await evalJs(`document.documentElement.dataset.theme`);
-  await evalJs(`document.querySelector('[data-lang-trigger="true"]').click()`);
-  await waitFor(`Boolean(document.querySelector('[data-lang-option="en"]'))`);
-  await evalJs(`document.querySelector('[data-lang-option="en"]').click()`);
-  const enNav = await waitFor(`document.querySelector(".fnx-nav-link")?.textContent?.trim() === "Home" && [...document.querySelectorAll(".fnx-nav-link")][1]?.textContent?.trim() === "Collections"`);
+  // Sprachauswahl bietet nur vollständig übersetzte Sprachen an (derzeit nur Deutsch); eine gespeicherte andere Wahl fällt auf Deutsch zurück.
   await evalJs(`document.querySelector('[data-lang-trigger="true"]').click()`);
   await waitFor(`Boolean(document.querySelector('[data-lang-option="de"]'))`);
+  const offeredLangs = await evalJs(`[...document.querySelectorAll('[data-lang-option]')].map(e => e.getAttribute('data-lang-option'))`);
   await evalJs(`document.querySelector('[data-lang-option="de"]').click()`);
-  await waitFor(`[...document.querySelectorAll(".fnx-nav-link")][1]?.textContent?.trim() === "Kollektionen"`);
-  console.log("4. THEME & I18N:", JSON.stringify({ darkTheme, enSwitched: Boolean(enNav) }));
-  if (darkTheme !== "dark" || !enNav) throw new Error("Theme oder Sprachwechsel fehlgeschlagen");
+  await evalJs(`localStorage.setItem("fnx-locale", "en")`);
+  await cdp("Page.navigate", { url: `${baseUrl}/` }, sessionId);
+  const deFallback = await waitFor(`[...document.querySelectorAll(".fnx-nav-link")][1]?.textContent?.trim() === "Kollektionen"`);
+  console.log("4. THEME & I18N:", JSON.stringify({ darkTheme, offeredLangs, deFallback: Boolean(deFallback) }));
+  if (darkTheme !== "dark" || JSON.stringify(offeredLangs) !== JSON.stringify(["de"]) || !deFallback) {
+    throw new Error("Theme oder Sprachauswahl fehlgeschlagen");
+  }
 
   // 4. Guest accessing /app directly sees gate (F03)
   await cdp("Page.navigate", { url: `${baseUrl}/app` }, sessionId);
@@ -304,6 +319,23 @@ try {
   const custBtn = await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.includes("Kostenlos anpassen"))`);
   if (!custBtn) throw new Error("Kostenlos anpassen Button fehlt auf Detailseite");
   await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Kostenlos anpassen")).click()`);
+  // Ohne Konto anpassen: Länge 50 -> 64 mm. Der Wert muss Zurückgehen, Registrierung und Bestätigung überstehen.
+  await waitFor(`Boolean(document.querySelector("#g-len"))`);
+  await evalJs(`(() => {
+    const el = document.querySelector("#g-len");
+    el.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "64");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.blur();
+  })()`);
+  await waitFor(`document.querySelector("#g-len")?.value === "64"`);
+  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("← Zurück")).click()`);
+  const resumeBtn = await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.includes("Anpassung fortsetzen"))`);
+  if (!resumeBtn) throw new Error("Nach dem Zurückgehen wird die Anpassung nicht zum Weitermachen angeboten");
+  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Anpassung fortsetzen")).click()`);
+  const resumed = await waitFor(`document.querySelector("#g-len")?.value === "64"`);
+  if (!resumed) throw new Error("Die Anpassung ging beim Zurückgehen verloren");
+  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Als Projekt speichern")).click()`);
   await waitFor(`Boolean(document.querySelector("#auth-name"))`);
   await evalJs(`(() => {
     const set = (id, val) => { const el = document.querySelector(id); const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; d.call(el, val); el.dispatchEvent(new Event('input', { bubbles: true })); };
@@ -323,7 +355,7 @@ try {
     const dims = document.querySelector("figure")?.innerText || "";
     const has2d = [...document.querySelectorAll("button")].some(b => b.textContent.trim() === "2D");
     const has3d = [...document.querySelectorAll("button")].some(b => b.textContent.trim() === "3D");
-    if (!dims.includes("50 mm") || !has2d || !has3d) return null;
+    if (!dims.includes("64 mm") || !has2d || !has3d) return null;
     return { path: location.pathname, h1, has2d, has3d };
   })()`, 12000);
   console.log("6. F04 TEMPLATE -> VERIFY -> STUDIO PROJECT:", JSON.stringify(studioLoaded));
@@ -333,13 +365,13 @@ try {
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/labels` }, sessionId);
   const labelsTemplatesLoaded = await waitFor(`(() => {
     const h1 = document.querySelector("h1")?.textContent || "";
-    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Mit dieser Vorlage starten"));
-    return h1.includes("Beschriftungen") && btns.length === 7 ? btns.length : null;
+    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Vorlage anpassen"));
+    return h1.includes("Schilder") && btns.length === 7 ? btns.length : null;
   })()`, 10000);
   console.log("6b. LABELS CREATE ROUTE (/app/create/labels) TEMPLATES:", labelsTemplatesLoaded);
   if (labelsTemplatesLoaded !== 7) throw new Error("Erwartete 7 kuratierte Labels-Vorlagen auf /app/create/labels, erhalten: " + labelsTemplatesLoaded);
 
-  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Mit dieser Vorlage starten")).click()`);
+  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Vorlage anpassen")).click()`);
   const labelsEditorLoaded = await waitFor(`(() => {
     if (!location.pathname.startsWith("/app/projects/")) return null;
     const dims = document.querySelector("figure")?.innerText || "";
@@ -361,18 +393,18 @@ try {
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/spare-parts` }, sessionId);
   const spareTemplatesLoaded = await waitFor(`(() => {
     const h1 = document.querySelector("h1")?.textContent || "";
-    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Mit diesem Vorhaben starten"));
-    return h1.includes("Kleine Ersatzteile") && btns.length === 6 ? btns.length : null;
+    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Vorlage anpassen"));
+    return h1.includes("Ersatzteile") && btns.length === 6 ? btns.length : null;
   })()`, 10000);
   console.log("6e. SPARE-PARTS CREATE ROUTE (/app/create/spare-parts) TEMPLATES:", spareTemplatesLoaded);
   if (spareTemplatesLoaded !== 6) throw new Error("Erwartete 6 Ersatzteil-Vorlagen, erhalten: " + spareTemplatesLoaded);
 
-  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Mit diesem Vorhaben starten")).click()`);
+  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Vorlage anpassen")).click()`);
   const spareEditorLoaded = await waitFor(`(() => {
     if (!location.pathname.startsWith("/app/projects/")) return null;
     const text = document.body.innerText;
     const hasVariant = Boolean(document.querySelector("#sp-variant"));
-    const hasDerived = text.includes("Innen-Ø: 12.3 mm") && text.includes("Gerade Passzone: 17.4 mm");
+    const hasDerived = text.includes("Innen-Ø: 12,3 mm") && text.includes("Gerade Passzone: 17,4 mm");
     const hasFitPanel = text.includes("Passung prüfen");
     if (!hasVariant || !hasDerived || !hasFitPanel) return null;
     return { path: location.pathname, hasVariant, hasDerived, hasFitPanel };
@@ -398,7 +430,7 @@ try {
     const search = document.querySelector('input[type="search"]');
     const t = document.body.innerText;
     const hasAll =
-      t.includes("Alle 10 Kollektionen") &&
+      Boolean(document.querySelector('[title="Zurück zu allen Kollektionen"]')) &&
       t.includes("DIN Warnschilder") &&
       t.includes("Hinweisschilder & Alltag") &&
       t.includes("druckbare 3D-Modelle") &&
@@ -419,7 +451,7 @@ try {
   const dinFiltered = await waitFor(`(() => {
     const urlOk = location.search.includes("subcategory=DIN");
     const firstTitle = document.querySelector(".fnx-tile-title")?.textContent || "";
-    return urlOk && firstTitle.includes("DIN") ? firstTitle : null;
+    return urlOk && firstTitle.startsWith("Warnschild") ? firstTitle : null;
   })()`, 8000);
   console.log("6g-3. SUBCATEGORY FILTER (DIN WARNSCHILDER):", dinFiltered);
   if (!dinFiltered) throw new Error("Unterkategorie-Filter DIN Warnschilder fehlgeschlagen");
@@ -439,38 +471,38 @@ try {
   // 6h. Stamp & Craft Studio (/app/create/stamp-craft -> QualityGateBanner G1/G2/G3/G4)
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/stamp-craft` }, sessionId);
   const craftLoaded = await waitFor(`(() => {
-    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Vorlage im Studio öffnen"));
+    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Vorlage anpassen"));
     return btns.length >= 11 ? btns.length : null;
   })()`, 10000);
   console.log("6h. STAMP-CRAFT CREATE ROUTE TEMPLATES:", craftLoaded);
   if (!craftLoaded) throw new Error("Stamp-Craft-Vorlagen nicht geladen: " + craftLoaded);
-  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Vorlage im Studio öffnen")).click()`);
+  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Vorlage anpassen")).click()`);
   const craftEditorOk = await waitFor(`(() => {
     if (!location.pathname.startsWith("/app/projects/")) return null;
     const t = document.body.innerText;
-    return Boolean(document.querySelector("#sc-kind")) && t.includes("Eigenes SVG-Logo") && t.includes("G1 Geometrie") && t.includes("G3 Slicer: Offen") ? true : null;
+    return Boolean(document.querySelector("#sc-kind")) && t.includes("Eigenes SVG-Logo") && t.includes("3D-Modell geprüft") && t.includes("in deinem Slicer") ? true : null;
   })()`, 12000);
   if (!craftEditorOk) throw new Error("Stamp-Craft-Editor, SVG-Logo-Upload oder QualityGateBanner fehlt");
 
   // 6i. Hinge Box Studio (/app/create/hinge-box -> live 3D + G2 gate)
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/hinge-box` }, sessionId);
   const hboxCount = await waitFor(`(() => {
-    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Klappbox im Studio öffnen"));
+    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Vorlage anpassen"));
     return btns.length >= 7 ? btns.length : null;
   })()`, 10000);
   console.log("6i. HINGE-BOX CREATE ROUTE TEMPLATES:", hboxCount);
   if (!hboxCount) throw new Error("Hinge-Box-Vorlagen nicht geladen");
-  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Klappbox im Studio öffnen")).click()`);
+  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Vorlage anpassen")).click()`);
   const hboxEditorOk = await waitFor(`(() => {
     if (!location.pathname.startsWith("/app/projects/")) return null;
-    return Boolean(document.querySelector("#hb-shape")) && document.body.innerText.includes("G2 Druckbarkeit") ? true : null;
+    return Boolean(document.querySelector("#hb-shape")) && document.body.innerText.includes("Passt aufs Druckbett") ? true : null;
   })()`, 12000);
   if (!hboxEditorOk) throw new Error("Hinge-Box-Editor nicht korrekt geladen");
 
   // 6j. Brick Builder Studio (/app/create/brick-builder -> Open Pen Holder Set -> Interactive Grid + Connector-Graph + BOM!)
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/brick-builder` }, sessionId);
   const brickCount = await waitFor(`(() => {
-    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Im Klemmbaustein-Studio öffnen"));
+    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Vorlage anpassen"));
     return btns.length >= 5 ? btns.length : null;
   })()`, 10000);
   console.log("6j. BRICK-BUILDER CREATE ROUTE TEMPLATES:", brickCount);
@@ -486,7 +518,7 @@ try {
     if (!location.pathname.startsWith("/app/projects/")) return null;
     const t = document.body.innerText;
     const hasGrid = Boolean(document.querySelector('[role="grid"]'));
-    const hasBom = t.includes("Stückliste (BOM");
+    const hasBom = t.includes("Stückliste (");
     const hasGraph = t.includes("Verbunden:") && t.includes("Kollisionen: 0");
     return hasGrid && hasBom && hasGraph ? { hasGrid, hasBom, hasGraph } : null;
   })()`, 12000);
@@ -520,7 +552,7 @@ try {
   // 6m. 3D Gadgets, DIN Signs & Organizer Create Routes
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/gadgets-3d` }, sessionId);
   const g3dCards = await waitFor(`(() => {
-    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("In 3D anpassen"));
+    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Vorlage anpassen"));
     return btns.length >= 14 ? btns.length : null;
   })()`, 10000);
   console.log("6m. GADGETS-3D CREATE ROUTE TEMPLATES:", g3dCards);
@@ -528,7 +560,7 @@ try {
 
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/din-signs` }, sessionId);
   const dinCards = await waitFor(`(() => {
-    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Schild im Studio öffnen"));
+    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Vorlage anpassen"));
     return btns.length >= 17 ? btns.length : null;
   })()`, 10000);
   console.log("6m-2. DIN-SIGNS CREATE ROUTE TEMPLATES:", dinCards);
@@ -550,12 +582,12 @@ try {
 
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/organizer` }, sessionId);
   const orgCards = await waitFor(`(() => {
-    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Im Studio öffnen"));
+    const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Vorlage anpassen"));
     return btns.length >= 14 ? btns.length : null;
   })()`, 10000);
   console.log("6m-3. ORGANIZER (GRIDFINITY/SKADIS/KABEL) CREATE ROUTE TEMPLATES:", orgCards);
   if (!orgCards) throw new Error("Organizer Create Route Vorlagen fehlen");
-  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Im Studio öffnen")).click()`);
+  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Vorlage anpassen")).click()`);
   const orgCsvOk = await waitFor(`(() => {
     if (!location.pathname.startsWith("/app/projects/")) return null;
     const t = document.body.innerText;

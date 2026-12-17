@@ -18,6 +18,8 @@ Alle Entscheidungen gelten verbindlich für das gemeinsame Fundament sowie die F
 ## ADR-004: Authentifizierung, Sitzungen, MFA & Zentrale Autorisierung (`PolicyService`)
 - **Entscheidung:** E-Mail/Passwort mit OWASP-konformem `crypto.scrypt` (N=16384, r=8, p=1, 16-Byte-Salt, zeitkonstantem Vergleich), E-Mail-Verifikation, Passwort-Reset ohne MFA-Entfernung, serverseitig widerrufbaren HttpOnly/SameSite-Cookie-Sitzungen + CSRF-Token-Prüfung, sowie TOTP RFC 6238 + einmaligen Wiederherstellungscodes für privilegierte Team-Aktionen (`moderator`/`admin`).
 - **Autorisierung:** Jede API-, Datei-, Export- und Jobaktion prüft `PolicyService.authorize(...)` mit Rolle, Kontozustand, MFA-Stand, Eigentümerschaft, Ressource, Version, aktiver Maßnahme (zeitpunktbasiert ohne Abhängigkeit von Ablaufjobs) und Zuständigkeit.
+- **Freigaben und MFA:** Ein Freigabe-Code öffnet genau die freigegebene Revision, nie das ganze Projekt. Ein bestehendes MFA-Secret lässt sich nur aus einer per Code bestätigten Sitzung ersetzen und gilt weiter, bis der erste Code des neuen eingegeben ist. Wer erstmals nachweist, dass ihm die Adresse eines nie bestätigten Kontos gehört (Google-Login, Passwort-Reset), übernimmt es ohne alte Zugänge.
+- **Limits:** Fehlversuche zählen je Konto und Anschluss sowie mit höherer Grenze je Konto insgesamt. Die Kontogrenze gilt nicht für Anschlüsse, von denen sich der Inhaber seit dem letzten Neustart vollständig angemeldet hat. Bekannte Grenze: Während eines verteilten Angriffs muss er von einem neuen Anschluss aus bis zu 5 Minuten (Passwort) oder 15 Minuten (Code) warten.
 
 ## ADR-005: Frontend-Stack & Code-Splitting
 - **Entscheidung:** React 19.3.1 + Vite 8.4.3 + Three.js 0.187.0 (`Viewport3D` im gemeinsamen `packages/ui`).

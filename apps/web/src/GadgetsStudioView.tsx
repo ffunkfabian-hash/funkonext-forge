@@ -1,6 +1,9 @@
 import React from "react";
+import { GADGET_PARAMETER_BOUNDS, GADGET_SIZE_BOUNDS } from "@funkonext/contracts";
+import { NumberField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import { Badge, Button, Card, ParameterField } from "@funkonext/ui/primitives";
 import { apiRequest } from "./api.js";
+import { PrinterMaterialPicker } from "./PrinterMaterialPicker.js";
 
 const FAMILY_LABELS: Record<string, string> = {
   dice_d6: "🎲 Spielwürfel D6",
@@ -25,9 +28,9 @@ const FAMILY_TIPS: Record<string, string> = {
   shopping_token:
     "FDM-Tipp (Einkaufs-Chip): Exakte EU-Münzmaße (1 € / 2 € / 0,50 €), damit nichts im Wagen klemmt. Der Quick-Release-Caddy hält den Chip sicher am Schlüsselbund und gibt ihn per Daumendruck sofort frei.",
   whistle:
-    "FDM-Tipp (Signalpfeife): Druckt flach auf der Seite (Z=0) komplett ohne Stützstrukturen! 100 % Wandlinien / 3 Perimeter empfohlen, damit die Resonanzkammer luftdicht ist und richtig laut pfeift.",
+    "FDM-Tipp (Signalpfeife): Druckt flach auf der Seite, ganz ohne Stützen. Stelle mindestens 3 Wandlinien ein, damit die Resonanzkammer luftdicht ist und richtig laut pfeift.",
   gyro_fidget:
-    "FDM-Tipp (Gyro-Fidget): Print-in-Place in einem Stück gedruckt! Bei 0,38 mm Spiel drehen die Kugel-Ringe direkt nach dem Abkühlen frei, ohne auseinanderzufallen. Der optionale C-Clip hält den Fidget am Schlüsselbund.",
+    "FDM-Tipp (Gyro-Fidget): In einem Stück gedruckt. Bei 0,38 mm Spiel drehen die Kugel-Ringe direkt nach dem Abkühlen frei, ohne auseinanderzufallen. Der optionale C-Clip hält den Fidget am Schlüsselbund.",
   pocket_stand:
     "FDM-Tipp (Handyständer): Druckt liegend auf der Seite für maximale Biegefestigkeit (Schichtlinien quer zur Last). Mit abziehbarem Schlüssel-Sleeve & Kabelwickler-Kerbe auf der Rückseite.",
 };
@@ -101,12 +104,10 @@ export function GadgetsCreateView({
   return (
     <div style={{ display: "grid", gap: 18 }}>
       <div>
-        <Button size="sm" onClick={onBack}>← Zurück zum Studio</Button>
+        <Button size="sm" title="Zurück zu Mein Studio" onClick={onBack}>← Zurück</Button>
         <h1 style={{ margin: "10px 0 4px" }}>3D-Körper &amp; Gadgets</h1>
         <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
-          Echte, im Alltag nutzbare 3D-Objekte statt flacher Plättchen: Spielwürfel, alle 6 Staunton-Schachfiguren,
-          Einkaufs-Chips, Signalpfeifen, Print-in-Place Gyro-Fidgets &amp; Taschen-Handyständer — alle supportfrei und mit
-          optionalem <strong>herausnehmbarem Schlüsselanhänger-Halter</strong>.
+          Spielwürfel, Schachfiguren, Einkaufschips, Signalpfeifen, Gyro-Fidgets und Handyständer. Alle drucken ohne Stützen, auf Wunsch mit Halter für den Schlüsselbund.
         </p>
       </div>
 
@@ -134,7 +135,7 @@ export function GadgetsCreateView({
             <div style={{ display: "grid", gap: 10 }}>
               <div className="fnx-preview-box">
                 <img
-                  src={`/api/v1/studio/templates/${encodeURIComponent(tpl.slug)}/thumbnail.png?v=v5`}
+                  src={resolveThumbnailUrl(tpl, "studio")}
                   alt={`3D-Vorschau: ${tpl.title}`}
                   loading="lazy"
                   decoding="async"
@@ -147,7 +148,7 @@ export function GadgetsCreateView({
               <h3 style={{ margin: "2px 0 0" }}>{tpl.title}</h3>
               <p style={{ margin: 0, fontSize: 13.5, color: "var(--fnx-text-muted)" }}>{tpl.summary}</p>
               <Button variant="primary" disabled={busyId === tpl.templateId} onClick={() => startTemplate(tpl)}>
-                {busyId === tpl.templateId ? "Erstelle Projekt …" : "In 3D anpassen →"}
+                {busyId === tpl.templateId ? "Wird angelegt …" : "Vorlage anpassen →"}
               </Button>
             </div>
           </Card>
@@ -167,39 +168,34 @@ export function GadgetsParameterPanel({
   const setField = (key: string, val: unknown) => onChange({ ...params, [key]: val });
   const setMat = (key: string, val: string) =>
     onChange({ ...params, materials: { ...(params.materials || {}), [key]: val } });
-  const num = (raw: string, fallback: number) => {
-    const n = Number(raw.replace(",", "."));
-    return Number.isFinite(n) ? n : fallback;
-  };
 
   const family = String(params.gadgetFamily || "dice_d6");
   const carry = String(params.carryMode || "removable_holder");
 
   const handleFamilyChange = (nextFamily: string) => {
-    const defaultSizes: Record<string, number> = {
-      dice_d6: 18,
-      chess_piece: 24,
-      shopping_token: 24,
-      whistle: 52,
-      gyro_fidget: 44,
-      pocket_stand: 64,
-    };
     onChange({
       ...params,
       gadgetFamily: nextFamily,
-      sizeMm: defaultSizes[nextFamily] ?? 20,
+      sizeMm: GADGET_SIZE_BOUNDS[nextFamily as keyof typeof GADGET_SIZE_BOUNDS]?.defaultValue ?? 20,
     });
   };
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
+      <PrinterMaterialPicker
+        printerProfileId={params.printerProfileId}
+        materialId={params.materialId}
+        onPrinterChange={(v) => setField("printerProfileId", v)}
+        onMaterialChange={(v) => setField("materialId", v)}
+      />
+
       <ParameterField id="g3d-family" label="3D-Gadget-Familie">
         <select id="g3d-family" className="fnx-select" value={family} onChange={(e) => handleFamilyChange(e.target.value)}>
           <option value="dice_d6">🎲 Spielwürfel D6 (6 echte Seiten)</option>
           <option value="chess_piece">♞ Schachfigur (alle 6 Staunton-Figuren)</option>
           <option value="shopping_token">🛒 Einkaufswagen-Chip (1 € / 2 € / 0,50 €)</option>
           <option value="whistle">📣 3D-Signalpfeife (Kugellos, FDM-Akustik)</option>
-          <option value="gyro_fidget">🌀 Print-in-Place Gyro-Fidget (2–3 Ringe)</option>
+          <option value="gyro_fidget">🌀 Gyro-Fidget (2–3 Ringe)</option>
           <option value="pocket_stand">📱 Taschen-Handyständer &amp; Kabelwickler</option>
         </select>
       </ParameterField>
@@ -210,7 +206,7 @@ export function GadgetsParameterPanel({
         hint="Im Modus „Herausnehmbarer Halter“ bleibt das eigentliche 3D-Objekt ohne störende Öse 100 % benutzbar!"
       >
         <select id="g3d-carry" className="fnx-select" value={carry} onChange={(e) => setField("carryMode", e.target.value)}>
-          <option value="removable_holder">🔑 Objekt + Herausnehmbarer Snap-Halter (2 Teile auf Z=0)</option>
+          <option value="removable_holder">🔑 Objekt mit herausnehmbarem Halter (2 Teile)</option>
           <option value="standalone">✨ Reines 3D-Objekt (Solo ohne Anhänger)</option>
           <option value="holder_only">🧩 Nur den Ersatz-Halter / Käfig drucken</option>
         </select>
@@ -221,16 +217,7 @@ export function GadgetsParameterPanel({
         <>
           <div className="fnx-grid fnx-grid-2">
             <ParameterField id="g3d-dice-size" label="Würfel-Kantenlänge (mm)">
-              <input
-                id="g3d-dice-size"
-                type="number"
-                min="14"
-                max="32"
-                step="1"
-                className="fnx-input fnx-tabular"
-                value={params.sizeMm ?? 18}
-                onChange={(e) => setField("sizeMm", num(e.target.value, 18))}
-              />
+              <NumberField id="g3d-dice-size" min={GADGET_SIZE_BOUNDS.dice_d6.min} max={GADGET_SIZE_BOUNDS.dice_d6.max} step={GADGET_SIZE_BOUNDS.dice_d6.step} unit="mm" value={params.sizeMm ?? 18} onValue={(v) => setField("sizeMm", v)} />
             </ParameterField>
             <ParameterField id="g3d-dice-style" label="Seiten-Design">
               <select
@@ -250,7 +237,7 @@ export function GadgetsParameterPanel({
               checked={params.inlayAccent !== false}
               onChange={(e) => setField("inlayAccent", e.target.checked)}
             />
-            <span>Separate Mehrfarb-Einlage für Augen/Ziffern (AMS / 3MF)</span>
+            <span>Separate Mehrfarb-Einlage für Augen/Ziffern (Mehrfarbdruck)</span>
           </label>
         </>
       )}
@@ -274,16 +261,7 @@ export function GadgetsParameterPanel({
               </select>
             </ParameterField>
             <ParameterField id="g3d-chess-size" label="Sockel-Ø (mm)">
-              <input
-                id="g3d-chess-size"
-                type="number"
-                min="18"
-                max="36"
-                step="1"
-                className="fnx-input fnx-tabular"
-                value={params.sizeMm ?? 24}
-                onChange={(e) => setField("sizeMm", num(e.target.value, 24))}
-              />
+              <NumberField id="g3d-chess-size" min={GADGET_SIZE_BOUNDS.chess_piece.min} max={GADGET_SIZE_BOUNDS.chess_piece.max} step={GADGET_SIZE_BOUNDS.chess_piece.step} unit="mm" value={params.sizeMm ?? 24} onValue={(v) => setField("sizeMm", v)} />
             </ParameterField>
           </div>
           <ParameterField id="g3d-chess-weight" label="Optionale Gewichtstasche im Boden">
@@ -349,10 +327,10 @@ export function GadgetsParameterPanel({
       {family === "whistle" && (
         <div className="fnx-grid fnx-grid-3">
           <ParameterField id="g3d-wh-len" label="Länge (mm)">
-            <input id="g3d-wh-len" type="number" min="42" max="64" step="1" className="fnx-input fnx-tabular" value={params.sizeMm ?? 52} onChange={(e) => setField("sizeMm", num(e.target.value, 52))} />
+            <NumberField id="g3d-wh-len" min={GADGET_SIZE_BOUNDS.whistle.min} max={GADGET_SIZE_BOUNDS.whistle.max} step={GADGET_SIZE_BOUNDS.whistle.step} unit="mm" value={params.sizeMm ?? 52} onValue={(v) => setField("sizeMm", v)} />
           </ParameterField>
           <ParameterField id="g3d-wh-w" label="Breite (mm)">
-            <input id="g3d-wh-w" type="number" min="15" max="22" step="1" className="fnx-input fnx-tabular" value={params.whistleWidthMm ?? 18} onChange={(e) => setField("whistleWidthMm", num(e.target.value, 18))} />
+            <NumberField id="g3d-wh-w" {...GADGET_PARAMETER_BOUNDS.whistleWidthMm} unit="mm" value={params.whistleWidthMm ?? 18} onValue={(v) => setField("whistleWidthMm", v)} />
           </ParameterField>
           <ParameterField id="g3d-wh-txt" label="Gravur">
             <input id="g3d-wh-txt" className="fnx-input" maxLength={8} placeholder="z. B. SOS" value={params.monogramText || ""} onChange={(e) => setField("monogramText", e.target.value)} />
@@ -364,7 +342,7 @@ export function GadgetsParameterPanel({
         <>
           <div className="fnx-grid fnx-grid-3">
             <ParameterField id="g3d-gy-d" label="Außen-Ø (mm)">
-              <input id="g3d-gy-d" type="number" min="34" max="58" step="2" className="fnx-input fnx-tabular" value={params.sizeMm ?? 44} onChange={(e) => setField("sizeMm", num(e.target.value, 44))} />
+              <NumberField id="g3d-gy-d" min={GADGET_SIZE_BOUNDS.gyro_fidget.min} max={GADGET_SIZE_BOUNDS.gyro_fidget.max} step={GADGET_SIZE_BOUNDS.gyro_fidget.step} unit="mm" value={params.sizeMm ?? 44} onValue={(v) => setField("sizeMm", v)} />
             </ParameterField>
             <ParameterField id="g3d-gy-r" label="Ringe">
               <select id="g3d-gy-r" className="fnx-select" value={params.ringCount ?? 3} onChange={(e) => setField("ringCount", Number(e.target.value))}>
@@ -373,7 +351,7 @@ export function GadgetsParameterPanel({
               </select>
             </ParameterField>
             <ParameterField id="g3d-gy-cl" label="Lagerspiel (mm)">
-              <input id="g3d-gy-cl" type="number" min="0.30" max="0.55" step="0.02" className="fnx-input fnx-tabular" value={params.gyroClearanceMm ?? 0.38} onChange={(e) => setField("gyroClearanceMm", num(e.target.value, 0.38))} />
+              <NumberField id="g3d-gy-cl" {...GADGET_PARAMETER_BOUNDS.gyroClearanceMm} unit="mm" value={params.gyroClearanceMm ?? 0.38} onValue={(v) => setField("gyroClearanceMm", v)} />
             </ParameterField>
           </div>
           <ParameterField id="g3d-gy-icon" label="Zentrum-Symbol">
@@ -390,13 +368,13 @@ export function GadgetsParameterPanel({
         <>
           <div className="fnx-grid fnx-grid-3">
             <ParameterField id="g3d-st-l" label="Länge (mm)">
-              <input id="g3d-st-l" type="number" min="54" max="78" step="2" className="fnx-input fnx-tabular" value={params.sizeMm ?? 64} onChange={(e) => setField("sizeMm", num(e.target.value, 64))} />
+              <NumberField id="g3d-st-l" min={GADGET_SIZE_BOUNDS.pocket_stand.min} max={GADGET_SIZE_BOUNDS.pocket_stand.max} step={GADGET_SIZE_BOUNDS.pocket_stand.step} unit="mm" value={params.sizeMm ?? 64} onValue={(v) => setField("sizeMm", v)} />
             </ParameterField>
             <ParameterField id="g3d-st-slot" label="Hüllen-Schlitz (mm)">
-              <input id="g3d-st-slot" type="number" min="9.5" max="14.5" step="0.5" className="fnx-input fnx-tabular" value={params.slotWidthMm ?? 12} onChange={(e) => setField("slotWidthMm", num(e.target.value, 12))} />
+              <NumberField id="g3d-st-slot" {...GADGET_PARAMETER_BOUNDS.slotWidthMm} unit="mm" value={params.slotWidthMm ?? 12} onValue={(v) => setField("slotWidthMm", v)} />
             </ParameterField>
             <ParameterField id="g3d-st-tilt" label="Neigung (°)">
-              <input id="g3d-st-tilt" type="number" min="56" max="74" step="1" className="fnx-input fnx-tabular" value={params.tiltAngleDeg ?? 65} onChange={(e) => setField("tiltAngleDeg", num(e.target.value, 65))} />
+              <NumberField id="g3d-st-tilt" {...GADGET_PARAMETER_BOUNDS.tiltAngleDeg} unit="°" value={params.tiltAngleDeg ?? 65} onValue={(v) => setField("tiltAngleDeg", v)} />
             </ParameterField>
           </div>
           <ParameterField id="g3d-st-txt" label="Seitliche Gravur (optional)">
@@ -411,37 +389,9 @@ export function GadgetsParameterPanel({
           label="Snap-Halter Spiel je Seite (mm)"
           hint="0,28–0,35 mm empfohlen für sicheres Einrasten und leichtes Herausnehmen."
         >
-          <input
-            id="g3d-hcl"
-            type="number"
-            min="0.18"
-            max="0.50"
-            step="0.02"
-            className="fnx-input fnx-tabular"
-            value={params.holderClearanceMm ?? 0.3}
-            onChange={(e) => setField("holderClearanceMm", num(e.target.value, 0.3))}
-          />
+          <NumberField id="g3d-hcl" {...GADGET_PARAMETER_BOUNDS.holderClearanceMm} unit="mm" value={params.holderClearanceMm ?? 0.3} onValue={(v) => setField("holderClearanceMm", v)} />
         </ParameterField>
       )}
-
-      <div className="fnx-grid fnx-grid-2">
-        <ParameterField id="g3d-printer" label="Druckerprofil">
-          <select id="g3d-printer" className="fnx-select" value={params.printerProfileId || "bambu-a1-mini"} onChange={(e) => setField("printerProfileId", e.target.value)}>
-            <option value="bambu-a1-mini">Bambu Lab A1 mini (180³)</option>
-            <option value="bambu-p1s">Bambu Lab P1S / X1C (256³)</option>
-            <option value="prusa-mk4">Prusa MK4 (250×210)</option>
-            <option value="generic-220">Standard-FDM (220³)</option>
-          </select>
-        </ParameterField>
-        <ParameterField id="g3d-mat" label="Material">
-          <select id="g3d-mat" className="fnx-select" value={params.materialId || "PLA"} onChange={(e) => setField("materialId", e.target.value)}>
-            <option value="PLA">PLA (Standard)</option>
-            <option value="PETG">PETG (Empfohlen für Snap-Käfige)</option>
-            <option value="TPU_95A">TPU 95A (Flexibel)</option>
-            <option value="ASA">ASA (Outdoor)</option>
-          </select>
-        </ParameterField>
-      </div>
 
       <div className="fnx-grid fnx-grid-3">
         <ParameterField id="g3d-c1" label="Objekt-Farbe">

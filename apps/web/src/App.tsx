@@ -1,14 +1,20 @@
 import React from "react";
+import { resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import {
-  SUPPORTED_LOCALES,
+  categoryLabel,
+  moduleLabel,
+  resolveSelectableLocale,
   translate,
   type Capability,
   type LocaleCode,
   type ThemeMode,
 } from "@funkonext/contracts";
-import { Badge, Button, Card, DataTable, ParameterField } from "@funkonext/ui/primitives";
+import { Badge, Button, Card, DataTable, ParameterField, isKnownRoute, readShareCode, claimChunkAutoReload, formatLongDateDe } from "@funkonext/ui/primitives";
+import { ErrorBoundary, NotFoundView } from "./ErrorBoundary.js";
 import { apiRequest, clearUserLocalRecovery, setCsrfToken } from "./api.js";
 import { applyClientSeo } from "./seo-client.js";
+import { GENERATORS } from "./generators.js";
+import { clearGuestDraft, clearGuestDraftMemory, loadGuestDraft, setPendingSave, takePendingSave } from "./guest-draft.js";
 import {
   FolderIcon,
   GoogleIcon,
@@ -22,19 +28,18 @@ import {
   MenuIcon,
   MonitorIcon,
   MoonIcon,
-  PanelLeftIcon,
   RulerIcon,
+  ServerIcon,
   SettingsIcon,
   ShieldIcon,
   SlidersIcon,
   SunIcon,
-  TagIcon,
   UserIcon,
   UsersIcon,
-  WrenchIcon,
 } from "./Icons.js";
 import { MeshBackground } from "./MeshBackground.js";
 import {
+  CatalogEmptyState,
   CatalogModelsView,
   CatalogPagination,
   CollectionCategoryView,
@@ -121,11 +126,14 @@ function applyTheme(mode: ThemeMode) {
 
 export function App() {
   const [route, setRoute] = React.useState(() => window.location.pathname);
-  const [locale, setLocale] = React.useState<LocaleCode>(() => {
-    const saved = localStorage.getItem("fnx-locale") as LocaleCode | null;
-    return saved && SUPPORTED_LOCALES.includes(saved) ? saved : "de";
+  const [search, setSearch] = React.useState(() => window.location.search);
+  // Gespeicherte, (noch) nicht angebotene Sprachwahl fällt sauber auf Deutsch zurück.
+  const [locale, setLocale] = React.useState<LocaleCode>(() => resolveSelectableLocale(localStorage.getItem("fnx-locale")));
+  // Neue Gäste folgen der Systemeinstellung (hell/dunkel); eine bewusste Wahl bleibt gespeichert.
+  const [theme, setTheme] = React.useState<ThemeMode>(() => {
+    const saved = localStorage.getItem("fnx-theme");
+    return saved === "light" || saved === "dark" || saved === "system" ? saved : "system";
   });
-  const [theme, setTheme] = React.useState<ThemeMode>(() => (localStorage.getItem("fnx-theme") as ThemeMode) || "dark");
   const [sidebarCollapsed, setSidebarCollapsed] = React.useState(() => localStorage.getItem("fnx-sidebar-collapsed") === "1");
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   const [meshBgEnabled, setMeshBgEnabled] = React.useState(() => localStorage.getItem("fnx-mesh-bg") !== "0");
@@ -144,6 +152,7 @@ export function App() {
   const [collectionPage, setCollectionPage] = React.useState(1);
   const [collectionTotalPages, setCollectionTotalPages] = React.useState(1);
   const [collectionBusy, setCollectionBusy] = React.useState(false);
+  const [catalogLoaded, setCatalogLoaded] = React.useState(false);
   const [randomBusy, setRandomBusy] = React.useState(false);
   const [catalogViewMode, setCatalogViewMode] = React.useState<"grid" | "list">(() => {
     if (typeof window === "undefined") return "grid";
@@ -194,13 +203,15 @@ export function App() {
     if (window.location.pathname + window.location.search !== nextPath) {
       window.history.pushState(null, "", nextPath);
     }
-    if (cleanPath === "/collections") {
+    // Startseite und Kollektionen teilen sich Suche und Filter; jede Seite beginnt mit ihren eigenen.
+    if (cleanPath === "/collections" || cleanPath === "/") {
       const sp = new URLSearchParams(rawQuery || "");
       setCollectionCategory(sp.get("category") || "all");
       setCollectionSubcategory(sp.get("subcategory") || "all");
       setCollectionSearch(sp.get("q") || "");
       setCollectionPage(1);
     }
+    setSearch(rawQuery ? `?${rawQuery}` : "");
     setRoute(cleanPath);
     setMobileMenuOpen(false);
     if (!cleanPath.startsWith("/collections/")) setActiveCustomizerSlug(null);
@@ -229,14 +240,15 @@ export function App() {
       summary: item.summary,
       badge: item.subcategory || item.category,
       dimensions: item.approximateDimensionsMm,
-      thumbnailUrl: item.thumbnailUrl || `/api/v1/public/collections/${encodeURIComponent(item.slug)}/thumbnail.png?v=v5`,
+      thumbnailUrl: resolveThumbnailUrl(item, "collection"),
     });
   }, []);
 
   React.useEffect(() => {
     const onPop = () => {
       setRoute(window.location.pathname);
-      if (window.location.pathname === "/collections") {
+      setSearch(window.location.search);
+      if (window.location.pathname === "/collections" || window.location.pathname === "/") {
         const sp = new URLSearchParams(window.location.search);
         setCollectionCategory(sp.get("category") || "all");
         setCollectionSubcategory(sp.get("subcategory") || "all");
@@ -247,13 +259,41 @@ export function App() {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
+  // Fehlt nach einem Deploy ein Chunk, lädt Vite-Preload dies als Ereignis: einmalig automatisch neu laden.
+  React.useEffect(() => {
+    const onPreloadError = (event: Event) => {
+      let storage: Storage | null = null;
+      try {
+        storage = window.sessionStorage;
+      } catch {}
+      if (claimChunkAutoReload(storage)) {
+        event.preventDefault();
+        window.location.reload();
+      }
+    };
+    window.addEventListener("vite:preloadError", onPreloadError);
+    return () => window.removeEventListener("vite:preloadError", onPreloadError);
+  }, []);
+
+  const modelCountText = collectionTotalAll > 0 ? collectionTotalAll.toLocaleString("de-DE") : "über 6.000";
+
   // Client-side SPA SEO synchronization (title, description, canonical, robots, Open Graph & JSON-LD)
   React.useEffect(() => {
-    const countLabel = collectionTotalAll > 0 ? collectionTotalAll.toLocaleString("de-DE") : "4.850+";
+    if (!isKnownRoute(route)) {
+      applyClientSeo({
+        locale,
+        title: "Seite nicht gefunden · Funkonext Forge",
+        description: "Diese Seite gibt es nicht.",
+        canonicalPath: "/",
+        robots: "noindex, nofollow",
+        jsonLd: null,
+      });
+      return;
+    }
     if (route.startsWith("/app") || route.startsWith("/auth")) {
       applyClientSeo({
         locale,
-        title: route.startsWith("/auth") ? "Anmelden · Funkonext Forge" : "Mein Bereich · Funkonext Forge",
+        title: route.startsWith("/auth") ? "Anmelden · Funkonext Forge" : "Mein Studio · Funkonext Forge",
         description: "Persönlicher 3D-Druck-Arbeitsbereich von Funkonext Forge.",
         canonicalPath: route,
         robots: "noindex, nofollow",
@@ -264,9 +304,9 @@ export function App() {
     if (route === "/") {
       applyClientSeo({
         locale,
-        title: `Funkonext Forge · Kostenlose 3D-Druck-Generatoren & ${countLabel} STL/3MF-Vorlagen`,
+        title: `Funkonext Forge · Kostenlose 3D-Druck-Generatoren & ${modelCountText} STL/3MF-Vorlagen`,
         description:
-          "100 % kostenlose parametrische 3D-Druck-Plattform für FDM-Drucker: Schilder, Print-in-Place Klappboxen, 8-mm-Klemmbausteine, Maker's Mark Stempel, Ersatzteile & Wechselsysteme direkt im Browser anpassen und als STL/3MF herunterladen.",
+          "100 % kostenlose parametrische 3D-Druck-Plattform für FDM-Drucker: Schilder, Klappboxen, 8-mm-Klemmbausteine, Stempel, Ersatzteile & Wechselsysteme direkt im Browser anpassen und als STL/3MF herunterladen.",
         canonicalPath: "/",
         jsonLd: {
           "@context": "https://schema.org",
@@ -288,17 +328,17 @@ export function App() {
       applyClientSeo({
         locale,
         title: hasCat
-          ? `${collectionCategory} · 3D-Druck-Vorlagen · Funkonext Forge`
-          : `Öffentliche 3D-Druck-Kollektionen (${countLabel} STL/3MF-Vorlagen) · Funkonext Forge`,
+          ? `${categoryLabel(collectionCategory)} · 3D-Druck-Vorlagen · Funkonext Forge`
+          : `Öffentliche 3D-Druck-Kollektionen (${modelCountText} STL/3MF-Vorlagen) · Funkonext Forge`,
         description: hasCat
-          ? `Kostenlose parametrische 3D-Druck-Modelle in der Kategorie ${collectionCategory} direkt im Browser anpassen und als STL/3MF herunterladen.`
-          : `Durchsuche ${countLabel} kostenlose druckfertige 3D-Modelle aus 8 Kategorien: Klappboxen, Klemmbausteine, Stempel, Schilder, Ersatzteile, Wechselsysteme & Sport/Verein.`,
+          ? `Kostenlose parametrische 3D-Druck-Modelle in der Kategorie ${categoryLabel(collectionCategory)} direkt im Browser anpassen und als STL/3MF herunterladen.`
+          : `Durchsuche ${modelCountText} kostenlose druckfertige 3D-Modelle aus ${collectionCategories.length || 10} Kategorien: Klappboxen, Klemmbausteine, Stempel, Schilder, Ersatzteile, Wechselsysteme & Sport/Verein.`,
         canonicalPath: hasCat ? `/collections?category=${encodeURIComponent(collectionCategory)}` : "/collections",
         robots: hasQ ? "noindex, follow" : "index, follow, max-image-preview:large, max-snippet:-1",
         jsonLd: {
           "@context": "https://schema.org",
           "@type": "CollectionPage",
-          name: hasCat ? `${collectionCategory} · Funkonext Forge` : "Öffentliche 3D-Druck-Kollektionen",
+          name: hasCat ? `${categoryLabel(collectionCategory)} · Funkonext Forge` : "Öffentliche 3D-Druck-Kollektionen",
           url: `${window.location.origin}${hasCat ? `/collections?category=${encodeURIComponent(collectionCategory)}` : "/collections"}`,
         },
       });
@@ -306,7 +346,7 @@ export function App() {
     }
     if (route.startsWith("/collections/") && detailItem) {
       const slug = detailItem.slug || route.replace("/collections/", "");
-      const thumbPath = `/api/v1/public/collections/${encodeURIComponent(slug)}/thumbnail.png?v=v5&size=lg`;
+      const thumbPath = resolveThumbnailUrl({ slug, thumbnailUrl: detailItem.thumbnailUrl }, "collection", "lg");
       applyClientSeo({
         locale,
         title: `${detailItem.title} · Kostenlose 3D-Vorlage (STL/3MF) · Funkonext Forge`,
@@ -358,7 +398,7 @@ export function App() {
     if (l) {
       applyClientSeo({ locale, title: l[0], description: l[1], canonicalPath: route, jsonLd: null });
     }
-  }, [route, locale, collectionCategory, collectionSearch, collectionTotalAll, detailItem, faqItems]);
+  }, [route, locale, collectionCategory, collectionCategories.length, collectionSearch, modelCountText, detailItem, faqItems]);
 
   const refreshAuth = React.useCallback(async () => {
     try {
@@ -412,7 +452,7 @@ export function App() {
     [randomBusy, collectionCategory, collectionSubcategory, collectionSearch, navigate]
   );
 
-  // Server-side paginated & searchable catalog loading across ALL 6,100+ real printable models (Home + Kollektionen)
+  // Server-side paginated & searchable catalog loading across all printable models (Home + Kollektionen)
   React.useEffect(() => {
     if (route !== "/collections" && route !== "/") return;
     let cancelled = false;
@@ -424,7 +464,7 @@ export function App() {
       if (collectionSearch.trim()) qs.set("q", collectionSearch.trim());
       qs.set("sort", collectionSort);
       qs.set("page", String(collectionPage));
-      qs.set("limit", "24");
+      qs.set("limit", route === "/" ? "12" : "24");
       apiRequest(`/public/collections?${qs.toString()}`)
         .then((r) => {
           if (cancelled) return;
@@ -433,6 +473,7 @@ export function App() {
           setCollectionTotalAll(r.totalAll ?? r.total ?? (r.items || []).length);
           setCollectionTotalPages(r.totalPages ?? 1);
           if (Array.isArray(r.categories)) setCollectionCategories(r.categories);
+          setCatalogLoaded(true);
         })
         .catch(() => {})
         .finally(() => {
@@ -445,7 +486,7 @@ export function App() {
     };
   }, [route, collectionCategory, collectionSubcategory, collectionSearch, collectionSort, collectionPage, auth.authenticated]);
 
-  // Direct detail loader for any deep-linked / paginated slug out of all 4,800+ models
+  // Direct detail loader for any deep-linked / paginated slug
   React.useEffect(() => {
     if (!route.startsWith("/collections/")) {
       setDetailItem(null);
@@ -483,13 +524,31 @@ export function App() {
 
   React.useEffect(() => {
     applyTheme(theme);
+    if (theme !== "system" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = () => applyTheme("system");
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
   }, [theme]);
 
-  // Lock background scroll and allow Escape to close when mobile drawer is open
+  // Auf Smartphone/Tablet ist die Seitenleiste ein Schubfach; geschlossen darf sie nicht per Tastatur erreichbar sein.
+  const [isMobileNav, setIsMobileNav] = React.useState(() => window.matchMedia?.("(max-width: 960px)").matches ?? false);
+  React.useEffect(() => {
+    if (!window.matchMedia) return;
+    const mq = window.matchMedia("(max-width: 960px)");
+    const onChange = () => setIsMobileNav(mq.matches);
+    onChange();
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  // Lock background scroll, allow Escape to close, move focus into the drawer and back when mobile drawer is open
   React.useEffect(() => {
     if (!mobileMenuOpen) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    document.querySelector<HTMLElement>(".fnx-sidebar .fnx-mobile-drawer-close")?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setMobileMenuOpen(false);
     };
@@ -497,6 +556,7 @@ export function App() {
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener("keydown", onKey);
+      if (previousFocus && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
     };
   }, [mobileMenuOpen]);
 
@@ -510,6 +570,7 @@ export function App() {
     await apiRequest("/auth/logout", { method: "POST" }).catch(() => {});
     setCsrfToken("");
     clearUserLocalRecovery();
+    clearGuestDraftMemory();
     await refreshAuth();
     navigate("/");
   };
@@ -550,9 +611,72 @@ export function App() {
     }
   };
 
+  /** Legt aus einer Vorlage ein Projekt an; `parameters` sind die schon angepassten Werte. */
+  const createProjectFromTemplate = async (slug: string, parameters: Record<string, any> | null) => {
+    const created = await apiRequest(`/projects/from-public/${encodeURIComponent(slug)}`, {
+      method: "POST",
+      body: JSON.stringify(parameters ? { parameters } : {}),
+    });
+    clearGuestDraft(slug);
+    navigate(`/app/projects/${created.projectId}`);
+  };
+
+  const saveTemplateAsProject = async (slug: string, parameters: Record<string, any> | null) => {
+    if (isMember) return createProjectFromTemplate(slug, parameters);
+    setPendingSave(slug);
+    setReturnTo(`/collections/${slug}`);
+    navigate("/auth/register");
+    setNotice("Erstelle ein kostenloses Konto oder melde dich an. Deine Vorlage wird danach automatisch als Projekt gespeichert.");
+  };
+
+  const createTestPiece = async () => {
+    try {
+      const created = await apiRequest("/projects", {
+        method: "POST",
+        body: JSON.stringify({ title: "Prüfkörper", moduleId: "core-reference-coupon" }),
+      });
+      navigate(`/app/projects/${created.projectId}`);
+    } catch (err: any) {
+      setNotice(err.message);
+    }
+  };
+
+  const openEditor = (slug: string) => {
+    setNotice("");
+    setActiveCustomizerSlug(slug);
+    window.scrollTo({ top: 0 });
+  };
+
   const canMod = auth.capabilities.includes("moderation.access");
   const canAdmin = auth.capabilities.includes("admin.access");
   const isMember = auth.authenticated && auth.user?.accountState === "active";
+
+  // Nach Anmeldung, E-Mail-Bestätigung oder Google-Rückkehr die vorgemerkte Vorlage genau einmal speichern.
+  React.useEffect(() => {
+    if (!isMember) return;
+    const slug = takePendingSave();
+    if (!slug) return;
+    const draft = loadGuestDraft(slug);
+    createProjectFromTemplate(slug, draft?.parameters ?? null)
+      .then(() => setNotice("Deine Vorlage ist jetzt als Projekt gespeichert."))
+      .catch((err: any) => {
+        navigate(`/collections/${slug}`);
+        if (draft) setActiveCustomizerSlug(slug);
+        setNotice(`Das Speichern als Projekt hat nicht geklappt: ${err.message}${draft ? " Deine Anpassung ist hier noch vorhanden." : ""}`);
+      });
+  }, [isMember]);
+
+  // Der aktive Menüpunkt bleibt sichtbar, auch wenn die Liste länger als das Fenster ist.
+  React.useEffect(() => {
+    const list = document.querySelector<HTMLElement>(".fnx-sidebar-scroll");
+    const active = list?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!list || !active) return;
+    const a = active.getBoundingClientRect();
+    const l = list.getBoundingClientRect();
+    if (a.top < l.top) list.scrollTop -= l.top - a.top + 8;
+    else if (a.bottom > l.bottom) list.scrollTop += a.bottom - l.bottom + 8;
+  }, [route, isMember]);
+
   const hasModRole = isMember && (auth.user?.role === "moderator" || auth.user?.role === "admin");
   const hasAdminRole = isMember && auth.user?.role === "admin";
   const userInitials = (auth.user?.displayName || auth.user?.email || "?")
@@ -565,6 +689,24 @@ export function App() {
   // Guest guard on protected routes (F03)
   const isProtectedRoute = route.startsWith("/app") || route.startsWith("/moderation") || route.startsWith("/admin");
   const isStudioViewport = route.startsWith("/app/projects/") || Boolean(activeCustomizerSlug && route.startsWith("/collections/"));
+
+  const sideLink = (path: string, label: string, icon: React.ReactNode, active = route === path, locked = false) => (
+    <a
+      key={path}
+      className="fnx-nav-link"
+      href={path}
+      title={label}
+      aria-current={active ? "page" : undefined}
+      onClick={(e) => {
+        e.preventDefault();
+        navigate(path);
+      }}
+    >
+      {icon}
+      <span className="fnx-nav-text">{label}</span>
+      {locked && <LockIcon size={12} />}
+    </a>
+  );
 
   return (
     <>
@@ -582,6 +724,7 @@ export function App() {
         <aside
           className={`fnx-sidebar${sidebarCollapsed ? " is-collapsed" : ""}${mobileMenuOpen ? " is-mobile-open" : ""}`}
           aria-label="Seitenleiste"
+          inert={isMobileNav && !mobileMenuOpen}
         >
           <div className="fnx-sidebar-top">
             <a className="fnx-brand" href="/" onClick={(e) => { e.preventDefault(); navigate("/"); }}>
@@ -594,15 +737,6 @@ export function App() {
               </span>
               <span className="fnx-brand-label">{t("brand.name")}</span>
             </a>
-            <button
-              type="button"
-              className="fnx-icon-btn fnx-side-hide fnx-sidebar-collapse-desktop"
-              title={sidebarCollapsed ? "Navigation ausklappen" : "Navigation einklappen"}
-              aria-label={sidebarCollapsed ? "Navigation ausklappen" : "Navigation einklappen"}
-              onClick={() => toggleSidebarCollapsed()}
-            >
-              <PanelLeftIcon />
-            </button>
             <button
               type="button"
               className="fnx-icon-btn fnx-mobile-drawer-close"
@@ -618,87 +752,28 @@ export function App() {
             <div className="fnx-sidebar-section">Entdecken</div>
             {/* Strict Guest Navigation: ONLY Home, Collections, FAQ (Section 15, F02) */}
             <nav className="fnx-nav" aria-label="Hauptnavigation">
-              <a className="fnx-nav-link" href="/" title={t("nav.home")} aria-current={route === "/" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/"); }}>
-                <HomeIcon />
-                <span className="fnx-nav-text">{t("nav.home")}</span>
-              </a>
-              <a className="fnx-nav-link" href="/collections" title={t("nav.collections")} aria-current={route.startsWith("/collections") ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/collections"); }}>
-                <GridIcon />
-                <span className="fnx-nav-text">{t("nav.collections")}</span>
-              </a>
-              <a className="fnx-nav-link" href="/faq" title={t("nav.faq")} aria-current={route === "/faq" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/faq"); }}>
-                <HelpCircleIcon />
-                <span className="fnx-nav-text">{t("nav.faq")}</span>
-              </a>
+              {sideLink("/", t("nav.home"), <HomeIcon />)}
+              {sideLink("/collections", t("nav.collections"), <GridIcon />, route.startsWith("/collections"))}
+              {sideLink("/faq", t("nav.faq"), <HelpCircleIcon />)}
 
               {isMember && (
                 <>
-                  <div className="fnx-sidebar-section">Studio &amp; Generatoren</div>
-                  <a className="fnx-nav-link" href="/app" title={t("nav.app")} aria-current={route === "/app" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app"); }}>
-                    <FolderIcon />
-                    <span className="fnx-nav-text">{t("nav.app")}</span>
-                  </a>
-                  <a className="fnx-nav-link" href="/app/create/labels" title={t("nav.createLabels")} aria-current={route === "/app/create/labels" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/create/labels"); }}>
-                    <TagIcon />
-                    <span className="fnx-nav-text">{t("nav.createLabels")}</span>
-                  </a>
-                  <a className="fnx-nav-link" href="/app/create/spare-parts" title={t("nav.createSpareParts")} aria-current={route === "/app/create/spare-parts" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/create/spare-parts"); }}>
-                    <WrenchIcon />
-                    <span className="fnx-nav-text">{t("nav.createSpareParts")}</span>
-                  </a>
-                  <a className="fnx-nav-link" href="/app/create/swap-tags" title="Wechselsysteme (Pilzkopf & mehr)" aria-current={route === "/app/create/swap-tags" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/create/swap-tags"); }}>
-                    <SlidersIcon />
-                    <span className="fnx-nav-text">Wechselsysteme</span>
-                  </a>
-                  <a className="fnx-nav-link" href="/app/create/stamp-craft" title="Stempel, Walzen, Garten & Schablonen" aria-current={route === "/app/create/stamp-craft" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/create/stamp-craft"); }}>
-                    <TagIcon />
-                    <span className="fnx-nav-text">Stempel &amp; Craft</span>
-                  </a>
-                  <a className="fnx-nav-link" href="/app/create/hinge-box" title="Hinge Boxen (Print-in-Place)" aria-current={route === "/app/create/hinge-box" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/create/hinge-box"); }}>
-                    <GridIcon />
-                    <span className="fnx-nav-text">Hinge Boxen</span>
-                  </a>
-                  <a className="fnx-nav-link" href="/app/create/brick-builder" title="Klemmbausteine & Bauset-Builder" aria-current={route === "/app/create/brick-builder" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/create/brick-builder"); }}>
-                    <FolderIcon />
-                    <span className="fnx-nav-text">Klemmbausteine</span>
-                  </a>
-                  <a className="fnx-nav-link" href="/app/create/gadgets-3d" title="3D-Körper & Gadgets (Würfel, Schach, Gyro & mehr)" aria-current={route === "/app/create/gadgets-3d" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/create/gadgets-3d"); }}>
-                    <SlidersIcon />
-                    <span className="fnx-nav-text">3D-Körper &amp; Gadgets</span>
-                  </a>
-                  <a className="fnx-nav-link" href="/app/create/din-signs" title="DIN-, Gefahren- & Hinweisschilder" aria-current={route === "/app/create/din-signs" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/create/din-signs"); }}>
-                    <ShieldIcon />
-                    <span className="fnx-nav-text">DIN- &amp; Hinweisschilder</span>
-                  </a>
-                  <a className="fnx-nav-link" href="/app/create/organizer" title="Gridfinity, IKEA Skådis, Kabel- & Kisten-Clips" aria-current={route === "/app/create/organizer" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/create/organizer"); }}>
-                    <GridIcon />
-                    <span className="fnx-nav-text">Gridfinity &amp; Skådis</span>
-                  </a>
-                  <a className="fnx-nav-link" href="/app/objects" title={t("nav.objects")} aria-current={route === "/app/objects" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/objects"); }}>
-                    <RulerIcon />
-                    <span className="fnx-nav-text">{t("nav.objects")}</span>
-                  </a>
-                  <a className="fnx-nav-link" href="/app/community" title={t("nav.community")} aria-current={route === "/app/community" || route.startsWith("/app/members/") ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/community"); }}>
-                    <UsersIcon />
-                    <span className="fnx-nav-text">{t("nav.community")}</span>
-                  </a>
+                  <div className="fnx-sidebar-section">Mein Bereich</div>
+                  {sideLink("/app", t("nav.app"), <FolderIcon />, route === "/app" || route.startsWith("/app/projects/"))}
+                  {sideLink("/app/objects", t("nav.objects"), <RulerIcon />)}
+                  {sideLink("/app/community", t("nav.community"), <UsersIcon />, route === "/app/community" || route.startsWith("/app/members/"))}
                 </>
               )}
 
               {(hasModRole || hasAdminRole) && <div className="fnx-sidebar-section">Team</div>}
-              {hasModRole && (
-                <a className="fnx-nav-link" href="/moderation" title={t("nav.moderation")} aria-current={route.startsWith("/moderation") ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/moderation"); }}>
-                  <ShieldIcon />
-                  <span className="fnx-nav-text">{t("nav.moderation")}</span>
-                  {!canMod && <LockIcon size={12} />}
-                </a>
-              )}
-              {hasAdminRole && (
-                <a className="fnx-nav-link" href="/admin" title={t("nav.admin")} aria-current={route.startsWith("/admin") ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/admin"); }}>
-                  <ShieldIcon />
-                  <span className="fnx-nav-text">{t("nav.admin")}</span>
-                  {!canAdmin && <LockIcon size={12} />}
-                </a>
+              {hasModRole && sideLink("/moderation", t("nav.moderation"), <ShieldIcon />, route.startsWith("/moderation"), !canMod)}
+              {hasAdminRole && sideLink("/admin", t("nav.admin"), <ServerIcon />, route.startsWith("/admin"), !canAdmin)}
+
+              {isMember && (
+                <>
+                  <div className="fnx-sidebar-section">Neu erstellen</div>
+                  {GENERATORS.map((g) => sideLink(g.path, g.label, <g.Icon />))}
+                </>
               )}
             </nav>
           </div>
@@ -838,28 +913,31 @@ export function App() {
           </header>
 
           <main id="fnx-main" className={isStudioViewport ? "fnx-main fnx-main--fluid" : "fnx-main"}>
-        {notice && <Card>{notice}</Card>}
+        <ErrorBoundary resetKey={route}>
+        {notice && <Card role="status">{notice}</Card>}
 
+        {!isKnownRoute(route) && <NotFoundView onNavigate={navigate} />}
+        {isKnownRoute(route) && (
+        <>
+        {auth.authenticated && auth.user?.accountState === "deletion_pending" && (
+          <DeletionPendingCard scheduledFor={auth.user?.deletionScheduledFor} onChanged={refreshAuth} onLogout={handleLogout} />
+        )}
         {/* HOME */}
         {route === "/" && (
           <div style={{ display: "grid", gap: 28 }}>
             <section className="fnx-hero">
-              <Badge tone="ok">✨ {t("home.free.badge")}</Badge>
+              <Badge tone="ok">{t("home.free.badge")}</Badge>
               <h1 style={{ fontSize: "clamp(30px, 4.4vw, 48px)", lineHeight: 1.12, letterSpacing: "-0.03em", margin: "14px 0 12px" }}>
                 {t("home.hero.title")}
               </h1>
               <p style={{ maxWidth: "66ch", color: "var(--fnx-text-muted)", fontSize: 17, margin: 0 }}>{t("home.hero.subtitle")}</p>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 12, marginTop: 22 }}>
+                <Button variant="primary" onClick={() => navigate("/collections")}>{t("home.hero.ctaPrimary")}</Button>
                 {isMember ? (
-                  <>
-                    <Button variant="primary" onClick={() => navigate("/app/create/labels")}>🏷️ Beschriftungen &amp; Schilder</Button>
-                    <Button variant="primary" onClick={() => navigate("/app/create/spare-parts")}>⚙️ Kleine Ersatzteile</Button>
-                    <Button onClick={() => navigate("/app")}>Mein Studio</Button>
-                  </>
+                  <Button onClick={() => navigate("/app")}>{t("nav.app")}</Button>
                 ) : (
-                  <Button variant="primary" onClick={() => navigate("/auth/register")}>✨ {t("home.hero.ctaPrimary")}</Button>
+                  <Button onClick={() => navigate("/auth/register")}>{t("home.hero.ctaSecondary")}</Button>
                 )}
-                <Button onClick={() => navigate("/collections")}>📦 {t("home.hero.ctaSecondary")}</Button>
                 <Button disabled={randomBusy} onClick={() => handleOpenRandomModel()}>
                   {randomBusy ? "🎲 Würfle …" : "🎲 Zufälliges Modell"}
                 </Button>
@@ -867,19 +945,19 @@ export function App() {
               <div className="fnx-feature-grid">
                 <div className="fnx-feature-tile">
                   <strong>🎲 3D-Körper &amp; Gadgets</strong>
-                  <div style={{ fontSize: 13, color: "var(--fnx-text-muted)", marginTop: 4 }}>Spielwürfel, 6 Schachfiguren, Gyro-Fidgets, Pfeifen &amp; Chips mit herausnehmbarem Halter.</div>
+                  <div style={{ fontSize: 13, color: "var(--fnx-text-muted)", marginTop: 4 }}>Spielwürfel, 6 Schachfiguren, Pfeifen &amp; Einkaufschips mit herausnehmbarem Halter.</div>
                 </div>
                 <div className="fnx-feature-tile">
                   <strong>🏷️ Schilder, Boxen &amp; Steine</strong>
-                  <div style={{ fontSize: 13, color: "var(--fnx-text-muted)", marginTop: 4 }}>Schilder mit QR/CSV, Print-in-Place Klappboxen, 8-mm-Klemmbausteine &amp; Stempel.</div>
+                  <div style={{ fontSize: 13, color: "var(--fnx-text-muted)", marginTop: 4 }}>Schilder mit QR-Code, Klappboxen, Klemmbausteine &amp; Stempel.</div>
                 </div>
                 <div className="fnx-feature-tile">
                   <strong>⚙️ Ersatzteile &amp; Wechselsysteme</strong>
-                  <div style={{ fontSize: 13, color: "var(--fnx-text-muted)", marginTop: 4 }}>Passgenaue Kappen, Stopfen, Knöpfe, Griffe &amp; Dual-Lock-Pilzkopf-Wechselsysteme.</div>
+                  <div style={{ fontSize: 13, color: "var(--fnx-text-muted)", marginTop: 4 }}>Passgenaue Kappen, Stopfen, Knöpfe, Griffe &amp; Schilder zum Wechseln.</div>
                 </div>
                 <div className="fnx-feature-tile">
-                  <strong>🔒 100 % Kostenlos &amp; Privat</strong>
-                  <div style={{ fontSize: 13, color: "var(--fnx-text-muted)", marginTop: 4 }}>Wasserdichtes STL &amp; Mehrfarb-3MF ohne Abo, ohne Wasserzeichen, ohne Tracking.</div>
+                  <strong>🔒 Kostenlos &amp; privat</strong>
+                  <div style={{ fontSize: 13, color: "var(--fnx-text-muted)", marginTop: 4 }}>Druckdateien als STL und mehrfarbiges 3MF. Kein Abo, keine Wasserzeichen, kein Tracking.</div>
                 </div>
               </div>
             </section>
@@ -897,7 +975,7 @@ export function App() {
                     )}
                   </h2>
                   <p style={{ margin: 0, fontSize: 14, color: "var(--fnx-text-muted)" }}>
-                    Für dich, Top, Beliebt &amp; Neuste — direkt durchsuchbar, filterbar und als Kacheln oder Liste scrollbar.
+                    Öffne ein Modell, um es anzupassen und herunterzuladen.
                   </p>
                 </div>
                 <Button size="sm" onClick={() => navigate("/collections")}>
@@ -917,7 +995,7 @@ export function App() {
                   setCollectionSearch(next);
                   setCollectionPage(1);
                 }}
-                searchPlaceholder="5.400+ Modelle durchsuchen (Würfel, Schach, Erdbeere …)"
+                searchPlaceholder="Modelle durchsuchen, z. B. Würfel oder Türschild"
                 searchAriaLabel="Startseite durchsuchen"
                 categories={collectionCategories}
                 selectedCategory={collectionCategory}
@@ -942,16 +1020,25 @@ export function App() {
                 </span>
                 {collectionTotalPages > 1 && (
                   <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                    <Button size="sm" disabled={collectionPage <= 1} onClick={() => { setCollectionPage((p) => Math.max(1, p - 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>←</Button>
-                    <Button size="sm" disabled={collectionPage >= collectionTotalPages} onClick={() => { setCollectionPage((p) => Math.min(collectionTotalPages, p + 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>→</Button>
+                    <Button size="sm" aria-label="Vorherige Seite" disabled={collectionPage <= 1} onClick={() => setCollectionPage((p) => Math.max(1, p - 1))}>←</Button>
+                    <Button size="sm" aria-label="Nächste Seite" disabled={collectionPage >= collectionTotalPages} onClick={() => setCollectionPage((p) => Math.min(collectionTotalPages, p + 1))}>→</Button>
                   </div>
                 )}
               </div>
 
               {(() => {
-                const homeItems = publicCollections.length > 0 ? publicCollections : featuredCollections;
-                if (!collectionBusy && homeItems.length === 0) {
-                  return <Card>Keine passende Vorlage für „{collectionSearch}“ gefunden.</Card>;
+                // Empfehlungen überbrücken nur die Zeit bis zur ersten Antwort; danach zählt allein das Suchergebnis.
+                const homeItems = catalogLoaded ? publicCollections : featuredCollections;
+                if (homeItems.length === 0) {
+                  if (!catalogLoaded) return <Card>Modelle werden geladen …</Card>;
+                  return (
+                    <CatalogEmptyState
+                      search={collectionSearch}
+                      categoryName={collectionCategory === "all" ? null : categoryLabel(collectionCategory)}
+                      onResetSearch={() => { setCollectionSearch(""); setCollectionPage(1); }}
+                      onSearchEverywhere={() => { setCollectionCategory("all"); setCollectionSubcategory("all"); setCollectionPage(1); }}
+                    />
+                  );
                 }
                 return (
                   <CatalogModelsView
@@ -993,7 +1080,7 @@ export function App() {
                       {t("collections.title")}
                     </h1>
                     <p style={{ color: "var(--fnx-text-muted)", margin: 0, fontSize: 14.5 }}>
-                      Wähle eine Kollektion zum Hoch- und Runterscrollen — klicke eine Kachel oder Zeile an, um alle enthaltenen 3D-Modelle zu entdecken und direkt anzupassen.
+                      Wähle eine Kollektion oder suche direkt nach einem Modell. Jedes Modell kannst du kostenlos anpassen und herunterladen.
                     </p>
                   </div>
                   {isMember && (
@@ -1010,7 +1097,7 @@ export function App() {
                     setCollectionSearch(next);
                     setCollectionPage(1);
                   }}
-                  searchPlaceholder="Alle 5.400+ Modelle durchsuchen (Würfel, Schach, Erdbeere, M4 …)"
+                  searchPlaceholder="Alle Modelle durchsuchen, z. B. Würfel oder Türschild"
                   searchAriaLabel="Kollektionen durchsuchen"
                   randomBusy={randomBusy}
                   onRandomClick={() => handleOpenRandomModel()}
@@ -1044,12 +1131,13 @@ export function App() {
                         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
                           <Button
                             size="sm"
+                            title="Zurück zu allen Kollektionen"
                             onClick={() => {
                               setCollectionSearch("");
                               openCollectionCategory("all");
                             }}
                           >
-                            ← Alle {collectionCategories.length || 10} Kollektionen
+                            ← Zurück
                           </Button>
                           <Badge tone="ok">
                             <span className="fnx-tabular">
@@ -1062,7 +1150,7 @@ export function App() {
                         </div>
                         <h1 style={{ margin: 0, fontSize: "clamp(24px, 3.2vw, 34px)", letterSpacing: "-0.025em" }}>
                           {activeMeta ? `${activeMeta.icon} ` : "🔍 "}
-                          {collectionCategory !== "all" ? collectionCategory : `Suchergebnisse: „${collectionSearch}“`}
+                          {collectionCategory !== "all" ? categoryLabel(collectionCategory) : `Suchergebnisse: „${collectionSearch}“`}
                         </h1>
                         {activeMeta && (
                           <p style={{ color: "var(--fnx-text-muted)", margin: 0, fontSize: 14.5 }}>
@@ -1078,8 +1166,8 @@ export function App() {
                               path: `/collections?${collectionShareQs.toString()}`,
                               title:
                                 collectionSubcategory !== "all"
-                                  ? `${collectionCategory} · ${collectionSubcategory}`
-                                  : collectionCategory,
+                                  ? `${categoryLabel(collectionCategory)} · ${collectionSubcategory}`
+                                  : categoryLabel(collectionCategory),
                               summary: activeMeta?.description || "Kuratierte 3D-Druck-Kollektion bei Funkonext Forge.",
                               badge: `${collectionTotal.toLocaleString("de-DE")} 3D-Modelle`,
                               thumbnailUrl: activeCatObj?.sampleThumbnailUrl,
@@ -1115,8 +1203,8 @@ export function App() {
                       }}
                       searchPlaceholder={
                         collectionCategory !== "all"
-                          ? `In „${collectionCategory}“ suchen …`
-                          : "Alle 5.400+ Modelle durchsuchen …"
+                          ? `In „${categoryLabel(collectionCategory)}“ suchen …`
+                          : "Alle Modelle durchsuchen …"
                       }
                       searchAriaLabel="Modelle in Kollektion durchsuchen"
                       categories={collectionCategories}
@@ -1139,17 +1227,22 @@ export function App() {
                       {collectionTotalPages > 1 && (
                         <div style={{ display: "flex", gap: 6 }}>
                           <Button size="sm" disabled={collectionPage <= 1} onClick={() => { setCollectionPage((p) => Math.max(1, p - 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
-                            ← Zurück
+                            ← Vorherige
                           </Button>
                           <Button size="sm" disabled={collectionPage >= collectionTotalPages} onClick={() => { setCollectionPage((p) => Math.min(collectionTotalPages, p + 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}>
-                            Weiter →
+                            Nächste →
                           </Button>
                         </div>
                       )}
                     </div>
 
-                    {!collectionBusy && publicCollections.length === 0 ? (
-                      <Card>Keine passende Vorlage für „{collectionSearch}“ gefunden.</Card>
+                    {catalogLoaded && publicCollections.length === 0 ? (
+                      <CatalogEmptyState
+                      search={collectionSearch}
+                      categoryName={collectionCategory === "all" ? null : categoryLabel(collectionCategory)}
+                      onResetSearch={() => { setCollectionSearch(""); setCollectionPage(1); }}
+                      onSearchEverywhere={() => { setCollectionCategory("all"); setCollectionSubcategory("all"); setCollectionPage(1); }}
+                    />
                     ) : (
                       <CatalogModelsView
                         items={publicCollections}
@@ -1189,23 +1282,22 @@ export function App() {
             if (detailLoading) return <Card>Lade 3D-Vorlage …</Card>;
             if (!item) return <Card>Vorlage nicht gefunden. <Button onClick={() => navigate("/collections")}>{t("collections.back")}</Button></Card>;
 
-            const handleSaveCopy = async () => {
-              if (!isMember) {
-                setReturnTo(`/collections/${slug}`);
-                navigate("/auth/register");
-                return;
+            const draft = loadGuestDraft(slug);
+            const save = async () => {
+              try {
+                await saveTemplateAsProject(slug, draft?.parameters ?? null);
+              } catch (err: any) {
+                setNotice(`Das Speichern als Projekt hat nicht geklappt: ${err.message}`);
               }
-              const created = await apiRequest(`/projects/from-public/${encodeURIComponent(slug)}`, { method: "POST" });
-              navigate(`/app/projects/${created.projectId}`);
             };
 
             if (activeCustomizerSlug === slug) {
               return (
-                <React.Suspense fallback={<Card>Kostenloser Live-3D-Editor wird geladen …</Card>}>
+                <React.Suspense fallback={<Card>Editor wird geladen …</Card>}>
                   <PublicCustomizerView
                     slug={slug}
                     isMember={isMember}
-                    onSaveToAccount={handleSaveCopy}
+                    onSaveToAccount={(parameters) => saveTemplateAsProject(slug, parameters)}
                     onClose={() => setActiveCustomizerSlug(null)}
                   />
                 </React.Suspense>
@@ -1216,10 +1308,10 @@ export function App() {
               <Card>
                 <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                   <div className="fnx-breadcrumb" aria-label="Pfad">
-                    <Button size="sm" onClick={() => navigate("/collections")}>← {t("collections.back")}</Button>
+                    <Button size="sm" title={t("collections.back")} onClick={() => navigate("/collections")}>← Zurück</Button>
                     <span>/</span>
                     <button type="button" onClick={() => openCollectionCategory(item.category)}>
-                      {item.category}
+                      {categoryLabel(item.category)}
                     </button>
                     {item.subcategory && item.subcategory !== item.category && (
                       <>
@@ -1242,14 +1334,14 @@ export function App() {
                 <div className="fnx-grid fnx-grid-2" style={{ marginTop: 16, alignItems: "center" }}>
                   <div className="fnx-preview-box" style={{ minHeight: 260 }}>
                     <img
-                      src={`${item.thumbnailUrl || `/api/v1/public/collections/${encodeURIComponent(slug)}/thumbnail.png?v=v5`}&size=lg`}
+                      src={resolveThumbnailUrl({ slug, thumbnailUrl: item.thumbnailUrl }, "collection", "lg")}
                       alt={`3D-Vorschau: ${item.title}`}
                       decoding="async"
                     />
                   </div>
                   <div style={{ display: "grid", gap: 12 }}>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                      <Badge>{item.category}</Badge>
+                      <Badge>{categoryLabel(item.category)}</Badge>
                       {item.subcategory && item.subcategory !== item.category && (
                         <Badge tone="ok">{item.subcategory}</Badge>
                       )}
@@ -1259,35 +1351,36 @@ export function App() {
                     <div><strong>Einsatzbereich:</strong> {item.useCase}</div>
                     <div><strong>Ungefähre Maße:</strong> <span className="fnx-tabular">{item.approximateDimensionsMm}</span></div>
                     <div><strong>Lizenz:</strong> {item.license}</div>
-                    <p style={{ fontSize: 13, color: "var(--fnx-text-muted)" }}>
-                      Du kannst diese Vorlage sofort kostenlos im Browser anpassen und als STL/3MF herunterladen — ohne Konto gehen Änderungen beim Schließen verloren.
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                      <Button variant="primary" onClick={() => openEditor(slug)}>
+                        <SlidersIcon size={15} />
+                        <span>{t(draft ? "collections.resume" : "collections.customize")}</span>
+                      </Button>
+                      <Button onClick={save}>{t("collections.saveCopy")}</Button>
+                    </div>
+                    <p style={{ margin: 0, fontSize: 13, color: "var(--fnx-text-muted)" }}>
+                      {isMember
+                        ? "Anpassen und herunterladen kannst du direkt. Als Projekt gespeichert findest du das Modell später in „Mein Studio“ wieder."
+                        : "Anpassen und herunterladen geht ohne Konto. Zum Speichern als Projekt brauchst du ein kostenloses Konto."}
                     </p>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                      <Button variant="primary" onClick={() => setActiveCustomizerSlug(slug)}>
-                        <SlidersIcon size={15} />
-                        <span>Direkt bearbeiten (ohne Konto)</span>
-                      </Button>
-                      <Button onClick={handleSaveCopy}>
-                        {t("collections.customize")} →
-                      </Button>
-                      <Button onClick={() => openModelShare(item)}>
-                        🔗 Teilen
-                      </Button>
-                      <Button variant={item.likedByMe ? "primary" : "default"} onClick={() => handleToggleCatalogLike(slug)}>
-                        ♥ {item.likesCount || 0}
-                      </Button>
+                      {(isMember || item.likesCount > 0) && (
+                        <Button size="sm" aria-label={item.likesCount > 0 ? `Gefällt mir (${item.likesCount})` : "Gefällt mir"} aria-pressed={Boolean(item.likedByMe)} variant={item.likedByMe ? "primary" : "default"} onClick={() => handleToggleCatalogLike(slug)}>
+                          ♥ {item.likesCount > 0 ? item.likesCount : "Gefällt mir"}
+                        </Button>
+                      )}
                       {isMember && (
                         <>
-                          <Button variant={item.savedByMe ? "primary" : "default"} onClick={() => handleToggleCatalogSave(slug)}>
-                            {item.savedByMe ? "🔖 Gespeichert" : "🔖 Speichern"}
+                          <Button size="sm" variant={item.savedByMe ? "primary" : "default"} onClick={() => handleToggleCatalogSave(slug)}>
+                            {item.savedByMe ? "🔖 Gemerkt" : "🔖 Merken"}
                           </Button>
-                          <Button onClick={() => setCatalogAddColTarget({ itemType: "catalog_model", targetId: slug, title: item.title })}>
-                            ➕ In Kollektion
+                          <Button size="sm" onClick={() => setCatalogAddColTarget({ itemType: "catalog_model", targetId: slug, title: item.title })}>
+                            ➕ Zu Kollektion
                           </Button>
-                          <Button onClick={() => setCatalogMakeTarget({ targetType: "catalog_model", targetId: slug, title: item.title })}>
-                            🖨️ Gedruckt (Make)
+                          <Button size="sm" onClick={() => setCatalogMakeTarget({ targetType: "catalog_model", targetId: slug, title: item.title })}>
+                            🖨️ Ich habe es gedruckt
                           </Button>
-                          <Button onClick={() => setCatalogReportTarget({ targetType: "catalog_model", targetId: slug, label: item.title })}>
+                          <Button size="sm" onClick={() => setCatalogReportTarget({ targetType: "catalog_model", targetId: slug, label: item.title })}>
                             🚩 Melden
                           </Button>
                         </>
@@ -1347,11 +1440,10 @@ export function App() {
             onNavigate={navigate}
             onSuccess={async (nextTarget) => {
               await refreshAuth();
-              if (nextTarget && nextTarget.startsWith("/collections/")) {
-                const slug = nextTarget.replace("/collections/", "");
-                const created = await apiRequest(`/projects/from-public/${encodeURIComponent(slug)}`, { method: "POST" });
+              if (nextTarget && nextTarget !== "/" && nextTarget.startsWith("/") && !nextTarget.startsWith("//") && isKnownRoute(nextTarget.split("?")[0] || "/")) {
+                // z. B. Freigabe-Link /app/projects/<id>?shareCode=… : nach der Anmeldung genau dorthin zurück
                 setReturnTo(null);
-                navigate(`/app/projects/${created.projectId}`);
+                navigate(nextTarget);
               } else {
                 navigate("/app");
               }
@@ -1365,8 +1457,8 @@ export function App() {
             <h1>Anmeldung erforderlich</h1>
             <p>Dieser Bereich steht angemeldeten Mitgliedern kostenlos zur Verfügung.</p>
             <div style={{ display: "flex", gap: 8 }}>
-              <Button variant="primary" onClick={() => { setReturnTo(route); navigate("/auth/login"); }}>Anmelden</Button>
-              <Button onClick={() => { setReturnTo(route); navigate("/auth/register"); }}>Kostenlos registrieren</Button>
+              <Button variant="primary" onClick={() => { setReturnTo(route + search); navigate("/auth/login"); }}>Anmelden</Button>
+              <Button onClick={() => { setReturnTo(route + search); navigate("/auth/register"); }}>Kostenlos registrieren</Button>
             </div>
           </Card>
         )}
@@ -1380,69 +1472,53 @@ export function App() {
 
         {/* PERSONAL MEMBER STUDIO (/app) */}
         {isMember && route === "/app" && (
-          <div style={{ display: "grid", gap: 16 }}>
-            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-              <div>
-                <h1 style={{ margin: 0 }}>Mein Studio</h1>
-                <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>Gemeinsame Projektverwaltung über alle registrierten Fachmodule.</p>
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                <Button variant="primary" onClick={() => navigate("/app/create/labels")}>
-                  + Neues Schild (Beschriftungen)
-                </Button>
-                <Button variant="primary" onClick={() => navigate("/app/create/spare-parts")}>
-                  + Neues Ersatzteil
-                </Button>
-                <Button variant="primary" onClick={() => navigate("/app/create/swap-tags")}>
-                  + Wechselsystem
-                </Button>
-                <Button variant="primary" onClick={() => navigate("/app/create/stamp-craft")}>
-                  + Stempel / Craft / Walze
-                </Button>
-                <Button variant="primary" onClick={() => navigate("/app/create/hinge-box")}>
-                  + Hinge Box
-                </Button>
-                <Button variant="primary" onClick={() => navigate("/app/create/brick-builder")}>
-                  + Klemmbaustein-Set
-                </Button>
-                <Button variant="primary" onClick={() => navigate("/app/create/gadgets-3d")}>
-                  + 3D-Gadget (Würfel, Schach &amp; mehr)
-                </Button>
-                <Button
-                  onClick={async () => {
-                    const created = await apiRequest("/projects", {
-                      method: "POST",
-                      body: JSON.stringify({ title: "Referenz-Prüfkörper", moduleId: "core-reference-coupon" }),
-                    });
-                    navigate(`/app/projects/${created.projectId}`);
-                  }}
-                >
-                  + Referenz-Prüfkörper
-                </Button>
-              </div>
-            </div>
+          <div style={{ display: "grid", gap: 22 }}>
+            <h1 style={{ margin: 0 }}>{t("nav.app")}</h1>
 
-            <DataTable
-              rows={projects}
-              emptyText="Noch keine Projekte vorhanden. Erstelle ein neues Projekt oder übernimm eine Vorlage aus den Kollektionen."
-              columns={[
-                { key: "title", header: "Projekt", render: (p) => <strong>{p.title}</strong> },
-                { key: "module", header: "Modul", render: (p) => <Badge>{p.moduleId}</Badge> },
-                { key: "rev", header: "Revisionen", render: (p) => <span className="fnx-tabular">#{p.revisionCounter}</span> },
-                {
-                  key: "open",
-                  header: "Aktion",
-                  render: (p) => (
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                      <Button size="sm" onClick={() => navigate(`/app/projects/${p.id}`)}>Öffnen</Button>
-                      <Button size="sm" variant="primary" onClick={() => navigate(`/app/profile?tab=share&projectId=${encodeURIComponent(p.id)}`)}>
-                        Teilen
-                      </Button>
-                    </div>
-                  ),
-                },
-              ]}
-            />
+            {projects.length > 0 && (
+              <section style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 10 }} aria-labelledby="studio-projects">
+                <h2 id="studio-projects" style={{ margin: 0, fontSize: 19 }}>Deine Projekte</h2>
+                <DataTable
+                  rows={projects}
+                  columns={[
+                    { key: "title", header: "Projekt", render: (p) => <strong>{p.title}</strong> },
+                    { key: "module", header: "Art", wideOnly: true, render: (p) => <Badge>{moduleLabel(p.moduleId)}</Badge> },
+                    { key: "rev", header: "Version", wideOnly: true, render: (p) => <span className="fnx-tabular">{p.revisionCounter}</span> },
+                    {
+                      key: "open",
+                      header: "Aktion",
+                      render: (p) => (
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                          <Button size="sm" variant="primary" onClick={() => navigate(`/app/projects/${p.id}`)}>Öffnen</Button>
+                          <Button size="sm" onClick={() => navigate(`/app/profile?tab=share&projectId=${encodeURIComponent(p.id)}`)}>Teilen</Button>
+                        </div>
+                      ),
+                    },
+                  ]}
+                />
+              </section>
+            )}
+
+            <section style={{ display: "grid", gap: 10 }} aria-labelledby="studio-create">
+              <h2 id="studio-create" style={{ margin: 0, fontSize: 19 }}>
+                {projects.length > 0 ? "Neu erstellen" : "Womit möchtest du anfangen?"}
+              </h2>
+              <div className="fnx-generator-grid">
+                {GENERATORS.map((g) => (
+                  <a key={g.path} className="fnx-generator-tile" href={g.path} onClick={(e) => { e.preventDefault(); navigate(g.path); }}>
+                    <g.Icon size={22} />
+                    <span>
+                      <strong>{g.label}</strong>
+                      <small>{g.description}</small>
+                    </span>
+                  </a>
+                ))}
+              </div>
+              <p style={{ margin: 0, fontSize: 13.5, color: "var(--fnx-text-muted)" }}>
+                Du kannst auch <a href="/collections" onClick={(e) => { e.preventDefault(); navigate("/collections"); }}>eine fertige Vorlage übernehmen</a> oder{" "}
+                <button type="button" className="fnx-link-btn" onClick={createTestPiece}>einen Prüfkörper drucken</button>, um zu testen, wie maßhaltig dein Drucker arbeitet.
+              </p>
+            </section>
           </div>
         )}
 
@@ -1504,7 +1580,9 @@ export function App() {
           )}
           {isMember && route.startsWith("/app/projects/") && (
             <StudioProjectView
+              key={`${route}${readShareCode(search) ?? ""}`}
               projectId={route.replace("/app/projects/", "")}
+              shareCode={readShareCode(search)}
               userId={auth.user.id}
               locale={locale}
               onBack={() => navigate("/app")}
@@ -1611,6 +1689,9 @@ export function App() {
             <LegalPageView route={route} onNavigate={navigate} />
           )}
         </React.Suspense>
+        </>
+        )}
+        </ErrorBoundary>
       </main>
 
           <footer className="fnx-footer">
@@ -1642,7 +1723,7 @@ export function App() {
                 </a>
                 <button type="button" className={`fnx-bottom-tab${mobileMenuOpen ? " is-active" : ""}`} onClick={() => setMobileMenuOpen((v) => !v)}>
                   <MenuIcon size={19} />
-                  <span>Module</span>
+                  <span>Menü</span>
                 </button>
                 <a className="fnx-bottom-tab" href="/app/profile" aria-current={route === "/app/profile" ? "page" : undefined} onClick={(e) => { e.preventDefault(); navigate("/app/profile"); }}>
                   <UserIcon size={19} />
@@ -1676,6 +1757,46 @@ export function App() {
   );
 }
 
+/** Konto mit Löschantrag: gesperrt, aber innerhalb der Frist wiederherstellbar. */
+function DeletionPendingCard({
+  scheduledFor,
+  onChanged,
+  onLogout,
+}: {
+  scheduledFor?: string | null;
+  onChanged: () => Promise<void> | void;
+  onLogout: () => void;
+}) {
+  const [busy, setBusy] = React.useState(false);
+  const [err, setErr] = React.useState("");
+  const date = formatLongDateDe(scheduledFor);
+  const cancel = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      await apiRequest("/privacy/delete-cancel", { method: "POST" });
+      await onChanged();
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Card data-testid="fnx-deletion-pending" role="status" style={{ display: "grid", gap: 12, borderColor: "var(--fnx-warn)" }}>
+      <h1 style={{ margin: 0, fontSize: 22 }}>Dein Konto ist zur Löschung vorgemerkt</h1>
+      <p style={{ margin: 0 }}>
+        Dein Konto ist gesperrt{date ? <> und wird am <strong>{date}</strong> endgültig gelöscht</> : ""}. Bis dahin kannst du es jederzeit wiederherstellen. Danach werden dein Konto, deine Projekte, Dateien und Community-Beiträge endgültig gelöscht und lassen sich nicht zurückholen.
+      </p>
+      {err && <p role="alert" style={{ margin: 0, color: "var(--fnx-error)" }}>{err}</p>}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        <Button variant="primary" disabled={busy} onClick={cancel}>{busy ? "Wird wiederhergestellt …" : "Löschung abbrechen und Konto wiederherstellen"}</Button>
+        <Button onClick={onLogout}>Abmelden</Button>
+      </div>
+    </Card>
+  );
+}
+
 function AuthForm({
   mode,
   returnTo,
@@ -1697,19 +1818,19 @@ function AuthForm({
     const oauthErr = new URLSearchParams(window.location.search).get("oauthError");
     if (!oauthErr) return "";
     const map: Record<string, string> = {
-      google_not_configured: "Google-Anmeldung ist auf dem Server noch nicht konfiguriert (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET fehlen).",
+      google_not_configured: "Die Anmeldung mit Google ist zurzeit nicht verfügbar. Bitte melde dich mit E-Mail und Passwort an.",
       google_cancelled: "Google-Anmeldung wurde abgebrochen.",
       invalid_state: "Sicherheitsprüfung der Google-Anmeldung abgelaufen. Bitte erneut versuchen.",
       email_unverified: "Deine Google-E-Mail-Adresse ist bei Google nicht verifiziert.",
     };
     return map[oauthErr] || "Google-Anmeldung fehlgeschlagen. Bitte erneut versuchen oder per E-Mail anmelden.";
   });
-  const [googleEnabled, setGoogleEnabled] = React.useState<boolean | null>(null);
+  const [googleEnabled, setGoogleEnabled] = React.useState(false);
 
   React.useEffect(() => {
     apiRequest("/auth/providers")
       .then((r) => setGoogleEnabled(Boolean(r.googleEnabled)))
-      .catch(() => setGoogleEnabled(false));
+      .catch(() => {});
   }, []);
 
   const submit = async (e: React.FormEvent) => {
@@ -1761,29 +1882,18 @@ function AuthForm({
       <div style={{ maxWidth: 460, margin: "0 auto", display: "grid", gap: 14 }}>
         <h1 style={{ margin: 0 }}>{mode === "login" ? "Anmelden" : "Kostenlos registrieren"}</h1>
 
-        {googleEnabled ? (
-          <a
-            className="fnx-google-btn"
-            href={`/api/v1/auth/google${returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ""}`}
-          >
-            <GoogleIcon />
-            <span>{mode === "login" ? "Mit Google anmelden" : "Mit Google registrieren"}</span>
-          </a>
-        ) : (
-          <div style={{ display: "grid", gap: 4 }}>
-            <button type="button" className="fnx-google-btn" disabled>
+        {googleEnabled && (
+          <>
+            <a
+              className="fnx-google-btn"
+              href={`/api/v1/auth/google${returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ""}`}
+            >
               <GoogleIcon />
-              <span>Mit Google anmelden</span>
-            </button>
-            {googleEnabled === false && (
-              <span style={{ fontSize: 12, color: "var(--fnx-text-muted)", textAlign: "center" }}>
-                Google-OAuth wird automatisch aktiv, sobald <code>GOOGLE_CLIENT_ID</code> &amp; <code>GOOGLE_CLIENT_SECRET</code> in Render hinterlegt sind.
-              </span>
-            )}
-          </div>
+              <span>{mode === "login" ? "Mit Google anmelden" : "Mit Google registrieren"}</span>
+            </a>
+            <div className="fnx-divider">oder mit E-Mail &amp; Passwort</div>
+          </>
         )}
-
-        <div className="fnx-divider">oder mit E-Mail &amp; Passwort</div>
 
         <form onSubmit={submit} style={{ display: "grid", gap: 12 }}>
           {mode === "register" && (
@@ -1798,7 +1908,7 @@ function AuthForm({
             <input id="auth-pass" type="password" className="fnx-input" required minLength={10} autoComplete={mode === "login" ? "current-password" : "new-password"} value={password} onChange={(e) => setPassword(e.target.value)} />
           </ParameterField>
           {mode === "login" && (
-            <ParameterField id="auth-totp" label="MFA-Code (optional für Standard-Nutzer, Pflicht für Team)">
+            <ParameterField id="auth-totp" label="Code aus der Authenticator-App (nur falls eingerichtet)">
               <input id="auth-totp" className="fnx-input fnx-tabular" inputMode="numeric" value={totpCode} onChange={(e) => setTotpCode(e.target.value)} placeholder="6-stellig" />
             </ParameterField>
           )}

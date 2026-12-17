@@ -51,7 +51,7 @@ function PublicTakedownReportCard() {
         <Badge tone="warn">Notice-and-Takedown (Art. 16 EU-DSA)</Badge>
         <Badge tone="ok">Ohne Konto nutzbar</Badge>
       </div>
-      <h1 style={{ marginTop: 4 }}>Rechtsverstoß, Marken- oder Urheberrechtsverletzung melden</h1>
+      <h1 style={{ marginTop: 4 }}>Rechtsverstoß melden</h1>
       <p style={{ color: "var(--fnx-text-muted)", lineHeight: 1.55 }}>
         Rechteinhaber (z. B. Vereine, Markeninhaber, Urheber), Bevollmächtigte und Bürger können hier jederzeit auch{" "}
         <strong>ohne Anmeldung</strong> problematische, rechtswidrige, verfassungsfeindliche oder schutzrechtsverletzende
@@ -192,7 +192,7 @@ export function LegalPageView({
   return (
     <div style={{ display: "grid", gap: 16, width: "100%", maxWidth: 860, margin: "0 auto" }}>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
-        <Button size="sm" onClick={() => onNavigate("/")}>← Zur Startseite</Button>
+        <Button size="sm" title="Zurück zur Startseite" onClick={() => onNavigate("/")}>← Zurück</Button>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           <Button size="sm" aria-pressed={route === "/imprint"} onClick={() => onNavigate("/imprint")}>Impressum</Button>
           <Button size="sm" aria-pressed={route === "/privacy"} onClick={() => onNavigate("/privacy")}>Datenschutz</Button>
@@ -245,14 +245,14 @@ export function LegalPageView({
           <ul>
             <li><strong>Gäste:</strong> Beim bloßen Besuch der öffentlichen Seiten (Home, Kollektionen, FAQ, Rechtstexte) wird <strong>kein Cookie</strong> gesetzt.</li>
             <li><strong>Angemeldete Nutzer:</strong> Nach der Anmeldung wird genau ein technisch zwingend notwendiges Sitzungs-Cookie (<code>fnx_session</code>, <code>HttpOnly</code>, <code>SameSite=Lax</code>, über HTTPS <code>Secure</code>) gespeichert, um deine Sitzung abzusichern.</li>
-            <li><strong>Lokaler Speicher (<code>localStorage</code>):</strong> Speichert ausschließlich deine gewählte Sprache (<code>fnx-locale</code>), dein Farbschema (<code>fnx-theme</code>) sowie lokale Zwischenstände deiner eigenen Projekte (<code>fnx-draft:*</code>), die beim Abmelden automatisch gelöscht werden.</li>
+            <li><strong>Lokaler Speicher (<code>localStorage</code>):</strong> Speichert ausschließlich deine gewählte Sprache (<code>fnx-locale</code>), dein Farbschema (<code>fnx-theme</code>) sowie Zwischenstände deiner eigenen Projekte (<code>fnx-draft:*</code>), die beim Abmelden automatisch gelöscht werden. Passt du ohne Konto eine Vorlage an, bleiben deine Änderungen bis zu 7 Tage nur in deinem Browser gespeichert (<code>fnx-draft:guest:*</code>), damit du weiterarbeiten kannst. Sie werden erst übertragen, wenn du eine Vorschau, einen Download oder das Speichern auslöst.</li>
             <li><strong>Kein Tracking:</strong> Es werden keine Analyse-, Werbe- oder Social-Media-Tracker und keine externen Schrift-CDNs (z. B. Google Fonts) eingebunden.</li>
           </ul>
 
           <h2>3. Verarbeitete Daten &amp; Zwecke (Art. 6 Abs. 1 lit. b &amp; f DSGVO)</h2>
           <ul>
             <li><strong>Kontodaten:</strong> E-Mail-Adresse, Anzeigename, gehashtes Passwort (scrypt), optional TOTP-MFA-Konfiguration und aktive Sitzungen (Vertragserfüllung, Art. 6 Abs. 1 lit. b DSGVO).</li>
-            <li><strong>Projekte, Dateien &amp; Gegenstände:</strong> Deine gespeicherten Projekte, Revisionen, hochgeladenen SVGs, privaten Referenzobjekte („Meine Gegenstände“), Druckprofile, Passproben und Exporte bleiben standardmäßig privat und werden niemals über öffentliche Caches (<code>Cache-Control: private, no-store</code>) ausgeliefert.</li>
+            <li><strong>Projekte, Dateien &amp; Gegenstände:</strong> Deine gespeicherten Projekte und Versionen, hochgeladenen SVGs, privaten Referenzobjekte („Meine Gegenstände“), Druckprofile, Passproben und Exporte bleiben standardmäßig privat und werden niemals über öffentliche Caches (<code>Cache-Control: private, no-store</code>) ausgeliefert.</li>
             <li><strong>Community-Einreichungen:</strong> Erst wenn du ein Projekt ausdrücklich einreichst, wird ein bereinigter Snapshot ohne private Notizen, Originalfotos oder private Referenz-IDs zur Moderation übermittelt.</li>
             <li><strong>Sicherheits- &amp; Audit-Protokolle:</strong> Privilegierte Moderations- und Administrationsaktionen werden zur Nachvollziehbarkeit und Missbrauchsabwehr protokolliert (Art. 6 Abs. 1 lit. f DSGVO).</li>
           </ul>
@@ -269,7 +269,7 @@ export function LegalPageView({
           </p>
           <ul>
             <li><strong>Datenexport (Art. 15 / 20 DSGVO):</strong> Im angemeldeten Bereich unter <em>Konto &amp; Sicherheit → DSGVO-Datenexport (JSON)</em> jederzeit selbst abrufbar.</li>
-            <li><strong>Kontolöschung (Art. 17 DSGVO):</strong> Im angemeldeten Bereich unter <em>Konto &amp; Sicherheit → Kontolöschung beantragen</em> direkt auslösbar (mit Widerrufsfrist).</li>
+            <li><strong>Kontolöschung (Art. 17 DSGVO):</strong> Im angemeldeten Bereich unter <em>Konto &amp; Sicherheit → Kontolöschung beantragen</em> direkt auslösbar. Nach der ausdrücklichen Bestätigung bleibt dein Konto 30 Tage gesperrt und kann in dieser Zeit wiederhergestellt werden. Danach werden Konto, Projekte, Dateien und Community-Beiträge endgültig gelöscht. Sicherungskopien werden nach 7 Tagen entfernt; ruht der Dienst in dieser Zeit, beim nächsten Start. Nachdrucke, die andere Mitglieder zu deinen Beiträgen dokumentiert haben, gehören ihnen und bleiben ohne Verweis auf dich bestehen. Entscheidungen der Moderation bleiben ohne Bezug zu deiner Person erhalten.</li>
           </ul>
         </Card>
       )}

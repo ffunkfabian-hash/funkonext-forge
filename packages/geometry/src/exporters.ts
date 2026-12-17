@@ -139,6 +139,59 @@ function escapeXml(value: string): string {
     .replace(/'/g, "&apos;");
 }
 
+/** Axis-aligned bounds of a part mesh. */
+function meshBounds(part: GeometryPart): { min: [number, number, number]; max: [number, number, number] } {
+  const pos = part.mesh!.positions;
+  const min: [number, number, number] = [Infinity, Infinity, Infinity];
+  const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < part.mesh!.vertexCount; i++) {
+    for (let a = 0; a < 3; a++) {
+      const v = pos[i * 3 + a]!;
+      if (v < min[a]!) min[a] = v;
+      if (v > max[a]!) max[a] = v;
+    }
+  }
+  return { min, max };
+}
+
+/**
+ * Groups printable parts whose bounding boxes touch or overlap (within 0.02 mm) into connected sets, in input order.
+ * Parts the generator lays out apart on the bed (carrier next to plate, body next to holder) stay separate objects.
+ * Boxes, not surfaces, are compared on purpose: halves of a print-in-place hinge interlock without touching, and the
+ * slicer must not move them apart. Generators therefore keep separate parts at least 0.1 mm apart along one axis.
+ */
+export function groupTouchingParts(parts: GeometryPart[], toleranceMm = 0.02): number[][] {
+  const bounds = parts.map(meshBounds);
+  const parent = parts.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i]!)));
+  for (let i = 0; i < parts.length; i++) {
+    for (let j = i + 1; j < parts.length; j++) {
+      const a = bounds[i]!;
+      const b = bounds[j]!;
+      let touching = true;
+      for (let ax = 0; ax < 3; ax++) {
+        if (a.min[ax]! > b.max[ax]! + toleranceMm || b.min[ax]! > a.max[ax]! + toleranceMm) {
+          touching = false;
+          break;
+        }
+      }
+      if (touching) parent[find(j)] = find(i);
+    }
+  }
+  const byRoot = new Map<number, number[]>();
+  for (let i = 0; i < parts.length; i++) {
+    const r = find(i);
+    if (!byRoot.has(r)) byRoot.set(r, []);
+    byRoot.get(r)!.push(i);
+  }
+  return [...byRoot.values()];
+}
+
+function assemblyName(parts: GeometryPart[]): string {
+  const main = parts.find((p) => p.role === "body") ?? parts[0]!;
+  return `${main.partId} (${parts.length} Farbkörper)`;
+}
+
 /**
  * Generates a genuine 3MF Core Specification 1.2.3 archive with unit="millimeter",
  * basematerials color assignments, separate named model objects, and build items.
@@ -201,20 +254,39 @@ ${triLines.join("\n")}
     })
     .join("\n");
 
-  const buildItemsXml = included
-    .map((_, idx) => `    <item objectid="${idx + 2}" />`)
-    .join("\n");
+  // G1: parts that touch form one printable model. Slicers (Bambu Studio, Orca, PrusaSlicer) lay out every build item
+  // as a separate object, so a colour relief exported as its own item ended up next to its plate. Each touching group
+  // becomes ONE object whose <components> reference the coloured mesh objects at their original coordinates.
+  const groups = groupTouchingParts(included);
+  let nextId = included.length + 2;
+  const assemblyXml: string[] = [];
+  const buildItemLines: string[] = [];
+  for (const group of groups) {
+    if (group.length === 1) {
+      buildItemLines.push(`    <item objectid="${group[0]! + 2}" />`);
+      continue;
+    }
+    const assemblyId = nextId++;
+    const name = assemblyName(group.map((idx) => included[idx]!));
+    assemblyXml.push(`    <object id="${assemblyId}" name="${escapeXml(name)}" type="model">
+      <components>
+${group.map((idx) => `        <component objectid="${idx + 2}" />`).join("\n")}
+      </components>
+    </object>`);
+    buildItemLines.push(`    <item objectid="${assemblyId}" />`);
+  }
+  const buildItemsXml = buildItemLines.join("\n");
 
   const modelXml = `<?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter" xml:lang="de-DE" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
   <metadata name="Title">${escapeXml(metadata.title)}</metadata>
   <metadata name="Application">Funkonext Forge (${escapeXml(metadata.engineVersion)})</metadata>
-  <metadata name="Description">3MF Core Spec 1.2.3 · Revision ${escapeXml(metadata.revisionId || "working-copy")} · Digest ${escapeXml(metadata.inputDigest.slice(0, 16))}</metadata>
+  <metadata name="Description">3MF Core Spec 1.2.3 · Revision ${escapeXml(metadata.revisionId || "working-copy")} · Digest ${escapeXml(metadata.inputDigest.slice(0, 16))} · ${groups.length} Druckobjekt(e) aus ${included.length} Farbkörper(n)</metadata>
   <resources>
     <basematerials id="1">
 ${materialsXml}
     </basematerials>
-${objectsXml}
+${objectsXml}${assemblyXml.length > 0 ? `\n${assemblyXml.join("\n")}` : ""}
   </resources>
   <build>
 ${buildItemsXml}
@@ -234,8 +306,13 @@ ${buildItemsXml}
 export interface ThreeMfValidationReport {
   valid: boolean;
   unit: string | null;
+  /** Printable mesh objects (one per colour body). */
   objectIds: string[];
   objectNames: string[];
+  /** Build items, i.e. objects the slicer places on the bed: one per touching group of colour bodies. */
+  buildItemCount: number;
+  /** Component counts of the grouped build objects. */
+  assemblies: Array<{ id: string; name: string; componentCount: number }>;
   vertexCount: number;
   triangleCount: number;
   materialCount: number;
@@ -253,6 +330,8 @@ export function validate3mf(bytes: Uint8Array): ThreeMfValidationReport {
       unit: null,
       objectIds: [],
       objectNames: [],
+      buildItemCount: 0,
+      assemblies: [],
       vertexCount: 0,
       triangleCount: 0,
       materialCount: 0,
@@ -263,7 +342,7 @@ export function validate3mf(bytes: Uint8Array): ThreeMfValidationReport {
   if (!entries["_rels/.rels"]) errors.push("Fehlende _rels/.rels.");
   if (!entries["3D/3dmodel.model"]) {
     errors.push("Fehlende 3D/3dmodel.model.");
-    return { valid: false, unit: null, objectIds: [], objectNames: [], vertexCount: 0, triangleCount: 0, materialCount: 0, errors };
+    return { valid: false, unit: null, objectIds: [], objectNames: [], buildItemCount: 0, assemblies: [], vertexCount: 0, triangleCount: 0, materialCount: 0, errors };
   }
 
   const xml = strFromU8(entries["3D/3dmodel.model"]);
@@ -271,8 +350,30 @@ export function validate3mf(bytes: Uint8Array): ThreeMfValidationReport {
   const unit = unitMatch?.[1] ?? null;
   if (unit !== "millimeter") errors.push(`Erwartete Einheit 'millimeter', gefunden: '${unit ?? "keine"}'.`);
 
-  const objectIds = [...xml.matchAll(/<object\s+[^>]*id="([^"]+)"/g)].map((m) => m[1]!);
-  const objectNames = [...xml.matchAll(/<object\s+[^>]*name="([^"]+)"/g)].map((m) => m[1]!);
+  // Mesh objects are the printable colour bodies; component objects bundle touching bodies into one model (G1)
+  const objectBlocks = [...xml.matchAll(/<object\s+([^>]*)>([\s\S]*?)<\/object>/g)].map((m) => ({
+    id: /\bid="([^"]+)"/.exec(m[1]!)?.[1] ?? "",
+    name: /\bname="([^"]+)"/.exec(m[1]!)?.[1] ?? "",
+    hasMesh: m[2]!.includes("<mesh>"),
+    components: [...m[2]!.matchAll(/<component\s+[^>]*objectid="([^"]+)"/g)].map((c) => c[1]!),
+  }));
+  const meshObjects = objectBlocks.filter((o) => o.hasMesh);
+  const objectIds = meshObjects.map((o) => o.id);
+  const objectNames = meshObjects.map((o) => o.name);
+  const assemblies = objectBlocks.filter((o) => o.components.length > 0);
+  const buildItemObjectIds = [...xml.matchAll(/<item\s+[^>]*objectid="([^"]+)"/g)].map((m) => m[1]!);
+  const knownIds = new Set(objectBlocks.map((o) => o.id));
+  for (const ref of [...buildItemObjectIds, ...assemblies.flatMap((a) => a.components)]) {
+    if (!knownIds.has(ref)) errors.push(`3MF verweist auf unbekanntes Objekt ${ref}.`);
+  }
+  const placed = [
+    ...buildItemObjectIds.filter((id) => meshObjects.some((o) => o.id === id)),
+    ...assemblies.filter((a) => buildItemObjectIds.includes(a.id)).flatMap((a) => a.components),
+  ];
+  for (const id of objectIds) {
+    const n = placed.filter((p) => p === id).length;
+    if (n !== 1) errors.push(`Modellobjekt ${id} wird ${n}-mal statt genau einmal platziert.`);
+  }
   const vertexCount = (xml.match(/<vertex\s+/g) ?? []).length;
   const triangleCount = (xml.match(/<triangle\s+/g) ?? []).length;
   const materialCount = (xml.match(/<base\s+name="/g) ?? []).length;
@@ -286,6 +387,8 @@ export function validate3mf(bytes: Uint8Array): ThreeMfValidationReport {
     unit,
     objectIds,
     objectNames,
+    buildItemCount: buildItemObjectIds.length,
+    assemblies: assemblies.map((a) => ({ id: a.id, name: a.name, componentCount: a.components.length })),
     vertexCount,
     triangleCount,
     materialCount,

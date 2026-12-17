@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
@@ -16,8 +17,11 @@ import {
 import {
   ForgePlatform,
   GUEST_ACTOR,
+  RateLimiter,
+  deleteCloudinaryImage,
   extractUserTextFromParameters,
   sanitizeInternalReturnTarget,
+  thumbnailKey,
   uploadExternalImage,
   type AuthActor,
   type CloudinaryConfig,
@@ -66,7 +70,8 @@ import {
   registerSparePartsModule,
 } from "@funkonext/module-spare-parts";
 import { getParametricCatalogLibrary } from "./catalog-library.js";
-import { buildRobotsTxt, buildSitemapXml, resolvePublicBaseUrl } from "./seo.js";
+import { registerCompression } from "./compression.js";
+import { buildRobotsTxt, buildSitemapXml, parseValidHttpOrigin, resolvePublicBaseUrl } from "./seo.js";
 
 const SESSION_COOKIE = "fnx_session";
 const OAUTH_STATE_COOKIE = "fnx_oauth_state";
@@ -77,7 +82,44 @@ declare module "fastify" {
     sessionId?: string;
     csrfToken?: string;
     requestId: string;
+    /** Address of the visitor, also behind the hosting proxy. Use this instead of `ip`. */
+    clientIp: string;
   }
+}
+
+/**
+ * Behind a proxy the socket address is the proxy's. The header with the real address is only trusted when
+ * the deployment names it, because anyone can send such a header to a server that is reachable directly.
+ * Render sits behind Cloudflare, which always overwrites `cf-connecting-ip`.
+ */
+function resolveClientIp(req: FastifyRequest): string {
+  const header = (process.env.FORGE_CLIENT_IP_HEADER ?? (process.env.RENDER ? "cf-connecting-ip" : "")).trim().toLowerCase();
+  const value = header ? String(req.headers[header] ?? "").trim() : "";
+  if (header && !isIP(value) && !warnedAboutMissingIp && !req.url.startsWith("/api/v1/health")) {
+    warnedAboutMissingIp = true;
+    console.warn(`[api] Header '${header}' fehlt. Alle Besucher teilen sich jetzt dieselben Zugriffslimits.`);
+  }
+  return networkOf(isIP(value) ? value : req.ip);
+}
+let warnedAboutMissingIp = false;
+
+/** One IPv6 customer owns a whole /64 network, so single addresses say nothing about who is calling. */
+function networkOf(ip: string): string {
+  if (isIP(ip) !== 6 || ip.includes(".")) return ip;
+  const [head, tail] = ip.split("::") as [string, string | undefined];
+  const groups = head ? head.split(":") : [];
+  if (tail !== undefined) {
+    const rest = tail ? tail.split(":") : [];
+    groups.push(...Array<string>(8 - groups.length - rest.length).fill("0"), ...rest);
+  }
+  return `${groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(":")}::/64`;
+}
+
+/** The app is served from the same origin as the API; other sites get no access to member data. */
+function isAllowedOrigin(origin: string): boolean {
+  const own = [process.env.PUBLIC_APP_URL, process.env.RENDER_EXTERNAL_URL, ...(process.env.FORGE_ALLOWED_ORIGINS ?? "").split(",")];
+  if (own.some((candidate) => parseValidHttpOrigin(candidate?.trim()) === origin)) return true;
+  return process.env.NODE_ENV !== "production" && /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(origin);
 }
 
 export interface ApiAppResult {
@@ -100,11 +142,21 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   const app = Fastify({ logger: false, bodyLimit: 12 * 1024 * 1024 });
 
   app.register(cookie);
-  app.register(cors, { origin: true, credentials: true });
+  app.register(cors, { origin: (origin, done) => done(null, origin ? isAllowedOrigin(origin) : false), credentials: true });
+  registerCompression(app);
   app.register(multipart, { limits: { fileSize: 9 * 1024 * 1024, files: 1 } });
+
+  const minute = 60_000;
+  const limits = {
+    preview: new RateLimiter(120, minute, "CORE.RATE_LIMIT", "Zu viele Vorschauen in kurzer Zeit. Bitte warte einen Moment."),
+    export: new RateLimiter(30, minute, "CORE.RATE_LIMIT", "Zu viele Exporte in kurzer Zeit. Bitte warte einen Moment."),
+    login: new RateLimiter(60, 5 * minute, "CORE.RATE_LIMIT_LOGIN"),
+    account: new RateLimiter(30, 60 * minute, "CORE.RATE_LIMIT", "Zu viele Anfragen von deinem Anschluss. Bitte versuche es später erneut."),
+  };
 
   app.addHook("onRequest", async (req: FastifyRequest, reply: FastifyReply) => {
     req.requestId = randomUUID();
+    req.clientIp = resolveClientIp(req);
     reply.header("X-Request-Id", req.requestId);
     const token = req.cookies?.[SESSION_COOKIE];
     const auth = platform.identity.authenticateSession(token);
@@ -354,11 +406,15 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
         requestId: req.requestId,
       });
     }
-    const etag = `"fnx-thumb-v5-${slug}-${sizeMode}"`;
+    const key = platform.catalog.getThumbnailKey(slug) ?? "";
+    const etag = `"${key}-${sizeMode}"`;
+    reply.header("ETag", etag);
+    // Only an address that names the current content may be kept for good
+    reply.header("Cache-Control", query.v === key ? "public, max-age=604800, immutable" : "public, max-age=300");
     if (req.headers["if-none-match"] === etag) {
       return reply.code(304).send();
     }
-    const cacheKey = `pub:${slug}:${sizeMode}`;
+    const cacheKey = `${key}:${sizeMode}`;
     const png = await getOrRenderThumbPng(
       cacheKey,
       {
@@ -369,11 +425,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       },
       sizeMode
     );
-    return reply
-      .header("Content-Type", "image/png")
-      .header("Cache-Control", "public, max-age=604800, immutable")
-      .header("ETag", etag)
-      .send(png);
+    return reply.header("Content-Type", "image/png").send(png);
   });
 
   // Curated studio template lookup (authenticated members only — covers unpublished calibration/testpad templates too)
@@ -388,6 +440,13 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   for (const t of CURATED_DIN_SIGN_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "din-signs", parameters: t.parameters as unknown as Record<string, unknown> });
   for (const t of CURATED_ORGANIZER_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "organizer-systems", parameters: t.parameters as unknown as Record<string, unknown> });
 
+  const withThumbnails = <T extends { slug: string; parameters: unknown }>(templates: readonly T[]) => ({
+    items: templates.map((tpl) => ({
+      ...tpl,
+      thumbnailUrl: `/api/v1/studio/templates/${encodeURIComponent(tpl.slug)}/thumbnail.png?v=${thumbnailKey(JSON.stringify(tpl.parameters))}`,
+    })),
+  });
+
   app.get("/api/v1/studio/templates/:slug/thumbnail.png", async (req, reply) => {
     if (!req.actor.userId) {
       return reply.code(401).send({ code: "CORE.AUTH_REQUIRED", message: "Anmeldung erforderlich.", requestId: req.requestId });
@@ -397,12 +456,13 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     if (!tpl) {
       return reply.code(404).send({ code: "CORE.TEMPLATE_NOT_FOUND", message: "Vorlage nicht gefunden.", requestId: req.requestId });
     }
-    const etag = `"fnx-studio-thumb-v5-${slug}"`;
+    const key = thumbnailKey(JSON.stringify(tpl.parameters));
+    const etag = `"${key}"`;
     if (req.headers["if-none-match"] === etag) {
       return reply.code(304).send();
     }
     const png = await getOrRenderThumbPng(
-      `studio:${slug}`,
+      `${key}:sm`,
       {
         moduleId: tpl.moduleId,
         moduleVersion: "1.0.0",
@@ -435,12 +495,13 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       return reply.code(404).send({ code: "CORE.POST_NOT_FOUND", message: "Kein 3D-Snapshot vorhanden.", requestId: req.requestId });
     }
     const digest = String(row.snapshot_digest || postId);
-    const etag = `"fnx-post-thumb-v5-${digest}"`;
+    const key = thumbnailKey(digest);
+    const etag = `"${key}"`;
     if (req.headers["if-none-match"] === etag) {
       return reply.code(304).send();
     }
     const png = await getOrRenderThumbPng(
-      `post:${digest}`,
+      `${key}:sm`,
       {
         moduleId: String(row.module_id),
         moduleVersion: snap.moduleVersion || "1.0.0",
@@ -476,6 +537,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   });
 
   app.post("/api/v1/public/collections/:slug/preview", async (req, reply) => {
+    limits.preview.hit(req.clientIp);
     const { slug } = req.params as { slug: string };
     const recipe = platform.catalog.getPublishedRecipeForPublicCustomizer(slug);
     if (!recipe) {
@@ -491,7 +553,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       req.actor,
       "public_preview",
       extractUserTextFromParameters(mergedParams),
-      { targetId: slug, ip: req.ip, logTrademark: false }
+      { targetId: slug, ip: req.clientIp, logTrademark: false }
     );
     const geom = await platform.geometry.execute({
       revisionId: `public-sandbox:${slug}`,
@@ -508,6 +570,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   });
 
   app.post("/api/v1/public/collections/:slug/export", async (req, reply) => {
+    limits.export.hit(req.clientIp);
     const { slug } = req.params as { slug: string };
     const recipe = platform.catalog.getPublishedRecipeForPublicCustomizer(slug);
     if (!recipe) {
@@ -524,7 +587,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       req.actor,
       "public_export",
       extractUserTextFromParameters(mergedParams),
-      { targetId: slug, ip: req.ip, logTrademark: false }
+      { targetId: slug, ip: req.clientIp, logTrademark: false }
     );
     const geom = await platform.geometry.execute({
       revisionId: `public-sandbox:${slug}`,
@@ -564,6 +627,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   });
 
   app.post("/api/v1/public/svg/analyze", async (req) => {
+    limits.preview.hit(req.clientIp);
     const body = (req.body || {}) as { svgText?: string; targetSizeMm?: number; nozzleMm?: number };
     const targetSizeMm =
       typeof body.targetSizeMm === "number" && Number.isFinite(body.targetSizeMm)
@@ -600,6 +664,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   }));
 
   app.post("/api/v1/public/collections/:slug/plotter", async (req, reply) => {
+    limits.export.hit(req.clientIp);
     const { slug } = req.params as { slug: string };
     const recipe = platform.catalog.getPublishedRecipeForPublicCustomizer(slug);
     if (!recipe) {
@@ -616,7 +681,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       req.actor,
       "public_export",
       extractUserTextFromParameters(mergedParams),
-      { targetId: slug, ip: req.ip, logTrademark: false }
+      { targetId: slug, ip: req.clientIp, logTrademark: false }
     );
     const geom = await platform.geometry.execute({
       revisionId: `public-plotter:${slug}`,
@@ -645,7 +710,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     const body = (req.body || {}) as Parameters<typeof platform.safety.submitPublicTakedownReport>[0];
     return reply.code(201).send(
       platform.safety.submitPublicTakedownReport(body, {
-        ip: req.ip,
+        ip: req.clientIp,
         actorUserId: req.actor.userId,
       })
     );
@@ -781,8 +846,8 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
 
   app.post("/api/v1/auth/register", async (req, reply) => {
     const body = req.body as { email: string; password: string; displayName: string; locale?: LocaleCode };
-    const res = platform.identity.register(body);
-    return reply.code(201).send(res);
+    limits.account.hit(req.clientIp);
+    return reply.code(201).send(platform.identity.registerPublic(body));
   });
 
   app.post("/api/v1/auth/verify-email", async (req) => {
@@ -792,12 +857,15 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
 
   app.post("/api/v1/auth/resend-verification", async (req) => {
     const body = req.body as { email: string };
+    limits.account.hit(req.clientIp);
     return platform.identity.resendVerification(body.email);
   });
 
   app.post("/api/v1/auth/login", async (req, reply) => {
     const body = req.body as { email: string; password: string; totpCode?: string; recoveryCode?: string; returnTo?: string };
+    limits.login.hit(req.clientIp);
     const session = platform.identity.login({
+      ip: req.clientIp,
       email: body.email,
       password: body.password,
       totpCode: body.totpCode,
@@ -850,6 +918,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
         mfaVerified: req.actor.mfaVerified,
         bio: row.profile_bio,
         avatarUrl: String(row.avatar_url || ""),
+        deletionScheduledFor: platform.identity.getDeletionSchedule(String(row.id)).deletionScheduledFor,
       },
       capabilities: platform.policy.listCapabilities(req.actor),
     };
@@ -869,6 +938,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
 
   app.post("/api/v1/auth/password/reset-request", async (req) => {
     const body = req.body as { email: string };
+    limits.account.hit(req.clientIp);
     return platform.identity.requestPasswordReset(body.email);
   });
 
@@ -879,13 +949,13 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
 
   app.post("/api/v1/auth/mfa/enroll", async (req) => {
     platform.policy.assert(req.actor, "account.manage.own");
-    return platform.identity.enrollMfa(req.actor.userId!);
+    return platform.identity.enrollMfa(req.actor.userId!, req.sessionId!);
   });
 
   app.post("/api/v1/auth/mfa/verify", async (req) => {
     platform.policy.assert(req.actor, "account.manage.own");
     const body = req.body as { code: string };
-    return platform.identity.verifyAndActivateMfa(req.actor.userId!, req.sessionId!, body.code);
+    return platform.identity.verifyAndActivateMfa(req.actor.userId!, req.sessionId!, body.code, req.clientIp);
   });
 
   app.patch("/api/v1/auth/preferences", async (req) => {
@@ -915,7 +985,14 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
 
   app.post("/api/v1/projects/from-public/:slug", async (req, reply) => {
     const { slug } = req.params as { slug: string };
-    return reply.code(201).send(platform.catalog.copyPublicTemplateForMember(req.actor, slug, platform.projects));
+    // Optional: the values a visitor already changed in the guest editor before signing in.
+    const { parameters } = (req.body ?? {}) as { parameters?: unknown };
+    if (parameters !== undefined && (typeof parameters !== "object" || parameters === null || Array.isArray(parameters))) {
+      return reply.code(400).send({ code: "CORE.VALIDATION_FAILED", message: "Die Werte der Anpassung sind ungültig.", requestId: req.requestId });
+    }
+    return reply
+      .code(201)
+      .send(platform.catalog.copyPublicTemplateForMember(req.actor, slug, platform.projects, parameters as Record<string, unknown> | undefined));
   });
 
   app.post("/api/v1/projects/import", async (req, reply) => {
@@ -945,15 +1022,20 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
 
   app.post("/api/v1/projects/:projectId/geometry/preview", async (req) => {
     const { projectId } = req.params as { projectId: string };
-    const proj = platform.projects.getProject(req.actor, projectId);
-    const body = (req.body || {}) as { parameters?: Record<string, unknown>; revisionId?: string; qualityProfile?: "preview" | "standard" };
-    const rev = platform.projects.getRevisionRow(body.revisionId || proj.currentRevisionId);
+    const body = (req.body || {}) as {
+      parameters?: Record<string, unknown>;
+      revisionId?: string;
+      shareCode?: string;
+      qualityProfile?: "preview" | "standard";
+    };
+    const proj = platform.projects.getProject(req.actor, projectId, { shareCode: body.shareCode });
+    const rev = platform.projects.getAccessibleRevision(proj, body.revisionId);
     const paramsToUse = body.parameters ?? rev.parameters;
     const safety = platform.safety.checkAndLog(
       req.actor,
       "project_save",
       extractUserTextFromParameters(paramsToUse),
-      { targetId: projectId, ip: req.ip, logTrademark: false }
+      { targetId: projectId, ip: req.clientIp, logTrademark: false }
     );
     const geom = await platform.geometry.execute({
       revisionId: rev.revisionId,
@@ -1014,6 +1096,11 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     return cloudName && apiKey && apiSecret ? { cloudName, apiKey, apiSecret } : null;
   };
 
+  platform.accounts.deleteExternalImage = async (url) => {
+    const cfg = getCloudinaryConfig();
+    if (cfg) await deleteCloudinaryImage(url, cfg);
+  };
+
   app.get("/api/v1/media/status", async () => {
     const hasCloudinary = Boolean(getCloudinaryConfig());
     return {
@@ -1036,6 +1123,9 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       store: platform.store,
       cloudinary: getCloudinaryConfig(),
     });
+    platform.db.db
+      .prepare("INSERT OR IGNORE INTO media_uploads (url, owner_id, purpose, created_at) VALUES (?, ?, ?, ?)")
+      .run(result.url, req.actor.userId!, purpose, new Date().toISOString());
     if (purpose === "avatar") {
       platform.db.db
         .prepare("UPDATE users SET avatar_url = ?, updated_at = ? WHERE id = ?")
@@ -1079,7 +1169,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
         declaredMediaType: file.mimetype,
         rightsConfirmed,
         requireRightsConfirmation: true,
-        ip: req.ip,
+        ip: req.clientIp,
       })
     );
   });
@@ -1143,42 +1233,42 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
 
   app.get("/api/v1/labels/templates", async (req) => {
     platform.policy.assert(req.actor, "project.read.own");
-    return { items: CURATED_LABEL_TEMPLATES };
+    return withThumbnails(CURATED_LABEL_TEMPLATES);
   });
 
   app.get("/api/v1/swap-tags/templates", async (req) => {
     platform.policy.assert(req.actor, "project.read.own");
-    return { items: CURATED_SWAP_TAG_TEMPLATES };
+    return withThumbnails(CURATED_SWAP_TAG_TEMPLATES);
   });
 
   app.get("/api/v1/stamp-craft/templates", async (req) => {
     platform.policy.assert(req.actor, "project.read.own");
-    return { items: CURATED_CRAFT_TEMPLATES };
+    return withThumbnails(CURATED_CRAFT_TEMPLATES);
   });
 
   app.get("/api/v1/hinge-box/templates", async (req) => {
     platform.policy.assert(req.actor, "project.read.own");
-    return { items: CURATED_HINGE_BOX_TEMPLATES };
+    return withThumbnails(CURATED_HINGE_BOX_TEMPLATES);
   });
 
   app.get("/api/v1/brick-builder/templates", async (req) => {
     platform.policy.assert(req.actor, "project.read.own");
-    return { items: CURATED_BRICK_TEMPLATES };
+    return withThumbnails(CURATED_BRICK_TEMPLATES);
   });
 
   app.get("/api/v1/gadgets-3d/templates", async (req) => {
     platform.policy.assert(req.actor, "project.read.own");
-    return { items: CURATED_GADGET_TEMPLATES };
+    return withThumbnails(CURATED_GADGET_TEMPLATES);
   });
 
   app.get("/api/v1/din-signs/templates", async (req) => {
     platform.policy.assert(req.actor, "project.read.own");
-    return { items: CURATED_DIN_SIGN_TEMPLATES };
+    return withThumbnails(CURATED_DIN_SIGN_TEMPLATES);
   });
 
   app.get("/api/v1/organizer-systems/templates", async (req) => {
     platform.policy.assert(req.actor, "project.read.own");
-    return { items: CURATED_ORGANIZER_TEMPLATES };
+    return withThumbnails(CURATED_ORGANIZER_TEMPLATES);
   });
 
   app.post("/api/v1/labels/svg-report", async (req) => {
@@ -1205,7 +1295,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       rowKeyColumn?: string;
     };
     const proj = platform.projects.getProject(req.actor, body.projectId);
-    const rev = platform.projects.getRevisionRow(body.baseRevisionId || proj.currentRevisionId);
+    const rev = platform.projects.getAccessibleRevision(proj, body.baseRevisionId);
     return previewLabelsCsvBatch({
       baseParameters: rev.parameters as unknown as LabelParameters,
       csvText: body.csvText,
@@ -1232,7 +1322,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       mapping?: Record<string, string>;
     };
     const proj = platform.projects.getProject(req.actor, id);
-    const rev = platform.projects.getRevisionRow(body.baseRevisionId || proj.currentRevisionId);
+    const rev = platform.projects.getAccessibleRevision(proj, body.baseRevisionId);
     if (rev.moduleId !== "organizer-systems" && rev.moduleId !== "din-signs") {
       return reply.code(400).send({
         code: "CORE.BATCH_MODULE_UNSUPPORTED",
@@ -1281,7 +1371,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   // === SPARE-PARTS MODULE ENDPOINTS (Authenticated /api/v1 ONLY — never accessible to guests) ===
   app.get("/api/v1/spare-parts/templates", async (req) => {
     platform.policy.assert(req.actor, "project.read.own");
-    return { items: CURATED_SPARE_PART_TEMPLATES };
+    return withThumbnails(CURATED_SPARE_PART_TEMPLATES);
   });
 
   app.get("/api/v1/spare-parts/measurement-schemas", async (req) => {
@@ -1563,7 +1653,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     return platform.admin.setTranslationOverride(req.actor, body.locale, body.key, body.value);
   });
   app.get("/api/v1/admin/operations", async (req) => platform.admin.getOperationsSummary(req.actor));
-  app.post("/api/v1/privacy/export", async (req) => platform.admin.exportOwnAccountData(req.actor));
+  app.post("/api/v1/privacy/export", async (req) => platform.accounts.exportOwnData(req.actor));
   app.post("/api/v1/privacy/delete-request", async (req) => {
     platform.policy.assert(req.actor, "account.manage.own");
     return platform.identity.requestAccountDeletion(req.actor.userId!);

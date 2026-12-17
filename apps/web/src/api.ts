@@ -1,3 +1,5 @@
+import { friendlyErrorMessage } from "@funkonext/contracts";
+
 let csrfToken = "";
 
 export function setCsrfToken(token: string | undefined) {
@@ -20,7 +22,7 @@ export async function apiRequest<T = any>(path: string, init: RequestInit = {}):
   const text = await res.text();
   const data = text ? JSON.parse(text) : {};
   if (!res.ok) {
-    const err = new Error(data.message || `HTTP ${res.status}`);
+    const err = new Error(friendlyErrorMessage(data.code, data.message) || `HTTP ${res.status}`);
     (err as Error & { code?: string; status?: number; serverState?: unknown }).code = data.code;
     (err as Error & { status?: number }).status = res.status;
     (err as Error & { serverState?: unknown }).serverState = data.serverState;

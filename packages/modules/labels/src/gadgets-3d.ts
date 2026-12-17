@@ -11,18 +11,26 @@ import type {
 } from "@funkonext/contracts";
 import {
   CORE_CONTRACT_VERSION,
+  GADGET_PARAMETER_BOUNDS,
+  GADGET_SIZE_BOUNDS,
   RISK_CLASS_NOTICES,
+  clampToBounds,
   computeInputDigest,
+  DEFAULT_PRINTER_PROFILE_ID,
+  resolvePrinterProfileId,
   evaluatePrintabilityG2,
+  reportClampedParameters,
 } from "@funkonext/contracts";
+import { REFRESH_BUILTIN_CATALOG_ENTRY_SQL } from "@funkonext/core";
 import type { ForgePlatform, RegisteredModuleImplementation } from "@funkonext/core";
 import {
   GEOMETRY_ENGINE_VERSION,
   buildGeometryPart,
   buildTextContoursMm,
   extractSolidFromManifold,
+  withManifoldScope,
+  type ManifoldWasm,
   getCuratedVectorIcon,
-  getManifoldWasm,
   scaleIconPolygonsMm,
   validateGeometryParts,
 } from "@funkonext/geometry";
@@ -91,7 +99,7 @@ export interface CuratedGadgetTemplate {
 }
 
 export const DEFAULT_GADGET_PARAMS: Gadgets3dParameters = {
-  printerProfileId: "bambu-a1-mini",
+  printerProfileId: DEFAULT_PRINTER_PROFILE_ID,
   materialId: "PLA",
   gadgetFamily: "dice_d6",
   carryMode: "removable_holder",
@@ -127,7 +135,7 @@ export const CURATED_GADGET_TEMPLATES: CuratedGadgetTemplate[] = [
       "Echter 6-seitiger Spielwürfel (gegenüberliegende Seiten = 7) mit Mehrfarb-Augen UND separatem Snap-Fit-Schlüsselanhänger-Käfig zum Herausnehmen & Würfeln.",
     useCase: "Brettspiele unterwegs, EDC-Schlüsselanhänger & Geschenk",
     category: "3D-Körper & Gadgets",
-    approximateDimensionsMm: "52 × 32 × 18 mm (2 Teile auf Z=0)",
+    approximateDimensionsMm: "49,4 × 32,7 × 18 mm (2 Teile)",
     publishToPublicCatalog: true,
     parameters: { ...DEFAULT_GADGET_PARAMS },
   },
@@ -157,7 +165,7 @@ export const CURATED_GADGET_TEMPLATES: CuratedGadgetTemplate[] = [
       "Skulpturale 3D-Schachfigur ohne Support druckbar – inklusive abnehmbarem Schlüsselanhänger-Sockel zum Spielen direkt auf dem Schachbrett.",
     useCase: "Schach-Fans, Reise-Figur, Schlüsselanhänger & Ersatzfigur",
     category: "3D-Körper & Gadgets",
-    approximateDimensionsMm: "64 × 38 × 52 mm (Figur + Caddy)",
+    approximateDimensionsMm: "61,4 × 37,8 × 45,6 mm (Figur + Caddy)",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_GADGET_PARAMS,
@@ -176,7 +184,7 @@ export const CURATED_GADGET_TEMPLATES: CuratedGadgetTemplate[] = [
       "Gedrechselte 3D-Königsfigur mit supportfreiem 45°-Kreuz und verdeckter Gewichtstasche für eine 1-Cent-Münze im Boden.",
     useCase: "Komplettes 3D-Schachset, Deko-Pokal & Ersatz-König",
     category: "3D-Körper & Gadgets",
-    approximateDimensionsMm: "Ø 26 × 71 mm",
+    approximateDimensionsMm: "Ø 26 × 75,5 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_GADGET_PARAMS,
@@ -195,7 +203,7 @@ export const CURATED_GADGET_TEMPLATES: CuratedGadgetTemplate[] = [
     summary: "Elegante Staunton-Dame mit 8-fach gekerbter Krone, supportfrei gedrechselt + herausnehmbarem Schlüsselanhänger-Caddy.",
     useCase: "Schach-Verein, Geschenk & Tabletop-Ersatzfigur",
     category: "3D-Körper & Gadgets",
-    approximateDimensionsMm: "64 × 38 × 60 mm",
+    approximateDimensionsMm: "61,4 × 37,8 × 59 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_GADGET_PARAMS,
@@ -213,7 +221,7 @@ export const CURATED_GADGET_TEMPLATES: CuratedGadgetTemplate[] = [
     summary: "Massiver 3D-Schachturm mit 6 real ausgefrästen Zinnen, abgesenkter Krone und optionaler M6-Muttern-Gewichtstasche.",
     useCase: "Schachbrett-Set, Schreibtisch-Figur & Vereinsgeschenk",
     category: "3D-Körper & Gadgets",
-    approximateDimensionsMm: "Ø 24 × 46 mm",
+    approximateDimensionsMm: "Ø 24 × 44,5 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_GADGET_PARAMS,
@@ -232,7 +240,7 @@ export const CURATED_GADGET_TEMPLATES: CuratedGadgetTemplate[] = [
     summary: "Klassischer 3D-Läufer mit diagonalem 45°-Mitra-Einschnitt und Kugelspitze – komplett ohne Stützstrukturen druckbar.",
     useCase: "Eigenes 3D-Schachset & Ersatzfigur",
     category: "3D-Körper & Gadgets",
-    approximateDimensionsMm: "Ø 24 × 54 mm",
+    approximateDimensionsMm: "Ø 24 × 56 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_GADGET_PARAMS,
@@ -250,7 +258,7 @@ export const CURATED_GADGET_TEMPLATES: CuratedGadgetTemplate[] = [
     summary: "Klassischer Staunton-Bauer mit abnehmbarem Schlüsselanhänger-Sockel – schnell gedruckt für ganze 16er-Sätze.",
     useCase: "Schach-Set, Spielstein & Schlüsselanhänger",
     category: "3D-Körper & Gadgets",
-    approximateDimensionsMm: "54 × 32 × 38 mm",
+    approximateDimensionsMm: "53,4 × 33,8 × 35,6 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_GADGET_PARAMS,
@@ -269,7 +277,7 @@ export const CURATED_GADGET_TEMPLATES: CuratedGadgetTemplate[] = [
       "Maßgenauer 1-€-Chip (Ø 23,25 × 2,33 mm) mit 2-Farb-Icon UND C-Clip-Halter mit Daumen-Auswurf für den Schlüsselbund.",
     useCase: "Supermarkt-Einkaufswagen, Vereins-Giveaway & Alltag",
     category: "3D-Körper & Gadgets",
-    approximateDimensionsMm: "64 × 36 × 4,8 mm (Chip + Caddy)",
+    approximateDimensionsMm: "60,1 × 33,5 × 5,1 mm (Chip + Caddy)",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_GADGET_PARAMS,
@@ -288,7 +296,7 @@ export const CURATED_GADGET_TEMPLATES: CuratedGadgetTemplate[] = [
     summary: "Maßhaltiger 2-€-Chip (Ø 25,75 × 2,20 mm) mit persönlichem Monogramm & herausdrückbarem Schlüsselanhänger-Halter.",
     useCase: "Große Einkaufswagen, Spinde & personalisierte Geschenke",
     category: "3D-Körper & Gadgets",
-    approximateDimensionsMm: "70 × 38 × 4,7 mm (Chip + Caddy)",
+    approximateDimensionsMm: "65,1 × 35,4 × 5 mm (Chip + Caddy)",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_GADGET_PARAMS,
@@ -309,7 +317,7 @@ export const CURATED_GADGET_TEMPLATES: CuratedGadgetTemplate[] = [
       "Funktionsfähige kugellose Notfall- & Sportpfeife mit 45°-Labium und Resonanzkammer – flach auf der Seite ohne Support druckbar + Snap-Holster.",
     useCase: "Wandern, Sport, Hundetraining, Camping & Notfall-Set",
     category: "3D-Körper & Gadgets",
-    approximateDimensionsMm: "78 × 46 × 18 mm (Pfeife + Clip)",
+    approximateDimensionsMm: "73,4 × 23,5 × 20,8 mm (Pfeife + Clip)",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_GADGET_PARAMS,
@@ -329,7 +337,7 @@ export const CURATED_GADGET_TEMPLATES: CuratedGadgetTemplate[] = [
       "3 konzentrische Kugel-Lager-Ringe mit 0,38 mm Spiel direkt beweglich in einem Stück gedruckt + separater C-Clip-Schlüsselhalter.",
     useCase: "Stressabbau, Schreibtisch-Gadget, Konzentration & Geschenk",
     category: "3D-Körper & Gadgets",
-    approximateDimensionsMm: "102 × 56 × 12 mm (Gyro + Clip)",
+    approximateDimensionsMm: "101,8 × 50,5 × 12,1 mm (Gyro + Clip)",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_GADGET_PARAMS,
@@ -350,7 +358,7 @@ export const CURATED_GADGET_TEMPLATES: CuratedGadgetTemplate[] = [
     summary: "Schnell gedruckter 2-Ring-Taschen-Gyro mit griffigem Stern-Medaillon in der Mitte – komplett supportfrei.",
     useCase: "Hosentaschen-Fidget, Testdruck & Büro-Gadget",
     category: "3D-Körper & Gadgets",
-    approximateDimensionsMm: "Ø 38 × 11 mm",
+    approximateDimensionsMm: "Ø 38 × 11,1 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_GADGET_PARAMS,
@@ -372,7 +380,7 @@ export const CURATED_GADGET_TEMPLATES: CuratedGadgetTemplate[] = [
       "Ergonomischer Smartphone-Ständer (65° Blickwinkel, 12 mm Hüllen-Schlitz) mit integrierter Kabel-Kerbe & abziehbarem Schlüsselanhänger-Clip.",
     useCase: "Zug, Schreibtisch, Video-Calls & USB-C-Kabelordnung",
     category: "3D-Körper & Gadgets",
-    approximateDimensionsMm: "96 × 44 × 14 mm (Ständer + Sleeve)",
+    approximateDimensionsMm: "90,2 × 30 × 16,8 mm (Ständer + Sleeve)",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_GADGET_PARAMS,
@@ -387,12 +395,6 @@ export const CURATED_GADGET_TEMPLATES: CuratedGadgetTemplate[] = [
   },
 ];
 
-function num(v: unknown, fallback: number, min: number, max: number): number {
-  const n = Number(v);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(max, Math.max(min, n));
-}
-
 function safeHex(v: unknown, fallback: string): string {
   return typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v) ? v : fallback;
 }
@@ -403,50 +405,39 @@ export function normalizeGadgets3dParameters(raw: Record<string, unknown>): Gadg
   const validChess: ChessPieceRole[] = ["pawn", "rook", "knight", "bishop", "queen", "king"];
   const validCoins: CoinStandard[] = ["eur_1", "eur_2", "eur_50ct"];
   const validWeights: WeightPocketKind[] = ["none", "coin_1ct", "coin_2ct", "m6_nut"];
-  const validPrinters: PrinterProfileId[] = ["bambu-a1-mini", "bambu-p1s", "prusa-mk4", "generic-220"];
   const validMats: MaterialId[] = ["PLA", "PETG", "TPU_95A", "ASA"];
 
   const gadgetFamily = validFamilies.includes(raw.gadgetFamily as GadgetFamily)
     ? (raw.gadgetFamily as GadgetFamily)
     : DEFAULT_GADGET_PARAMS.gadgetFamily;
 
-  // Per-family sensible size bounds
-  const sizeBounds: Record<GadgetFamily, [number, number, number]> = {
-    dice_d6: [14, 32, 18],
-    chess_piece: [18, 36, 24],
-    shopping_token: [20, 30, 24],
-    whistle: [42, 64, 52],
-    gyro_fidget: [34, 58, 44],
-    pocket_stand: [54, 78, 64],
-  };
-  const [sMin, sMax, sDef] = sizeBounds[gadgetFamily];
+  // Per-family sensible size bounds (shared with the editor panel)
+  const sizeBounds = GADGET_SIZE_BOUNDS[gadgetFamily];
 
   const mRaw = (raw.materials && typeof raw.materials === "object" ? raw.materials : {}) as Record<string, unknown>;
   const rawText = typeof raw.monogramText === "string" ? raw.monogramText.trim().slice(0, 10) : "";
 
   return {
-    printerProfileId: validPrinters.includes(raw.printerProfileId as PrinterProfileId)
-      ? (raw.printerProfileId as PrinterProfileId)
-      : "bambu-a1-mini",
+    printerProfileId: resolvePrinterProfileId(raw.printerProfileId),
     materialId: validMats.includes(raw.materialId as MaterialId) ? (raw.materialId as MaterialId) : "PLA",
     gadgetFamily,
     carryMode: validCarry.includes(raw.carryMode as GadgetCarryMode)
       ? (raw.carryMode as GadgetCarryMode)
       : DEFAULT_GADGET_PARAMS.carryMode,
-    sizeMm: num(raw.sizeMm, sDef, sMin, sMax),
-    holderClearanceMm: num(raw.holderClearanceMm, 0.3, 0.18, 0.5),
+    sizeMm: clampToBounds(raw.sizeMm, sizeBounds.defaultValue, sizeBounds),
+    holderClearanceMm: clampToBounds(raw.holderClearanceMm, 0.3, GADGET_PARAMETER_BOUNDS.holderClearanceMm),
     diceStyle: raw.diceStyle === "numerals" ? "numerals" : "pips",
-    pipDepthMm: num(raw.pipDepthMm, 0.9, 0.55, 1.35),
+    pipDepthMm: clampToBounds(raw.pipDepthMm, 0.9, GADGET_PARAMETER_BOUNDS.pipDepthMm),
     inlayAccent: raw.inlayAccent !== undefined ? Boolean(raw.inlayAccent) : true,
     chessRole: validChess.includes(raw.chessRole as ChessPieceRole) ? (raw.chessRole as ChessPieceRole) : "knight",
     weightPocket: validWeights.includes(raw.weightPocket as WeightPocketKind) ? (raw.weightPocket as WeightPocketKind) : "none",
     coinStandard: validCoins.includes(raw.coinStandard as CoinStandard) ? (raw.coinStandard as CoinStandard) : "eur_1",
     ringCount: Number(raw.ringCount) === 2 ? 2 : 3,
-    gyroHeightMm: num(raw.gyroHeightMm, 12, 9, 15),
-    gyroClearanceMm: num(raw.gyroClearanceMm, 0.38, 0.3, 0.55),
-    slotWidthMm: num(raw.slotWidthMm, 12, 9.5, 14.5),
-    tiltAngleDeg: num(raw.tiltAngleDeg, 65, 56, 74),
-    whistleWidthMm: num(raw.whistleWidthMm, 18, 15, 22),
+    gyroHeightMm: clampToBounds(raw.gyroHeightMm, 12, GADGET_PARAMETER_BOUNDS.gyroHeightMm),
+    gyroClearanceMm: clampToBounds(raw.gyroClearanceMm, 0.38, GADGET_PARAMETER_BOUNDS.gyroClearanceMm),
+    slotWidthMm: clampToBounds(raw.slotWidthMm, 12, GADGET_PARAMETER_BOUNDS.slotWidthMm),
+    tiltAngleDeg: clampToBounds(raw.tiltAngleDeg, 65, GADGET_PARAMETER_BOUNDS.tiltAngleDeg),
+    whistleWidthMm: clampToBounds(raw.whistleWidthMm, 18, GADGET_PARAMETER_BOUNDS.whistleWidthMm),
     iconId: typeof raw.iconId === "string" && raw.iconId.trim() ? raw.iconId.trim() : "star",
     monogramText: rawText,
     materials: {
@@ -459,7 +450,13 @@ export function normalizeGadgets3dParameters(raw: Record<string, unknown>): Gadg
 
 export function validateGadgets3dParameters(raw: Record<string, unknown>): StructuredIssue[] {
   const p = normalizeGadgets3dParameters(raw);
-  const issues: StructuredIssue[] = [];
+  const issues: StructuredIssue[] = reportClampedParameters(
+    raw,
+    p,
+    { ...GADGET_PARAMETER_BOUNDS, sizeMm: GADGET_SIZE_BOUNDS[p.gadgetFamily] },
+    "GADGET.PARAMETER_CLAMPED",
+    p.gadgetFamily === "shopping_token" ? ["sizeMm"] : [] // the coin sets the size of a token
+  );
 
   if (p.gadgetFamily === "chess_piece" && p.weightPocket === "coin_2ct" && p.sizeMm < 23.5) {
     issues.push({
@@ -834,7 +831,9 @@ function buildChessPiece(Manifold: any, CrossSection: any, p: Gadgets3dParameter
     const notches = [0, 45, 90, 135].map((deg) => notch.rotate([0, 0, deg]).translate([0, 0, 54.6 * s]));
     queen = queen.subtract(Manifold.union(notches));
     const orb = Manifold.sphere(2.8 * s, 24).translate([0, 0, 56.2 * s]);
-    piece = Manifold.union([queen, orb]);
+    // The notches hollow the crown centre down to ~52.7·s, below the orb (53.4·s): a short stem carries the orb (G4)
+    const orbStem = Manifold.cylinder(4.0 * s, 1.3 * s, 1.3 * s, 16).translate([0, 0, 52.2 * s]);
+    piece = Manifold.union([queen, orbStem, orb]);
   } else if (p.chessRole === "king") {
     const profile: Array<[number, number]> = [
       ...plinth,
@@ -1283,13 +1282,17 @@ function buildPocketStand(Manifold: any, CrossSection: any, p: Gadgets3dParamete
   const grooveY = 6.2;
   const grooveFrontX = -L * 0.24;
   const grooveBackX = grooveFrontX + slotW / dy;
+  // The rear shoulder must stay behind the backrest front face (spine >= 6 mm); for short stands or flat tilt angles
+  // L·0.16 alone lies in front of it, the outline crosses itself and leaves a loose sliver (G11)
+  const shoulderY = 26.5;
+  const shoulderX = Math.max(L * 0.16, grooveBackX + dx * (shoulderY - grooveY) + 6.0);
 
   const profile: Array<[number, number]> = [
     [-L * 0.44, 0],                                        // front bottom toe
     [L * 0.48, 0],                                         // rear tail bottom
     [L * 0.48, 9.5],                                       // rear tail grip end (fits removable sleeve!)
     [L * 0.26, 12.5],                                      // rear cable wrap saddle start
-    [L * 0.16, 26.5],                                      // rear shoulder curve
+    [shoulderX, shoulderY],                                // rear shoulder curve
     [grooveBackX + dx * (backH - grooveY) + 5.8, backH],   // backrest top rear
     [grooveBackX + dx * (backH - grooveY), backH],         // backrest top face
     [grooveBackX, grooveY],                                // phone slot back floor
@@ -1347,10 +1350,14 @@ function buildPocketStand(Manifold: any, CrossSection: any, p: Gadgets3dParamete
  * -------------------------------------------------------------------------- */
 
 async function executeGadgets3dGeometry(request: GeometryRequest): Promise<GeometryResult> {
+  return withManifoldScope((wasm) => executeGadgets3dGeometrySync(request, wasm));
+}
+
+function executeGadgets3dGeometrySync(request: GeometryRequest, mod: ManifoldWasm): GeometryResult {
   const started = Date.now();
   const p = normalizeGadgets3dParameters(request.parameters);
-  const issues = validateGadgets3dParameters(p as unknown as Record<string, unknown>);
-  const { Manifold, CrossSection } = await getManifoldWasm();
+  const issues = validateGadgets3dParameters(request.parameters);
+  const { Manifold, CrossSection } = mod;
 
   const parts: GeometryPart[] = [];
   let bodySolid: any = null;
@@ -1467,7 +1474,11 @@ async function executeGadgets3dGeometry(request: GeometryRequest): Promise<Geome
     );
   }
 
-  const geomIssues = validateGeometryParts(parts);
+  // One-piece families must stay one solid (G11: the pocket stand used to leave a loose wedge behind); the gyro body is
+  // deliberately several nested rings printed in place.
+  const onePieceBody = p.gadgetFamily !== "gyro_fidget";
+  const expectedComponents: Record<string, number> = { gadget_holder: 1, ...(onePieceBody ? { gadget_body: 1 } : {}) };
+  const geomIssues = validateGeometryParts(parts, expectedComponents, request);
   issues.push(...geomIssues);
 
   let minX = Infinity, minY = Infinity, minZ = Infinity;
@@ -1571,7 +1582,7 @@ export const GADGETS_3D_RELEASE: ModuleRelease = {
 };
 
 export const GADGETS_3D_MODERATION_CHECKLIST = [
-  { id: "g3d-support-free", label: "Alle 3D-Gadgets stehen plan auf Z=0 und sind ohne Stützstrukturen (≤45°) druckbar.", required: true },
+  { id: "g3d-support-free", label: "Alle 3D-Gadgets liegen flach auf dem Druckbett und sind ohne Stützstrukturen (≤45°) druckbar.", required: true },
   { id: "g3d-holder-clearance", label: "Bei herausnehmbarem Halter: 0,00 mm³ Überlappung und realistisches Spiel (0,22–0,45 mm).", required: true },
   { id: "g3d-safe-monogram", label: "Monogramme & Symbole frei von verbotenen Zeichen und unlizenzierten Fremdmarken.", required: true },
 ];
@@ -1597,12 +1608,11 @@ export function registerGadgets3dModule(platform: ForgePlatform): void {
   let sort = 50;
   for (const tpl of CURATED_GADGET_TEMPLATES) {
     if (!tpl.publishToPublicCatalog) continue;
-    const exists = platform.db.db.prepare("SELECT 1 FROM public_catalog_entries WHERE slug = ?").get(tpl.slug);
-    if (exists) continue;
     platform.db.db
       .prepare(
         `INSERT INTO public_catalog_entries (slug, template_id, template_revision_id, module_id, module_version, title, summary, use_case, category, approximate_dimensions_mm, preview_svg, recipe_snapshot_json, license, status, sort_order, published_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CC-BY-4.0', 'published', ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CC-BY-4.0', 'published', ?, ?, ?, ?)
+         ${REFRESH_BUILTIN_CATALOG_ENTRY_SQL}`
       )
       .run(
         tpl.slug,

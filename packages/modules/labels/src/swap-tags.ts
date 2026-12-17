@@ -7,14 +7,16 @@ import type {
   ModuleRelease,
   StructuredIssue,
 } from "@funkonext/contracts";
-import { CORE_CONTRACT_VERSION, computeInputDigest } from "@funkonext/contracts";
+import { CORE_CONTRACT_VERSION, SWAP_TAG_PARAMETER_BOUNDS, clampToBounds, computeInputDigest, readNum, reportUnreadableParameters } from "@funkonext/contracts";
+import { REFRESH_BUILTIN_CATALOG_ENTRY_SQL } from "@funkonext/core";
 import type { ForgePlatform, RegisteredModuleImplementation } from "@funkonext/core";
 import {
   GEOMETRY_ENGINE_VERSION,
   buildGeometryPart,
   buildTextContoursMm,
   extractSolidFromManifold,
-  getManifoldWasm,
+  withManifoldScope,
+  type ManifoldWasm,
   validateGeometryParts,
 } from "@funkonext/geometry";
 
@@ -81,10 +83,10 @@ export const CURATED_SWAP_TAG_TEMPLATES: CuratedSwapTagTemplate[] = [
     slug: "pilzkopf-wechselanhaenger",
     title: "Pilzkopf-Wechselanhänger (Dual-Lock)",
     summary:
-      "Biegsamer Träger mit Langloch & 3D-druckbaren Pilzkopf-Noppen + austauschbares Face-Down-Namensschild. Supportfrei druckbar!",
+      "Biegsamer Träger mit Langloch & 3D-druckbaren Pilzkopf-Noppen + austauschbares Namensschild. Druckt ohne Stützen.",
     useCase: "Schlüsselanhänger, Koffer-, Rucksack- & Schulranzen-Schilder mit wechselbarem Namen",
     category: "Steck- & Wechselsysteme",
-    approximateDimensionsMm: "ca. 24 × 82 × 3,3 mm (2 Teile)",
+    approximateDimensionsMm: "ca. 56 × 82 × 4,5 mm (2 Teile)",
     publishToPublicCatalog: true,
     parameters: {
       connectorKind: "mushroom_lock",
@@ -118,7 +120,7 @@ export const CURATED_SWAP_TAG_TEMPLATES: CuratedSwapTagTemplate[] = [
       "Universelles Dual-Lock-Klett-Paar direkt aus dem 3D-Drucker – mit 2 Befestigungslöchern für Werkstatt, Regal, Kabel oder Schilder.",
     useCase: "Abnehmbare Wand-, Regal-, Werkzeug- & Fernbedienungshalter (PETG/TPU)",
     category: "Steck- & Wechselsysteme",
-    approximateDimensionsMm: "ca. 30 × 62 × 3,2 mm (2 Pads)",
+    approximateDimensionsMm: "ca. 68 × 62 × 4 mm (2 Pads)",
     publishToPublicCatalog: true,
     parameters: {
       connectorKind: "mushroom_lock",
@@ -152,7 +154,7 @@ export const CURATED_SWAP_TAG_TEMPLATES: CuratedSwapTagTemplate[] = [
       "Kompaktes 22 × 22 mm Test-Paar (5×5 vs. 4×4 versetzte Pins, ~5 Min. Druckzeit), um die Klick-Stärke für dein Filament (PETG / TPU / PLA) vorab zu prüfen.",
     useCase: "Schnelle Kalibrierung vor dem Druck großer Pilzkopf-Anhänger",
     category: "Steck- & Wechselsysteme",
-    approximateDimensionsMm: "ca. 22 × 22 × 3,85 mm (2 Testpads)",
+    approximateDimensionsMm: "ca. 52 × 22 × 3,9 mm (2 Testpads)",
     publishToPublicCatalog: false,
     parameters: {
       connectorKind: "mushroom_lock",
@@ -186,7 +188,7 @@ export const CURATED_SWAP_TAG_TEMPLATES: CuratedSwapTagTemplate[] = [
       "Formschlüssiger 45°-Einschub mit Endanschlag & einstellbarem Schiebespiel – ideal für starres PLA und extrem sicheren Halt.",
     useCase: "Schlüsselanhänger, Kofferschilder & austauschbare Werkstattschilder",
     category: "Steck- & Wechselsysteme",
-    approximateDimensionsMm: "ca. 28 × 72 × 5,0 mm (2 Teile)",
+    approximateDimensionsMm: "ca. 60,7 × 72 × 5,1 mm (2 Teile)",
     publishToPublicCatalog: true,
     parameters: {
       connectorKind: "dovetail_slide",
@@ -220,7 +222,7 @@ export const CURATED_SWAP_TAG_TEMPLATES: CuratedSwapTagTemplate[] = [
       "Flacher Steck- & Schiebeverschluss mit 2 T-Kopf-Rastzapfen – aufsetzen, 3,5 mm einschieben, sitzt werkzeuglos & bündig.",
     useCase: "Flache Namens- & Motivanhänger mit wechselbarer Frontplatte",
     category: "Steck- & Wechselsysteme",
-    approximateDimensionsMm: "ca. 28 × 72 × 4,8 mm (2 Teile)",
+    approximateDimensionsMm: "ca. 64 × 72 × 4,2 mm (2 Teile)",
     publishToPublicCatalog: false,
     parameters: {
       connectorKind: "snap_pin",
@@ -254,7 +256,7 @@ export const CURATED_SWAP_TAG_TEMPLATES: CuratedSwapTagTemplate[] = [
       "Blitzschneller Einhand-Wechsel durch 2 Neodym-Magnettaschen (Ø 6×2 mm) plus integrierte Zentrierpins als Verdrehschutz.",
     useCase: "Schlüsselanhänger, Kühlschrank-/Whiteboard-Wechselschilder & Badges",
     category: "Steck- & Wechselsysteme",
-    approximateDimensionsMm: "ca. 28 × 68 × 5,6 mm (2 Teile)",
+    approximateDimensionsMm: "ca. 64 × 68 × 4 mm (2 Teile)",
     publishToPublicCatalog: false,
     parameters: {
       connectorKind: "magnet_swap",
@@ -323,12 +325,13 @@ export const SWAP_TAGS_RELEASE: ModuleRelease = {
 
 export const SWAP_TAGS_MODERATION_CHECKLIST = [
   { id: "swap-text-legal", label: "Beschriftung ist rechtlich unbedenklich und frei von verbotenen Symbolen", required: true },
-  { id: "swap-fdm-printable", label: "Beide Stecksystem-Teile liegen flach auf Z=0 und sind supportfrei druckbar", required: true },
+  { id: "swap-fdm-printable", label: "Beide Stecksystem-Teile liegen flach auf dem Druckbett und sind supportfrei druckbar", required: true },
   { id: "swap-clearance", label: "Klick-Stärke bzw. Schiebespiel ist plausibel und dokumentiert", required: true },
 ];
 
 export function normalizeSwapTagParameters(raw: Record<string, unknown>): SwapTagParameters {
   const d = DEFAULT_SWAP_TAG_PARAMETERS;
+  const B = SWAP_TAG_PARAMETER_BOUNDS;
   const mat = (raw.materials && typeof raw.materials === "object" ? raw.materials : {}) as Record<string, unknown>;
   return {
     connectorKind: (["mushroom_lock", "dovetail_slide", "snap_pin", "magnet_swap"].includes(String(raw.connectorKind))
@@ -337,23 +340,23 @@ export function normalizeSwapTagParameters(raw: Record<string, unknown>): SwapTa
     outputMode: (["both", "plate_only", "carrier_only", "test_pad"].includes(String(raw.outputMode))
       ? String(raw.outputMode)
       : d.outputMode) as SwapOutputMode,
-    widthMm: Number.isFinite(Number(raw.widthMm)) ? Number(raw.widthMm) : d.widthMm,
-    lengthMm: Number.isFinite(Number(raw.lengthMm)) ? Number(raw.lengthMm) : d.lengthMm,
-    cornerRadiusMm: Number.isFinite(Number(raw.cornerRadiusMm)) ? Number(raw.cornerRadiusMm) : d.cornerRadiusMm,
-    carrierThicknessMm: Number.isFinite(Number(raw.carrierThicknessMm)) ? Number(raw.carrierThicknessMm) : d.carrierThicknessMm,
-    plateThicknessMm: Number.isFinite(Number(raw.plateThicknessMm)) ? Number(raw.plateThicknessMm) : d.plateThicknessMm,
+    widthMm: clampToBounds(raw.widthMm, d.widthMm, B.widthMm),
+    lengthMm: clampToBounds(raw.lengthMm, d.lengthMm, B.lengthMm),
+    cornerRadiusMm: clampToBounds(raw.cornerRadiusMm, d.cornerRadiusMm, B.cornerRadiusMm),
+    carrierThicknessMm: clampToBounds(raw.carrierThicknessMm, d.carrierThicknessMm, B.carrierThicknessMm),
+    plateThicknessMm: clampToBounds(raw.plateThicknessMm, d.plateThicknessMm, B.plateThicknessMm),
     holeKind: (["slot", "single_hole", "dual_hole", "none"].includes(String(raw.holeKind))
       ? String(raw.holeKind)
       : d.holeKind) as SwapHoleKind,
-    holeMarginMm: Number.isFinite(Number(raw.holeMarginMm)) ? Number(raw.holeMarginMm) : d.holeMarginMm,
+    holeMarginMm: clampToBounds(raw.holeMarginMm, d.holeMarginMm, B.holeMarginMm),
     snapStrength: (["light", "medium", "firm"].includes(String(raw.snapStrength))
       ? String(raw.snapStrength)
       : d.snapStrength) as SwapSnapStrength,
-    clearanceMm: Number.isFinite(Number(raw.clearanceMm)) ? Number(raw.clearanceMm) : d.clearanceMm,
-    magnetDiameterMm: Number.isFinite(Number(raw.magnetDiameterMm)) ? Number(raw.magnetDiameterMm) : d.magnetDiameterMm,
-    magnetDepthMm: Number.isFinite(Number(raw.magnetDepthMm)) ? Number(raw.magnetDepthMm) : d.magnetDepthMm,
+    clearanceMm: clampToBounds(raw.clearanceMm, d.clearanceMm, B.clearanceMm),
+    magnetDiameterMm: clampToBounds(raw.magnetDiameterMm, d.magnetDiameterMm, B.magnetDiameterMm),
+    magnetDepthMm: clampToBounds(raw.magnetDepthMm, d.magnetDepthMm, B.magnetDepthMm),
     labelText: typeof raw.labelText === "string" ? raw.labelText.slice(0, 28) : d.labelText,
-    fontSizeMm: Number.isFinite(Number(raw.fontSizeMm)) ? Number(raw.fontSizeMm) : d.fontSizeMm,
+    fontSizeMm: clampToBounds(raw.fontSizeMm, d.fontSizeMm, B.fontSizeMm),
     textVertical: typeof raw.textVertical === "boolean" ? raw.textVertical : d.textVertical,
     materials: {
       carrierHex: typeof mat.carrierHex === "string" ? mat.carrierHex : d.materials.carrierHex,
@@ -366,8 +369,14 @@ export function normalizeSwapTagParameters(raw: Record<string, unknown>): SwapTa
 export function validateSwapTagParameters(raw: Record<string, unknown>): { valid: boolean; params: SwapTagParameters; issues: StructuredIssue[] } {
   const params = normalizeSwapTagParameters(raw);
   const issues: StructuredIssue[] = [];
+  // Range checks look at the entered value: the geometry is built from the clamped one, so nothing passes silently.
+  const entered = { ...params };
+  for (const key of Object.keys(SWAP_TAG_PARAMETER_BOUNDS) as Array<keyof typeof SWAP_TAG_PARAMETER_BOUNDS>) {
+    entered[key] = readNum(raw[key]) ?? params[key];
+  }
+  issues.push(...reportUnreadableParameters(raw, params, SWAP_TAG_PARAMETER_BOUNDS, "LABEL.PARAMETER_UNREADABLE"));
 
-  if (params.widthMm < 14 || params.widthMm > 120) {
+  if (entered.widthMm < 14 || entered.widthMm > 120) {
     issues.push({
       code: "LABEL.SWAP_WIDTH_OUT_OF_RANGE",
       severity: "blocker",
@@ -375,7 +384,7 @@ export function validateSwapTagParameters(raw: Record<string, unknown>): { valid
       messageKey: "Breite muss zwischen 14 mm und 120 mm liegen.",
     });
   }
-  if (params.lengthMm < 16 || params.lengthMm > 180) {
+  if (entered.lengthMm < 16 || entered.lengthMm > 180) {
     issues.push({
       code: "LABEL.SWAP_LENGTH_OUT_OF_RANGE",
       severity: "blocker",
@@ -383,7 +392,7 @@ export function validateSwapTagParameters(raw: Record<string, unknown>): { valid
       messageKey: "Länge muss zwischen 16 mm und 180 mm liegen.",
     });
   }
-  if (params.carrierThicknessMm < 0.7 || params.carrierThicknessMm > 8) {
+  if (entered.carrierThicknessMm < 0.7 || entered.carrierThicknessMm > 8) {
     issues.push({
       code: "LABEL.SWAP_CARRIER_THICKNESS",
       severity: "blocker",
@@ -391,7 +400,7 @@ export function validateSwapTagParameters(raw: Record<string, unknown>): { valid
       messageKey: "Trägerstärke muss zwischen 0,7 mm und 8 mm liegen.",
     });
   }
-  if (params.plateThicknessMm < 0.8 || params.plateThicknessMm > 8) {
+  if (entered.plateThicknessMm < 0.8 || entered.plateThicknessMm > 8) {
     issues.push({
       code: "LABEL.SWAP_PLATE_THICKNESS",
       severity: "blocker",
@@ -399,7 +408,7 @@ export function validateSwapTagParameters(raw: Record<string, unknown>): { valid
       messageKey: "Schildstärke muss zwischen 0,8 mm und 8 mm liegen.",
     });
   }
-  if (params.clearanceMm < 0.05 || params.clearanceMm > 0.8) {
+  if (entered.clearanceMm < 0.05 || entered.clearanceMm > 0.8) {
     issues.push({
       code: "LABEL.SWAP_CLEARANCE_RANGE",
       severity: "blocker",
@@ -408,7 +417,7 @@ export function validateSwapTagParameters(raw: Record<string, unknown>): { valid
     });
   }
   if (params.connectorKind === "magnet_swap") {
-    if (params.magnetDiameterMm < 3 || params.magnetDiameterMm > Math.min(20, params.widthMm - 6)) {
+    if (entered.magnetDiameterMm < 3 || entered.magnetDiameterMm > Math.min(20, entered.widthMm - 6)) {
       issues.push({
         code: "LABEL.SWAP_MAGNET_TOO_LARGE",
         severity: "blocker",
@@ -416,7 +425,16 @@ export function validateSwapTagParameters(raw: Record<string, unknown>): { valid
         messageKey: "Magnetdurchmesser passt nicht in die gewählte Breite (mind. 3 mm Rand je Seite nötig).",
       });
     }
-    if (params.magnetDepthMm > Math.min(params.carrierThicknessMm, params.plateThicknessMm) - 0.5) {
+    if (entered.magnetDepthMm < SWAP_TAG_PARAMETER_BOUNDS.magnetDepthMm.min) {
+      issues.push({
+        code: "LABEL.SWAP_MAGNET_DEPTH_RANGE",
+        severity: "blocker",
+        fieldPaths: ["/parameters/magnetDepthMm"],
+        messageKey: `Magnettiefe muss mindestens ${SWAP_TAG_PARAMETER_BOUNDS.magnetDepthMm.min} mm betragen.`,
+        suggestedAction: "Die Höhe des verwendeten Magneten (meist 2 mm) plus etwas Spiel als Magnettiefe eintragen.",
+      });
+    }
+    if (entered.magnetDepthMm > Math.min(entered.carrierThicknessMm, entered.plateThicknessMm) - 0.5) {
       issues.push({
         code: "LABEL.SWAP_MAGNET_TOO_DEEP",
         severity: "blocker",
@@ -425,7 +443,7 @@ export function validateSwapTagParameters(raw: Record<string, unknown>): { valid
       });
     }
   }
-  if (params.connectorKind === "snap_pin" && params.carrierThicknessMm < 2.0) {
+  if (params.connectorKind === "snap_pin" && entered.carrierThicknessMm < 2.0) {
     issues.push({
       code: "LABEL.SWAP_BAYONET_THIN_CARRIER",
       severity: "warning",
@@ -433,7 +451,7 @@ export function validateSwapTagParameters(raw: Record<string, unknown>): { valid
       messageKey: "Hinweis: Schlüsselloch-Bajonett nutzt mind. 2,2 mm Trägerstärke (wird geometrisch abgesichert).",
     });
   }
-  if (params.connectorKind === "mushroom_lock" && params.carrierThicknessMm > 1.6) {
+  if (params.connectorKind === "mushroom_lock" && entered.carrierThicknessMm > 1.6) {
     issues.push({
       code: "LABEL.SWAP_MUSHROOM_FLEX_HINT",
       severity: "warning",
@@ -629,7 +647,8 @@ function buildTextSolids(
   areaHeightMm: number,
   vertical: boolean,
   extrudeHeightMm: number,
-  mirrorX: boolean
+  mirrorX: boolean,
+  issues: StructuredIssue[]
 ): any | null {
   const clean = text.trim();
   if (!clean) return null;
@@ -647,6 +666,21 @@ function buildTextSolids(
     shaped = buildTextContoursMm(clean, size, { curveSteps: 6 });
   }
   if (shaped.polygons.length === 0) return null;
+
+  // 4 mm letters are the smallest that print cleanly; a text that is still too long then must not run over the plate
+  const hardSpan = (vertical ? areaHeightMm : areaWidthMm) * 0.94;
+  if (shaped.boundsMm.width > hardSpan) {
+    issues.push({
+      code: "LABEL.TEXT_OVERFLOW",
+      severity: "blocker",
+      fieldPaths: ["/parameters/labelText"],
+      messageKey: `Der Text „${clean}“ braucht bei 4 mm Schrift ${Math.ceil(shaped.boundsMm.width)} mm, auf dem Schild sind ${Math.floor(hardSpan)} mm frei.`,
+      messageParams: { neededMm: Math.ceil(shaped.boundsMm.width), availableMm: Math.floor(hardSpan) },
+      suggestedAction: vertical ? "Text kürzen oder das Schild verlängern." : "Text kürzen, das Schild verbreitern oder den Text hochkant setzen.",
+    });
+    shaped = buildTextContoursMm(clean, size * (hardSpan / shaped.boundsMm.width), { curveSteps: 6 });
+    if (shaped.polygons.length === 0) return null;
+  }
 
   const cx = (shaped.boundsMm.minX + shaped.boundsMm.maxX) / 2;
   const cy = (shaped.boundsMm.minY + shaped.boundsMm.maxY) / 2;
@@ -671,6 +705,10 @@ function buildTextSolids(
 }
 
 export async function buildSwapTagGeometry(request: GeometryRequest): Promise<GeometryResult> {
+  return withManifoldScope((wasm) => buildSwapTagGeometrySync(request, wasm));
+}
+
+function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): GeometryResult {
   const started = Date.now();
   const validation = validateSwapTagParameters(request.parameters);
   const p = validation.params;
@@ -696,7 +734,6 @@ export async function buildSwapTagGeometry(request: GeometryRequest): Promise<Ge
     };
   }
 
-  const mod = await getManifoldWasm();
   const { Manifold, CrossSection } = mod;
 
   const isTestPad = p.outputMode === "test_pad";
@@ -751,7 +788,7 @@ export async function buildSwapTagGeometry(request: GeometryRequest): Promise<Ge
       // Optional Face-Down multi-color text inlay at Z = 0..0.6 mm (mirrored so it reads right-way-round when flipped!)
       const inlayDepth = Math.min(0.6, p.plateThicknessMm * 0.45);
       const textSolid = !isTestPad && p.labelText.trim()
-        ? buildTextSolids(Manifold, CrossSection, p.labelText, p.fontSizeMm, w, activeL, p.textVertical, inlayDepth, true)
+        ? buildTextSolids(Manifold, CrossSection, p.labelText, p.fontSizeMm, w, activeL, p.textVertical, inlayDepth, true, issues)
         : null;
 
       if (textSolid) {
@@ -870,7 +907,10 @@ export async function buildSwapTagGeometry(request: GeometryRequest): Promise<Ge
       const slidePlate = Manifold.extrude(CrossSection.evenOdd([slideProfile]), slideLen, 1)
         .rotate([90, 0, 0])
         .translate([plateOffsetX, slideLen / 2 - holeZone / 2, 0]);
-      const extractedPlate = extractSolidFromManifold(slidePlate);
+      // Raised multi-color text on top of slide plate; it is sunk 0.05 mm, so that volume is cut from the plate (G6)
+      const dovetailText = buildTextSolids(Manifold, CrossSection, p.labelText, p.fontSizeMm, plateTopW - 1.5, slideLen - 3, p.textVertical, 0.7, false, issues);
+      const dovetailTextPlaced = dovetailText ? dovetailText.translate([plateOffsetX, -holeZone / 2, plateH - 0.05]) : null;
+      const extractedPlate = extractSolidFromManifold(dovetailTextPlaced ? slidePlate.subtract(dovetailTextPlaced) : slidePlate);
       slidePlate.delete?.();
       parts.push(
         buildGeometryPart(
@@ -883,13 +923,10 @@ export async function buildSwapTagGeometry(request: GeometryRequest): Promise<Ge
         )
       );
 
-      // Raised multi-color text on top of slide plate
-      const textSolid = buildTextSolids(Manifold, CrossSection, p.labelText, p.fontSizeMm, plateTopW - 1.5, slideLen - 3, p.textVertical, 0.7, false);
-      if (textSolid) {
-        const placed = textSolid.translate([plateOffsetX, -holeZone / 2, plateH - 0.05]);
-        const extractedText = extractSolidFromManifold(placed);
-        placed.delete?.();
-        textSolid.delete?.();
+      if (dovetailTextPlaced) {
+        const extractedText = extractSolidFromManifold(dovetailTextPlaced);
+        dovetailTextPlaced.delete?.();
+        dovetailText?.delete?.();
         parts.push(
           buildGeometryPart(
             "plate_dovetail_text",
@@ -960,7 +997,7 @@ export async function buildSwapTagGeometry(request: GeometryRequest): Promise<Ge
 
       // Face-down text inlay at Z=0
       const inlayDepth = Math.min(0.6, p.plateThicknessMm * 0.45);
-      const textSolid = buildTextSolids(Manifold, CrossSection, p.labelText, p.fontSizeMm, w, activeL, p.textVertical, inlayDepth, true);
+      const textSolid = buildTextSolids(Manifold, CrossSection, p.labelText, p.fontSizeMm, w, activeL, p.textVertical, inlayDepth, true, issues);
       if (textSolid) {
         const cutter = textSolid.scale([1, 1, 1.05]).translate([0, 0, -0.02]);
         const carved = plate.subtract(cutter);
@@ -1065,7 +1102,10 @@ export async function buildSwapTagGeometry(request: GeometryRequest): Promise<Ge
       cuts.delete?.();
       plate.delete?.();
 
-      const extractedPlate = extractSolidFromManifold(carved);
+      // Raised multi-color text on top of magnet plate; it is sunk 0.05 mm, so that volume is cut from the plate (G6)
+      const magnetText = buildTextSolids(Manifold, CrossSection, p.labelText, p.fontSizeMm, w - 3, activeL - 4, p.textVertical, 0.7, false, issues);
+      const magnetTextPlaced = magnetText ? magnetText.translate([plateOffsetX, -holeZone / 2, p.plateThicknessMm - 0.05]) : null;
+      const extractedPlate = extractSolidFromManifold(magnetTextPlaced ? carved.subtract(magnetTextPlaced) : carved);
       carved.delete?.();
       parts.push(
         buildGeometryPart(
@@ -1078,13 +1118,10 @@ export async function buildSwapTagGeometry(request: GeometryRequest): Promise<Ge
         )
       );
 
-      // Raised multi-color text on top of magnet plate
-      const textSolid = buildTextSolids(Manifold, CrossSection, p.labelText, p.fontSizeMm, w - 3, activeL - 4, p.textVertical, 0.7, false);
-      if (textSolid) {
-        const placed = textSolid.translate([plateOffsetX, -holeZone / 2, p.plateThicknessMm - 0.05]);
-        const extractedText = extractSolidFromManifold(placed);
-        placed.delete?.();
-        textSolid.delete?.();
+      if (magnetTextPlaced) {
+        const extractedText = extractSolidFromManifold(magnetTextPlaced);
+        magnetTextPlaced.delete?.();
+        magnetText?.delete?.();
         parts.push(
           buildGeometryPart(
             "plate_magnet_text",
@@ -1099,7 +1136,7 @@ export async function buildSwapTagGeometry(request: GeometryRequest): Promise<Ge
     }
   }
 
-  const geomIssues = validateGeometryParts(parts);
+  const geomIssues = validateGeometryParts(parts, {}, request);
   issues.push(...geomIssues);
   const geomOk = !geomIssues.some((i) => i.severity === "blocker");
 
@@ -1218,12 +1255,11 @@ export function registerSwapTagsModule(platform: ForgePlatform): void {
   let sort = 40;
   for (const tpl of CURATED_SWAP_TAG_TEMPLATES) {
     if (!tpl.publishToPublicCatalog) continue;
-    const exists = platform.db.db.prepare("SELECT 1 FROM public_catalog_entries WHERE slug = ?").get(tpl.slug);
-    if (exists) continue;
     platform.db.db
       .prepare(
         `INSERT INTO public_catalog_entries (slug, template_id, template_revision_id, module_id, module_version, title, summary, use_case, category, approximate_dimensions_mm, preview_svg, recipe_snapshot_json, license, status, sort_order, published_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CC-BY-4.0', 'published', ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CC-BY-4.0', 'published', ?, ?, ?, ?)
+         ${REFRESH_BUILTIN_CATALOG_ENTRY_SQL}`
       )
       .run(
         tpl.slug,

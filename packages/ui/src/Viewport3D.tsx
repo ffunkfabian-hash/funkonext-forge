@@ -15,6 +15,20 @@ const PRESET_DIRS: Record<ViewPreset, [number, number, number]> = {
   bottom: [0, -0.01, -1],
 };
 
+/** Camera distance at which the whole box is visible from `dir`, whatever the shape of the window. */
+function fitDistance(size: THREE.Vector3, dir: THREE.Vector3, camera: THREE.PerspectiveCamera): number {
+  const toView = new THREE.Matrix4().lookAt(dir, new THREE.Vector3(), camera.up).transpose();
+  const tanV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  let dist = 0;
+  for (let i = 0; i < 8; i++) {
+    const corner = new THREE.Vector3(i & 1 ? size.x : -size.x, i & 2 ? size.y : -size.y, i & 4 ? size.z : -size.z);
+    corner.multiplyScalar(0.5).applyMatrix4(toView);
+    dist = Math.max(dist, corner.z + Math.abs(corner.y) / tanV, corner.z + Math.abs(corner.x) / (tanV * camera.aspect));
+  }
+  // Room for the controls at the edges; very small parts stay recognisable as small
+  return Math.max(dist * 1.22, 27);
+}
+
 /**
  * Crisp CAD Studio 3D Viewport inspired by the classic Keychain-Forge inspection look:
  * - Matte flat-shaded FDM filament rendering with balanced 3-point CAD studio lighting
@@ -44,10 +58,7 @@ export function Viewport3D({
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const controlsRef = React.useRef<OrbitControls | null>(null);
   const cameraRef = React.useRef<THREE.PerspectiveCamera | null>(null);
-  const fitRef = React.useRef<{ center: THREE.Vector3; dist: number }>({
-    center: new THREE.Vector3(0, 0, 5),
-    dist: 110,
-  });
+  const fitRef = React.useRef({ center: new THREE.Vector3(0, 0, 5), size: new THREE.Vector3(60, 30, 6) });
   const animGoalRef = React.useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
 
   const moveCameraToPreset = React.useCallback((p: ViewPreset, instant = false) => {
@@ -55,10 +66,10 @@ export function Viewport3D({
     const cam = cameraRef.current;
     const ctrl = controlsRef.current;
     if (!cam || !ctrl) return;
-    const { center, dist } = fitRef.current;
+    const { center, size } = fitRef.current;
     const d = PRESET_DIRS[p];
     const dir = new THREE.Vector3(d[0], d[1], d[2]).normalize();
-    const goalPos = center.clone().addScaledVector(dir, dist);
+    const goalPos = center.clone().addScaledVector(dir, fitDistance(size, dir, cam));
     if (instant) {
       cam.position.copy(goalPos);
       ctrl.target.copy(center);
@@ -167,19 +178,14 @@ export function Viewport3D({
     const size = box.isEmpty() ? new THREE.Vector3(60, 30, 6) : box.getSize(new THREE.Vector3());
     const radius = Math.max(size.length() * 0.54, 12);
 
-    const initW = Math.max(canvas.clientWidth || 640, 200);
-    const initH = Math.max(canvas.clientHeight || 500, 220);
-    const initAspect = initW / initH;
-    const aspectPad = initAspect < 1.35 ? 1.35 / Math.max(initAspect, 0.7) : 1;
-
-    const fitDist = radius * 2.25 * aspectPad;
-    fitRef.current = { center, dist: fitDist };
+    camera.aspect = Math.max(canvas.clientWidth || 640, 200) / Math.max(canvas.clientHeight || 500, 220);
+    fitRef.current = { center, size };
     controls.minDistance = Math.max(radius * 0.45, 6);
     controls.maxDistance = Math.max(radius * 8, 500);
 
     const d = PRESET_DIRS[preset];
     const initDir = new THREE.Vector3(d[0], d[1], d[2]).normalize();
-    camera.position.copy(center).addScaledVector(initDir, fitDist);
+    camera.position.copy(center).addScaledVector(initDir, fitDistance(size, initDir, camera));
     controls.target.copy(center);
     controls.update();
 

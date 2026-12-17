@@ -1,5 +1,5 @@
 import React from "react";
-import { SUPPORTED_LOCALES, type LocaleCode } from "@funkonext/contracts";
+import { SELECTABLE_LOCALES, type LocaleCode } from "@funkonext/contracts";
 
 const LOCALE_LABELS: Record<LocaleCode, string> = {
   de: "Deutsch",
@@ -241,6 +241,16 @@ export function UsersIcon({ size = 17 }: { size?: number }) {
   );
 }
 
+export function ServerIcon({ size = 17 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="4" width="18" height="7" rx="1.5" />
+      <rect x="3" y="13" width="18" height="7" rx="1.5" />
+      <path d="M7 7.5h.01M7 16.5h.01" />
+    </svg>
+  );
+}
+
 export function SettingsIcon({ size = 17 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -315,7 +325,7 @@ export function LanguageMenu({ locale, onChange }: { locale: LocaleCode; onChang
       </button>
       {open && (
         <div className="fnx-lang-menu" role="menu" aria-label="Sprache wählen">
-          {SUPPORTED_LOCALES.map((loc) => (
+          {SELECTABLE_LOCALES.map((loc) => (
             <button
               key={loc}
               type="button"
