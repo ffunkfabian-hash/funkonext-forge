@@ -101,22 +101,25 @@ if (cloudSync) {
       syncRef.scheduleSnapshot(platform.db, 1500);
     }
   });
+}
 
-  const shutdown = async (signal: string) => {
+// Always registered: as the first process in a container, Node ignores SIGTERM without a handler and gets killed
+const shutdown = async (signal: string) => {
+  if (cloudSync) {
     console.log(`[api] ${signal} empfangen — sichere letzten Stand nach Supabase …`);
     try {
-      await syncRef.pushSnapshotNow(platform.db);
+      await cloudSync.pushSnapshotNow(platform.db);
       console.log("[cloud-sync] Abschluss-Snapshot erfolgreich gesichert.");
     } catch (err) {
       console.error("[cloud-sync] Abschluss-Snapshot fehlgeschlagen:", err);
     }
-    await app.close();
-    platform.close();
-    process.exit(0);
-  };
-  process.on("SIGTERM", () => { void shutdown("SIGTERM"); });
-  process.on("SIGINT", () => { void shutdown("SIGINT"); });
-}
+  }
+  await app.close();
+  platform.close();
+  process.exit(0);
+};
+process.once("SIGTERM", () => { void shutdown("SIGTERM"); });
+process.once("SIGINT", () => { void shutdown("SIGINT"); });
 
 // Purges accounts whose withdrawal period is over and drops old backups, also when nobody changes anything.
 // Runs at startup too, because free instances rarely stay up for long.

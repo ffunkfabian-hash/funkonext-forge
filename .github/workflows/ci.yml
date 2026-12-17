@@ -51,6 +51,6 @@ jobs:
           done
           docker stats --no-stream forge
           docker stop -t 15 forge
-          test "$(docker inspect -f '{{.State.ExitCode}}' forge)" != "137"
+          test "$(docker inspect -f '{{.State.ExitCode}}' forge)" = "0"
       - if: failure()
         run: docker logs forge
