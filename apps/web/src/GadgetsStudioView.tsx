@@ -86,7 +86,6 @@ export function GadgetsCreateView({
         body: JSON.stringify({
           title: tpl.title,
           moduleId: "gadgets-3d",
-          moduleVersion: "1.0.0",
           parameters: tpl.parameters,
         }),
       });

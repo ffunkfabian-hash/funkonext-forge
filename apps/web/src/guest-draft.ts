@@ -6,8 +6,10 @@
 const DRAFT_PREFIX = "fnx-draft:guest:";
 const PENDING_KEY = "fnx-draft:guest-pending";
 const DRAFT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-// Kurz gehalten: Meldet sich an einem gemeinsamen Gerät später jemand anderes an, gehört die Anpassung nicht in dessen Konto.
-const PENDING_MAX_AGE_MS = 30 * 60 * 1000;
+/** Steht nur im Tab, in dem gespeichert werden sollte, und nur solange der Weg zur Anmeldung nicht verlassen wurde. */
+const PENDING_VISIT_KEY = "fnx-draft:guest-pending-visit";
+const PENDING_AUTO_MS = 30 * 60 * 1000;
+const PENDING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const DRAFT_MAX_COUNT = 5;
 
 export interface GuestDraft {
@@ -25,6 +27,14 @@ const memory = new Map<string, string>();
 function browserStorage(): DraftStorage | null {
   try {
     return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function tabStorage(): DraftStorage | null {
+  try {
+    return typeof window === "undefined" ? null : window.sessionStorage;
   } catch {
     return null;
   }
@@ -120,25 +130,60 @@ export function clearGuestDraft(slug: string, storage: DraftStorage | null = bro
 }
 
 /** Beim Abmelden aufrufen: leert auch den Ersatzspeicher dieser Seite. */
-export function clearGuestDraftMemory(): void {
+export function clearGuestDraftMemory(tab: DraftStorage | null = tabStorage()): void {
   memory.clear();
+  remove(PENDING_VISIT_KEY, tab);
+}
+
+export interface PendingSave {
+  slug: string;
+  title: string;
+  /**
+   * `true`: Die Anmeldung folgte im selben Tab direkt auf „Als Projekt speichern“, es ist also dieselbe Person.
+   * `false`: Anderer Tab oder zwischendurch weitergesurft. An einem gemeinsamen Gerät kann das jemand anderes sein.
+   */
+  sameVisit: boolean;
 }
 
 /** Merkt sich, welche Vorlage nach der Anmeldung als Projekt gespeichert werden soll (auch über den Bestätigungslink hinweg). */
-export function setPendingSave(slug: string, storage: DraftStorage | null = browserStorage(), now = Date.now()): void {
-  write(PENDING_KEY, JSON.stringify({ slug, at: now }), storage);
+export function setPendingSave(
+  slug: string,
+  title: string,
+  storage: DraftStorage | null = browserStorage(),
+  tab: DraftStorage | null = tabStorage(),
+  now = Date.now()
+): void {
+  write(PENDING_KEY, JSON.stringify({ slug, title, at: now }), storage);
+  write(PENDING_VISIT_KEY, String(now), tab);
 }
 
-/** Holt den Merker genau einmal ab, damit kein zweites Projekt entsteht. */
-export function takePendingSave(storage: DraftStorage | null = browserStorage(), now = Date.now()): string | null {
+/** Aufrufen, sobald jemand ohne Konto den Weg zur Anmeldung verlässt: Danach wird vor dem Speichern gefragt. */
+export function interruptPendingSave(tab: DraftStorage | null = tabStorage()): void {
+  remove(PENDING_VISIT_KEY, tab);
+}
+
+export function readPendingSave(
+  storage: DraftStorage | null = browserStorage(),
+  tab: DraftStorage | null = tabStorage(),
+  now = Date.now()
+): PendingSave | null {
   const raw = read(PENDING_KEY, storage);
   if (!raw) return null;
-  remove(PENDING_KEY, storage);
   try {
-    const p = JSON.parse(raw) as { slug?: unknown; at?: unknown };
-    if (typeof p.slug !== "string" || typeof p.at !== "number" || now - p.at > PENDING_MAX_AGE_MS) return null;
-    return p.slug;
+    const p = JSON.parse(raw) as { slug?: unknown; title?: unknown; at?: unknown };
+    if (typeof p.slug === "string" && typeof p.at === "number" && now - p.at <= PENDING_MAX_AGE_MS) {
+      const sameVisit = read(PENDING_VISIT_KEY, tab) === String(p.at) && now - p.at <= PENDING_AUTO_MS;
+      return { slug: p.slug, title: typeof p.title === "string" ? p.title : "", sameVisit };
+    }
   } catch {
-    return null;
+    // unlesbar: wie abgelaufen behandeln
   }
+  clearPendingSave(storage, tab);
+  return null;
+}
+
+/** Vor dem Speichern aufrufen, damit kein zweites Projekt entsteht. */
+export function clearPendingSave(storage: DraftStorage | null = browserStorage(), tab: DraftStorage | null = tabStorage()): void {
+  remove(PENDING_KEY, storage);
+  remove(PENDING_VISIT_KEY, tab);
 }

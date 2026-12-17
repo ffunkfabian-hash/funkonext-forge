@@ -48,7 +48,6 @@ export function SwapTagsCreateView({
         body: JSON.stringify({
           title: tpl.title,
           moduleId: "swap-tags",
-          moduleVersion: "1.0.0",
           parameters: tpl.parameters,
         }),
       });

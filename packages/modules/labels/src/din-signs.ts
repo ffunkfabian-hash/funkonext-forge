@@ -46,7 +46,7 @@ import {
 } from "./din-pictograms.js";
 
 export const DIN_SIGNS_MODULE_ID = "din-signs" as const;
-export const DIN_SIGNS_MODULE_VERSION = "1.0.0" as const;
+export const DIN_SIGNS_MODULE_VERSION = "1.1.0" as const;
 /** Smallest caption font size that still prints legibly with a 0.4 mm nozzle; below it text wraps or blocks. */
 export const DIN_MIN_TEXT_SIZE_MM = 3.2;
 /** Minimum plate sizes the layouts need; larger entries are kept, smaller ones are raised and reported. */
@@ -1508,12 +1508,12 @@ export const DIN_SIGNS_MANIFEST: ModuleManifest = {
 };
 
 export const DIN_SIGNS_RELEASE: ModuleRelease = {
-  releaseId: "din-signs-1.0.0-r1",
+  releaseId: "din-signs-1.1.0-r1",
   moduleId: DIN_SIGNS_MODULE_ID,
   moduleVersion: DIN_SIGNS_MODULE_VERSION,
   coreContractVersion: CORE_CONTRACT_VERSION,
   schemaVersion: "1.0.0",
-  buildHash: createHash("sha256").update("funkonext-din-signs-1.0.0-iso7010-warning-prohibition-mandatory-rescue-info").digest("hex"),
+  buildHash: createHash("sha256").update("funkonext-din-signs-1.1.0-iso7010-warning-prohibition-mandatory-rescue-info").digest("hex"),
   engineVersion: GEOMETRY_ENGINE_VERSION,
   libraryVersions: { "manifold-3d": "4.0.0", "opentype.js": "2.0.2", "dejavu-fonts-ttf": "2.37.3" },
   qualityProfiles: {
@@ -1522,13 +1522,14 @@ export const DIN_SIGNS_RELEASE: ModuleRelease = {
     export: { circularSegments: 48, curveToleranceMm: 0.06 },
   },
   enabled: true,
-  publishedAt: "2026-12-16T19:00:00.000Z",
+  publishedAt: "2026-12-17T00:00:00.000Z",
 };
 
 export function registerDinSignsModule(platform: ForgePlatform): void {
   const impl: RegisteredModuleImplementation = {
     manifest: DIN_SIGNS_MANIFEST,
     release: DIN_SIGNS_RELEASE,
+    supersedes: ["1.0.0"],
     defaultParameters: DEFAULT_DIN_SIGN_PARAMS as unknown as Record<string, unknown>,
     validateParameters: validateDinSignParameters,
     buildGeometry: buildDinSignGeometry,

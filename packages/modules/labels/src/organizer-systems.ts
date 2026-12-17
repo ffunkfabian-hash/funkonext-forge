@@ -35,7 +35,7 @@ import {
 } from "@funkonext/geometry";
 
 export const ORGANIZER_MODULE_ID = "organizer-systems" as const;
-export const ORGANIZER_MODULE_VERSION = "1.0.0" as const;
+export const ORGANIZER_MODULE_VERSION = "1.1.0" as const;
 
 export type OrganizerFamily =
   | "gridfinity_bin"
@@ -1172,12 +1172,12 @@ export const ORGANIZER_MANIFEST: ModuleManifest = {
 };
 
 export const ORGANIZER_RELEASE: ModuleRelease = {
-  releaseId: "organizer-systems-1.0.0-r1",
+  releaseId: "organizer-systems-1.1.0-r1",
   moduleId: ORGANIZER_MODULE_ID,
   moduleVersion: ORGANIZER_MODULE_VERSION,
   coreContractVersion: CORE_CONTRACT_VERSION,
   schemaVersion: "1.0.0",
-  buildHash: createHash("sha256").update("funkonext-organizer-systems-1.0.0-gridfinity-skadis-cable-drawer").digest("hex"),
+  buildHash: createHash("sha256").update("funkonext-organizer-systems-1.1.0-gridfinity-skadis-cable-drawer").digest("hex"),
   engineVersion: GEOMETRY_ENGINE_VERSION,
   libraryVersions: { "manifold-3d": "4.0.0", "opentype.js": "2.0.2", "dejavu-fonts-ttf": "2.37.3" },
   qualityProfiles: {
@@ -1186,13 +1186,14 @@ export const ORGANIZER_RELEASE: ModuleRelease = {
     export: { circularSegments: 48, curveToleranceMm: 0.06 },
   },
   enabled: true,
-  publishedAt: "2026-12-16T19:00:00.000Z",
+  publishedAt: "2026-12-17T00:00:00.000Z",
 };
 
 export function registerOrganizerModule(platform: ForgePlatform): void {
   const impl: RegisteredModuleImplementation = {
     manifest: ORGANIZER_MANIFEST,
     release: ORGANIZER_RELEASE,
+    supersedes: ["1.0.0"],
     defaultParameters: DEFAULT_ORGANIZER_PARAMS as unknown as Record<string, unknown>,
     validateParameters: validateOrganizerParameters,
     buildGeometry: executeOrganizerGeometry,

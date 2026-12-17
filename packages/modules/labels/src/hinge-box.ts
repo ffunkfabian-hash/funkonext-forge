@@ -36,7 +36,7 @@ import {
 } from "@funkonext/geometry";
 
 export const HINGE_BOX_MODULE_ID = "hinge-box" as const;
-export const HINGE_BOX_MODULE_VERSION = "1.0.0" as const;
+export const HINGE_BOX_MODULE_VERSION = "1.1.0" as const;
 
 export type HingeBoxShape = "rounded_rect" | "circle" | "hexagon" | "heart" | "puzzle" | "candy";
 export type HingeLatchKind = "snap_clip" | "magnet" | "keychain_loop" | "none";
@@ -254,12 +254,12 @@ export const HINGE_BOX_MANIFEST: ModuleManifest = {
 };
 
 export const HINGE_BOX_RELEASE: ModuleRelease = {
-  releaseId: "hinge-box-1.0.0-r1",
+  releaseId: "hinge-box-1.1.0-r1",
   moduleId: HINGE_BOX_MODULE_ID,
   moduleVersion: HINGE_BOX_MODULE_VERSION,
   coreContractVersion: CORE_CONTRACT_VERSION,
   schemaVersion: "1.0.0",
-  buildHash: createHash("sha256").update("funkonext-hinge-box-1.0.0-knuckle-latch-dividers").digest("hex"),
+  buildHash: createHash("sha256").update("funkonext-hinge-box-1.1.0-knuckle-latch-dividers").digest("hex"),
   engineVersion: GEOMETRY_ENGINE_VERSION,
   libraryVersions: { "manifold-3d": "4.0.0", "opentype.js": "2.0.2", "dejavu-fonts-ttf": "2.37.3" },
   qualityProfiles: {
@@ -268,7 +268,7 @@ export const HINGE_BOX_RELEASE: ModuleRelease = {
     export: { circularSegments: 48, curveToleranceMm: 0.06 },
   },
   enabled: true,
-  publishedAt: "2026-12-15T00:00:00.000Z",
+  publishedAt: "2026-12-17T00:00:00.000Z",
 };
 
 export const HINGE_BOX_MODERATION_CHECKLIST = [
@@ -345,7 +345,7 @@ export function validateHingeBoxParameters(raw: Record<string, unknown>): { vali
 
   if (p.latchKind === "snap_clip" && p.outputMode !== "test_hinge") {
     const strain = snapFingerStrain(p.baseHeightMm, p.lidHeightMm, p.depthMm, p.hingeClearanceMm);
-    if (strain > 0.025) {
+    if (strain > SNAP_FINGER_MAX_STRAIN) {
       issues.push({
         code: "BOX.SNAP_FINGER_STRESS",
         severity: "warning",
@@ -486,6 +486,8 @@ function hingeSegmentCount(spanMm: number): number {
 }
 
 const SNAP_FINGER_MM = 1.2;
+/** The finger is printed upright and bends across its layers, where PLA gives way well below its usual 2 to 3 % */
+const SNAP_FINGER_MAX_STRAIN = 0.015;
 
 /**
  * How far the bead still reaches behind the catch when the lid starts to open. A lid much higher than the base swings
@@ -878,12 +880,18 @@ function buildHingeBoxGeometrySync(request: GeometryRequest, mod: ManifoldWasm):
     const baseFrontY = baseFrontYExact;
     const lidFrontY = lidFrontYExact;
 
-    // The boss grows out of the wall at 45° down to a small foot inside it; a free-standing cone began in mid-air
+    // The boss grows out of the wall at 45° down to a small foot inside it; a free-standing cone began in mid-air.
+    // Without enough height for 45° the foot stands on the bed instead, as far out and as wide as the slope needs.
     const makeMagBoss = (cy: number, rimZ: number, towardsWall: 1 | -1) => {
       const diskH = pocketDepth + 0.8;
       const disk = Manifold.cylinder(diskH, bossR, bossR, 24).translate([0, cy, rimZ - diskH]);
-      const footZ = Math.max(0, rimZ - diskH - bossR - 1.6);
-      const foot = Manifold.cylinder(0.2, 0.8, 0.8, 12).translate([0, cy + towardsWall * (1.6 + wall / 2), footZ]);
+      const footH = 0.2;
+      const inWall = 1.6 + wall / 2;
+      const hiddenR = Math.min(isHeart ? 0.3 : 0.8, wall / 2 - 0.1); // the tip of the heart is narrow
+      const rise = Math.min(rimZ - diskH - footH, inWall + bossR - hiddenR + 0.15);
+      const footR = Math.max(hiddenR, bossR + 0.15 - rise);
+      const footY = Math.max(0, Math.min(inWall, rise - 0.15 - (bossR - footR)));
+      const foot = Manifold.cylinder(footH, footR, footR, 24).translate([0, cy + towardsWall * footY, rimZ - diskH - footH - rise]);
       const body = Manifold.hull([disk, foot]);
       const pocket = Manifold.cylinder(pocketDepth + 0.3, pocketR, pocketR, 24).translate([0, cy, rimZ - pocketDepth]);
       const out = body.subtract(pocket);
@@ -1028,6 +1036,7 @@ export function createHingeBoxModuleImplementation(): RegisteredModuleImplementa
   return {
     manifest: HINGE_BOX_MANIFEST,
     release: HINGE_BOX_RELEASE,
+    supersedes: ["1.0.0"],
     defaultParameters: DEFAULT_HINGE_BOX_PARAMETERS as unknown as Record<string, unknown>,
     validateParameters(parameters) {
       return validateHingeBoxParameters(parameters).issues;

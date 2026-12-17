@@ -21,7 +21,7 @@ import {
 } from "@funkonext/geometry";
 
 export const SWAP_TAGS_MODULE_ID = "swap-tags" as const;
-export const SWAP_TAGS_MODULE_VERSION = "1.0.0" as const;
+export const SWAP_TAGS_MODULE_VERSION = "1.1.0" as const;
 
 export type SwapConnectorKind = "mushroom_lock" | "dovetail_slide" | "snap_pin" | "magnet_swap";
 export type SwapSnapStrength = "light" | "medium" | "firm";
@@ -302,12 +302,12 @@ export const SWAP_TAGS_MANIFEST: ModuleManifest = {
 };
 
 export const SWAP_TAGS_RELEASE: ModuleRelease = {
-  releaseId: "swap-tags-1.0.0-r1",
+  releaseId: "swap-tags-1.1.0-r1",
   moduleId: SWAP_TAGS_MODULE_ID,
   moduleVersion: SWAP_TAGS_MODULE_VERSION,
   coreContractVersion: CORE_CONTRACT_VERSION,
   schemaVersion: "1.0.0",
-  buildHash: createHash("sha256").update("funkonext-swap-tags-1.0.0-mushroom-dovetail-snappin-magnet").digest("hex"),
+  buildHash: createHash("sha256").update("funkonext-swap-tags-1.1.0-mushroom-dovetail-snappin-magnet").digest("hex"),
   engineVersion: GEOMETRY_ENGINE_VERSION,
   libraryVersions: {
     "manifold-3d": "4.0.0",
@@ -320,7 +320,7 @@ export const SWAP_TAGS_RELEASE: ModuleRelease = {
     export: { circularSegments: 48, curveToleranceMm: 0.06 },
   },
   enabled: true,
-  publishedAt: "2026-12-15T00:00:00.000Z",
+  publishedAt: "2026-12-17T00:00:00.000Z",
 };
 
 export const SWAP_TAGS_MODERATION_CHECKLIST = [
@@ -1233,6 +1233,7 @@ export function createSwapTagsModuleImplementation(): RegisteredModuleImplementa
   return {
     manifest: SWAP_TAGS_MANIFEST,
     release: SWAP_TAGS_RELEASE,
+    supersedes: ["1.0.0"],
     defaultParameters: DEFAULT_SWAP_TAG_PARAMETERS as unknown as Record<string, unknown>,
     validateParameters(parameters) {
       return validateSwapTagParameters(parameters).issues;
@@ -1245,7 +1246,7 @@ export function createSwapTagsModuleImplementation(): RegisteredModuleImplementa
 }
 
 /**
- * Registers swap-tags@1.0.0 ("Steck- & Wechselsysteme") and seeds curated public catalog previews
+ * Registers swap-tags@1.1.0 ("Steck- & Wechselsysteme") and seeds curated public catalog previews
  * so both guests and members can customize Pilzkopf-Anhänger & other swap systems right away.
  */
 export function registerSwapTagsModule(platform: ForgePlatform): void {

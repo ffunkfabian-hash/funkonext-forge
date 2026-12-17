@@ -36,7 +36,7 @@ import {
 } from "@funkonext/geometry";
 
 export const GADGETS_3D_MODULE_ID = "gadgets-3d" as const;
-export const GADGETS_3D_MODULE_VERSION = "1.0.0" as const;
+export const GADGETS_3D_MODULE_VERSION = "1.1.0" as const;
 
 export type GadgetFamily =
   | "dice_d6"
@@ -1564,12 +1564,12 @@ export const GADGETS_3D_MANIFEST: ModuleManifest = {
 };
 
 export const GADGETS_3D_RELEASE: ModuleRelease = {
-  releaseId: "gadgets-3d-1.0.0-r1",
+  releaseId: "gadgets-3d-1.1.0-r1",
   moduleId: GADGETS_3D_MODULE_ID,
   moduleVersion: GADGETS_3D_MODULE_VERSION,
   coreContractVersion: CORE_CONTRACT_VERSION,
   schemaVersion: "1.0.0",
-  buildHash: createHash("sha256").update("funkonext-gadgets-3d-1.0.0-dice-chess-token-whistle-gyro-stand").digest("hex"),
+  buildHash: createHash("sha256").update("funkonext-gadgets-3d-1.1.0-dice-chess-token-whistle-gyro-stand").digest("hex"),
   engineVersion: GEOMETRY_ENGINE_VERSION,
   libraryVersions: { "manifold-3d": "4.0.0", "opentype.js": "2.0.2", "dejavu-fonts-ttf": "2.37.3" },
   qualityProfiles: {
@@ -1578,7 +1578,7 @@ export const GADGETS_3D_RELEASE: ModuleRelease = {
     export: { circularSegments: 48, curveToleranceMm: 0.06 },
   },
   enabled: true,
-  publishedAt: "2026-12-16T17:30:00.000Z",
+  publishedAt: "2026-12-17T00:00:00.000Z",
 };
 
 export const GADGETS_3D_MODERATION_CHECKLIST = [
@@ -1591,6 +1591,7 @@ export function createGadgets3dModuleImplementation(): RegisteredModuleImplement
   return {
     manifest: GADGETS_3D_MANIFEST,
     release: GADGETS_3D_RELEASE,
+    supersedes: ["1.0.0"],
     defaultParameters: DEFAULT_GADGET_PARAMS as unknown as Record<string, unknown>,
     validateParameters(parameters) {
       return validateGadgets3dParameters(parameters);

@@ -14,7 +14,16 @@ import { ErrorBoundary, NotFoundView } from "./ErrorBoundary.js";
 import { apiRequest, clearUserLocalRecovery, setCsrfToken } from "./api.js";
 import { applyClientSeo } from "./seo-client.js";
 import { GENERATORS } from "./generators.js";
-import { clearGuestDraft, clearGuestDraftMemory, loadGuestDraft, setPendingSave, takePendingSave } from "./guest-draft.js";
+import {
+  clearGuestDraft,
+  clearGuestDraftMemory,
+  clearPendingSave,
+  interruptPendingSave,
+  loadGuestDraft,
+  readPendingSave,
+  setPendingSave,
+  type PendingSave,
+} from "./guest-draft.js";
 import {
   FolderIcon,
   GoogleIcon,
@@ -181,6 +190,8 @@ export function App() {
   const [projects, setProjects] = React.useState<any[]>([]);
   const [returnTo, setReturnTo] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState("");
+  const [authChecked, setAuthChecked] = React.useState(false);
+  const [pendingClaim, setPendingClaim] = React.useState<PendingSave | null>(null);
 
   const t = (key: string) => translate(locale, key);
 
@@ -408,6 +419,7 @@ export function App() {
     } catch {
       setAuth({ authenticated: false, capabilities: ["public.browse"] });
     }
+    setAuthChecked(true);
   }, []);
 
   React.useEffect(() => {
@@ -623,7 +635,8 @@ export function App() {
 
   const saveTemplateAsProject = async (slug: string, parameters: Record<string, any> | null) => {
     if (isMember) return createProjectFromTemplate(slug, parameters);
-    setPendingSave(slug);
+    const item = detailItem?.slug === slug ? detailItem : publicCollections.find((c) => c.slug === slug);
+    setPendingSave(slug, item?.title ?? "");
     setReturnTo(`/collections/${slug}`);
     navigate("/auth/register");
     setNotice("Erstelle ein kostenloses Konto oder melde dich an. Deine Vorlage wird danach automatisch als Projekt gespeichert.");
@@ -651,11 +664,9 @@ export function App() {
   const canAdmin = auth.capabilities.includes("admin.access");
   const isMember = auth.authenticated && auth.user?.accountState === "active";
 
-  // Nach Anmeldung, E-Mail-Bestätigung oder Google-Rückkehr die vorgemerkte Vorlage genau einmal speichern.
-  React.useEffect(() => {
-    if (!isMember) return;
-    const slug = takePendingSave();
-    if (!slug) return;
+  const savePendingTemplate = (slug: string) => {
+    clearPendingSave();
+    setPendingClaim(null);
     const draft = loadGuestDraft(slug);
     createProjectFromTemplate(slug, draft?.parameters ?? null)
       .then(() => setNotice("Deine Vorlage ist jetzt als Projekt gespeichert."))
@@ -664,7 +675,26 @@ export function App() {
         if (draft) setActiveCustomizerSlug(slug);
         setNotice(`Das Speichern als Projekt hat nicht geklappt: ${err.message}${draft ? " Deine Anpassung ist hier noch vorhanden." : ""}`);
       });
+  };
+
+  const discardPendingTemplate = (slug: string) => {
+    clearPendingSave();
+    setPendingClaim(null);
+    clearGuestDraft(slug);
+  };
+
+  // Nach Anmeldung, E-Mail-Bestätigung oder Google-Rückkehr die vorgemerkte Vorlage genau einmal speichern.
+  // Ist nicht sicher, dass sie von derselben Person stammt, wird vorher gefragt.
+  React.useEffect(() => {
+    const pending = isMember ? readPendingSave() : null;
+    if (pending?.sameVisit) savePendingTemplate(pending.slug);
+    else setPendingClaim(pending);
   }, [isMember]);
+
+  const onSignInPath = route.startsWith("/auth/") || ["/privacy", "/terms", "/imprint", "/licenses"].includes(route);
+  React.useEffect(() => {
+    if (authChecked && !auth.authenticated && !onSignInPath) interruptPendingSave();
+  }, [authChecked, auth.authenticated, onSignInPath]);
 
   // Der aktive Menüpunkt bleibt sichtbar, auch wenn die Liste länger als das Fenster ist.
   React.useEffect(() => {
@@ -915,6 +945,18 @@ export function App() {
           <main id="fnx-main" className={isStudioViewport ? "fnx-main fnx-main--fluid" : "fnx-main"}>
         <ErrorBoundary resetKey={route}>
         {notice && <Card role="status">{notice}</Card>}
+        {pendingClaim && (
+          <Card role="region" aria-label="Angepasste Vorlage übernehmen">
+            <p style={{ margin: "0 0 12px" }}>
+              Vor der Anmeldung wurde in diesem Browser {pendingClaim.title ? <strong>„{pendingClaim.title}“</strong> : "eine Vorlage"} zum
+              Speichern vorgemerkt. Stammt das von dir?
+            </p>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <Button variant="primary" onClick={() => savePendingTemplate(pendingClaim.slug)}>Ja, als Projekt speichern</Button>
+              <Button onClick={() => discardPendingTemplate(pendingClaim.slug)}>Nein, verwerfen</Button>
+            </div>
+          </Card>
+        )}
 
         {!isKnownRoute(route) && <NotFoundView onNavigate={navigate} />}
         {isKnownRoute(route) && (

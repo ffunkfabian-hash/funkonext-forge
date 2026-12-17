@@ -6,10 +6,12 @@ import { createApiApp } from "../apps/api/src/app.js";
 import {
   clearGuestDraft,
   clearGuestDraftMemory,
+  clearPendingSave,
+  interruptPendingSave,
   loadGuestDraft,
+  readPendingSave,
   saveGuestDraft,
   setPendingSave,
-  takePendingSave,
 } from "../apps/web/src/guest-draft.js";
 import { readPath, resizeLabel, setLabelQr, setSparePartValue, sparePartFields } from "../apps/web/src/guest-parameters.js";
 import {
@@ -80,13 +82,26 @@ describe("Zwischenstand im freien Editor", () => {
     expect(loadGuestDraft("a", undefined, s, 1)).toBeNull();
   });
 
-  it("der Speicherwunsch wird genau einmal und nur zwei Stunden lang eingelöst", () => {
+  it("speichert nach der Anmeldung nur im selben Tab ohne Rückfrage, und nur 30 Minuten lang", () => {
     const s = new FakeStorage();
-    setPendingSave("a", s, 0);
-    expect(takePendingSave(s, HOUR / 4)).toBe("a");
-    expect(takePendingSave(s, HOUR / 4)).toBeNull();
-    setPendingSave("a", s, 0);
-    expect(takePendingSave(s, HOUR)).toBeNull();
+    const tab = new FakeStorage();
+    setPendingSave("a", "Kabelhalter", s, tab, 0);
+    expect(readPendingSave(s, tab, HOUR / 4)).toEqual({ slug: "a", title: "Kabelhalter", sameVisit: true });
+    expect(readPendingSave(s, new FakeStorage(), HOUR / 4)).toEqual({ slug: "a", title: "Kabelhalter", sameVisit: false });
+    expect(readPendingSave(s, tab, HOUR)?.sameVisit).toBe(false);
+    interruptPendingSave(tab);
+    expect(readPendingSave(s, tab, HOUR / 4)?.sameVisit).toBe(false);
+  });
+
+  it("der Speicherwunsch verfällt nach 24 Stunden und ist nach dem Einlösen weg", () => {
+    const s = new FakeStorage();
+    const tab = new FakeStorage();
+    setPendingSave("a", "", s, tab, 0);
+    clearPendingSave(s, tab);
+    expect(readPendingSave(s, tab, 1)).toBeNull();
+    setPendingSave("a", "", s, tab, 0);
+    expect(readPendingSave(s, tab, 25 * HOUR)).toBeNull();
+    expect(s.length + tab.length).toBe(0);
   });
 });
 

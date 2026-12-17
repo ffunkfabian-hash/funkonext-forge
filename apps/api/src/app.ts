@@ -69,7 +69,7 @@ import {
   SPARE_MEASUREMENT_SCHEMAS,
   registerSparePartsModule,
 } from "@funkonext/module-spare-parts";
-import { getParametricCatalogLibrary } from "./catalog-library.js";
+import { LIBRARY_MODULE_VERSION, getParametricCatalogLibrary } from "./catalog-library.js";
 import { registerCompression } from "./compression.js";
 import { buildRobotsTxt, buildSitemapXml, parseValidHttpOrigin, resolvePublicBaseUrl } from "./seo.js";
 
@@ -465,7 +465,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       `${key}:sm`,
       {
         moduleId: tpl.moduleId,
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         parameters: tpl.parameters,
         revisionId: `thumb:studio:${slug}`,
       },

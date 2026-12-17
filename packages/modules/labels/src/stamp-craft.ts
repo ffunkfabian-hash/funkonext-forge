@@ -43,7 +43,7 @@ import {
 } from "@funkonext/geometry";
 
 export const STAMP_CRAFT_MODULE_ID = "stamp-craft" as const;
-export const STAMP_CRAFT_MODULE_VERSION = "1.0.0" as const;
+export const STAMP_CRAFT_MODULE_VERSION = "1.1.0" as const;
 
 export type CraftKind =
   | "makers_mark"
@@ -441,12 +441,12 @@ export const STAMP_CRAFT_MANIFEST: ModuleManifest = {
 };
 
 export const STAMP_CRAFT_RELEASE: ModuleRelease = {
-  releaseId: "stamp-craft-1.0.0-r1",
+  releaseId: "stamp-craft-1.1.0-r1",
   moduleId: STAMP_CRAFT_MODULE_ID,
   moduleVersion: STAMP_CRAFT_MODULE_VERSION,
   coreContractVersion: CORE_CONTRACT_VERSION,
   schemaVersion: "1.0.0",
-  buildHash: createHash("sha256").update("funkonext-stamp-craft-1.0.0-cc0icons-arctext-plotter").digest("hex"),
+  buildHash: createHash("sha256").update("funkonext-stamp-craft-1.1.0-cc0icons-arctext-plotter").digest("hex"),
   engineVersion: GEOMETRY_ENGINE_VERSION,
   libraryVersions: { "manifold-3d": "4.0.0", "opentype.js": "2.0.2", "dejavu-fonts-ttf": "2.37.3" },
   qualityProfiles: {
@@ -455,7 +455,7 @@ export const STAMP_CRAFT_RELEASE: ModuleRelease = {
     export: { circularSegments: 48, curveToleranceMm: 0.06 },
   },
   enabled: true,
-  publishedAt: "2026-12-15T00:00:00.000Z",
+  publishedAt: "2026-12-17T00:00:00.000Z",
 };
 
 export const STAMP_CRAFT_MODERATION_CHECKLIST = [
@@ -1597,6 +1597,7 @@ export function createStampCraftModuleImplementation(): RegisteredModuleImplemen
   return {
     manifest: STAMP_CRAFT_MANIFEST,
     release: STAMP_CRAFT_RELEASE,
+    supersedes: ["1.0.0"],
     defaultParameters: DEFAULT_STAMP_CRAFT_PARAMETERS as unknown as Record<string, unknown>,
     validateParameters(parameters) {
       return validateStampCraftParameters(parameters).issues;

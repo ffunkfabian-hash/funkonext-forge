@@ -486,7 +486,7 @@ export class GeometryService {
     }
     const inputDigest = computeInputDigest({
       moduleId: input.moduleId,
-      moduleVersion: input.moduleVersion,
+      moduleVersion: impl.manifest.moduleVersion,
       schemaVersion: impl.manifest.schemaVersion,
       engineVersion: impl.release.engineVersion,
       parameters: input.parameters,
@@ -498,7 +498,7 @@ export class GeometryService {
       actorUserId: input.actorUserId,
       purpose: input.purpose,
       moduleId: input.moduleId,
-      moduleVersion: input.moduleVersion,
+      moduleVersion: impl.manifest.moduleVersion,
       engineVersion: impl.release.engineVersion,
       qualityProfile: input.qualityProfile,
       parameters: input.parameters,
@@ -1508,6 +1508,8 @@ export class ExportService {
           revisionId: revId,
           inputDigest: geo.inputDigest,
           engineVersion: geo.engineVersion,
+          generatorVersion: `${rev.moduleId}@${impl.manifest.moduleVersion}`,
+          savedWithVersion: `${rev.moduleId}@${rev.moduleVersion}`,
           format: input.format,
           qualityProfile: quality,
           dimensionsMm: geo.dimensionsMm,

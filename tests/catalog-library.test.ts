@@ -284,12 +284,41 @@ describe("Nichts fällt auseinander, schwebt oder ragt über", () => {
     const codes = async (baseHeightMm: number, lidHeightMm: number) =>
       (await assemblyFaults("hinge-box", { baseHeightMm, lidHeightMm, widthMm: 62, depthMm: 46, latchKind: "snap_clip" })).codes;
     expect(await codes(18, 10)).not.toContain("BOX.SNAP_FINGER_STRESS");
-    expect(await codes(18, 5)).not.toContain("BOX.SNAP_FINGER_STRESS");
+    expect(await codes(14, 5)).not.toContain("BOX.SNAP_FINGER_STRESS");
+    expect(await codes(18, 5)).toContain("BOX.SNAP_FINGER_STRESS"); // 1,7 % quer zu den Schichten
     expect(await codes(45, 5)).toContain("BOX.SNAP_FINGER_STRESS");
+    expect(await codes(50, 10)).toContain("BOX.SNAP_FINGER_STRESS");
+    expect(await codes(25, 10)).not.toContain("BOX.SNAP_FINGER_STRESS");
     const stressed = library.filter((e) => e.moduleId === "hinge-box" && e.parameters.latchKind === "snap_clip")
       .filter((e) => validateHingeBoxParameters(e.parameters).issues.some((issue) => issue.code === "BOX.SNAP_FINGER_STRESS"));
     expect(stressed.map((e) => e.slug)).toEqual([]);
   });
+
+  it.each(SHAPES)("Klappbox %s: Magnetsockel hängt nirgends flacher als 45° über", async (boxShape) => {
+    for (const [baseHeightMm, lidHeightMm] of [[8, 5], [10, 12], [16, 9], [80, 50]]) {
+      for (const wallThicknessMm of [1.2, 2, 3]) {
+        const { result, faults } = await assemblyFaults("hinge-box", { boxShape, baseHeightMm, lidHeightMm, wallThicknessMm, widthMm: 62, depthMm: 46, latchKind: "magnet" });
+        expect(faults).toEqual([]);
+        for (const part of result.parts.filter((x) => x.partId === "hinge_box_base" || x.partId === "hinge_box_lid")) {
+          const { positions, indices } = part.mesh!;
+          let tooFlatMm2 = 0;
+          for (let t = 0; t < indices.length; t += 3) {
+            const [p, q, r] = [0, 1, 2].map((k) => [0, 1, 2].map((c) => positions[indices[t + k]! * 3 + c]!)) as [number[], number[], number[]];
+            // Nur der Sockel vorn in der Mitte; das Scharnier liegt auf der anderen Seite
+            const side = part.partId === "hinge_box_base" ? -1 : 1;
+            if ([p, q, r].some((v) => Math.abs(v[0]!) > 4.7 || side * v[1]! < 35)) continue;
+            if (Math.max(p[2]!, q[2]!, r[2]!) < 0.21) continue;
+            const u = q.map((v, c) => v - p[c]!);
+            const w = r.map((v, c) => v - p[c]!);
+            const n = [u[1]! * w[2]! - u[2]! * w[1]!, u[2]! * w[0]! - u[0]! * w[2]!, u[0]! * w[1]! - u[1]! * w[0]!];
+            const len = Math.hypot(...n);
+            if (len > 1e-6 && n[2]! < 0 && (Math.acos(-n[2]! / len) * 180) / Math.PI < 44.9) tooFlatMm2 += len / 2;
+          }
+          expect(tooFlatMm2, `${part.partId} ${baseHeightMm}/${lidHeightMm} Wand ${wallThicknessMm}`).toBeLessThan(0.4); // schmaler als eine Düsenbreite
+        }
+      }
+    }
+  }, 60_000);
 
   it.each(SHAPES)("Klappbox %s: Fächer ragen nicht durch die Außenwand", async (boxShape) => {
     const size = async (dividerLayout: string) => {

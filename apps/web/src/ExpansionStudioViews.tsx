@@ -253,7 +253,6 @@ export function StampCraftCreateView({
         body: JSON.stringify({
           title: tpl.title,
           moduleId: "stamp-craft",
-          moduleVersion: "1.0.0",
           parameters: tpl.parameters,
         }),
       });
@@ -557,7 +556,6 @@ export function HingeBoxCreateView({
         body: JSON.stringify({
           title: tpl.title,
           moduleId: "hinge-box",
-          moduleVersion: "1.0.0",
           parameters: tpl.parameters,
         }),
       });
@@ -787,7 +785,6 @@ export function BrickBuilderCreateView({
         body: JSON.stringify({
           title: tpl.title,
           moduleId: "brick-builder",
-          moduleVersion: "1.0.0",
           parameters: tpl.parameters,
         }),
       });

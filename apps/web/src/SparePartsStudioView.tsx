@@ -34,7 +34,6 @@ export function SparePartsCreateView({
         body: JSON.stringify({
           title: tpl.title,
           moduleId: "spare-parts",
-          moduleVersion: "1.0.0",
           parameters: tpl.parameters,
         }),
       });

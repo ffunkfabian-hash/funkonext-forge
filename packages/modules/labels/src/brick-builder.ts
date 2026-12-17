@@ -36,7 +36,7 @@ import {
 } from "@funkonext/geometry";
 
 export const BRICK_BUILDER_MODULE_ID = "brick-builder" as const;
-export const BRICK_BUILDER_MODULE_VERSION = "1.0.0" as const;
+export const BRICK_BUILDER_MODULE_VERSION = "1.1.0" as const;
 
 export type BrickKind = "brick" | "plate" | "tile" | "slope" | "round" | "technic" | "labeled_tile";
 export type BrickMode = "single_brick" | "calibration_pair" | "assembly_set";
@@ -349,12 +349,12 @@ export const BRICK_BUILDER_MANIFEST: ModuleManifest = {
 };
 
 export const BRICK_BUILDER_RELEASE: ModuleRelease = {
-  releaseId: "brick-builder-1.0.0-r1",
+  releaseId: "brick-builder-1.1.0-r1",
   moduleId: BRICK_BUILDER_MODULE_ID,
   moduleVersion: BRICK_BUILDER_MODULE_VERSION,
   coreContractVersion: CORE_CONTRACT_VERSION,
   schemaVersion: "1.0.0",
-  buildHash: createHash("sha256").update("funkonext-brick-builder-1.0.0-8mm-graph-bom").digest("hex"),
+  buildHash: createHash("sha256").update("funkonext-brick-builder-1.1.0-8mm-graph-bom").digest("hex"),
   engineVersion: GEOMETRY_ENGINE_VERSION,
   libraryVersions: { "manifold-3d": "4.0.0", "opentype.js": "2.0.2", "dejavu-fonts-ttf": "2.37.3" },
   qualityProfiles: {
@@ -363,7 +363,7 @@ export const BRICK_BUILDER_RELEASE: ModuleRelease = {
     export: { circularSegments: 36, curveToleranceMm: 0.06 },
   },
   enabled: true,
-  publishedAt: "2026-12-15T00:00:00.000Z",
+  publishedAt: "2026-12-17T00:00:00.000Z",
 };
 
 export const BRICK_BUILDER_MODERATION_CHECKLIST = [
@@ -973,6 +973,7 @@ export function createBrickBuilderModuleImplementation(): RegisteredModuleImplem
   return {
     manifest: BRICK_BUILDER_MANIFEST,
     release: BRICK_BUILDER_RELEASE,
+    supersedes: ["1.0.0"],
     defaultParameters: DEFAULT_BRICK_BUILDER_PARAMETERS as unknown as Record<string, unknown>,
     validateParameters(parameters) {
       return validateBrickBuilderParameters(parameters).issues;

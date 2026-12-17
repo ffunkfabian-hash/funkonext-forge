@@ -100,7 +100,6 @@ export function DinSignsCreateView({
         body: JSON.stringify({
           title: tpl.title,
           moduleId: "din-signs",
-          moduleVersion: "1.0.0",
           parameters: tpl.parameters,
         }),
       });
@@ -598,7 +597,6 @@ export function OrganizerCreateView({
         body: JSON.stringify({
           title: tpl.title,
           moduleId: "organizer-systems",
-          moduleVersion: "1.0.0",
           parameters: tpl.parameters,
         }),
       });

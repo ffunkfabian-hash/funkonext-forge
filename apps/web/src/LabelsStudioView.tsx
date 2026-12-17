@@ -35,7 +35,6 @@ export function LabelsCreateView({
         body: JSON.stringify({
           title: tpl.title,
           moduleId: "labels",
-          moduleVersion: "1.0.0",
           parameters: tpl.parameters,
         }),
       });
