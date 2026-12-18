@@ -99,14 +99,16 @@ export function StudioProjectView({
       if (cancelled || !loaded?.own) return;
       try {
         const stored = JSON.parse(localStorage.getItem(draftKey) ?? "null");
-        if (!stored?.parameters || (!stored.older && JSON.stringify(stored.parameters) === JSON.stringify(loaded.parameters))) return;
+        if (!stored?.parameters) return;
+        const alreadySaved = JSON.stringify(stored.parameters) === JSON.stringify(loaded.parameters);
+        if (alreadySaved && !stored.older) return;
         // Continue where the member left off. If the project has changed elsewhere since, ask first.
         const restored = stored.revisionCounter === loaded.revisionCounter;
-        if (restored) {
+        if (restored && !alreadySaved) {
           setParams(withUniqueBlockIds(stored.parameters));
           setSaveStatus("dirty");
         }
-        undecided.current = restored ? (stored.older ?? null) : stored.parameters;
+        undecided.current = restored || alreadySaved ? (stored.older ?? null) : stored.parameters;
         setDraft(undecided.current ? { parameters: undecided.current, restored: false } : { parameters: stored.parameters, restored });
       } catch {}
     }).catch((e) => {
@@ -370,7 +372,7 @@ export function StudioProjectView({
           <span style={{ flex: "1 1 260px" }}>
             {draft.restored
               ? "Deine letzten Änderungen waren noch nicht gespeichert. Du kannst hier weiterarbeiten."
-              : "Du hast noch ungespeicherte Änderungen. Das Projekt wurde inzwischen anderswo geändert, deshalb siehst du die gespeicherte Version."}
+              : "Du hast noch ältere Änderungen, die nicht gespeichert sind. Das Projekt wurde danach anderswo geändert, deshalb sind sie hier nicht geladen."}
           </span>
           {draft.restored ? (
             <>
@@ -389,7 +391,7 @@ export function StudioProjectView({
             </>
           ) : (
             <>
-              <Button size="sm" onClick={() => { undecided.current = null; replaceParams(withUniqueBlockIds(draft.parameters)); setDraft(null); }}>Meine Änderungen laden</Button>
+              <Button size="sm" onClick={() => { undecided.current = null; replaceParams(withUniqueBlockIds(draft.parameters)); setDraft(null); }}>Ältere Änderungen laden</Button>
               <Button
                 size="sm"
                 onClick={() => {
@@ -398,7 +400,7 @@ export function StudioProjectView({
                   setDraft(null);
                 }}
               >
-                Gespeicherte Version behalten
+                Ältere Änderungen verwerfen
               </Button>
             </>
           )}

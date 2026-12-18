@@ -247,6 +247,9 @@ describe("3: SVG import", () => {
     const logo = read('<rect width="100%" height="100%" fill="#fff"/><rect x="10" y="10" width="20" height="20"/>');
     expect([logo.ok, area(logo)]).toEqual([true, 400]);
     expect(logo.issues.map((i) => i.severity)).toEqual(["warning"]);
+    const plate = read('<rect width="100%" height="100%" rx="8"/>');
+    expect([plate.ok, plate.bounds.width, plate.issues.length]).toEqual([true, 100, 0]);
+    expect(geometry.parseSafeSvgGeometry('<svg width="100%"><circle cx="50%" cy="50%" r="10"/></svg>').bounds.width).toBeCloseTo(20, 0);
   });
 
   it("reads style sheets in their own order and without comments, CDATA and print rules", () => {

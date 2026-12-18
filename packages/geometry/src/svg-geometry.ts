@@ -499,11 +499,14 @@ export function parseSafeSvgGeometry(rawSvg: string, fieldPath = "/parameters/lo
 
   let fillRule: "evenodd" | "nonzero" = svgAttrs["fill-rule"] === "nonzero" ? "nonzero" : "evenodd";
   const svg = withoutComments(rawSvg, "<!--", "-->");
-  const sheetW = viewBox?.width ?? length(svgAttrs.width, 0), sheetH = viewBox?.height ?? length(svgAttrs.height, 0);
+  // Without any size, browsers show a drawing on 300 × 150
+  const sheetW = viewBox?.width ?? (length(svgAttrs.width, 300) || 300), sheetH = viewBox?.height ?? (length(svgAttrs.height, 150) || 150);
   const sheetR = Math.hypot(sheetW, sheetH) / Math.SQRT2; // what a radius in percent refers to
   const styleRules = readStyleSheets(svg);
   const stack: SvgContext[] = [{ tag: "", mat: IDENTITY_2D, drawn: true, fill: "black", stroke: "none", visibility: "visible" }];
   const rawPolys: Array<Array<[number, number]>> = [];
+  /** Rectangles over the whole sheet. Built, they would swallow the drawing in front of them. */
+  const backdrops: Array<Array<[number, number]>> = [];
   let pointCount = 0;
   let unfilledLines = 0;
 
@@ -569,10 +572,7 @@ export function parseSafeSvgGeometry(rawSvg: string, fieldPath = "/parameters/lo
       imported.push(`path (${shapePolys.length} Kontur(en))`);
     } else if (tag === "rect") {
       const x = length(attrs.x, sheetW), y = length(attrs.y, sheetH), w = length(attrs.width, sheetW), h = length(attrs.height, sheetH);
-      if (attrs.width?.trim() === "100%" && attrs.height?.trim() === "100%") {
-        // Only ever a backdrop; built, it would swallow the drawing in front of it
-        reportUnsupported("Die Hintergrundfläche des SVG wird nicht gebaut.", "warning");
-      } else if (w > 0 && h > 0) {
+      if (w > 0 && h > 0) {
         const rx = Math.min(w / 2, length(attrs.rx ?? attrs.ry, sheetW));
         const ry = Math.min(h / 2, length(attrs.ry ?? attrs.rx, sheetH));
         if (rx > 0 && ry > 0) {
@@ -620,10 +620,11 @@ export function parseSafeSvgGeometry(rawSvg: string, fieldPath = "/parameters/lo
       }
     }
 
+    const isBackdrop = tag === "rect" && attrs.width?.trim() === "100%" && attrs.height?.trim() === "100%";
     for (const poly of shapePolys) {
       pointCount += poly.length;
       // Transform in SVG Y-down coords, then flip Y to RH_Z_UP (+Y up)
-      rawPolys.push(
+      (isBackdrop ? backdrops : rawPolys).push(
         poly.map(([px, py]) => {
           const [tx, ty] = applyMat(context.mat, px, py);
           return [tx, -ty] as [number, number];
@@ -637,6 +638,10 @@ export function parseSafeSvgGeometry(rawSvg: string, fieldPath = "/parameters/lo
       `${unfilledLines === 1 ? "Eine Linie" : `${unfilledLines} Linien`} ohne Füllung ${unfilledLines === 1 ? "wird" : "werden"} nicht gebaut. Wandle Linien im Grafikprogramm in Flächen um, zum Beispiel in Inkscape mit Pfad › Kontur in Pfad umwandeln.`,
       rawPolys.length === 0 ? "blocker" : "warning"
     );
+  }
+  if (backdrops.length > 0) {
+    if (rawPolys.length > 0) reportUnsupported("Die Hintergrundfläche des SVG wird nicht gebaut.", "warning");
+    else if (unfilledLines === 0) rawPolys.push(...backdrops);
   }
   if (rawPolys.length === 0 || issues.some((i) => i.severity === "blocker")) {
     if (rawPolys.length === 0 && !issues.some((i) => i.severity === "blocker")) issues.push({
