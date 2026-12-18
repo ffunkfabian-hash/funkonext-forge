@@ -487,7 +487,7 @@ function buildLabelsGeometrySync(
       severity: "blocker",
       fieldPaths: [p.shapeBlocks?.length ? "/parameters/shapeBlocks" : "/parameters/textBlocks"],
       messageKey: "Formen, Texte und Logos auf dem Schild haben zusammen zu viele Ecken oder Überschneidungen.",
-      suggestedAction: "Lösche einige Teile, schiebe sie auseinander oder verwende einfachere Formen.",
+      suggestedAction: "Lösche einige Teile, kürze lange Texte oder verwende einfachere Formen.",
     });
     outlineSection.delete();
     return makeFailureResult({ svgImportReports, qrChecks, resolvedTextBlocks });

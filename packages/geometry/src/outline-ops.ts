@@ -14,13 +14,15 @@ const MAX_POINTS = 32_000;
 const MAX_CROSSINGS = 5000;
 const MAX_COMPARED_EDGES = 12_000_000;
 /**
- * Growing rounds every corner, so it has limits of its own. Together they keep one request below half a second:
- * corners (an edge line takes two passes, rounding three), edges lying side by side, and corners closer together than
- * the radius, whose arcs all cross each other.
+ * Growing and shrinking round every corner. That gets slow with many corners, and far slower where many edges lie side
+ * by side while corners are closer together than the radius, because then all their arcs cross each other.
+ * These limits, taken over all steps of a request, were measured to keep it near half a second.
  */
-const MAX_GROWN_CORNERS = 12_000;
+const MAX_ARC_POINTS = 170_000;
 const MAX_EDGES_SIDE_BY_SIDE = 2_000_000;
 const MAX_CROWDED_CORNERS = 800_000;
+const MAX_ARC_EFFORT = 150e9;
+const ARC_SEGMENTS = 48;
 
 /** Outlines that cross each other very often take minutes to fill. Found out here by counting, which stops early. */
 export function outlinesTooTangled(
@@ -54,9 +56,22 @@ export function outlinesTooTangled(
   return false;
 }
 
-function tooMuchToGrow(loops: Point[][], radius: number, passes: number): boolean {
-  const corners = loops.flat().sort((a, b) => a[0] - b[0]);
-  if (corners.length * passes > MAX_GROWN_CORNERS) return true;
+/** Points after rounding every corner: the sharper the corner, the longer its arc. */
+function arcPointCount(loops: Point[][]): number {
+  let points = 0;
+  for (const loop of loops) {
+    loop.forEach(([x, y], i) => {
+      const [ax, ay] = loop[(i || loop.length) - 1]!;
+      const [bx, by] = loop[(i + 1) % loop.length]!;
+      const turn = Math.atan2((x - ax) * (by - y) - (y - ay) * (bx - x), (x - ax) * (bx - x) + (y - ay) * (by - y));
+      points += 1 + (Math.abs(turn) / (2 * Math.PI)) * ARC_SEGMENTS;
+    });
+  }
+  return points;
+}
+
+/** Pairs of edges that share some height, and pairs of corners closer together than both their arcs; Infinity if too many. */
+function arcEffort(loops: Point[][], radius: number): number {
   const heights = loops.flatMap((loop) =>
     loop.map(([, y], i): Point => {
       const before = loop[(i || loop.length) - 1]![1];
@@ -67,17 +82,18 @@ function tooMuchToGrow(loops: Point[][], radius: number, passes: number): boolea
   let sideBySide = 0;
   for (let i = 0; i < heights.length; i++) {
     for (let k = i + 1; k < heights.length && heights[k]![0] < heights[i]![1]; k++) {
-      if (++sideBySide > MAX_EDGES_SIDE_BY_SIDE) return true;
+      if (++sideBySide > MAX_EDGES_SIDE_BY_SIDE) return Infinity;
     }
   }
+  const corners = loops.flat().sort((a, b) => a[0] - b[0]);
   let crowded = 0;
   for (let i = 0; i < corners.length; i++) {
     const [x, y] = corners[i]!;
     for (let k = i + 1; k < corners.length && corners[k]![0] - x < 2 * radius; k++) {
-      if (Math.abs(corners[k]![1] - y) < 2 * radius && ++crowded > MAX_CROWDED_CORNERS) return true;
+      if (Math.abs(corners[k]![1] - y) < 2 * radius && ++crowded > MAX_CROWDED_CORNERS) return Infinity;
     }
   }
-  return false;
+  return sideBySide * crowded;
 }
 
 /** Reads shapes from a request; null when something in it is not a usable outline. */
@@ -108,11 +124,18 @@ export async function combineOutlines(operation: OutlineOperation, shapes: Outli
     const sections: any[] = shapes.map((s) => (s.length > 1 ? wasm.CrossSection.evenOdd(s) : wasm.CrossSection.nonZero(s)));
     const all = () => wasm.CrossSection.union(sections);
     const common = () => sections.slice(1).reduce((a, b) => a.intersect(b), sections[0]);
-    const grow = (section: any, by: number) => section.offset(by, "Round", 2, 48);
+    let arcPoints = 0;
+    let effort = 0;
+    const tooMuch = () => arcPoints > MAX_ARC_POINTS || effort > MAX_ARC_EFFORT;
+    const grow = (section: any, by: number) => {
+      if (tooMuch()) return section;
+      const loops = section.toPolygons() as Point[][];
+      arcPoints += arcPointCount(loops);
+      if (arcPoints <= MAX_ARC_POINTS) effort += arcEffort(loops, Math.abs(by));
+      return tooMuch() ? section : section.offset(by, "Round", 2, ARC_SEGMENTS).simplify(0.01);
+    };
     if (operation === "offset" || operation === "round" || operation === "outline") {
-      const [radius, passes] = { round: [Math.abs(amount) * 2, 3], outline: [Math.abs(amount) / 2, 2], offset: [Math.abs(amount), 1] }[operation] as Point;
       sections.forEach((s, i) => (sections[i] = s.simplify(0.03)));
-      if (tooMuchToGrow(sections.flatMap((s) => s.toPolygons() as Point[][]), radius, passes)) return { combined: null };
     }
     let results: any[];
     switch (operation) {
@@ -128,6 +151,7 @@ export async function combineOutlines(operation: OutlineOperation, shapes: Outli
       }); break;
       case "outline": results = sections.map((s) => grow(s, Math.abs(amount) / 2).subtract(grow(s, -Math.abs(amount) / 2))); break;
     }
+    if (tooMuch()) return { combined: null };
     const combined = results
       .map((s): OutlineShape =>
         (s.simplify(0.02).toPolygons() as Point[][])

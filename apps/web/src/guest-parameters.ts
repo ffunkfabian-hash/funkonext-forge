@@ -75,7 +75,7 @@ function fitOpenings(params: Params): Params {
       if (depth > 0) places.push({ x: i * dx, y: k * dy, depth });
     }
   }
-  const done = openings.filter((o) => depthInside(o.xMm, o.yMm, outline) >= radius(o) + 1.05);
+  const done = openings.filter((o) => depthInside(o.xMm, o.yMm, outline) >= radius(o) + 0.96); // like the generator, which forgives a sliver
   const placed = openings.map((o) => {
     if (done.includes(o)) return o;
     const r = radius(o);

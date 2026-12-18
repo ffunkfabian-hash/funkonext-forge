@@ -62,6 +62,18 @@ describe("Befunde der unabhängigen Prüfung: Zeichnen, Schilder, Spiele", () =>
       expect(outlinesTooTangled([scatter(120)])).toBe(false);
     });
 
+    it("hält Verdicken, Runden und Randlinien auch bei dichten Zacken kurz", async () => {
+      const spikes = (count: number): Point[] => comb(count).map(([x, y]): Point => [x, y === 90 ? 90 - (x * 7) % 20 : y === 10 ? 10 + (x * 11) % 20 : y]);
+      await combineOutlines("round", [[comb(20)]], 1);
+      for (const count of [1000, 1400, 1900]) {
+        for (const [operation, amount] of [["outline", 20], ["outline", 50], ["offset", 25], ["round", 12], ["round", 20]] as const) {
+          const started = performance.now();
+          await combineOutlines(operation, [[spikes(count)]], amount);
+          expect(performance.now() - started, `${operation} ${amount} ${count}`).toBeLessThan(1500);
+        }
+      }
+    });
+
     it("verbindet und verdickt ganze Schildtexte in jeder Schrift", async () => {
       const lines = ["Hier wohnen, lachen und streiten", "Anna, Bernd, Clara und Dieter Mustermann"];
       for (const { fontAssetId } of listCuratedFonts()) {
@@ -70,6 +82,7 @@ describe("Befunde der unabhängigen Prüfung: Zeichnen, Schilder, Spiele", () =>
         );
         expect(await combineOutlines("offset", [loops], 1), fontAssetId).not.toBeNull();
         expect(await combineOutlines("outline", [loops], 1), fontAssetId).not.toBeNull();
+        expect(await combineOutlines("round", [loops], 0.3), fontAssetId).not.toBeNull();
       }
     });
 
