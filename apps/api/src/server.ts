@@ -10,7 +10,7 @@ import {
 } from "@funkonext/core";
 import { createApiApp } from "./app.js";
 import { compressBytes, pickEncoding } from "./compression.js";
-import { injectSeoIntoHtml, parseValidHttpOrigin, resolvePublicBaseUrl, resolveRouteSeo } from "./seo.js";
+import { buildContentSecurityPolicy, injectSeoIntoHtml, parseValidHttpOrigin, resolvePublicBaseUrl, resolveRouteSeo } from "./seo.js";
 
 const port = Number(process.env.PORT || 3081);
 const host = process.env.HOST || "0.0.0.0";
@@ -97,7 +97,9 @@ const { app, platform } = createApiApp({
 if (cloudSync) {
   const syncRef = cloudSync;
   app.addHook("onResponse", async (req, reply) => {
-    if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method) && reply.statusCode < 500) {
+    // Signing in with Google creates accounts and sessions, although the browser returns with a GET
+    const writes = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method) || req.url.startsWith("/api/v1/auth/google/callback");
+    if (writes && reply.statusCode < 500) {
       syncRef.scheduleSnapshot(platform.db, 1500);
     }
   });
@@ -105,6 +107,8 @@ if (cloudSync) {
 
 // Always registered: as the first process in a container, Node ignores SIGTERM without a handler and gets killed
 const shutdown = async (signal: string) => {
+  // First let running requests finish and accept no new ones: what they write belongs into the last snapshot
+  await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 8000))]);
   if (cloudSync) {
     console.log(`[api] ${signal} empfangen — sichere letzten Stand nach Supabase …`);
     try {
@@ -114,7 +118,6 @@ const shutdown = async (signal: string) => {
       console.error("[cloud-sync] Abschluss-Snapshot fehlgeschlagen:", err);
     }
   }
-  await app.close();
   platform.close();
   process.exit(0);
 };
@@ -130,6 +133,8 @@ const runMaintenance = async () => {
     const { deleted } = platform.accounts.purgeExpiredRecords();
     if (deleted > 0) console.log(`[privacy] ${deleted} technische Einträge nach Ablauf der Aufbewahrungsfrist gelöscht.`);
     await cloudSync?.pushSnapshotNow(platform.db);
+    const tidied = await cloudStore?.removeUnreferenced(platform.accounts.storedFiles());
+    if (tidied?.removed) console.log(`[cloud-sync] ${tidied.removed} nicht mehr benutzte Dateien entfernt.`);
   } catch (err) {
     console.error("[maintenance] Wartungslauf fehlgeschlagen:", err);
   }
@@ -141,6 +146,7 @@ setInterval(() => void runMaintenance(), 6 * 3600_000).unref();
 const indexHtmlPath = path.join(webDistDir, "index.html");
 if (existsSync(indexHtmlPath)) {
   const indexHtmlTemplate = readFileSync(indexHtmlPath, "utf8");
+  const contentSecurityPolicy = buildContentSecurityPolicy(indexHtmlTemplate, process.env.CLOUDINARY_CLOUD_NAME?.trim());
   const compressedAssets = new Map<string, Buffer>();
   app.setNotFoundHandler(async (req, reply) => {
     if (req.url.startsWith("/api/")) {
@@ -184,6 +190,7 @@ if (existsSync(indexHtmlPath)) {
     const html = injectSeoIntoHtml(indexHtmlTemplate, seo);
     reply.code(seo.statusCode);
     reply.header("Cache-Control", seo.robots.startsWith("noindex") ? "private, no-store" : "public, max-age=300");
+    reply.header("Content-Security-Policy", contentSecurityPolicy);
     reply.type("text/html; charset=utf-8");
     return reply.send(html);
   });

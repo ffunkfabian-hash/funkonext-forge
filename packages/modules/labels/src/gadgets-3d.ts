@@ -10,6 +10,7 @@ import type {
   StructuredIssue,
 } from "@funkonext/contracts";
 import {
+  normalizeHex,
   CORE_CONTRACT_VERSION,
   GADGET_PARAMETER_BOUNDS,
   GADGET_SIZE_BOUNDS,
@@ -27,6 +28,7 @@ import {
   GEOMETRY_ENGINE_VERSION,
   buildGeometryPart,
   buildTextContoursMm,
+  reportMissingGlyphs,
   extractSolidFromManifold,
   withManifoldScope,
   type ManifoldWasm,
@@ -396,10 +398,6 @@ export const CURATED_GADGET_TEMPLATES: CuratedGadgetTemplate[] = [
   },
 ];
 
-function safeHex(v: unknown, fallback: string): string {
-  return typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v) ? v : fallback;
-}
-
 export function normalizeGadgets3dParameters(raw: Record<string, unknown>): Gadgets3dParameters {
   const validFamilies: GadgetFamily[] = ["dice_d6", "chess_piece", "shopping_token", "whistle", "gyro_fidget", "pocket_stand"];
   const validCarry: GadgetCarryMode[] = ["standalone", "removable_holder", "holder_only"];
@@ -442,9 +440,9 @@ export function normalizeGadgets3dParameters(raw: Record<string, unknown>): Gadg
     iconId: typeof raw.iconId === "string" && raw.iconId.trim() ? raw.iconId.trim() : "star",
     monogramText: rawText,
     materials: {
-      bodyHex: safeHex(mRaw.bodyHex, DEFAULT_GADGET_PARAMS.materials.bodyHex),
-      accentHex: safeHex(mRaw.accentHex, DEFAULT_GADGET_PARAMS.materials.accentHex),
-      holderHex: safeHex(mRaw.holderHex, DEFAULT_GADGET_PARAMS.materials.holderHex),
+      bodyHex: normalizeHex(mRaw.bodyHex, DEFAULT_GADGET_PARAMS.materials.bodyHex),
+      accentHex: normalizeHex(mRaw.accentHex, DEFAULT_GADGET_PARAMS.materials.accentHex),
+      holderHex: normalizeHex(mRaw.holderHex, DEFAULT_GADGET_PARAMS.materials.holderHex),
     },
   };
 }
@@ -490,6 +488,10 @@ export function validateGadgets3dParameters(raw: Record<string, unknown>): Struc
       fieldPaths: ["/parameters/holderClearanceMm"],
       messageKey: "Unter 0,22 mm Halter-Spiel sitzt der Snap-Fit sehr stramm; für leichtes Herausnehmen empfehlen wir 0,28–0,35 mm.",
     });
+  }
+  const engravedChars = { shopping_token: 4, whistle: 8, pocket_stand: 8 }[p.gadgetFamily as string];
+  if (engravedChars && p.carryMode !== "holder_only") {
+    reportMissingGlyphs(issues, p.monogramText.trim().slice(0, engravedChars), "/parameters/monogramText");
   }
   if (p.gadgetFamily === "shopping_token" && p.monogramText.length > 4) {
     issues.push({

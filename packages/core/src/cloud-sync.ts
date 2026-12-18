@@ -6,7 +6,7 @@ import { LocalPrivateObjectStore, type ObjectStore, type StorageNamespace } from
 
 const LIST_PAGE_SIZE = 1000;
 const OBJECT_NAMESPACES = ["assets", "exports", "batches", "public-media"] as const;
-const UPLOAD_RETRY_DELAYS_MS = [500, 3000];
+const RETRY_DELAYS_MS = [500, 3000];
 
 export interface SupabaseStorageConfig {
   supabaseUrl: string;
@@ -25,7 +25,8 @@ export class SupabaseBackedObjectStore implements ObjectStore {
   private readonly rootDir: string;
   private readonly baseUrl: string;
   private readonly fetchFn: typeof fetch;
-  private readonly pendingUploads = new Set<Promise<void>>();
+  /** The last operation per file. Uploading and deleting the same file must never overtake each other. */
+  private readonly pending = new Map<string, Promise<void>>();
 
   constructor(
     localDir: string,
@@ -100,20 +101,20 @@ export class SupabaseBackedObjectStore implements ObjectStore {
 
   public async deleteObject(objectPath: string): Promise<void> {
     const clean = objectPath.replace(/^\/+/, "");
-    try {
-      const res = await this.fetchFn(`${this.baseUrl}/storage/v1/object/${encodeURIComponent(this.cfg.bucket)}`, {
-        method: "DELETE",
-        headers: this.authHeaders("application/json"),
-        body: JSON.stringify({ prefixes: [clean] }),
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    } catch (err) {
-      console.error(`[cloud-sync] '${clean}' konnte nicht gelöscht werden:`, err);
-    }
+    const res = await this.fetchFn(`${this.baseUrl}/storage/v1/object/${encodeURIComponent(this.cfg.bucket)}`, {
+      method: "DELETE",
+      headers: this.authHeaders("application/json"),
+      body: JSON.stringify({ prefixes: [clean] }),
+    });
+    if (!res.ok) throw new Error(`CORE.CLOUD_DELETE_FAILED: '${clean}' konnte nicht gelöscht werden (HTTP ${res.status}).`);
   }
 
   public async listPrefix(prefix: string): Promise<string[]> {
-    const keys: string[] = [];
+    return (await this.listObjects(prefix)).map((o) => o.key);
+  }
+
+  private async listObjects(prefix: string): Promise<Array<{ key: string; createdAt: string }>> {
+    const keys: Array<{ key: string; createdAt: string }> = [];
     for (let offset = 0; ; offset += LIST_PAGE_SIZE) {
       const res = await this.fetchFn(`${this.baseUrl}/storage/v1/object/list/${encodeURIComponent(this.cfg.bucket)}`, {
         method: "POST",
@@ -124,8 +125,8 @@ export class SupabaseBackedObjectStore implements ObjectStore {
         const txt = await res.text().catch(() => "");
         throw new Error(`CORE.CLOUD_LIST_FAILED: Dateiliste '${prefix}' nicht lesbar (${res.status} ${txt}).`);
       }
-      const items = (await res.json()) as Array<{ name?: string; id?: string | null }>;
-      for (const it of items) if (it.name && it.id !== null) keys.push(`${prefix}/${it.name}`);
+      const items = (await res.json()) as Array<{ name?: string; id?: string | null; created_at?: string }>;
+      for (const it of items) if (it.name && it.id !== null) keys.push({ key: `${prefix}/${it.name}`, createdAt: it.created_at ?? "" });
       if (items.length < LIST_PAGE_SIZE) return keys;
     }
   }
@@ -158,23 +159,52 @@ export class SupabaseBackedObjectStore implements ObjectStore {
     return false;
   }
 
-  private async uploadWithRetry(key: string, bytes: Uint8Array): Promise<void> {
-    for (const delay of UPLOAD_RETRY_DELAYS_MS) {
-      try {
-        return await this.uploadObject(key, bytes);
-      } catch {
-        await new Promise((resolve) => setTimeout(resolve, delay));
+  /**
+   * Removes files that no record mentions any more, for example because deleting them failed while the storage was
+   * unreachable. Files younger than the daily backups stay, so that going back to one of those loses nothing. Files
+   * older than the database itself stay too: it may have been started afresh and knows nothing about them.
+   */
+  public async removeUnreferenced(
+    { keys: known, since }: { keys: ReadonlySet<string>; since: string },
+    now = new Date()
+  ): Promise<{ removed: number }> {
+    const before = new Date(now.getTime() - (BACKUP_DAYS + 1) * 24 * 3600_000).toISOString();
+    let removed = 0;
+    for (const ns of OBJECT_NAMESPACES) {
+      for (const { key, createdAt } of await this.listObjects(ns)) {
+        const created = createdAt ? new Date(createdAt).toISOString() : "";
+        if (known.has(key) || created <= since || created >= before) continue;
+        this.delete(key);
+        removed++;
       }
     }
-    return this.uploadObject(key, bytes);
+    await this.flushPending();
+    return { removed };
+  }
+
+  /** Runs after whatever is still going on with the same file, and tries again if the storage does not answer. */
+  private enqueue(key: string, label: string, work: () => Promise<void>): void {
+    const task = (this.pending.get(key) ?? Promise.resolve())
+      .then(async () => {
+        for (const delay of RETRY_DELAYS_MS) {
+          try {
+            return await work();
+          } catch {
+            await new Promise((resolve) => setTimeout(resolve, delay));
+          }
+        }
+        return work();
+      })
+      .catch((err) => console.error(`[cloud-sync] ${label} fehlgeschlagen:`, err))
+      .finally(() => {
+        if (this.pending.get(key) === task) this.pending.delete(key);
+      });
+    this.pending.set(key, task);
   }
 
   public put(namespace: StorageNamespace, bytes: Uint8Array) {
     const res = this.local.put(namespace, bytes);
-    const task = this.uploadWithRetry(res.storageKey, bytes)
-      .catch((err) => console.error("[cloud-sync] Blob-Upload fehlgeschlagen:", err))
-      .finally(() => this.pendingUploads.delete(task));
-    this.pendingUploads.add(task);
+    this.enqueue(res.storageKey, "Blob-Upload", () => this.uploadObject(res.storageKey, bytes));
     return res;
   }
 
@@ -184,12 +214,11 @@ export class SupabaseBackedObjectStore implements ObjectStore {
 
   public delete(storageKey: string): void {
     this.local.delete(storageKey);
-    const task = this.deleteObject(storageKey).finally(() => this.pendingUploads.delete(task));
-    this.pendingUploads.add(task);
+    this.enqueue(storageKey, "Löschen in der Cloud", () => this.deleteObject(storageKey));
   }
 
   public async flushPending(): Promise<void> {
-    await Promise.all([...this.pendingUploads]);
+    await Promise.all(this.pending.values());
   }
 }
 
@@ -208,8 +237,8 @@ function isSqliteFile(bytes: Uint8Array): boolean {
 export class SupabaseSqliteSync {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private dirtySince = 0;
-  private syncing = false;
-  private dirtyAgain = false;
+  private running: Promise<void> | null = null;
+  private next: Promise<void> | null = null;
   private lastBackupDay = "";
   private foundDamagedDatabase = false;
   private readonly dbRemoteKey = "db/funkonext-forge.sqlite";
@@ -287,16 +316,35 @@ export class SupabaseSqliteSync {
     }
   }
 
-  public async pushSnapshotNow(db: ForgeDatabase): Promise<void> {
+  /**
+   * Resolves once a snapshot with everything written so far has arrived. While one is being uploaded, all further
+   * callers share the one that follows it.
+   */
+  public pushSnapshotNow(db: ForgeDatabase): Promise<void> {
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    if (this.syncing) {
-      this.dirtyAgain = true;
-      return;
-    }
-    this.syncing = true;
+    if (this.next) return this.next;
+    if (!this.running) return this.startSnapshot(db);
+    this.next = this.running
+      .catch(() => {})
+      .then(() => {
+        this.next = null;
+        return this.startSnapshot(db);
+      });
+    return this.next;
+  }
+
+  private startSnapshot(db: ForgeDatabase): Promise<void> {
+    const run = this.writeSnapshot(db).finally(() => {
+      this.running = null;
+    });
+    this.running = run;
+    return run;
+  }
+
+  private async writeSnapshot(db: ForgeDatabase): Promise<void> {
     const tmpSnap = `${path.resolve(this.dbPath)}.snap.sqlite`;
     try {
       if (existsSync(tmpSnap)) unlinkSync(tmpSnap);
@@ -309,11 +357,6 @@ export class SupabaseSqliteSync {
     } finally {
       if (existsSync(tmpSnap)) {
         try { unlinkSync(tmpSnap); } catch {}
-      }
-      this.syncing = false;
-      if (this.dirtyAgain) {
-        this.dirtyAgain = false;
-        await this.pushSnapshotNow(db);
       }
     }
   }

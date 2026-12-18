@@ -107,6 +107,35 @@ export interface TextContoursResult {
   contourCount: number;
 }
 
+/** Characters of a text that neither the chosen font nor the default one has a glyph for; they would come out as empty boxes. */
+function findMissingCharacters(text: string, chosen: LoadedFont = currentTextFont()): string[] {
+  const missing = new Set<string>();
+  for (const ch of text.normalize("NFC")) {
+    if (/\s/.test(ch)) continue;
+    if (!fontForCharacter(chosen, ch)) missing.add(ch);
+  }
+  return [...missing];
+}
+
+function missingGlyphsIssue(missing: string[], fieldPath: string): StructuredIssue {
+  const chars = missing.join(", ");
+  return {
+    code: "CORE.FONT_MISSING_GLYPHS",
+    severity: "blocker",
+    fieldPaths: [fieldPath],
+    messageKey: "errors.font.missingGlyphs",
+    messageParams: { chars },
+    suggestedAction: `Diese Zeichen gibt es in der Schrift nicht: ${chars}. Entferne sie oder schreibe den Text anders.`,
+  };
+}
+
+/** Reports characters without a glyph once per input field, however often the text is laid out. */
+export function reportMissingGlyphs(issues: StructuredIssue[], text: string, fieldPath: string): void {
+  if (issues.some((i) => i.code === "CORE.FONT_MISSING_GLYPHS" && i.fieldPaths.includes(fieldPath))) return;
+  const missing = findMissingCharacters(text);
+  if (missing.length > 0) issues.push(missingGlyphsIssue(missing, fieldPath));
+}
+
 /**
  * Converts text into closed 2D millimeter contours preserving inner holes (A, B, O, Ö, Ü, etc.)
  * using opentype.js glyph outlines. Flips Y from font screen-down coords into RH_Z_UP (+Y up).
@@ -121,22 +150,8 @@ export function buildTextContoursMm(
   const fieldPath = options.fieldPath ?? "/parameters/labelText";
   const normalized = text.normalize("NFC");
 
-  const missingSet = new Set<string>();
-  for (const ch of normalized) {
-    if (!fontForCharacter(chosen, ch)) missingSet.add(ch);
-  }
-  const missingCharacters = [...missingSet];
-  const issues: StructuredIssue[] = [];
-  if (missingCharacters.length > 0) {
-    issues.push({
-      code: "CORE.FONT_MISSING_GLYPHS",
-      severity: "blocker",
-      fieldPaths: [fieldPath],
-      messageKey: "errors.font.missingGlyphs",
-      messageParams: { chars: missingCharacters.join(", ") },
-      suggestedAction: "Entferne nicht unterstützte Sonderzeichen oder wähle eine passende Schrift.",
-    });
-  }
+  const missingCharacters = findMissingCharacters(normalized, chosen);
+  const issues: StructuredIssue[] = missingCharacters.length > 0 ? [missingGlyphsIssue(missingCharacters, fieldPath)] : [];
 
   // Characters of one font stay together, so that kerning between them is kept
   const runs: Array<{ font: Font; text: string }> = [];

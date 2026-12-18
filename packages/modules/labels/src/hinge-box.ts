@@ -10,6 +10,7 @@ import type {
   StructuredIssue,
 } from "@funkonext/contracts";
 import {
+  normalizeHex,
   CORE_CONTRACT_VERSION,
   RISK_CLASS_NOTICES,
   HINGE_BOX_PARAMETER_BOUNDS,
@@ -27,6 +28,7 @@ import {
   GEOMETRY_ENGINE_VERSION,
   buildGeometryPart,
   buildTextContoursMm,
+  reportMissingGlyphs,
   extractSolidFromManifold,
   withManifoldScope,
   type ManifoldWasm,
@@ -303,9 +305,9 @@ export function normalizeHingeBoxParameters(raw: Record<string, unknown>): Hinge
     lidIconId: typeof raw.lidIconId === "string" ? raw.lidIconId : d.lidIconId,
     lidText: typeof raw.lidText === "string" ? raw.lidText.slice(0, 20) : d.lidText,
     materials: {
-      boxHex: typeof mat.boxHex === "string" ? mat.boxHex : d.materials.boxHex,
-      lidAccentHex: typeof mat.lidAccentHex === "string" ? mat.lidAccentHex : d.materials.lidAccentHex,
-      motifHex: typeof mat.motifHex === "string" ? mat.motifHex : d.materials.motifHex,
+      boxHex: normalizeHex(mat.boxHex, d.materials.boxHex),
+      lidAccentHex: normalizeHex(mat.lidAccentHex, d.materials.lidAccentHex),
+      motifHex: normalizeHex(mat.motifHex, d.materials.motifHex),
     },
   };
 }
@@ -697,6 +699,7 @@ function buildHingeBoxGeometrySync(request: GeometryRequest, mod: ManifoldWasm):
       motifPieces.push(CrossSection.evenOdd(scaleIconPolygonsMm(icon, rIcon, 0, yOff, true)));
     }
     if (p.lidText.trim()) {
+      reportMissingGlyphs(issues, p.lidText, "/parameters/lidText");
       const tr = buildTextContoursMm(p.lidText.trim(), Math.min(8.5, w * 0.16), { curveSteps: 6 });
       if (tr.polygons.length > 0) {
         const fit = tr.boundsMm.width > w * 0.7 ? (w * 0.7) / tr.boundsMm.width : 1;

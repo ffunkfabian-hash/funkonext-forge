@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { categoryLabel } from "@funkonext/contracts";
 import type { ForgePlatform } from "@funkonext/core";
 
@@ -7,6 +8,29 @@ import type { ForgePlatform } from "@funkonext/core";
  * - Dynamic XML Sitemap 0.9 + Google Image Sitemap extensions covering all public routes, categories & 4,855+ models
  * - Server-side HTML meta / Open Graph / Twitter Card / canonical / JSON-LD injection for search crawlers & social shares
  */
+
+/**
+ * Only scripts from this server run, plus those written into index.html itself. Markup that gets into the page in
+ * some other way can therefore not execute anything.
+ */
+export function buildContentSecurityPolicy(indexHtml: string, cloudinaryCloudName?: string): string {
+  const inline = [...indexHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
+    ([, code]) => `'sha256-${createHash("sha256").update(code!.replace(/\r\n/g, "\n")).digest("base64")}'`
+  );
+  const images = cloudinaryCloudName ? ` https://res.cloudinary.com/${encodeURIComponent(cloudinaryCloudName)}/` : "";
+  return [
+    "default-src 'self'",
+    ["script-src 'self'", ...inline].join(" "),
+    "style-src 'self' 'unsafe-inline'",
+    `img-src 'self' data: blob:${images}`,
+    "connect-src 'self' blob: data:",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
 
 export interface SeoMetadata {
   title: string;

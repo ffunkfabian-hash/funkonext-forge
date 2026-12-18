@@ -2,6 +2,8 @@ import React from "react";
 import { moduleLabel, issueUserText, type ExportFormat, type GeometryResult, type LocaleCode, type ReferenceCouponParameters } from "@funkonext/contracts";
 import { Badge, Button, Card, DimensionInput, EditorShell, ExportDialog, ParameterField } from "@funkonext/ui";
 import { apiRequest, duplicateProject } from "./api.js";
+import { issuesAfterPause } from "./full-check.js";
+import { withUniqueBlockIds } from "./design-model.js";
 import { HistoryButtons, HistoryProvider, useHistory, useHistoryShortcuts } from "./history.js";
 import { TextFontField } from "./FontPicker.js";
 import { LabelsCsvBatchPanel, LabelsParameterPanel } from "./LabelsStudioView.js";
@@ -51,22 +53,45 @@ export function StudioProjectView({
   const readOnly = Boolean(shareCode) && Boolean(project) && project.ownerId !== userId;
 
   const draftKey = `fnx-draft:${userId}:${projectId}`;
+  const [draft, setDraft] = React.useState<{ parameters: any; restored: boolean } | null>(null);
+  /** The newest values, also inside a save that started before they were typed. */
+  const latest = React.useRef<any>(null);
+  latest.current = params;
+  /** What the server has. Anything else on screen is unsaved. */
+  const savedParams = React.useRef<any>(null);
+  const saving = React.useRef<Promise<boolean> | null>(null);
 
-  const loadProject = React.useCallback(async () => {
+  const loadProject = React.useCallback(async (keepEditsSince?: any) => {
     const qs = shareCode ? `?shareCode=${encodeURIComponent(shareCode)}` : "";
     const res = await apiRequest(`/projects/${encodeURIComponent(projectId)}${qs}`);
     setProject(res.project);
     setRevisionCounter(res.project.revisionCounter);
     const currentRev = res.project.revisions.find((r: any) => r.revisionId === res.project.currentRevisionId) || res.project.revisions[0];
-    if (currentRev) {
-      setParams(currentRev.parameters);
-    }
-  }, [projectId, shareCode]);
+    if (!currentRev) return;
+    if (keepEditsSince !== undefined && latest.current !== keepEditsSince) return;
+    savedParams.current = withUniqueBlockIds(currentRev.parameters);
+    setParams(savedParams.current);
+    return { parameters: currentRev.parameters, revisionCounter: res.project.revisionCounter, own: res.project.ownerId === userId };
+  }, [projectId, shareCode, userId]);
 
   React.useEffect(() => {
     let cancelled = false;
     setLoadError("");
-    loadProject().catch((e) => {
+    setDraft(null);
+    loadProject().then((loaded) => {
+      if (cancelled || !loaded?.own) return;
+      try {
+        const stored = JSON.parse(localStorage.getItem(draftKey) ?? "null");
+        if (!stored?.parameters || JSON.stringify(stored.parameters) === JSON.stringify(loaded.parameters)) return;
+        // Continue where the member left off. If the project has changed elsewhere since, ask first.
+        const restored = stored.revisionCounter === loaded.revisionCounter;
+        if (restored) {
+          setParams(withUniqueBlockIds(stored.parameters));
+          setSaveStatus("dirty");
+        }
+        setDraft({ parameters: stored.parameters, restored });
+      } catch {}
+    }).catch((e) => {
       if (cancelled) return;
       if (shareCode && [403, 404].includes(e?.status)) {
         setLoadError(
@@ -79,7 +104,7 @@ export function StudioProjectView({
     return () => {
       cancelled = true;
     };
-  }, [loadProject, shareCode]);
+  }, [loadProject, shareCode, draftKey]);
 
   React.useEffect(() => {
     if (!params) return;
@@ -88,17 +113,18 @@ export function StudioProjectView({
     previewAbort.current = ctrl;
     const timer = setTimeout(async () => {
       try {
-        const res = await apiRequest<GeometryResult>(`/projects/${encodeURIComponent(projectId)}/geometry/preview`, {
-          method: "POST",
-          // Empfänger einer Freigabe senden keine eigenen Parameter: der Server rechnet die freigegebene Version.
-          body: JSON.stringify(
-            readOnly
-              ? { shareCode, qualityProfile: "preview" }
-              : { parameters: params, qualityProfile: "preview" }
-          ),
-          signal: ctrl.signal,
-        });
-        if (!ctrl.signal.aborted) setGeometry(res);
+        const preview = (qualityProfile: "preview" | "standard") =>
+          apiRequest<GeometryResult>(`/projects/${encodeURIComponent(projectId)}/geometry/preview`, {
+            method: "POST",
+            // Empfänger einer Freigabe senden keine eigenen Parameter: der Server rechnet die freigegebene Version.
+            body: JSON.stringify(readOnly ? { shareCode, qualityProfile } : { parameters: params, qualityProfile }),
+            signal: ctrl.signal,
+          });
+        const res = await preview("preview");
+        if (ctrl.signal.aborted) return;
+        setGeometry(res);
+        const issues = await issuesAfterPause(res.parts ?? [], ctrl.signal, () => preview("standard"));
+        if (issues) setGeometry({ ...res, issues });
       } catch (err: any) {
         if (err.name !== "AbortError") setMessage(err.message);
       }
@@ -123,8 +149,25 @@ export function StudioProjectView({
   };
   const updateParam = <K extends keyof ReferenceCouponParameters>(key: K, value: ReferenceCouponParameters[K]) => replaceParams({ ...params, [key]: value });
 
-  const saveRevision = async (milestoneLabel?: string) => {
-    if (!params) return;
+  /** Returns whether everything on screen is saved. A second call waits for the first instead of colliding with it. */
+  const saveRevision = (milestoneLabel?: string): Promise<boolean> => {
+    if (saving.current) return saving.current;
+    const run = storeRevision(milestoneLabel).finally(() => {
+      saving.current = null;
+    });
+    saving.current = run;
+    return run;
+  };
+
+  /** Downloads, series and submissions are made from the saved version, so it must be the one on screen. */
+  const ensureSaved = async (): Promise<boolean> => {
+    await saving.current;
+    return latest.current === savedParams.current || saveRevision();
+  };
+
+  const storeRevision = async (milestoneLabel?: string): Promise<boolean> => {
+    const sent = latest.current;
+    if (!sent) return false;
     setSaveStatus("saving");
     setConflictState(null);
     try {
@@ -132,16 +175,22 @@ export function StudioProjectView({
         method: "POST",
         body: JSON.stringify({
           expectedRevisionCounter: revisionCounter,
-          parameters: params,
+          parameters: sent,
           milestoneLabel: milestoneLabel || "Manueller Stand",
         }),
       });
       setRevisionCounter(saved.revisionCounter);
-      setSaveStatus("saved");
+      setDraft(null);
+      savedParams.current = sent;
+      await loadProject(sent);
+      // Typed while saving: that part is still unsaved, and its draft has to name the new version
+      const complete = latest.current === sent || latest.current === savedParams.current;
       try {
-        localStorage.removeItem(draftKey);
+        if (complete) localStorage.removeItem(draftKey);
+        else localStorage.setItem(draftKey, JSON.stringify({ parameters: latest.current, revisionCounter: saved.revisionCounter }));
       } catch {}
-      await loadProject();
+      setSaveStatus(complete ? "saved" : "dirty");
+      return complete;
     } catch (err: any) {
       if (err.code === "CORE.REVISION_CONFLICT") {
         setSaveStatus("conflict");
@@ -150,6 +199,7 @@ export function StudioProjectView({
         setSaveStatus("offline");
         setMessage(err.message);
       }
+      return false;
     }
   };
 
@@ -157,6 +207,11 @@ export function StudioProjectView({
     setExportBusy(true);
     setMessage("");
     try {
+      if (!(await ensureSaved())) {
+        setExportOpen(false);
+        setMessage("Deine Änderungen sind noch nicht gespeichert. Bitte speichere sie und lade dann die Datei herunter.");
+        return;
+      }
       const job = await apiRequest(`/projects/${encodeURIComponent(projectId)}/exports`, {
         method: "POST",
         body: JSON.stringify({ format, qualityProfile: "export" }),
@@ -177,6 +232,8 @@ export function StudioProjectView({
 
   const handleRestore = async (revId: string) => {
     try {
+      // Unsaved values become a version of their own, so that going back loses nothing
+      if (!(await ensureSaved())) return;
       record();
       await apiRequest(`/projects/${encodeURIComponent(projectId)}/restore/${encodeURIComponent(revId)}`, { method: "POST" });
       await loadProject();
@@ -194,6 +251,7 @@ export function StudioProjectView({
       return;
     }
     try {
+      if (!(await ensureSaved())) return;
       const res = await apiRequest("/community/submissions", {
         method: "POST",
         body: JSON.stringify({
@@ -294,6 +352,39 @@ export function StudioProjectView({
         </div>
       )}
 
+      {draft && (
+        <div className="fnx-card" role="status" data-testid="fnx-draft-notice" style={{ padding: 12, display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+          <span style={{ flex: "1 1 260px" }}>
+            {draft.restored
+              ? "Deine letzten Änderungen waren noch nicht gespeichert. Du kannst hier weiterarbeiten."
+              : "Du hast noch ungespeicherte Änderungen. Das Projekt wurde inzwischen anderswo geändert, deshalb siehst du die gespeicherte Version."}
+          </span>
+          {draft.restored ? (
+            <>
+              <Button
+                size="sm"
+                onClick={() => {
+                  try {
+                    localStorage.removeItem(draftKey);
+                  } catch {}
+                  setParams(savedParams.current);
+                  setSaveStatus("idle");
+                  setDraft(null);
+                }}
+              >
+                Änderungen verwerfen
+              </Button>
+              <Button size="sm" onClick={() => setDraft(null)}>Weiterarbeiten</Button>
+            </>
+          ) : (
+            <>
+              <Button size="sm" onClick={() => { replaceParams(draft.parameters); setDraft(null); }}>Meine Änderungen laden</Button>
+              <Button size="sm" onClick={() => setDraft(null)}>Gespeicherte Version behalten</Button>
+            </>
+          )}
+        </div>
+      )}
+
       <EditorShell
         title={project.title}
         moduleLabel={`${moduleLabel(project.moduleId)} · Version ${revisionCounter}`}
@@ -312,8 +403,8 @@ export function StudioProjectView({
               <strong>Dieses Projekt wurde anderswo geändert</strong>
               <p>In einem anderen Fenster wurde inzwischen Version {conflictState.revisionCounter} gespeichert. Beide Versionen bleiben erhalten.</p>
               <div style={{ display: "flex", gap: 8 }}>
-                <Button size="sm" onClick={() => loadProject()}>Gespeicherte Version laden</Button>
-                <Button size="sm" variant="primary" onClick={() => { setRevisionCounter(conflictState.revisionCounter); }}>
+                <Button size="sm" onClick={() => { setConflictState(null); setSaveStatus("idle"); loadProject().catch((e) => setMessage(e.message)); }}>Gespeicherte Version laden</Button>
+                <Button size="sm" variant="primary" onClick={() => { setRevisionCounter(conflictState.revisionCounter); setConflictState(null); setSaveStatus("dirty"); }}>
                   Meine Werte behalten
                 </Button>
               </div>
@@ -383,15 +474,15 @@ export function StudioProjectView({
       <QualityGateBanner geometry={geometry} filePrefix={project.title.replace(/[^a-zA-Z0-9_-]/g, "_")} />
 
       {!readOnly && project.moduleId === "labels" && (
-        <LabelsCsvBatchPanel projectId={projectId} textBlockId={params.textBlocks?.[0]?.id || "text-main"} />
+        <LabelsCsvBatchPanel projectId={projectId} onBeforeRun={ensureSaved} textBlockId={params.textBlocks?.[0]?.id || "text-main"} />
       )}
 
       {!readOnly && (project.moduleId === "din-signs" || (project.moduleId === "organizer-systems" && !String(params.organizerFamily).startsWith("pill_"))) && (
-        <ModuleCsvBatchPanel projectId={projectId} moduleId={project.moduleId} params={params} />
+        <ModuleCsvBatchPanel projectId={projectId} onBeforeRun={ensureSaved} moduleId={project.moduleId} params={params} />
       )}
 
       {!readOnly && project.moduleId === "spare-parts" && (
-        <SparePartsFitTestPanel projectId={projectId} params={params} onRevisionApplied={loadProject} />
+        <SparePartsFitTestPanel projectId={projectId} params={params} onBeforeRun={ensureSaved} onRevisionApplied={() => loadProject()} />
       )}
 
       <Card>

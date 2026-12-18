@@ -473,11 +473,14 @@ export function SparePartsParameterPanel({
 export function SparePartsFitTestPanel({
   projectId,
   params,
+  onBeforeRun,
   onRevisionApplied,
 }: {
   projectId: string;
   params: any;
-  onRevisionApplied: () => Promise<void>;
+  /** The server works with the saved version, so the one on screen has to be saved first. */
+  onBeforeRun: () => Promise<boolean>;
+  onRevisionApplied: () => Promise<unknown>;
 }) {
   const [fitTest, setFitTest] = React.useState<any>(null);
   const [profiles, setProfiles] = React.useState<any[]>([]);
@@ -503,6 +506,7 @@ export function SparePartsFitTestPanel({
     setBusy(true);
     setMsg("");
     try {
+      if (!(await onBeforeRun())) throw new Error("Bitte speichere zuerst deine Änderungen am Projekt.");
       const res = await apiRequest("/fit-tests", {
         method: "POST",
         body: JSON.stringify({
@@ -532,6 +536,7 @@ export function SparePartsFitTestPanel({
     if (!fitTest) return;
     setBusy(true);
     try {
+      if (!(await onBeforeRun())) throw new Error("Bitte speichere zuerst deine Änderungen am Projekt.");
       const applied = await apiRequest(`/fit-tests/${encodeURIComponent(fitTest.fitTestId)}/apply`, {
         method: "POST",
         body: JSON.stringify({ variantId }),

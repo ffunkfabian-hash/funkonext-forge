@@ -150,6 +150,11 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   platform.catalog.registerVirtualCatalogEntries(getParametricCatalogLibrary());
   const app = Fastify({ logger: false, bodyLimit: 12 * 1024 * 1024 });
 
+  // Sign-in forms are small. Whoever is not signed in yet must not be able to send megabytes there.
+  app.addHook("onRoute", (route) => {
+    if (route.url.startsWith("/api/v1/auth/")) route.bodyLimit = 16 * 1024;
+  });
+
   app.register(cookie);
   app.register(cors, { origin: (origin, done) => done(null, origin ? isAllowedOrigin(origin) : false), credentials: true });
   registerCompression(app);
@@ -161,6 +166,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     design: new RateLimiter(120, minute, "CORE.RATE_LIMIT", "Zu viele Änderungen in kurzer Zeit. Bitte warte einen Moment."),
     export: new RateLimiter(30, minute, "CORE.RATE_LIMIT", "Zu viele Exporte in kurzer Zeit. Bitte warte einen Moment."),
     login: new RateLimiter(60, 5 * minute, "CORE.RATE_LIMIT_LOGIN"),
+    thumbnail: new RateLimiter(240, minute, "CORE.RATE_LIMIT", "Zu viele Vorschaubilder in kurzer Zeit. Bitte warte einen Moment."),
     account: new RateLimiter(30, 60 * minute, "CORE.RATE_LIMIT", "Zu viele Anfragen von deinem Anschluss. Bitte versuche es später erneut."),
   };
 
@@ -224,6 +230,8 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
               : code.includes("RATE_LIMIT")
                 ? 429
                 : 400);
+    // An image address may be kept for a year, but never the error that came instead of the image
+    reply.removeHeader("ETag").header("Cache-Control", "no-store");
     reply.code(status).send({
       code,
       message,
@@ -358,11 +366,13 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   const MAX_THUMB_CACHE = 600;
   const thumbCache = new Map<string, Buffer>();
   const thumbInFlight = new Map<string, Promise<Buffer>>();
+  let lastThumb: Promise<unknown> = Promise.resolve();
 
   const getOrRenderThumbPng = async (
     cacheKey: string,
     spec: { moduleId: string; moduleVersion: string; parameters: Record<string, unknown>; revisionId: string },
-    sizeMode: "sm" | "lg"
+    sizeMode: "sm" | "lg",
+    clientIp: string
   ): Promise<Buffer> => {
     const cached = thumbCache.get(cacheKey);
     if (cached) {
@@ -374,7 +384,12 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     const existing = thumbInFlight.get(cacheKey);
     if (existing) return existing;
 
+    limits.thumbnail.hit(clientIp);
+    // One at a time, with a pause in between for everything else the server has to answer
+    const previous = lastThumb;
     const job = (async () => {
+      await previous.catch(() => {});
+      await new Promise((resolve) => setImmediate(resolve));
       const geom = await platform.geometry.execute({
         revisionId: spec.revisionId,
         purpose: "preview",
@@ -400,6 +415,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       thumbInFlight.delete(cacheKey);
     });
 
+    lastThumb = job;
     thumbInFlight.set(cacheKey, job);
     return job;
   };
@@ -433,7 +449,8 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
         parameters: recipe.parameters,
         revisionId: `thumb:pub:${slug}`,
       },
-      sizeMode
+      sizeMode,
+      req.clientIp
     );
     return reply.header("Content-Type", "image/png").send(png);
   });
@@ -480,7 +497,8 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
         parameters: tpl.parameters,
         revisionId: `thumb:studio:${slug}`,
       },
-      "sm"
+      "sm",
+      req.clientIp
     );
     return reply
       .header("Content-Type", "image/png")
@@ -519,7 +537,8 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
         parameters: snap.parameters,
         revisionId: `thumb:post:${postId}`,
       },
-      "sm"
+      "sm",
+      req.clientIp
     );
     return reply
       .header("Content-Type", "image/png")
@@ -558,7 +577,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
         requestId: req.requestId,
       });
     }
-    const body = (req.body || {}) as { parameters?: Record<string, unknown> };
+    const body = (req.body || {}) as { parameters?: Record<string, unknown>; fullCheck?: boolean };
     const mergedParams = body.parameters ? { ...recipe.parameters, ...body.parameters } : recipe.parameters;
     const safety = platform.safety.checkAndLog(
       req.actor,
@@ -571,7 +590,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       purpose: "preview",
       moduleId: recipe.moduleId,
       moduleVersion: recipe.moduleVersion,
-      qualityProfile: "preview",
+      qualityProfile: body.fullCheck === true ? "standard" : "preview",
       parameters: mergedParams,
     });
     if (safety.issues.length > 0) {
@@ -1196,9 +1215,13 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       .prepare("INSERT OR IGNORE INTO media_uploads (url, owner_id, purpose, created_at) VALUES (?, ?, ?, ?)")
       .run(result.url, req.actor.userId!, purpose, new Date().toISOString());
     if (purpose === "avatar") {
+      const { avatar_url: previous } = platform.db.db.prepare("SELECT avatar_url FROM users WHERE id = ?").get(req.actor.userId!) as {
+        avatar_url: string;
+      };
       platform.db.db
         .prepare("UPDATE users SET avatar_url = ?, updated_at = ? WHERE id = ?")
         .run(result.url, new Date().toISOString(), req.actor.userId!);
+      if (previous !== result.url) await platform.deletion.discardImage(req.actor.userId!, previous);
     }
     return reply.code(201).send(result);
   });
@@ -1500,7 +1523,9 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   });
   app.delete("/api/v1/community/makes/:makeId", async (req) => {
     const { makeId } = req.params as { makeId: string };
-    return platform.community.deleteMake(req.actor, makeId);
+    const { photo, ...result } = platform.community.deleteMake(req.actor, makeId);
+    await platform.deletion.discardImage(photo.ownerId, photo.url);
+    return result;
   });
   app.get("/api/v1/community/posts", async (req) => {
     const q = (req.query || {}) as { sort?: string; category?: string; moduleId?: string; q?: string };

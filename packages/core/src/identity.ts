@@ -18,7 +18,23 @@ const SCRYPT_P = 1;
 const SCRYPT_KEYLEN = 64;
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
+/** RFC 5321 allows no longer address. */
+const MAX_EMAIL_LENGTH = 254;
+const MAX_PASSWORD_LENGTH = 256;
+
+/** Everything typed into the sign-in forms is checked here before it is stored, hashed or counted. */
+function readEmail(raw: unknown): string {
+  if (typeof raw !== "string" || raw.length > MAX_EMAIL_LENGTH) throw new Error("CORE.EMAIL_INVALID: Ungültige E-Mail-Adresse.");
+  return raw.trim().toLowerCase();
+}
+function assertPassword(raw: unknown): asserts raw is string {
+  if (typeof raw !== "string" || raw.length > MAX_PASSWORD_LENGTH) {
+    throw new Error(`CORE.PASSWORD_INVALID: Das Passwort darf höchstens ${MAX_PASSWORD_LENGTH} Zeichen lang sein.`);
+  }
+}
+
 export function hashPassword(password: string): string {
+  assertPassword(password);
   if (password.length < 10) {
     throw new Error("CORE.PASSWORD_TOO_SHORT: Das Passwort muss mindestens 10 Zeichen lang sein (OWASP-Richtlinie).");
   }
@@ -283,6 +299,8 @@ export class IdentityService {
   private readonly mfaPerAccount = new RateLimiter(20, 15 * 60_000, "CORE.RATE_LIMIT_MFA");
   private readonly verifyResend = new RateLimiter(3, 15 * 60_000, "CORE.RATE_LIMIT_RESEND");
   private readonly resetRequest = new RateLimiter(5, 15 * 60_000, "CORE.RATE_LIMIT_RESET");
+  /** Both kinds together, so that nobody can flood a mailbox slowly either */
+  private readonly linkMailsPerDay = new RateLimiter(12, 24 * 3600_000, "CORE.RATE_LIMIT_MAIL");
   private readonly existsNotice = new RateLimiter(3, 24 * 3600_000, "CORE.RATE_LIMIT_NOTICE");
 
   constructor(
@@ -327,7 +345,7 @@ export class IdentityService {
     if (existingAdmin) {
       throw new Error("CORE.BOOTSTRAP_ALREADY_COMPLETED: Ein initialer Admin existiert bereits.");
     }
-    const email = input.email.trim().toLowerCase();
+    const email = readEmail(input.email);
     const id = randomUUID();
     const now = new Date().toISOString();
     const secret = encodeBase32(randomBytes(20));
@@ -346,7 +364,7 @@ export class IdentityService {
 
   public register(input: { email: string; password: string; displayName: string; locale?: LocaleCode; role?: unknown }) {
     // Public registration strictly creates 'user' in 'pending_verification'; any client role field is ignored (F05, Section 14)
-    const email = input.email.trim().toLowerCase();
+    const email = readEmail(input.email);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       throw new Error("CORE.EMAIL_INVALID: Ungültige E-Mail-Adresse.");
     }
@@ -406,7 +424,7 @@ export class IdentityService {
       if (!(err instanceof Error) || !err.message.startsWith("CORE.EMAIL_EXISTS")) throw err;
     }
     hashPassword(input.password);
-    const email = input.email.trim().toLowerCase();
+    const email = readEmail(input.email);
     let mailDeliveryStatus: string = this.silentMailStatus();
     let mailError: string | undefined;
     try {
@@ -426,6 +444,14 @@ export class IdentityService {
     };
   }
 
+  /** Counts a requested link, or returns false if this address has had enough of them. */
+  private mayMail(limit: RateLimiter, email: string): boolean {
+    if (!limit.isBelow(email) || !this.linkMailsPerDay.isBelow(email)) return false;
+    limit.hit(email);
+    this.linkMailsPerDay.hit(email);
+    return true;
+  }
+
   /** The status a real mail would have had, so that "no such account" looks the same as "mail sent". */
   private silentMailStatus() {
     const mode = this.mailTransport.mode;
@@ -433,12 +459,13 @@ export class IdentityService {
   }
 
   public resendVerification(emailRaw: string) {
-    const email = emailRaw.trim().toLowerCase();
-    this.verifyResend.hit(email);
+    const email = readEmail(emailRaw);
+    const tooOften = !this.mayMail(this.verifyResend, email);
     const user = this.db.db
       .prepare("SELECT id, account_state FROM users WHERE email = ?")
       .get(email) as { id: string; account_state: AccountState } | undefined;
-    if (!user || user.account_state !== "pending_verification") {
+    // Beyond the limit the last link stays valid. An error would let strangers lock the owner out of this form.
+    if (tooOften || !user || user.account_state !== "pending_verification") {
       const mailDeliveryStatus = this.silentMailStatus();
       return { ok: mailDeliveryStatus !== "failed", mailDeliveryStatus };
     }
@@ -496,7 +523,8 @@ export class IdentityService {
   }
 
   public login(input: { email: string; password: string; totpCode?: string; recoveryCode?: string; userAgent?: string; ip?: string }) {
-    const email = input.email.trim().toLowerCase();
+    const email = readEmail(input.email);
+    assertPassword(input.password);
     const source = `${email}|${input.ip ?? ""}`;
     this.loginPerSource.assertBelow(source);
     if (!this.ownerSources.has(source)) this.loginPerAccount.assertBelow(email);
@@ -597,7 +625,7 @@ export class IdentityService {
     googleSub: string;
     userAgent?: string;
   }) {
-    const email = input.email.trim().toLowerCase();
+    const email = readEmail(input.email);
     if (!email || !email.includes("@")) {
       throw new Error("CORE.INVALID_CREDENTIALS: Google lieferte keine gültige E-Mail-Adresse.");
     }
@@ -753,10 +781,10 @@ export class IdentityService {
   }
 
   public requestPasswordReset(emailRaw: string) {
-    const email = emailRaw.trim().toLowerCase();
-    this.resetRequest.hit(email);
+    const email = readEmail(emailRaw);
+    const tooOften = !this.mayMail(this.resetRequest, email);
     const user = this.db.db.prepare("SELECT id FROM users WHERE email = ?").get(email) as { id: string } | undefined;
-    if (!user) {
+    if (tooOften || !user) {
       const mailDeliveryStatus = this.silentMailStatus();
       return { ok: mailDeliveryStatus !== "failed", mailDeliveryStatus };
     }
@@ -817,7 +845,10 @@ export class IdentityService {
       return { ok: true, userId: row.user_id };
     }
     this.db.transaction(() => {
-      this.db.db.prepare("UPDATE auth_tokens SET used_at = ? WHERE id = ?").run(nowIso, row.id);
+      // Older links must not work any more either: someone else may have read them
+      this.db.db
+        .prepare("UPDATE auth_tokens SET used_at = ? WHERE user_id = ? AND purpose = 'reset_password' AND used_at IS NULL")
+        .run(nowIso, row.user_id);
       // Explicitly keeps mfa_enabled & mfa_secret untouched!
       this.db.db.prepare("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?").run(newHash, nowIso, row.user_id);
       this.db.db.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(nowIso, row.user_id);

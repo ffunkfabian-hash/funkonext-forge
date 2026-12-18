@@ -27,6 +27,7 @@ import {
   mmText,
   normalizeDrawing,
   normalizeFigureParts,
+  normalizeHex,
   reportClampedParameters,
   resolvePrinterProfileId,
 } from "@funkonext/contracts";
@@ -223,7 +224,6 @@ export const DEFAULT_GAME_PARAMS: TabletopGamesParameters = {
   materials: { bodyHex: "#DC2626", accentHex: "#F8FAFC" },
 };
 
-const safeHex = (v: unknown, fallback: string) => (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v.trim()) ? v.trim() : fallback);
 const oneOf = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T => (allowed.includes(v as T) ? (v as T) : fallback);
 const flag = (v: unknown, fallback: boolean) => (typeof v === "boolean" ? v : fallback);
 
@@ -300,7 +300,7 @@ export function normalizeTabletopGamesParameters(raw: Record<string, unknown>): 
     valueText: typeof raw.valueText === "string" ? raw.valueText.trim().slice(0, 12) : "",
     iconId: typeof raw.iconId === "string" && raw.iconId.trim() ? raw.iconId.trim() : "none",
     inlayAccent: flag(raw.inlayAccent, d.inlayAccent),
-    materials: { bodyHex: safeHex(mats.bodyHex, d.materials.bodyHex), accentHex: safeHex(mats.accentHex, d.materials.accentHex) },
+    materials: { bodyHex: normalizeHex(mats.bodyHex, d.materials.bodyHex), accentHex: normalizeHex(mats.accentHex, d.materials.accentHex) },
   };
 }
 

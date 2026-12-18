@@ -28,6 +28,8 @@ export interface OwnFile {
   usedBy: Array<{ id: string; title: string }>;
 }
 
+const UUID_RX = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g;
+
 function httpError(message: string, statusCode: number): Error {
   return Object.assign(new Error(message), { statusCode });
 }
@@ -124,13 +126,14 @@ export class ContentDeletionService {
 
   public listFiles(actor: AuthActor): OwnFile[] {
     this.policy.assert(actor, "library.manage.own");
+    const users = this.projectsByFile(actor.userId!);
     return this.all("SELECT * FROM assets WHERE owner_id = ? ORDER BY created_at DESC", actor.userId!).map((f) => ({
       id: String(f.id),
       filename: String(f.original_filename),
       mediaType: String(f.media_type),
       byteSize: Number(f.byte_size),
       createdAt: String(f.created_at),
-      usedBy: this.projectsUsing(String(f.id), actor.userId!),
+      usedBy: users.get(String(f.id)) ?? [],
     }));
   }
 
@@ -138,7 +141,7 @@ export class ContentDeletionService {
     this.policy.assert(actor, "library.manage.own");
     const file = this.all("SELECT storage_key FROM assets WHERE id = ? AND owner_id = ?", assetId, actor.userId!)[0];
     if (!file) throw httpError("CORE.ASSET_NOT_FOUND: Diese Datei gibt es nicht mehr.", 404);
-    const usedBy = this.projectsUsing(assetId, actor.userId!);
+    const usedBy = this.projectsByFile(actor.userId!).get(assetId) ?? [];
     if (usedBy.length > 0) {
       const names = usedBy.map((p) => `„${p.title}“`).join(", ");
       throw httpError(`CORE.ASSET_IN_USE: Die Datei steckt noch in ${names}. Lösche zuerst das Projekt.`, 409);
@@ -160,20 +163,32 @@ export class ContentDeletionService {
     return row;
   }
 
-  /** Own projects only: a remix can carry the ID along, but its owner has no right to the file. */
-  private projectsUsing(assetId: string, ownerId: string): Array<{ id: string; title: string }> {
-    return this.all(
-      `SELECT id, title FROM projects WHERE owner_id = ?2 AND id IN (
-         SELECT project_id FROM project_revisions WHERE instr(asset_refs_json, ?1) > 0 OR instr(parameters_json, ?1) > 0
-       ) ORDER BY title`,
-      assetId,
-      ownerId
-    ).map((r) => ({ id: String(r.id), title: String(r.title) }));
+  /**
+   * Which projects use which file. Own projects only: a remix can carry the ID along, but its owner has no right to
+   * the file. Reads every version once, however many files there are.
+   */
+  private projectsByFile(ownerId: string): Map<string, Array<{ id: string; title: string }>> {
+    const users = new Map<string, Array<{ id: string; title: string }>>();
+    const revisions = this.db.db
+      .prepare(
+        `SELECT p.id, p.title, r.asset_refs_json || r.parameters_json AS text
+         FROM projects p JOIN project_revisions r ON r.project_id = p.id WHERE p.owner_id = ? ORDER BY p.title, p.id`
+      )
+      .iterate(ownerId) as Iterable<Row>;
+    for (const r of revisions) {
+      for (const [fileId] of String(r.text).matchAll(UUID_RX)) {
+        const list = users.get(fileId) ?? [];
+        if (list[list.length - 1]?.id !== r.id) list.push({ id: String(r.id), title: String(r.title) });
+        users.set(fileId, list);
+      }
+    }
+    return users;
   }
 
   private filesOnlyUsedBy(ownerId: string, projectId: string): Row[] {
+    const byFile = this.projectsByFile(ownerId);
     return this.all("SELECT id, storage_key, original_filename FROM assets WHERE owner_id = ?", ownerId).filter((file) => {
-      const users = this.projectsUsing(String(file.id), ownerId);
+      const users = byFile.get(String(file.id)) ?? [];
       return users.length === 1 && users[0]!.id === projectId && this.recordsMentioning(String(file.id), projectId).length === 0;
     });
   }
@@ -199,6 +214,11 @@ export class ContentDeletionService {
       const ids = (JSON.parse(String(row.ids)) as string[]).filter((id) => id !== assetId);
       this.db.db.prepare(`UPDATE ${table} SET ${column} = ? WHERE ${key} = ?`).run(JSON.stringify(ids), String(row.id));
     }
+  }
+
+  /** Deletes an uploaded image that its owner has replaced or taken down, unless it is still shown elsewhere. */
+  public async discardImage(ownerId: string, url: string): Promise<void> {
+    if (this.releaseImage(ownerId, url)) await this.accounts.removeImage(url);
   }
 
   /** Gives up an uploaded photo unless it is still shown elsewhere. Returns whether its file may be deleted. */

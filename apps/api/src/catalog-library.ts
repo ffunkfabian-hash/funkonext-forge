@@ -2320,7 +2320,7 @@ function buildOrganizerCatalog(): VirtualCatalogEntry[] {
         moduleId: ORGANIZER_MODULE_ID,
         moduleVersion: LIBRARY_MODULE_VERSION,
         title: `Ablagebox „${sh.lbl}“ für IKEA Skådis (${sh.w}×${sh.d} mm · ${pal.name})`,
-        summary: `Einhängbare Lochwand-Box mit 40-mm-Doppelhaken, Kippschutz und erhabener Front-Beschriftung „${sh.lbl}“. Die Haken brauchen Stützen vom Druckbett.`,
+        summary: `Einhängbare Lochwand-Box mit 40-mm-Doppelhaken und erhabener Front-Beschriftung „${sh.lbl}“. Die Haken brauchen Stützen vom Druckbett.`,
         useCase: "IKEA Skådis Wandregal, Büro & Maker-Arbeitsplatz",
         category: cat,
         subcategory: "Ablagen für IKEA Skådis",

@@ -1,5 +1,5 @@
 import React from "react";
-import { boxShapeLabel, BRICK_BUILDER_PARAMETER_BOUNDS, HINGE_BOX_PARAMETER_BOUNDS, STAMP_CRAFT_PARAMETER_BOUNDS, printerBedText } from "@funkonext/contracts";
+import { boxShapeLabel, BRICK_BUILDER_PARAMETER_BOUNDS, HINGE_BOX_PARAMETER_BOUNDS, STAMP_CRAFT_KIND_PARAMETER_BOUNDS, STAMP_CRAFT_PARAMETER_BOUNDS, printerBedText } from "@funkonext/contracts";
 import { NumberField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import type { GeometryResult } from "@funkonext/contracts";
 import { Badge, Button, Card, ParameterField } from "@funkonext/ui/primitives";
@@ -290,6 +290,12 @@ export function StampCraftParameterPanel({
     onChange({ ...params, materials: { ...(params.materials || {}), [key]: val } });
 
   const kind = String(params.craftKind || "makers_mark");
+  // Every product has narrower limits of its own for some of its sizes
+  const variant = kind === "pattern_roller" && params.outputMode === "embossing_folder" ? "embossing_folder" : kind;
+  const bounds: Record<"diameterOrWidthMm" | "lengthOrHeightMm" | "depthOrThicknessMm" | "reliefDepthMm", { min: number; max: number; step: number }> = {
+    ...STAMP_CRAFT_PARAMETER_BOUNDS,
+    ...STAMP_CRAFT_KIND_PARAMETER_BOUNDS[variant as keyof typeof STAMP_CRAFT_KIND_PARAMETER_BOUNDS],
+  };
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
@@ -418,22 +424,22 @@ export function StampCraftParameterPanel({
                 : "Breite / Ø (mm)"
           }
         >
-          <NumberField id="sc-w" {...STAMP_CRAFT_PARAMETER_BOUNDS.diameterOrWidthMm} unit="mm" value={params.diameterOrWidthMm ?? 42} onValue={(v) => set("diameterOrWidthMm", v)} />
+          <NumberField id="sc-w" {...bounds.diameterOrWidthMm} unit="mm" value={params.diameterOrWidthMm ?? 42} onValue={(v) => set("diameterOrWidthMm", v)} />
         </ParameterField>
         <ParameterField
           id="sc-l"
           label={kind === "pattern_roller" ? "Walzenlänge (mm)" : "Höhe / Länge (mm)"}
         >
-          <NumberField id="sc-l" {...STAMP_CRAFT_PARAMETER_BOUNDS.lengthOrHeightMm} unit="mm" value={params.lengthOrHeightMm ?? 42} onValue={(v) => set("lengthOrHeightMm", v)} />
+          <NumberField id="sc-l" {...bounds.lengthOrHeightMm} unit="mm" value={params.lengthOrHeightMm ?? 42} onValue={(v) => set("lengthOrHeightMm", v)} />
         </ParameterField>
       </div>
 
       <div className="fnx-grid fnx-grid-2">
         <ParameterField id="sc-d" label="Stärke / Wandhöhe (mm)">
-          <NumberField id="sc-d" {...STAMP_CRAFT_PARAMETER_BOUNDS.depthOrThicknessMm} unit="mm" value={params.depthOrThicknessMm ?? 4.5} onValue={(v) => set("depthOrThicknessMm", v)} />
+          <NumberField id="sc-d" {...bounds.depthOrThicknessMm} unit="mm" value={params.depthOrThicknessMm ?? 6.2} onValue={(v) => set("depthOrThicknessMm", v)} />
         </ParameterField>
         <ParameterField id="sc-rel" label="Relieftiefe (mm)">
-          <NumberField id="sc-rel" {...STAMP_CRAFT_PARAMETER_BOUNDS.reliefDepthMm} unit="mm" value={params.reliefDepthMm ?? 2.0} onValue={(v) => set("reliefDepthMm", v)} />
+          <NumberField id="sc-rel" {...bounds.reliefDepthMm} unit="mm" value={params.reliefDepthMm ?? 2.0} onValue={(v) => set("reliefDepthMm", v)} />
         </ParameterField>
       </div>
 

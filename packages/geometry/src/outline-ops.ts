@@ -17,7 +17,11 @@ const MAX_COMPARED_EDGES = 12_000_000;
 const MAX_CROWDED_CORNERS = 150_000;
 
 /** Outlines that cross each other very often take minutes to fill. Found out here by counting, which stops early. */
-export function outlinesTooTangled(loops: ReadonlyArray<ReadonlyArray<readonly [number, number]>>): boolean {
+export function outlinesTooTangled(
+  loops: ReadonlyArray<ReadonlyArray<readonly [number, number]>>,
+  maxCrossings = MAX_CROSSINGS,
+  maxCompared = MAX_COMPARED_EDGES
+): boolean {
   const edges: Array<readonly [minX: number, maxX: number, ax: number, ay: number, bx: number, by: number]> = [];
   for (const loop of loops) {
     loop.forEach(([bx, by], i) => {
@@ -31,14 +35,14 @@ export function outlinesTooTangled(loops: ReadonlyArray<ReadonlyArray<readonly [
   for (let i = 0; i < edges.length; i++) {
     const [, maxX, ax, ay, bx, by] = edges[i]!;
     for (let k = i + 1; k < edges.length && edges[k]![0] <= maxX; k++) {
-      if (++compared > MAX_COMPARED_EDGES) return true;
+      if (++compared > maxCompared) return true;
       const [, , cx, cy, dx, dy] = edges[k]!;
       const sideC = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
       const sideD = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax);
       if (sideC * sideD >= 0) continue;
       const sideA = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx);
       const sideB = (dx - cx) * (by - cy) - (dy - cy) * (bx - cx);
-      if (sideA * sideB < 0 && ++crossings > MAX_CROSSINGS) return true;
+      if (sideA * sideB < 0 && ++crossings > maxCrossings) return true;
     }
   }
   return false;

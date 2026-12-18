@@ -1172,10 +1172,7 @@ export class CommunityService {
     const snapshotDigest = computeInputDigest(snapshot);
 
     const rawCover = (input.coverImageUrl || "").trim();
-    const safeCoverImageUrl =
-      rawCover && (rawCover.startsWith("https://res.cloudinary.com/") || rawCover.startsWith("/api/v1/media/public/"))
-        ? rawCover
-        : "";
+    const safeCoverImageUrl = this.isUpload(rawCover, actor.userId!) ? rawCover : "";
 
     const submissionId = randomUUID();
     const caseId = randomUUID();
@@ -1500,8 +1497,8 @@ export class CommunityService {
     const fitRating = validFits.includes(input.fitRating as any) ? input.fitRating! : "perfect";
     const printNote = String(input.printNote || "").trim().slice(0, 240);
     const photoUrl = String(input.photoUrl || "").trim().slice(0, 600);
-    if (photoUrl && !/^https:\/\/[^\s]+$/i.test(photoUrl)) {
-      throw new Error("CORE.INVALID_IMAGE_URL: Druckfoto-URL muss eine gültige HTTPS-Adresse sein.");
+    if (photoUrl && !this.isUpload(photoUrl, actor.userId!)) {
+      throw new Error("CORE.INVALID_IMAGE_URL: Bitte lade dein Druckfoto hoch. Adressen anderer Websites sind nicht möglich.");
     }
 
     if (this.safety && printNote) {
@@ -1522,10 +1519,11 @@ export class CommunityService {
 
     if (postAuthorId && postAuthorId !== actor.userId) {
       this.db.db
-        .prepare("INSERT INTO notifications (id, user_id, kind, title, body, link, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .prepare("INSERT INTO notifications (id, user_id, actor_id, kind, title, body, link, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
         .run(
           randomUUID(),
           postAuthorId,
+          actor.userId!,
           "community.new_make",
           "Dein 3D-Modell wurde nachgedruckt!",
           `${actorName} hat „${targetTitle}“ auf ${printerName} (${materialName}) gedruckt.`,
@@ -1551,18 +1549,24 @@ export class CommunityService {
     };
   }
 
+  /** Only pictures uploaded here are shown, and only their owner can attach them. */
+  private isUpload(url: string, ownerId?: string): boolean {
+    const row = this.db.db.prepare("SELECT owner_id FROM media_uploads WHERE url = ?").get(url) as { owner_id: string } | undefined;
+    return Boolean(row && (!ownerId || row.owner_id === ownerId));
+  }
+
   public deleteMake(actor: AuthActor, makeId: string) {
     this.policy.assert(actor, "community.read");
     const row = this.db.db
-      .prepare("SELECT id, author_id FROM community_makes WHERE id = ?")
-      .get(makeId) as { id: string; author_id: string } | undefined;
+      .prepare("SELECT id, author_id, photo_url FROM community_makes WHERE id = ?")
+      .get(makeId) as { id: string; author_id: string; photo_url: string } | undefined;
     if (!row) throw new Error("CORE.MAKE_NOT_FOUND: Nachdruck-Eintrag nicht gefunden.");
     const isModOrAdmin = actor.role === "admin" || actor.role === "moderator";
     if (row.author_id !== actor.userId && !isModOrAdmin) {
       throw new Error("CORE.FORBIDDEN: Nur eigene Nachdrucke dürfen gelöscht werden.");
     }
     this.db.db.prepare("DELETE FROM community_makes WHERE id = ?").run(makeId);
-    return { deleted: true, id: makeId };
+    return { deleted: true, id: makeId, photo: { ownerId: row.author_id, url: row.photo_url } };
   }
 
   public listMakes(
@@ -1638,7 +1642,8 @@ export class CommunityService {
         nozzleMm: Number(r.nozzle_mm),
         fitRating: String(r.fit_rating) as "perfect" | "slightly_tight" | "slightly_loose" | "needs_tuning",
         printNote: String(r.print_note || ""),
-        photoUrl: String(r.photo_url || ""),
+        // Addresses of other websites from earlier days would reveal the visitor's IP address to them
+        photoUrl: this.isUpload(String(r.photo_url || "")) ? String(r.photo_url) : "",
         canDelete: String(r.author_id) === actor.userId || actor.role === "admin" || actor.role === "moderator",
         createdAt: String(r.created_at),
       };

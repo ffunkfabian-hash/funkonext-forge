@@ -10,6 +10,7 @@ import type {
   StructuredIssue,
 } from "@funkonext/contracts";
 import {
+  normalizeHex,
   CONNECTOR_REGISTRY,
   BRICK_BUILDER_PARAMETER_BOUNDS,
   CORE_CONTRACT_VERSION,
@@ -29,6 +30,7 @@ import {
   GEOMETRY_ENGINE_VERSION,
   buildGeometryPart,
   buildTextContoursMm,
+  reportMissingGlyphs,
   extractSolidFromManifold,
   withManifoldScope,
   type ManifoldWasm,
@@ -104,10 +106,29 @@ const PITCH = BRICK_SPEC.pitchMm!; // 8.00 mm
 const PLATE_H = BRICK_SPEC.plateHeightMm!; // 3.20 mm
 const STUD_H = BRICK_SPEC.studHeightMm!; // 1.70 mm
 const SIDE_PLAY = BRICK_SPEC.sidePlayPerEdgeMm!; // 0.10 mm per side
+/** Thickest wall that leaves room for the studs of the brick below; thicker walls get a notch per stud. */
+const MAX_PLAIN_WALL_MM = 1.5;
+const STUD_NOTCH_R = BRICK_SPEC.studDiameterMm! / 2 + 0.05;
 const TUBE_OUTER_D = BRICK_SPEC.tubeOuterDiameterMm!; // 6.51 mm
 
 export function effectiveFootprint(b: Pick<BrickPlacement, "studsX" | "studsY" | "rotationDeg">): [number, number] {
   return b.rotationDeg === 90 || b.rotationDeg === 270 ? [b.studsY, b.studsX] : [b.studsX, b.studsY];
+}
+
+/**
+ * Stud positions of a round brick, as grid cells of the square around it: everything the 8 mm grid offers inside the
+ * circle. The four studs of a 2×2 reach 0.2 mm past its edge and are trimmed there, as on the moulded original.
+ */
+function roundStudCells(side: number): Array<[number, number]> {
+  const r = (side * PITCH) / 2 - SIDE_PLAY;
+  const cells: Array<[number, number]> = [];
+  for (let ix = 0; ix < side; ix++) {
+    for (let iy = 0; iy < side; iy++) {
+      const reach = Math.hypot((ix - (side - 1) / 2) * PITCH, (iy - (side - 1) / 2) * PITCH) + BRICK_SPEC.studDiameterMm! / 2;
+      if (reach <= r + 0.3) cells.push([ix, iy]);
+    }
+  }
+  return cells;
 }
 
 /**
@@ -127,6 +148,7 @@ export function analyzeBrickAssembly(bricks: BrickPlacement[]): BrickAssemblyAna
     const [sx, sy] = effectiveFootprint(b);
     const hasTopStuds = b.kind !== "tile" && b.kind !== "labeled_tile" && b.kind !== "slope";
     const studSet = new Set<string>();
+    const roundCells = b.kind === "round" && sx === sy ? new Set(roundStudCells(sx).map(([ix, iy]) => `${ix},${iy}`)) : null;
     for (let dx = 0; dx < sx; dx++) {
       for (let dy = 0; dy < sy; dy++) {
         for (let dz = 0; dz < b.platesH; dz++) {
@@ -138,7 +160,7 @@ export function analyzeBrickAssembly(bricks: BrickPlacement[]): BrickAssemblyAna
             occupied.set(key, b.id);
           }
         }
-        if (hasTopStuds) {
+        if (hasTopStuds && (!roundCells || roundCells.has(`${dx},${dy}`))) {
           const sk = `${b.x + dx},${b.y + dy},${b.z + b.platesH}`;
           studSet.add(sk);
           topStudOwner.set(sk, b.id);
@@ -395,7 +417,7 @@ export function normalizeBrickBuilderParameters(raw: Record<string, unknown>): B
     y: safeInt(item?.y, 0, -16, 16),
     z: safeInt(item?.z, 0, 0, 24),
     rotationDeg: ([0, 90, 180, 270].includes(Number(item?.rotationDeg)) ? Number(item.rotationDeg) : 0) as 0 | 90 | 180 | 270,
-    colorHex: typeof item?.colorHex === "string" ? item.colorHex : "#DC2626",
+    colorHex: normalizeHex(item?.colorHex, "#DC2626"),
     labelText: typeof item?.labelText === "string" ? item.labelText.slice(0, 16) : undefined,
   }));
 
@@ -411,7 +433,7 @@ export function normalizeBrickBuilderParameters(raw: Record<string, unknown>): B
       studsX: safeInt(sb.studsX, d.singleBrick.studsX, BRICK_BUILDER_PARAMETER_BOUNDS.studsX.min, BRICK_BUILDER_PARAMETER_BOUNDS.studsX.max),
       studsY: safeInt(sb.studsY, d.singleBrick.studsY, BRICK_BUILDER_PARAMETER_BOUNDS.studsY.min, BRICK_BUILDER_PARAMETER_BOUNDS.studsY.max),
       platesH: safeInt(sb.platesH, d.singleBrick.platesH, BRICK_BUILDER_PARAMETER_BOUNDS.platesH.min, BRICK_BUILDER_PARAMETER_BOUNDS.platesH.max),
-      colorHex: typeof sb.colorHex === "string" ? sb.colorHex : d.singleBrick.colorHex,
+      colorHex: normalizeHex(sb.colorHex, d.singleBrick.colorHex),
       labelText: typeof sb.labelText === "string" ? sb.labelText.slice(0, 16) : d.singleBrick.labelText,
     },
     bricks,
@@ -434,6 +456,11 @@ export function validateBrickBuilderParameters(raw: Record<string, unknown>): { 
     ...(p.mode === "single_brick" ? [{ path: "/parameters/singleBrick", ...p.singleBrick }] : []),
     ...(p.mode === "assembly_set" ? p.bricks.map((b, i) => ({ path: `/parameters/bricks/${i}`, ...b })) : []),
   ].filter((b) => b.kind === "round" && b.studsX !== b.studsY);
+  const labeledTiles = [
+    ...(p.mode === "single_brick" ? [{ path: "/parameters/singleBrick", ...p.singleBrick }] : []),
+    ...(p.mode === "assembly_set" ? p.bricks.map((b, i) => ({ path: `/parameters/bricks/${i}`, ...b })) : []),
+  ].filter((b) => b.kind === "labeled_tile");
+  for (const b of labeledTiles) reportMissingGlyphs(issues, b.labelText ?? "", `${b.path}/labelText`);
   for (const b of unevenRound) {
     const side = Math.min(b.studsX, b.studsY);
     issues.push({
@@ -490,7 +517,7 @@ export function validateBrickBuilderParameters(raw: Record<string, unknown>): { 
     }
   }
 
-  return { valid: !issues.some((i) => i.severity === "blocker"), params: p, issues };
+  return { valid: !issues.some((i) => i.severity === "blocker" && i.code !== "CORE.FONT_MISSING_GLYPHS"), params: p, issues };
 }
 
 /**
@@ -527,7 +554,9 @@ function buildSingleBrickSolid(
       cav.delete?.();
       body = h;
       const side = Math.min(spec.studsX, spec.studsY); // the outline follows the shorter side, so the grid does too
-      if (side >= 2) {
+      if (side === 1 && spec.studsX * 4 - SIDE_PLAY - wall < STUD_NOTCH_R) {
+        body = body.subtract(Manifold.cylinder(STUD_H + 0.4, STUD_NOTCH_R, STUD_NOTCH_R, 18).translate([0, 0, -0.1]));
+      } else if (side >= 2) {
         // The studs of the brick below reach through the round wall: notches for them, and the clutch tube between them
         const notch = Manifold.cylinder(STUD_H + 0.4, studR + 0.1, studR + 0.1, 18).translate([0, 0, -0.1]);
         const notches: any[] = [];
@@ -586,6 +615,18 @@ function buildSingleBrickSolid(
       body.delete?.();
       cav.delete?.();
       body = hollowed;
+
+      if (wall > MAX_PLAIN_WALL_MM) {
+        // The studs of the brick below stand 1.5 mm from its edge: make room for them in the lower end of the wall
+        const notch = Manifold.cylinder(STUD_H + 0.4, STUD_NOTCH_R, STUD_NOTCH_R, 18).translate([0, 0, -0.1]);
+        const notches: any[] = [];
+        for (let ix = 0; ix < spec.studsX; ix++) {
+          for (let iy = 0; iy < spec.studsY; iy++) {
+            notches.push(notch.translate([(ix - (spec.studsX - 1) / 2) * PITCH, (iy - (spec.studsY - 1) / 2) * PITCH, 0]));
+          }
+        }
+        body = body.subtract(Manifold.union(notches));
+      }
 
       // Underside clutch tubes (for >= 2x2) or thin divider ribs (for 1xN)
       const internals: any[] = [];
@@ -692,7 +733,11 @@ function buildSingleBrickSolid(
 
     const studs: any[] = [];
     if (spec.kind === "round") {
-      studs.push(studProto.translate([0, 0, 0]));
+      const side = Math.min(spec.studsX, spec.studsY);
+      const edge = Manifold.cylinder(bodyH + STUD_H + 1, Math.min(outerW, outerD) / 2, Math.min(outerW, outerD) / 2, 28);
+      for (const [ix, iy] of roundStudCells(side)) {
+        studs.push(studProto.translate([(ix - (side - 1) / 2) * PITCH, (iy - (side - 1) / 2) * PITCH, 0]).intersect(edge));
+      }
     } else {
       for (let ix = 0; ix < spec.studsX; ix++) {
         for (let iy = 0; iy < spec.studsY; iy++) {

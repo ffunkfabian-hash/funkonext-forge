@@ -10,6 +10,7 @@ import type {
   StructuredIssue,
 } from "@funkonext/contracts";
 import {
+  normalizeHex,
   CORE_CONTRACT_VERSION,
   ORGANIZER_PARAMETER_BOUNDS,
   RISK_CLASS_NOTICES,
@@ -26,8 +27,8 @@ import type { ForgePlatform, RegisteredModuleImplementation } from "@funkonext/c
 import {
   GEOMETRY_ENGINE_VERSION,
   buildGeometryPart,
-  buildTextContoursMm,
   fitTextLinesInBox,
+  reportMissingGlyphs,
   extractSolidFromManifold,
   withManifoldScope,
   type ManifoldWasm,
@@ -182,11 +183,6 @@ function clampInt(v: unknown, fallback: number, min: number, max: number): numbe
   return Math.round(clampNum(v, fallback, min, max));
 }
 
-function normalizeHex(raw: unknown, fallback: string): string {
-  const s = String(raw || "").trim();
-  return /^#[0-9a-f]{6}$/i.test(s) ? s.toUpperCase() : fallback;
-}
-
 function signedArea(poly: Poly2): number {
   let a = 0;
   for (let i = 0; i < poly.length; i++) {
@@ -329,6 +325,7 @@ function buildEmbossedTextSolid(
 ): any | null {
   const clean = text.trim();
   if (!clean) return null;
+  reportMissingGlyphs(issues, clean, "/parameters/labelText");
   const fitted = fitTextLinesInBox({
     lines: [{ text: clean, targetSizeMm, centerYMm: 0, slotHeightMm }],
     centerXMm: 0,
@@ -388,15 +385,73 @@ export const GRIDFINITY_PLATE_POCKET_PROFILE: ReadonlyArray<readonly [widthMm: n
 ];
 /** Height of the bin bottom below the pocket's top edge when seated on the chamfers. */
 export const GRIDFINITY_SEAT_DEPTH_MM = 5.0;
+/**
+ * Stacking lip: the same 37.7 mm opening as the plate pocket, so 1.9 mm thick. Its 45° face starts where it meets the
+ * 45° face of a foot standing exactly on the 7 mm grid; a stacked bin therefore adds full height units only.
+ */
+const GRIDFINITY_LIP_THICKNESS_MM = 1.9;
+const GRIDFINITY_LIP_CHAMFER_FROM_MM = 2.85;
+const GRIDFINITY_LIP_HEIGHT_MM = 3.4;
 
 /**
- * Lofts rounded-rectangle sections (width = depth, corner radius, z) into one solid. Neighbouring sections are joined
- * by their convex hull, which is exact for 45° chamfers because an offset rounded rectangle keeps its corner centres.
+ * IKEA SKÅDIS pegboard: 5 mm thick, slots 5 × 15 mm with round ends, the same column repeats every 40 mm (the rows in
+ * between are shifted by 20 mm). A hanger is a neck that rests in the slot and a tongue that hangs down behind the
+ * board. Neck plus tongue have to pass the slot, and where the hanger is 4.5 mm wide the round ends leave only 12.2 mm.
  */
-function roundedRectLoft(wasm: any, cx: number, cy: number, sections: ReadonlyArray<readonly [number, number, number]>): any {
+export const SKADIS_HANGER = {
+  pitchMm: 40,
+  widthMm: 4.5,
+  /** Free space for the board between tongue and back of the part. */
+  boardGapMm: 5.3,
+  neckHeightMm: 4.5,
+  tongueDropMm: 7.0,
+  tongueThicknessMm: 3.4,
+  /** The pin in the slot below sits low, so it stays inside its slot while the part is lifted in and out. */
+  pinFromMm: 0.2,
+  pinHeightMm: 4.2,
+} as const;
+
+/**
+ * Hanger for a part whose back is a vertical face at `backY` (board beyond it in direction `side`), centred at `cx`.
+ * `topZ` is the upper edge of the neck; `embedMm` reaches into the part.
+ */
+function buildSkadisHanger(wasm: any, cx: number, backY: number, side: 1 | -1, topZ: number, embedMm: number): any {
+  const { Manifold } = wasm;
+  const H = SKADIS_HANGER;
+  const slab = (y0: number, y1: number, z0: number, z1: number) =>
+    Manifold.cube([H.widthMm, y1 - y0, z1 - z0], true).translate([cx, backY + (side * (y0 + y1)) / 2, (z0 + z1) / 2]);
+  const back = H.boardGapMm + H.tongueThicknessMm;
+  return Manifold.union([
+    slab(-embedMm, back, topZ - H.neckHeightMm, topZ),
+    slab(H.boardGapMm, back, topZ - H.neckHeightMm - H.tongueDropMm, topZ),
+  ]);
+}
+
+function pushSupportNeeded(issues: StructuredIssue[], message: string): void {
+  issues.push({
+    code: "ORG.SUPPORT_NEEDED",
+    severity: "info",
+    fieldPaths: ["/parameters/organizerFamily"],
+    messageKey: message,
+    suggestedAction: `${message} Schalte dafür im Slicer Stützen „nur auf Druckplatte“ ein.`,
+  });
+}
+
+/**
+ * Lofts rounded-rectangle sections (width, corner radius, z; depth = width + `extraDepth`) into one solid. Neighbouring
+ * sections are joined by their convex hull, which is exact for 45° chamfers because an offset rounded rectangle keeps
+ * its corner centres.
+ */
+function roundedRectLoft(
+  wasm: any,
+  cx: number,
+  cy: number,
+  sections: ReadonlyArray<readonly [number, number, number]>,
+  extraDepth = 0
+): any {
   const { Manifold } = wasm;
   const ring = ([w, r, z]: readonly [number, number, number]) =>
-    roundedRectPoly(cx, cy, w, w, r, 8).map(([x, y]) => [x, y, z] as [number, number, number]);
+    roundedRectPoly(cx, cy, w, w + extraDepth, r, 8).map(([x, y]) => [x, y, z] as [number, number, number]);
   const pieces: any[] = [];
   for (let i = 0; i + 1 < sections.length; i++) {
     pieces.push(Manifold.hull([...ring(sections[i]!), ...ring(sections[i + 1]!)]));
@@ -486,17 +541,28 @@ function executeOrganizerGeometrySync(req: GeometryRequest, wasm: ManifoldWasm):
     cavity.delete();
     bin = hollowed;
 
-    // 3. Optional stackable top lip rim (3.4 mm stepped inner ledge at top)
+    // 3. Optional stacking lip. Where the wall is thinner than the lip, its underside grows out at 45°
     if (p.stackableLip) {
-      const lipOut = extrudeRoundedRect(wasm, 0, 0, outerW, outerD, 3.75, totalH - 0.2, 3.6);
-      const lipIn = extrudeRoundedRect(wasm, 0, 0, outerW - 3.6, outerD - 3.6, 2.0, totalH - 0.4, 4.2);
-      const lipRing = lipOut.subtract(lipIn);
-      lipOut.delete();
-      lipIn.delete();
-      const next = Manifold.union([bin, lipRing]);
-      bin.delete();
-      lipRing.delete();
-      bin = next;
+      const lipT = GRIDFINITY_LIP_THICKNESS_MM;
+      const under = Math.max(0, lipT - wall);
+      const lipZ0 = totalH - under - 0.2;
+      const lipOut = extrudeRoundedRect(wasm, 0, 0, outerW, outerD, 3.75, lipZ0, totalH + GRIDFINITY_LIP_HEIGHT_MM - lipZ0);
+      const section = (inset: number, z: number) => [outerW - inset * 2, 3.75 - inset, z] as const;
+      const chamferZ = totalH + GRIDFINITY_LIP_CHAMFER_FROM_MM;
+      const over = 1.2;
+      const lipIn = roundedRectLoft(
+        wasm,
+        0,
+        0,
+        [
+          ...(under > 0 ? [section(wall, lipZ0 - 0.2), section(wall, totalH - under)] : [section(lipT, lipZ0 - 0.2)]),
+          section(lipT, totalH),
+          section(lipT, chamferZ),
+          section(lipT - over, chamferZ + over),
+        ],
+        outerD - outerW
+      );
+      bin = Manifold.union([bin, lipOut.subtract(lipIn)]);
     }
 
     // 4. Optional interior dividers (X & Y compartments)
@@ -519,14 +585,29 @@ function executeOrganizerGeometrySync(req: GeometryRequest, wasm: ManifoldWasm):
     if (p.labelText.trim().length > 0) {
       const tabD = 11.0;
       const tabW = innerW + 0.6;
-      const tabY = -innerD / 2 + tabD / 2;
-      const tabZ = totalH - 2.4;
-      const tab = Manifold.cube([tabW, tabD, 2.4], true).translate([0, tabY, tabZ + 1.2]);
+      const wallY = -innerD / 2;
+      const tabY = wallY + tabD / 2;
+      // Text and ledge stay below the rim, so a stacked box never rests on them
+      const tabTopZ = totalH - 1.0;
+      const tipZ = tabTopZ - 1.2;
+      // 45° underside: the ledge prints without supports. In low boxes it ends on the floor.
+      const footZ = Math.max(floorTopZ - 0.5, tipZ - tabD);
+      const profile: Poly2 = [
+        [wallY - 0.3, footZ],
+        [wallY + tabD - (tipZ - footZ), footZ],
+        [wallY + tabD, tipZ],
+        [wallY + tabD, tabTopZ],
+        [wallY - 0.3, tabTopZ],
+      ];
+      // rotate([0, 90, 0]) maps (x, y, z) to (z, y, -x), so the profile is drawn as (-z, y)
+      const tab = Manifold.extrude(CrossSection.evenOdd([ensureCCW(profile.map(([y, z]): Pt2 => [-z, y]))]), tabW, 1)
+        .rotate([0, 90, 0])
+        .translate([-tabW / 2, 0, 0]);
       divParts.push(tab);
 
       const txt = buildEmbossedTextSolid(wasm, p.labelText, tabW - 6, 6.2, 0.8, tabD - 2.0, issues);
       if (txt) {
-        accentSolid = txt.translate([0, tabY, totalH - 0.05]);
+        accentSolid = txt.translate([0, tabY, tabTopZ - 0.05]);
         txt.delete();
       }
     }
@@ -589,117 +670,99 @@ function executeOrganizerGeometrySync(req: GeometryRequest, wasm: ManifoldWasm):
     // Genuine IKEA Skådis hook profile printed FLAT ON ITS SIDE on Z=0 for max layer-line strength & 0% supports!
     // X = horizontal distance from board front (negative = rear Skådis slot hook, positive = front tool hook)
     // Y = vertical height along board
-    const hookThickZ = 4.5; // Fits smoothly into 5.0 mm wide Skådis slot!
-    const boardT = 5.3; // 5.0 mm IKEA Skådis board + 0.3 mm clearance
+    const H = SKADIS_HANGER;
+    const hookThickZ = H.widthMm;
+    const boardT = H.boardGapMm;
     const L = p.hookLengthMm;
+    const backTop = 21.5;
+    const backBottom = -23.5;
 
-    // Rear Skådis L-hook + vertical spine plate (in XY plane, extruded along Z = 4.5 mm!)
+    // Hanger: neck and tongue in the upper slot, pin in the slot 40 mm below (XY profile, extruded along Z)
+    const seatY = backTop - 0.5 - H.neckHeightMm;
     const spineProfile: Poly2 = ensureCCW([
-      [-boardT - 3.4, 6.0],
-      [-boardT, 6.0],
-      [-boardT, 14.5],
-      [0, 14.5],
-      [0, 19.0],
-      [-boardT - 3.4, 19.0],
+      [-boardT - H.tongueThicknessMm, seatY - H.tongueDropMm],
+      [-boardT, seatY - H.tongueDropMm],
+      [-boardT, seatY],
+      [0.5, seatY],
+      [0.5, seatY + H.neckHeightMm],
+      [-boardT - H.tongueThicknessMm, seatY + H.neckHeightMm],
     ]);
-    const mainBack: Poly2 = roundedRectPoly(2.4, 0, 4.8, 42.0, 1.8, 6);
-    // Lower stabilizer pin entering the next slot 40mm below (or resting flush against board)
+    const pinY = seatY - H.pitchMm + H.pinFromMm;
     const lowerPin: Poly2 = ensureCCW([
-      [-boardT + 0.2, -18.5],
-      [0.5, -18.5],
-      [0.5, -12.5],
-      [-boardT + 0.2, -12.5],
+      [-boardT + 0.4, pinY],
+      [0.5, pinY],
+      [0.5, pinY + H.pinHeightMm],
+      [-boardT + 0.4, pinY + H.pinHeightMm],
     ]);
+    const backHeight = backTop - backBottom;
+    const backMidY = (backTop + backBottom) / 2;
+    const mainBack: Poly2 = roundedRectPoly(2.4, backMidY, 4.8, backHeight, 1.8, 6);
 
-    const hookPolys: Poly2[] = [spineProfile, mainBack, lowerPin];
-
+    const hangerPolys: Poly2[] = [spineProfile, lowerPin, mainBack];
+    const armPolys: Poly2[] = [];
     if (p.hookStyle === "single_j" || p.hookStyle === "double_fork") {
       // Sweeping reinforced J-hook arm
       const armH = 6.2;
       const tipH = 15.0;
-      const armPoly: Poly2 = ensureCCW([
-        [3.6, -9.0],
-        [L + 4.8, -9.0],
-        [L + 4.8, -9.0 + tipH],
-        [L - 0.6, -9.0 + tipH],
-        [L - 0.6, -9.0 + armH],
-        [4.0, -9.0 + armH],
-      ]);
-      // Structural 45-degree gusset fillet under arm
-      const gusset: Poly2 = ensureCCW([
-        [4.0, -16.5],
-        [12.5, -8.5],
-        [4.0, -8.5],
-      ]);
-      hookPolys.push(armPoly, gusset);
+      armPolys.push(
+        ensureCCW([
+          [3.6, -9.0],
+          [L + 4.8, -9.0],
+          [L + 4.8, -9.0 + tipH],
+          [L - 0.6, -9.0 + tipH],
+          [L - 0.6, -9.0 + armH],
+          [4.0, -9.0 + armH],
+        ]),
+        // Structural 45-degree gusset fillet under arm
+        ensureCCW([
+          [4.0, -16.5],
+          [12.5, -8.5],
+          [4.0, -8.5],
+        ])
+      );
     }
-
-    const csH = CrossSection.nonZero(hookPolys);
-    let singleHook = csH.extrude(hookThickZ, 1);
-    csH.delete();
+    const profile = (polys: Poly2[], z0 = 0) => CrossSection.nonZero(polys).extrude(hookThickZ, 1).translate([0, 0, z0]);
 
     if (p.hookStyle === "double_fork") {
-      // Twin parallel forks spaced 16 mm apart joined by a solid front bridge plate on the board face
-      const leftF = singleHook.translate([0, 0, 0]);
-      const rightF = singleHook.translate([0, 0, 16.0]);
-      const bridge = Manifold.cube([4.8, 40.0, 20.5], true).translate([2.4, 0, 10.25]);
-      bodySolid = Manifold.union([leftF, rightF, bridge]);
-      singleHook.delete();
-      leftF.delete();
-      rightF.delete();
-      bridge.delete();
+      // Two forks 16 mm apart on one solid back. Only the fork on the bed carries a hanger: 16 mm is not a slot
+      // distance, a second hanger would stand in front of solid board.
+      const forkPitch = 16.0;
+      const bridge = Manifold.cube([4.8, backHeight - 2, forkPitch + hookThickZ], true).translate([2.4, backMidY, (forkPitch + hookThickZ) / 2]);
+      bodySolid = Manifold.union([profile([...hangerPolys, ...armPolys]), profile(armPolys, forkPitch), bridge]);
       bodyName = "Skådis Doppel-Gabelhalter";
+      pushSupportNeeded(issues, "Die obere Gabel liegt beim Drucken frei in der Luft und braucht Stützen.");
     } else if (p.hookStyle === "ring_holder") {
       // Horizontal tool ring extending from the Skådis backplate (lying flat on Z=0 for clean printing!)
       const rIn = p.ringDiameterMm / 2;
       const rOut = rIn + 4.2;
       const ringCenter = rOut + 3.2;
-      const backBar = extrudeRoundedRect(wasm, 0, 0, 22.0, 6.0, 2.0, 0, 24.0);
-      const rearHook1 = Manifold.cube([4.5, 5.4, 6.0], true).translate([0, -5.2, 20.5]);
-      const rearHook2 = Manifold.cube([4.5, 3.6, 11.5], true).translate([0, -6.8, 17.5]);
+      const barH = 24.0;
+      const backBar = extrudeRoundedRect(wasm, 0, 0, 22.0, 6.0, 2.0, 0, barH);
+      const hanger = buildSkadisHanger(wasm, 0, -3.0, -1, barH, 2.0);
       const ringOut = Manifold.cylinder(12.0, rOut, rOut, 36).translate([0, ringCenter, 0]);
       const ringIn = Manifold.cylinder(14.0, rIn, rIn, 32).translate([0, ringCenter, -1.0]);
       const ring = ringOut.subtract(ringIn);
-      ringOut.delete();
-      ringIn.delete();
       const neck = Manifold.cube([12.0, 8.0, 12.0], true).translate([0, 4.0, 6.0]);
-      bodySolid = Manifold.union([backBar, rearHook1, rearHook2, ring, neck]);
-      singleHook.delete();
-      backBar.delete();
-      rearHook1.delete();
-      rearHook2.delete();
-      ring.delete();
-      neck.delete();
+      bodySolid = Manifold.union([backBar, hanger, ring, neck]);
       bodyName = `Skådis Ring-Halter Ø ${mmText(p.ringDiameterMm)} mm`;
+      pushSupportNeeded(issues, "Der Einhängehaken an der Rückseite braucht beim Drucken Stützen.");
     } else if (p.hookStyle === "dual_slot_heavy") {
       // Heavy-duty 40mm dual-slot bracket with front bar
-      const leftF = singleHook.translate([0, 0, 0]);
-      const rightF = singleHook.translate([0, 0, 40.0]);
-      const frontLedge = Manifold.cube([L + 4.0, 5.2, 44.5], true).translate([L / 2 + 2.0, -6.5, 22.25]);
-      const frontStop = Manifold.cube([3.2, 10.0, 44.5], true).translate([L + 2.4, -3.5, 22.25]);
-      const backBar = Manifold.cube([4.8, 38.0, 44.5], true).translate([2.4, 0, 22.25]);
-      bodySolid = Manifold.union([leftF, rightF, frontLedge, frontStop, backBar]);
-      singleHook.delete();
-      leftF.delete();
-      rightF.delete();
-      frontLedge.delete();
-      frontStop.delete();
-      backBar.delete();
+      const span = H.pitchMm + hookThickZ;
+      const frontLedge = Manifold.cube([L + 4.0, 5.2, span], true).translate([L / 2 + 2.0, -6.5, span / 2]);
+      const frontStop = Manifold.cube([3.2, 10.0, span], true).translate([L + 2.4, -3.5, span / 2]);
+      const backBar = Manifold.cube([4.8, backHeight - 2, span], true).translate([2.4, backMidY, span / 2]);
+      bodySolid = Manifold.union([profile(hangerPolys), profile(hangerPolys, H.pitchMm), frontLedge, frontStop, backBar]);
       bodyName = "Skådis Schwerlast-Konsole (2 Slots)";
+      pushSupportNeeded(issues, "Der obere der beiden Einhängehaken braucht beim Drucken Stützen.");
     } else {
-      bodySolid = singleHook;
+      bodySolid = profile([...hangerPolys, ...armPolys]);
     }
   } else if (p.organizerFamily === "skadis_shelf") {
     connectorId = "fnx.conn.skadis-pegboard@1.0.0";
     bodyName = `Skådis Ablagebox ${mmText(p.shelfWidthMm)}×${mmText(p.shelfDepthMm)} mm`;
     // The hook tips point down behind the pegboard, so they start in mid-air when the box stands on its floor
-    issues.push({
-      code: "ORG.SUPPORT_NEEDED",
-      severity: "info",
-      fieldPaths: ["/parameters/organizerFamily"],
-      messageKey: "Die beiden Einhängehaken an der Rückseite brauchen im Slicer Stützen (nur vom Druckbett aus, der Rest druckt ohne).",
-      suggestedAction: "Im Slicer Stützen „nur auf Druckplatte“ einschalten.",
-    });
+    pushSupportNeeded(issues, "Die beiden Einhängehaken an der Rückseite brauchen beim Drucken Stützen.");
     const w = p.shelfWidthMm;
     const d = p.shelfDepthMm;
     const h = p.shelfHeightMm;
@@ -711,19 +774,11 @@ function executeOrganizerGeometrySync(req: GeometryRequest, wasm: ManifoldWasm):
     outer.delete();
     inner.delete();
 
-    // Dual rear IKEA Skådis hooks spaced 40 mm apart (or 80 mm for wide shelves)
-    const hookSpan = w >= 100 ? 80 : 40;
-    const hookParts: any[] = [];
-    for (const hx of [-hookSpan / 2, hookSpan / 2]) {
-      const neck = Manifold.cube([4.4, 5.6, 5.2], true).translate([hx, d / 2 + 2.5, h - 5.0]);
-      const drop = Manifold.cube([4.4, 3.4, 11.0], true).translate([hx, d / 2 + 6.4, h - 8.2]);
-      const stab = Manifold.cube([4.4, 4.2, 5.0], true).translate([hx, d / 2 + 1.8, 7.0]);
-      hookParts.push(neck, drop, stab);
-    }
-    const merged = Manifold.union([tray, ...hookParts]);
-    tray.delete();
-    hookParts.forEach((hp) => hp.delete());
-    bodySolid = merged;
+    // Two hangers in slots 40 or 80 mm apart. The flat back rests on the board; nothing else may stick out of it,
+    // because below the slots the board is solid.
+    const hookSpan = w >= 100 ? SKADIS_HANGER.pitchMm * 2 : SKADIS_HANGER.pitchMm;
+    const hangers = [-hookSpan / 2, hookSpan / 2].map((hx) => buildSkadisHanger(wasm, hx, d / 2, 1, h - 1.0, 1.4));
+    bodySolid = Manifold.union([tray, ...hangers]);
 
     // Optional embossed front label facing -Y
     if (p.labelText.trim().length > 0) {
@@ -762,7 +817,6 @@ function executeOrganizerGeometrySync(req: GeometryRequest, wasm: ManifoldWasm):
     cutouts.forEach((c) => c.delete());
     let clipped = block.subtract(cutU);
     block.delete();
-    cutU.delete();
 
     if (p.mountStyle === "screw_tabs") {
       const tabW = 11.0;
@@ -782,13 +836,13 @@ function executeOrganizerGeometrySync(req: GeometryRequest, wasm: ManifoldWasm):
     } else if (p.mountStyle === "desk_clamp") {
       // C-clamp desk attachment below the cable block
       const deskH = p.deskThicknessMm;
-      const clampArm = Manifold.cube([coreW, 4.4, deskH + 4.4], true).translate([0, clipD / 2 - 2.2, -(deskH + 4.4) / 2 + 0.5]);
+      const backY = clipD / 2;
+      const clampArm = Manifold.cube([coreW, 4.4, deskH + 5.2], true).translate([0, backY - 2.2, 1.0 - (deskH + 5.2) / 2]);
       const lowerJaw = Manifold.cube([coreW, clipD + 6.0, 4.2], true).translate([0, -3.0, -deskH - 2.1]);
-      const next = Manifold.union([clipped, clampArm, lowerJaw]).translate([0, 0, deskH + 4.2]);
-      clipped.delete();
-      clampArm.delete();
-      lowerJaw.delete();
-      clipped = next;
+      // Printed lying on its back: block, jaw and cable channels all stand upright, nothing hangs over, and the layers
+      // run along the clamp instead of across it. The square strip replaces the rounded edge that would lie on the bed.
+      const strip = Manifold.cube([coreW, 3.4, clipH], true).translate([0, backY - 1.7, clipH / 2]).subtract(cutU);
+      clipped = Manifold.union([clipped, clampArm, strip, lowerJaw]).rotate([-90, 0, 0]);
     }
     bodySolid = clipped;
   } else if (p.organizerFamily === "cable_tag") {
@@ -943,7 +997,7 @@ function finishOrganizer(
     metadata: {
       organizerFamily: p.organizerFamily,
       ...metadata,
-      supportFree: p.organizerFamily !== "skadis_shelf",
+      supportFree: !issues.some((i) => i.code === "ORG.SUPPORT_NEEDED"),
       qualityGates: g2.gate,
       riskNotice: RISK_CLASS_NOTICES.mechanical_non_structural,
     },
@@ -1063,7 +1117,7 @@ export const CURATED_ORGANIZER_TEMPLATES: CuratedOrganizerTemplate[] = [
     useCase: "IKEA Skådis Lochwand, Kabel, Scheren & Werkzeuge",
     category: "Ordnung, Gridfinity, Skådis & Kabel",
     subcategory: "Haken für IKEA Skådis",
-    approximateDimensionsMm: "47,5 × 42 × 4,5 mm",
+    approximateDimensionsMm: "47,5 × 45 × 4,5 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_ORGANIZER_PARAMS,
@@ -1077,11 +1131,11 @@ export const CURATED_ORGANIZER_TEMPLATES: CuratedOrganizerTemplate[] = [
     templateId: "tpl-org-skadis-fork",
     slug: "skadis-doppel-gabelhalter-zangen",
     title: "Doppel-Gabelhalter für IKEA Skådis (Zangen & Seitenschneider)",
-    summary: "Zweizinkiger Lochwand-Halter mit 16 mm Gabelabstand für Seitenschneider, Spitzzange oder Schere.",
+    summary: "Zweizinkiger Lochwand-Halter mit 16 mm Gabelabstand für Seitenschneider, Spitzzange oder Schere. Die obere Zinke braucht Stützen.",
     useCase: "3D-Druck-Werkzeugwand & Werkstatt",
     category: "Ordnung, Gridfinity, Skådis & Kabel",
     subcategory: "Haken für IKEA Skådis",
-    approximateDimensionsMm: "49,5 × 42 × 20,5 mm",
+    approximateDimensionsMm: "49,5 × 45 × 20,5 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_ORGANIZER_PARAMS,
@@ -1095,11 +1149,11 @@ export const CURATED_ORGANIZER_TEMPLATES: CuratedOrganizerTemplate[] = [
     templateId: "tpl-org-skadis-ring",
     slug: "skadis-ring-halter-24mm-werkzeug",
     title: "Ring-Halter Ø 24 mm für IKEA Skådis (Schraubendreher & Spachtel)",
-    summary: "Stabiler Werkzeugring für Schraubendreher, Entgrater, Klebestift oder Filzstifte an der Skådis-Wand.",
+    summary: "Stabiler Werkzeugring für Schraubendreher, Entgrater, Klebestift oder Filzstifte an der Skådis-Wand. Ring und Haken brauchen an zwei Stellen Stützen.",
     useCase: "Schreibtisch- & Bastel-Lochwand",
     category: "Ordnung, Gridfinity, Skådis & Kabel",
     subcategory: "Haken für IKEA Skådis",
-    approximateDimensionsMm: "32,4 × 44,2 × 24 mm",
+    approximateDimensionsMm: "32,4 × 47,3 × 24 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_ORGANIZER_PARAMS,
@@ -1113,11 +1167,11 @@ export const CURATED_ORGANIZER_TEMPLATES: CuratedOrganizerTemplate[] = [
     templateId: "tpl-org-skadis-shelf",
     slug: "skadis-ablagebox-92x52-beschriftet",
     title: "Ablagebox 92×52 mm für IKEA Skådis mit Front-Beschriftung",
-    summary: "Einhängbare Lochwand-Box mit doppeltem 40-mm-Hakenpaar, unterem Kippschutz und frei anpassbarem Front-Label. Die Haken brauchen Stützen vom Druckbett.",
+    summary: "Einhängbare Lochwand-Box mit doppeltem 40-mm-Hakenpaar und frei anpassbarem Front-Label. Die Haken brauchen Stützen vom Druckbett.",
     useCase: "Lochwand-Ordnung für Kleinteile, Stifte & Düsen",
     category: "Ordnung, Gridfinity, Skådis & Kabel",
     subcategory: "Ablagen für IKEA Skådis",
-    approximateDimensionsMm: "92 × 61 × 42 mm",
+    approximateDimensionsMm: "92 × 61,5 × 42 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_ORGANIZER_PARAMS,
@@ -1152,11 +1206,11 @@ export const CURATED_ORGANIZER_TEMPLATES: CuratedOrganizerTemplate[] = [
     templateId: "tpl-org-cable-clamp-3",
     slug: "kabel-clip-3-fach-tischklemme-22mm",
     title: "Kabel-Clip 3-fach mit Tischkanten-Klemme (22 mm Platte)",
-    summary: "Klemmt ohne Bohren und ohne Kleber direkt an der Schreibtischplatte und hält 3 Ladekabel griffbereit.",
+    summary: "Klemmt ohne Bohren und ohne Kleber direkt an der Schreibtischplatte und hält 3 Ladekabel griffbereit. Wird auf dem Rücken liegend ohne Stützen gedruckt.",
     useCase: "Homeoffice-Schreibtisch ohne Bohren",
     category: "Ordnung, Gridfinity, Skådis & Kabel",
     subcategory: "Kabel-Clips & Kämme",
-    approximateDimensionsMm: "38,6 × 21 × 37,6 mm",
+    approximateDimensionsMm: "38,6 × 37,6 × 21 mm",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_ORGANIZER_PARAMS,

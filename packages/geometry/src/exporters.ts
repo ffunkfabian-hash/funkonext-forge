@@ -130,8 +130,15 @@ export function validateBinaryStl(bytes: Uint8Array): StlValidationReport {
   };
 }
 
+/**
+ * Characters that XML 1.0 forbids, even as a character reference: control characters except tab and line breaks, lone
+ * surrogates and U+FFFE/U+FFFF. A single one makes the whole file unreadable for a slicer.
+ */
+const XML_FORBIDDEN = /[^\t\n\r\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu;
+
 function escapeXml(value: string): string {
   return value
+    .replace(XML_FORBIDDEN, "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -346,6 +353,11 @@ export function validate3mf(bytes: Uint8Array): ThreeMfValidationReport {
   }
 
   const xml = strFromU8(entries["3D/3dmodel.model"]);
+  const forbidden = xml.match(XML_FORBIDDEN);
+  if (forbidden) {
+    const codes = [...new Set(forbidden)].slice(0, 5).map((c) => `U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`);
+    errors.push(`3MF enthält in XML unzulässige Steuerzeichen (${codes.join(", ")}).`);
+  }
   const unitMatch = xml.match(/<model[^>]*\bunit="([^"]+)"/);
   const unit = unitMatch?.[1] ?? null;
   if (unit !== "millimeter") errors.push(`Erwartete Einheit 'millimeter', gefunden: '${unit ?? "keine"}'.`);

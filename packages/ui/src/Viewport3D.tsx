@@ -392,7 +392,8 @@ export function Viewport3D({
         ) : (
           <div className="fnx-viewport-2d" aria-label={`2D-Frontansicht: ${title}`}>
             {svgTopView ? (
-              <div style={{ width: "100%", maxWidth: 680 }} dangerouslySetInnerHTML={{ __html: svgTopView }} />
+              // As an image, markup from a shared project can never run as part of the page
+              <img src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgTopView)}`} alt="" />
             ) : (
               <div style={{ textAlign: "center", color: "#cbd5e1" }}>
                 <strong>2D-Vorschau</strong>
