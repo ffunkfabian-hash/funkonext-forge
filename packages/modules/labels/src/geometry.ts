@@ -7,6 +7,7 @@ import {
   type StructuredIssue,
 } from "@funkonext/contracts";
 import {
+  outlinesTooTangled,
   GEOMETRY_ENGINE_VERSION,
   buildAndVerifyQrGeometry,
   buildGeometryPart,
@@ -330,6 +331,25 @@ function buildLabelsGeometrySync(
     }
   }
 
+  // The bounding box is checked with the parameters. Round, pointed and drawn outlines leave part of it empty.
+  if (outlineSection && !outlineSection.isEmpty()) {
+    const path = p.mounting.kind === "magnet" ? "pockets" : "holes";
+    const openings =
+      p.mounting.kind === "magnet" ? p.mounting.pockets : p.mounting.kind === "screw" || p.mounting.kind === "hanging" ? p.mounting.holes : [];
+    openings.forEach((h, i) => {
+      const sinkMm = "countersink" in h ? ((h as ScrewHole).countersink?.diameterMm ?? 0) : 0;
+      const needed = wasm.CrossSection.circle(Math.max(h.diameterMm, sinkMm) / 2 + 1, 48).translate([h.xMm, h.yMm]);
+      if (needed.subtract(outlineSection).area() < 0.05) return;
+      issues.push({
+        code: "LABEL.HOLE_EDGE_TOO_CLOSE",
+        severity: "blocker",
+        fieldPaths: [`/parameters/mounting/${path}/${i}`],
+        messageKey: "errors.label.holeEdge",
+        suggestedAction: "Das Loch oder die Magnettasche liegt am Rand oder neben dem Schild. Rundherum muss mindestens 1 mm Material stehen bleiben.",
+      });
+    });
+  }
+
   if (!outlineSection || outlineSection.isEmpty() || issues.some((i) => i.severity === "blocker")) {
     if (outlineSection) outlineSection.delete();
     return makeFailureResult({ svgImportReports, qrChecks, resolvedTextBlocks });
@@ -341,16 +361,30 @@ function buildLabelsGeometrySync(
 
   // 2. Build all 2D content CrossSections (textBlocks, logoBlocks, qrBlocks, border)
   let contentSections: any[] = [];
+  const shapeSections: Array<{ section: any; path: string }> = [];
   // Cuts a shape or text out of everything placed before it
   const knockOut = (section: any) => {
     if (contentSections.length > 0) contentSections = [wasm.CrossSection.union(contentSections).subtract(section)];
+    // What has been cut away cannot lie on a QR code or a hole any more
+    for (const shape of shapeSections) shape.section = shape.section.subtract(section);
   };
-  const shapeSections: Array<{ section: any; path: string }> = [];
   const qrRects: Array<{ id: string; frame: { xMm: number; yMm: number; widthMm: number; heightMm: number }; path: string }> = [];
   const nonQrRects: Array<{ frame: { xMm: number; yMm: number; widthMm: number; heightMm: number }; path: string }> = [];
 
+  const shapeLoops = (p.shapeBlocks ?? []).map((sb) => placeInFrame(sb.loops.map((points) => drawingOutline({ points, smooth: sb.smooth })), sb.frame));
+  if (outlinesTooTangled(shapeLoops.flat())) {
+    issues.push({
+      code: "LABEL.SHAPES_TOO_INTRICATE",
+      severity: "blocker",
+      fieldPaths: ["/parameters/shapeBlocks"],
+      messageKey: "Die Formen auf dem Schild haben zusammen zu viele Ecken oder Überschneidungen.",
+      suggestedAction: "Lösche einige Formen oder verwende einfachere.",
+    });
+    outlineSection.delete();
+    return makeFailureResult({ svgImportReports, qrChecks, resolvedTextBlocks });
+  }
   for (const [i, sb] of (p.shapeBlocks ?? []).entries()) {
-    const loops = placeInFrame(sb.loops.map((points) => drawingOutline({ points, smooth: sb.smooth })), sb.frame);
+    const loops = shapeLoops[i]!;
     noteDesignItem(sb.id, sb.frame, loops);
     const section = loops.length > 1 ? wasm.CrossSection.evenOdd(loops) : wasm.CrossSection.nonZero(loops);
     if (section.isEmpty()) continue;

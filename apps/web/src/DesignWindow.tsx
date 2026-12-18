@@ -6,6 +6,7 @@ import { DEFAULT_FONT_ID, FontPicker } from "./FontPicker.js";
 import { HistoryButtons, isTyping, useHistoryControls } from "./history.js";
 import {
   alignFrames,
+  arrangeUnits,
   boundsOf,
   circlePattern,
   distributeFrames,
@@ -20,6 +21,7 @@ import {
   snapBounds,
   strokeOutline,
   turnAround,
+  unitOf,
   type AlignTo,
   type Bounds,
   type DesignAdapter,
@@ -112,11 +114,13 @@ export function Num({ label, unit = "", value, min, max, step, integer = false, 
 }) {
   const shown = formatNumberInput(Math.round(value * 100) / 100);
   const [text, setText] = React.useState(shown);
-  React.useEffect(() => setText(shown), [shown]);
+  const [applied, setApplied] = React.useState(0);
+  // Also after a value that was not taken over as it was, for example because the sheet ends there
+  React.useEffect(() => setText(shown), [shown, applied]);
   const apply = (next: number) => {
     const v = clampNumber(integer ? Math.round(next) : Math.round(next * 100) / 100, min, max);
     setText(formatNumberInput(v));
-    if (formatNumberInput(v) !== shown) onValue(v);
+    if (formatNumberInput(v) !== shown) { onValue(v); setApplied((n) => n + 1); }
   };
   const entered = () => {
     const state = evaluateNumberInput(text);
@@ -213,7 +217,7 @@ export function DesignWindow<V>({
   /** Content of a single text or QR code. */
   elementPanel: (element: DesignElement) => React.ReactNode;
 }) {
-  const history = useHistoryControls();
+  const outerHistory = useHistoryControls();
   const [tool, setTool] = React.useState<Tool>("select");
   const [selection, setSelection] = React.useState<string[]>([]);
   const [point, setPoint] = React.useState<{ loop: number; point: number } | null>(null);
@@ -260,20 +264,34 @@ export function DesignWindow<V>({
   // The newest value: an answer from the server must build on it, not on the one from when the request was sent
   const latest = React.useRef(value);
   latest.current = value;
+  const publish = React.useRef(onChange);
+  publish.current = onChange;
+  // An answer that arrives after the window was closed would bring back the design from before that
+  const closed = React.useRef(false);
+  React.useEffect(() => { closed.current = false; return () => { closed.current = true; }; }, []);
   const commit = (next: V, sameStep = false) => {
-    if (!sameStep) history?.separate();
-    latest.current = next;
+    if (closed.current) return;
     setMessage("");
-    onChange(next);
+    if (JSON.stringify(next) === JSON.stringify(latest.current)) return;
+    if (!sameStep) outerHistory?.separate();
+    latest.current = next;
+    publish.current(next);
   };
 
   // Pointer events can follow each other faster than the page is drawn, so the drag lives outside of React's state
   const drag = React.useRef<Drag | null>(null);
+  /** The finger or mouse that drags; others are ignored meanwhile. */
+  const dragPointer = React.useRef<number | null>(null);
   const live = React.useRef<Live>({});
   const [, redraw] = React.useReducer((n: number) => n + 1, 0);
 
   const elements = React.useMemo(() => adapter.elements(value), [adapter, value]);
   const byId = React.useMemo(() => new Map(elements.map((e) => [e.id, e])), [elements]);
+  // Undo and redo can take selected elements away. They must not be selected again when their name is given to another one
+  React.useEffect(() => {
+    setSelection((list) => (list.every((id) => byId.has(id)) ? list : list.filter((id) => byId.has(id))));
+    setPoint((p) => (p && single?.points?.[p.loop]?.[p.point] ? p : null));
+  }, [byId]);
   const chosen = selection.flatMap((id) => byId.get(id) ?? []);
   const ids = chosen.map((e) => e.id);
   const single = chosen.length === 1 ? chosen[0]! : null;
@@ -311,9 +329,12 @@ export function DesignWindow<V>({
     const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(svgRef.current!.getScreenCTM()!.inverse());
     return [p.x, -p.y];
   };
+  const otherFinger = (e: React.PointerEvent) => drag.current !== null && dragPointer.current !== e.pointerId;
   const begin = (e: React.PointerEvent, next: Drag) => {
     e.stopPropagation();
     e.preventDefault();
+    if (otherFinger(e)) return;
+    dragPointer.current = e.pointerId;
     svgRef.current?.setPointerCapture(e.pointerId);
     svgRef.current?.focus({ preventScroll: true });
     drag.current = next;
@@ -338,7 +359,7 @@ export function DesignWindow<V>({
 
   const onElementDown = (e: React.PointerEvent, element: DesignElement) => {
     if (tool !== "select" && tool !== "points") return;
-    if (e.button !== 0) return;
+    if (e.button !== 0 || otherFinger(e)) return;
     const whole = withGroups([element.id]);
     let list = selection;
     const adding = e.shiftKey || (several && tool === "select");
@@ -358,6 +379,7 @@ export function DesignWindow<V>({
   };
 
   const onSheetDown = (e: React.PointerEvent) => {
+    if (otherFinger(e)) return;
     if (e.button === 1 || tool === "hand") { begin(e, { mode: "pan", from: [e.clientX, e.clientY], centre }); return; }
     if (e.button !== 0) return;
     const at = toSheet(e);
@@ -379,6 +401,7 @@ export function DesignWindow<V>({
   };
 
   const onMove = (e: React.PointerEvent) => {
+    if (otherFinger(e)) return;
     const d = drag.current;
     if (!d) {
       if (tool === "polygon" && corners.length) setCursor(snapPoint(toSheet(e), e.altKey));
@@ -463,7 +486,8 @@ export function DesignWindow<V>({
     redraw();
   };
 
-  const onEnd = () => {
+  const onEnd = (e: React.PointerEvent) => {
+    if (otherFinger(e)) return;
     const d = drag.current;
     const { frames } = live.current;
     cancelDrag();
@@ -602,19 +626,11 @@ export function DesignWindow<V>({
   const rotateBy = (angle: number) => { if (chosenBox) commit(adapter.setFrames(value, turned(framesOf(ids), boxCentre(chosenBox), angle))); };
   const nudge = (dx: number, dy: number) => commit(adapter.setFrames(value, new Map([...framesOf(ids)].map(([id, f]) => [id, { ...f, x: f.x + dx, y: f.y + dy }]))), true);
   /** Groups move as one piece when they are aligned. */
+  const units = new Set(chosen.map(unitOf)).size;
   const align = (to: AlignTo) => {
-    if (!chosenBox) return;
-    const units = [...new Set(chosen.map((e) => (e.group !== undefined ? `g${e.group}` : e.id)))];
-    const boxes = new Map(units.map((u) => {
-      const b = frameBounds(chosen.filter((e) => (e.group !== undefined ? `g${e.group}` : e.id) === u).map((e) => e.frame));
-      return [u, { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, width: b.x1 - b.x0, height: b.y1 - b.y0, rotation: 0 } as Frame] as const;
-    }));
-    const moved = alignFrames(boxes, to, units.length > 1 ? chosenBox : bounds);
-    commit(adapter.setFrames(value, new Map(chosen.map((e) => {
-      const u = e.group !== undefined ? `g${e.group}` : e.id;
-      return [e.id, { ...e.frame, x: e.frame.x + moved.get(u)!.x - boxes.get(u)!.x, y: e.frame.y + moved.get(u)!.y - boxes.get(u)!.y }];
-    }))));
+    if (chosenBox) commit(adapter.setFrames(value, arrangeUnits(chosen, (boxes) => alignFrames(boxes, to, units > 1 ? chosenBox : bounds))));
   };
+  const distribute = (axis: "x" | "y") => commit(adapter.setFrames(value, arrangeUnits(chosen, (boxes) => distributeFrames(boxes, axis))));
   const setFrame = (changes: Partial<Frame>) => { if (single) commit(adapter.setFrames(value, new Map([[single.id, { ...single.frame, ...changes }]]), { scaleText: false })); };
   const combine = (operation: Operation) =>
     request(async () => {
@@ -626,7 +642,7 @@ export function DesignWindow<V>({
         body: JSON.stringify({ operation, shapes: layered.map((e) => e.loops), amount }),
       });
       // Positions in the answer belong to the design it was asked for
-      if (latest.current !== before) return;
+      if (latest.current !== before || closed.current) return;
       if (!shapes.length) { setMessage(operation === "round" || operation === "outline" ? "Das Maß ist für diese Form zu groß. Wähle ein kleineres." : "Dabei bliebe nichts übrig."); return; }
       const made = adapter.replace(before, layered.map((e) => e.id), shapes, layered.length === 1 ? layered[0]!.label.slice(0, 40) : "Verbundene Form");
       if (!made) { setMessage("Das Ergebnis hat zu viele Teile."); return; }
@@ -686,9 +702,22 @@ export function DesignWindow<V>({
   };
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => keys.current(e);
+    // Undoing in the middle of a drag would change the design under the pointer. The editor behind skips handled keys
+    const whileDragging = (e: KeyboardEvent) => {
+      if (drag.current && (e.ctrlKey || e.metaKey) && ["z", "y"].includes(e.key.toLowerCase())) e.preventDefault();
+    };
+    window.addEventListener("keydown", whileDragging, true);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", whileDragging, true);
+      window.removeEventListener("keydown", onKey);
+    };
   }, []);
+  const history = outerHistory && {
+    ...outerHistory,
+    undo: () => { if (!drag.current) outerHistory.undo(); },
+    redo: () => { if (!drag.current) outerHistory.redo(); },
+  };
   /** Esc first leaves what is being done, then the tool, then the selection, and only then the window. */
   const escape = () => {
     if (drag.current) cancelDrag();
@@ -772,7 +801,8 @@ export function DesignWindow<V>({
             onPointerDown={onSheetDown}
             onPointerMove={onMove}
             onPointerUp={onEnd}
-            onPointerCancel={cancelDrag}
+            onPointerCancel={(e) => { if (!otherFinger(e)) cancelDrag(); }}
+            onLostPointerCapture={(e) => { if (drag.current && !otherFinger(e)) cancelDrag(); }}
             onDoubleClick={() => {
               if (tool === "polygon") finishPolygon(corners);
               else if (single?.points && tool === "select") setTool("points");
@@ -957,10 +987,10 @@ export function DesignWindow<V>({
               <div className="fnx-design-row">
                 {ALIGN.map((a) => <button key={a.to} type="button" className="fnx-design-tool" aria-label={a.label} title={a.label} onClick={() => align(a.to)}><ToolIcon d={a.icon} /></button>)}
               </div>
-              {chosen.length > 2 && (
+              {units > 2 && (
                 <div className="fnx-design-row">
-                  <Button size="sm" onClick={() => commit(adapter.setFrames(value, distributeFrames(framesOf(ids), "x")))}>Abstände ↔ gleich</Button>
-                  <Button size="sm" onClick={() => commit(adapter.setFrames(value, distributeFrames(framesOf(ids), "y")))}>Abstände ↕ gleich</Button>
+                  <Button size="sm" onClick={() => distribute("x")}>Abstände ↔ gleich</Button>
+                  <Button size="sm" onClick={() => distribute("y")}>Abstände ↕ gleich</Button>
                 </div>
               )}
               <div className="fnx-design-row">
@@ -971,12 +1001,7 @@ export function DesignWindow<V>({
               </div>
               <details>
                 <summary>Reihenfolge</summary>
-                <div className="fnx-design-row">{ORDER.map(([id, label]) => <Button key={id} size="sm" onClick={() => {
-                  const next = adapter.order(value, ids, id);
-                  commit(next);
-                  // Places in the list may serve as names, so the moved elements are found again by what they look like
-                  setSelection(matchMoved(adapter.elements(next), chosen));
-                }}>{label}</Button>)}</div>
+                <div className="fnx-design-row">{ORDER.map(([id, label]) => <Button key={id} size="sm" onClick={() => commit(adapter.order(value, ids, id))}>{label}</Button>)}</div>
               </details>
               <details open={chosen.length > 1}>
                 <summary>Formen verbinden</summary>
@@ -1039,15 +1064,3 @@ const fromBox = (b: Bounds): Frame => ({ x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) 
 const corner4 = (f: Frame): Point[] =>
   ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as const).map(([sx, sy]) => turnAround([f.x + (sx * f.width) / 2, f.y + (sy * f.height) / 2], [f.x, f.y], f.rotation));
 const withOriginals = <V,>(made: { value: V; ids: string[] }, ids: string[]) => (made.ids.length ? { value: made.value, ids: [...ids, ...made.ids] } : made);
-
-/** The elements that look and lie like the given ones. */
-function matchMoved(elements: DesignElement[], chosen: DesignElement[]): string[] {
-  const key = (e: DesignElement) => JSON.stringify([e.kind, e.label, e.tone, e.frame, e.group]);
-  const wanted = chosen.map(key);
-  const out: string[] = [];
-  for (const e of elements) {
-    const i = wanted.indexOf(key(e));
-    if (i >= 0) { wanted.splice(i, 1); out.push(e.id); }
-  }
-  return out;
-}

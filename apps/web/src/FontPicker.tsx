@@ -13,15 +13,18 @@ export interface FontChoice {
 
 let loading: Promise<FontChoice[]> | null = null;
 
-export function useFonts(): FontChoice[] {
+function useFonts(): { fonts: FontChoice[]; failed: boolean; retry: () => void } {
   const [fonts, setFonts] = React.useState<FontChoice[]>([]);
+  const [failed, setFailed] = React.useState(false);
+  const [attempt, setAttempt] = React.useState(0);
   React.useEffect(() => {
     let gone = false;
+    setFailed(false);
     loading ??= apiRequest<{ items: FontChoice[] }>("/public/fonts").then((r) => r.items ?? []);
-    loading.then((items) => { if (!gone) setFonts(items); }).catch(() => { loading = null; });
+    loading.then((items) => { if (!gone) setFonts(items); }).catch(() => { loading = null; if (!gone) setFailed(true); });
     return () => { gone = true; };
-  }, []);
-  return fonts;
+  }, [attempt]);
+  return { fonts, failed, retry: () => setAttempt((n) => n + 1) };
 }
 
 function FontSample({ font, height }: { font: FontChoice; height: number }) {
@@ -34,15 +37,15 @@ function FontSample({ font, height }: { font: FontChoice; height: number }) {
 
 /** Opens a list of all fonts, each shown in its own letters. */
 export function FontPicker({ id, label = "Schrift", value, onChange }: { id: string; label?: string; value: string | undefined; onChange: (fontId: string) => void }) {
-  const fonts = useFonts();
+  const { fonts, failed, retry } = useFonts();
   const [open, setOpen] = React.useState(false);
   const current = fonts.find((f) => f.fontAssetId === value) ?? fonts.find((f) => f.fontAssetId === DEFAULT_FONT_ID);
   const categories = [...new Set(fonts.map((f) => f.category))];
   return (
     <div className="fnx-field">
       <span className="fnx-field-caption" id={`${id}-label`}>{label}</span>
-      <button type="button" id={id} className="fnx-font-current" aria-expanded={open} aria-labelledby={`${id}-label ${id}`} disabled={!current} onClick={() => setOpen(!open)}>
-        {current ? <><FontSample font={current} height={20} /><small>{current.label}</small></> : <small>Schriften werden geladen …</small>}
+      <button type="button" id={id} className="fnx-font-current" aria-expanded={open} aria-labelledby={`${id}-label ${id}`} disabled={!current && !failed} onClick={() => (current ? setOpen(!open) : retry())}>
+        {current ? <><FontSample font={current} height={20} /><small>{current.label}</small></> : <small>{failed ? "Schriften nicht geladen. Noch einmal versuchen" : "Schriften werden geladen …"}</small>}
       </button>
       {open && (
         <div className="fnx-font-list" role="group" aria-labelledby={`${id}-label`}>

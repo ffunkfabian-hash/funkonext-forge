@@ -56,19 +56,43 @@ export type ColorPlan =
   /** Colours share layers. `apart` means every part has a single colour and stands by itself. */
   | { kind: "mixed"; apart: boolean };
 
+/** Heights at which a part has material. Plates of one colour with gaps in between are a single part in the file. */
+function occupiedHeights({ mesh, boundsMm }: Part): Array<[from: number, to: number]> {
+  if (!mesh || mesh.indices.length === 0) return [[boundsMm.min[2], boundsMm.max[2]]];
+  const { positions: v, indices } = mesh;
+  const spans: Array<[number, number]> = [];
+  for (let i = 0; i + 2 < indices.length; i += 3) {
+    const [a, b, c] = [v[indices[i]! * 3 + 2]!, v[indices[i + 1]! * 3 + 2]!, v[indices[i + 2]! * 3 + 2]!];
+    spans.push([Math.min(a, b, c), Math.max(a, b, c)]);
+  }
+  // Every height with material is crossed by the side walls of a closed body
+  spans.sort((a, b) => a[0] - b[0]);
+  const out: Array<[number, number]> = [];
+  for (const [from, to] of spans) {
+    const last = out[out.length - 1];
+    if (last && from <= last[1] + 0.01) last[1] = Math.max(last[1], to);
+    else out.push([from, to]);
+  }
+  return out.filter(([from, to]) => to - from > 0.01);
+}
+
 /** Finds out whether a multi-coloured model can be printed by changing the filament in between. */
 export function planColors(parts: readonly Part[]): ColorPlan {
   const items = printed(parts);
+  const layers = items.map((p) => ({ color: colorOf(p), heights: occupiedHeights(p) }));
   if (new Set(items.map(colorOf)).size < 2) return { kind: "single" };
-  const levels = [...new Set(items.flatMap((p) => [p.boundsMm.min[2], p.boundsMm.max[2]]))].sort((a, b) => a - b);
+  const levels = [...new Set(layers.flatMap((l) => l.heights.flat()))].sort((a, b) => a - b);
   const sequence: Array<{ from: number; color: string }> = [];
   let mixed = false;
   for (let i = 0; i + 1 < levels.length; i++) {
     const [from, to] = [levels[i]!, levels[i + 1]!];
-    if (to - from <= TOLERANCE_MM && i + 2 < levels.length) continue;
     const z = (from + to) / 2;
-    const colors = [...new Set(items.filter((p) => p.boundsMm.min[2] < z && p.boundsMm.max[2] > z).map(colorOf))];
-    if (colors.length > 1) { mixed = true; break; }
+    const colors = [...new Set(layers.filter((l) => l.heights.some(([lo, hi]) => lo < z && hi > z)).map((l) => l.color))];
+    if (colors.length > 1) {
+      if (i > 0 && i + 2 < levels.length && to - from <= TOLERANCE_MM) continue;
+      mixed = true;
+      break;
+    }
     const color = colors[0];
     if (color && sequence[sequence.length - 1]?.color !== color) sequence.push({ from, color });
   }

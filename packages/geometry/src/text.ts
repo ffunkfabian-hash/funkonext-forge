@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import opentype, { type Font } from "opentype.js";
-import type { StructuredIssue } from "@funkonext/contracts";
+import { computeInputDigest, type StructuredIssue } from "@funkonext/contracts";
 import { DEFAULT_FONT_ID, fontForCharacter, resolveCuratedFont, type LoadedFont } from "./fonts.js";
 import { mergeOverlappingOutlines, type ManifoldWasm } from "./kernel.js";
 
@@ -40,12 +40,19 @@ export function getBundledDefaultFont(): { font: Font; info: BundledFontInfo } {
 
 let chosenFontId: string | null = null;
 
-/** Sets all texts of one synchronous build in the given catalogue font. Unknown or missing ids keep the default font. */
-export function withTextFont<T>(fontId: unknown, build: () => T): T {
+/**
+ * Sets all texts of one synchronous build in the given catalogue font. Unknown or missing ids keep the default font.
+ * The font changes the model but is no parameter of the modules, so it enters the digest here.
+ */
+export function withTextFont<T extends { inputDigest: string }>(fontId: unknown, build: () => T): T {
   const outer = chosenFontId;
   chosenFontId = typeof fontId === "string" ? fontId : null;
   try {
-    return build();
+    const result = build();
+    const used = chosenFontId ? resolveCuratedFont(chosenFontId)?.meta.fontAssetId : undefined;
+    return used && used !== DEFAULT_FONT_ID
+      ? { ...result, inputDigest: computeInputDigest({ inputDigest: result.inputDigest, textFontId: used }) }
+      : result;
   } finally {
     chosenFontId = outer;
   }

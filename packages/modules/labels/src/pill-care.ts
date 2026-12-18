@@ -110,10 +110,12 @@ export function buildPillBox(wasm: any, p: OrganizerParameters, issues: Structur
     let body = roundedRect(CrossSection, width, depth, 3).extrude(height).translate([0, depth / 2, 0]);
     const cuts: any[] = [];
     const bumps: any[] = [];
+    // The lid has to rise over the bump until its sides touch the leaning walls, which depends on the play
+    const bumpHeight = Math.min(0.35, fit * (LID / LIP) * 0.95);
     for (let c = 0; c < columns; c++) {
       const x = (c - (columns - 1) / 2) * (cell + WALL);
       cuts.push(alongY(trapezoid(cell / 2, lidZ, height + 0.01, LIP), -1, channelEnd).translate([x, 0, 0]));
-      bumps.push(bump(0.8, 0.35, cell * 0.5, 2.2, lidZ - 0.01).translate([x, 0, 0]));
+      bumps.push(bump(0.8, bumpHeight, cell * 0.5, 2.2, lidZ - 0.01).translate([x, 0, 0]));
       for (let k = 0; k < rows; k++) {
         // Sloped lower edges, so the last pill can be picked up with a fingertip
         const slope = Math.min(3.5, p.pillDepthMm * 0.35);

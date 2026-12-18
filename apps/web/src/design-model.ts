@@ -5,6 +5,7 @@ import {
   MAX_DRAWING_TOTAL_POINTS,
   drawingLoops,
   drawingOutline,
+  nameDrawingAreas,
   normalizeDrawing,
   simplifyStroke,
   type DrawingArea,
@@ -185,6 +186,19 @@ export function distributeFrames(frames: ReadonlyMap<string, Frame>, axis: "x" |
   return out;
 }
 
+/** Moves elements with one of the functions above. A group counts as one piece and keeps its inner arrangement. */
+export function arrangeUnits(elements: ReadonlyArray<Pick<DesignElement, "id" | "frame" | "group">>, arrange: (boxes: ReadonlyMap<string, Frame>) => ReadonlyMap<string, Frame>): Map<string, Frame> {
+  const units = new Map<string, Frame[]>();
+  for (const e of elements) units.set(unitOf(e), [...(units.get(unitOf(e)) ?? []), e.frame]);
+  const boxes = new Map([...units].map(([unit, frames]) => [unit, boxFrame(frameBounds(frames))] as const));
+  const moved = arrange(boxes);
+  return new Map(elements.map((e) => {
+    const [from, to] = [boxes.get(unitOf(e))!, moved.get(unitOf(e))!];
+    return [e.id, { ...e.frame, x: e.frame.x + to.x - from.x, y: e.frame.y + to.y - from.y }];
+  }));
+}
+export const unitOf = (e: Pick<DesignElement, "id" | "group">) => (e.group !== undefined ? `g${e.group}` : e.id);
+
 /** Placements of the copies in rows and columns, without the original. */
 export const gridPattern = (columns: number, rows: number, dx: number, dy: number): Array<(f: Frame) => Frame> =>
   Array.from({ length: columns * rows - 1 }, (_, k) => {
@@ -282,28 +296,46 @@ function moveInList<T>(list: T[], chosen: ReadonlySet<T>, step: OrderStep): T[] 
 
 /* ---- Game drawings: everything is a list of areas on a sheet of 100 × 100 units ---- */
 
-const areaIndex = (id: string) => Number(id.slice(1));
-const indexSet = (ids: readonly string[]) => new Set(ids.map(areaIndex));
+type NamedArea = DrawingArea & { id: string };
+const named = (value: GameDrawing): Omit<GameDrawing, "areas"> & { areas: NamedArea[] } => ({ ...value, areas: nameDrawingAreas(value.areas) });
 const limit = (v: number) => Math.round(Math.min(100, Math.max(0, v)) * 10) / 10;
 
-/** Keeps an area on the sheet: shifted inwards, and made smaller if it is larger than the sheet. */
-function keepOnSheet(loops: Point[][]): Point[][] {
-  const b = boundsOf(loops);
+/** Keeps parts on the sheet as one piece: shifted inwards together, and made smaller if they are larger than the sheet. */
+function keepOnSheet(parts: Point[][][]): Point[][][] {
+  const b = boundsOf(parts.flat());
   const k = Math.min(1, 100 / Math.max(1e-6, b.x1 - b.x0), 100 / Math.max(1e-6, b.y1 - b.y0));
   const [cx, cy] = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
   const [hw, hh] = [((b.x1 - b.x0) * k) / 2, ((b.y1 - b.y0) * k) / 2];
   const [tx, ty] = [Math.min(100 - hw, Math.max(hw, cx)), Math.min(100 - hh, Math.max(hh, cy))];
-  return loops.map((l) => l.map(([x, y]): Point => [limit(tx + (x - cx) * k), limit(ty + (y - cy) * k)]));
+  return parts.map((loops) => loops.map((l) => l.map(([x, y]): Point => [tx + (x - cx) * k, ty + (y - cy) * k])));
+}
+
+/** Frames after a side or corner was dragged beyond the sheet: the dragged side stops at the edge, the opposite one stays. */
+function stopAtEdge(from: Frame[], to: Frame[]): Frame[] {
+  const [a, b] = [frameBounds(from), frameBounds(to)];
+  const share = (lo: "x0" | "y0", hi: "x1" | "y1") => {
+    let t = 1;
+    if (b[lo] < 0 && b[lo] < a[lo]) t = Math.min(t, Math.max(0, a[lo]) / (a[lo] - b[lo]));
+    if (b[hi] > 100 && b[hi] > a[hi]) t = Math.min(t, Math.max(0, 100 - a[hi]) / (b[hi] - a[hi]));
+    return t;
+  };
+  let [tx, ty] = [share("x0", "x1"), share("y0", "y1")];
+  const [kx, ky] = [(b.x1 - b.x0) / Math.max(1e-6, a.x1 - a.x0), (b.y1 - b.y0) / Math.max(1e-6, a.y1 - a.y0)];
+  // Scaled evenly it stays even
+  if (Math.abs(kx - ky) < 0.01 * kx) tx = ty = Math.min(tx, ty);
+  const mix = (p: number, q: number, t: number) => p + (q - p) * t;
+  return to.map((f, i) => {
+    const o = from[i]!;
+    return { x: mix(o.x, f.x, tx), y: mix(o.y, f.y, ty), width: mix(o.width, f.width, tx), height: mix(o.height, f.height, ty), rotation: 0 };
+  });
 }
 
 /** An area from outlines on the sheet; points that lie too close together are dropped if there are too many. */
 function areaFrom(loops: Point[][], rest: Omit<DrawingArea, "points" | "loops">): DrawingArea | null {
-  const [points, ...more] = keepOnSheet(
-    loops.filter((l) => l.length >= 3).slice(0, MAX_DRAWING_LOOPS).map((l) => {
-      const step = Math.ceil(l.length / MAX_DRAWING_POINTS);
-      return step > 1 ? l.filter((_, i) => i % step === 0) : l;
-    })
-  );
+  const [points, ...more] = loops.filter((l) => l.length >= 3).slice(0, MAX_DRAWING_LOOPS).map((l) => {
+    const step = Math.ceil(l.length / MAX_DRAWING_POINTS);
+    return (step > 1 ? l.filter((_, i) => i % step === 0) : l).map(([x, y]): Point => [limit(x), limit(y)]);
+  });
   return points ? { ...rest, points, ...(more.length ? { loops: more } : {}) } : null;
 }
 const controlLoops = (a: DrawingArea): Point[][] => [a.points, ...(a.loops ?? [])];
@@ -314,7 +346,20 @@ const fits = (areas: DrawingArea[]) => areas.length <= MAX_DRAWING_AREAS && poin
 export function drawingAdapter(figure: boolean): DesignAdapter<GameDrawing> {
   const kindOf = (tone: string): DrawingAreaKind => (tone === "hole" || (tone === "accent" && figure) ? tone : "fill");
   const frameOf = (a: DrawingArea): Frame => boxFrame(boundsOf(drawingLoops(a)));
-  const withAreas = (value: GameDrawing, change: (a: DrawingArea, i: number) => DrawingArea): GameDrawing => ({ ...value, areas: value.areas.map(change) });
+  const withAreas = (value: GameDrawing, change: (a: NamedArea) => DrawingArea): GameDrawing => ({ ...value, areas: named(value).areas.map(change) });
+  /** Puts new outlines into several parts, which stay on the sheet as one piece. */
+  const reshape = (value: GameDrawing, change: (a: NamedArea) => Point[][] | null): GameDrawing => {
+    const { areas } = named(value);
+    const changed = areas.flatMap((a) => { const loops = change(a); return loops ? [{ id: a.id, loops }] : []; });
+    const kept = keepOnSheet(changed.map((c) => c.loops));
+    const byId = new Map(changed.map((c, i) => [c.id, kept[i]!]));
+    return { ...value, areas: areas.map((a) => (byId.has(a.id) ? areaFrom(byId.get(a.id)!, withoutLoops(a)) ?? a : a)) };
+  };
+  const add = (value: GameDrawing, loops: Point[][], rest: Omit<DrawingArea, "points" | "loops">) => {
+    const made = areaFrom(keepOnSheet([loops])[0]!, rest);
+    const areas = nameDrawingAreas(made ? [...value.areas, made] : []);
+    return made && fits(areas) ? { value: { ...value, areas }, id: areas[areas.length - 1]!.id } : null;
+  };
 
   return {
     tones: figure
@@ -322,8 +367,8 @@ export function drawingAdapter(figure: boolean): DesignAdapter<GameDrawing> {
       : [{ id: "fill", label: "Gedruckt" }, { id: "hole", label: "Ausgespart" }],
     maxElements: MAX_DRAWING_AREAS,
     elements: (value) =>
-      value.areas.map((a, i) => ({
-        id: `a${i}`,
+      named(value).areas.map((a, i) => ({
+        id: a.id,
         kind: a.text ? "text" : "shape",
         label: a.text ? `„${a.text.value}“` : (a.name ?? `Teil ${i + 1}`),
         frame: frameOf(a),
@@ -333,94 +378,88 @@ export function drawingAdapter(figure: boolean): DesignAdapter<GameDrawing> {
         ...(a.group !== undefined ? { group: a.group } : {}),
         ...(a.text ? { text: a.text } : { points: controlLoops(a), smooth: a.smooth }),
       })),
-    setFrames: (value, frames) =>
-      withAreas(value, (a, i) => {
-        const to = frames.get(`a${i}`);
-        if (!to) return a;
-        const { points: _p, loops: _l, ...rest } = a;
-        return areaFrom(mapLoops(controlLoops(a), frameOf(a), to), rest) ?? a;
-      }),
+    setFrames: (value, frames) => {
+      const ids = named(value).areas.flatMap((a) => (frames.has(a.id) ? [a] : []));
+      const [from, to] = [ids.map(frameOf), ids.map((a) => frames.get(a.id)!)];
+      // Only dragging a side or corner changes the size and moves the centre at once
+      const dragged = to.length > 0 && to.every((f) => f.rotation === 0) && sizeChanged(from, to) && !sameCentre(from, to);
+      const target = new Map((dragged ? stopAtEdge(from, to) : to).map((f, i) => [ids[i]!.id, f]));
+      return reshape(value, (a) => (target.has(a.id) ? mapLoops(controlLoops(a), frameOf(a), target.get(a.id)!) : null));
+    },
     copy: (value, source, ids, placements) => {
       const groups = new Map<string, number>();
       let nextGroup = Math.max(0, ...value.areas.map((a) => a.group ?? 0)) + 1;
-      const added = placements.flatMap((place, n) =>
-        ids.flatMap((id) => {
-          const a = source.areas[areaIndex(id)];
-          if (!a) return [];
-          const { points: _p, loops: _l, group, ...rest } = a;
+      const originals = named(source).areas.filter((a) => ids.includes(a.id));
+      const added = placements.flatMap((place, n) => {
+        const placed = keepOnSheet(originals.map((a) => mapLoops(controlLoops(a), frameOf(a), place(frameOf(a)))));
+        return originals.flatMap((a, i) => {
+          const { id: _i, group, ...rest } = withoutLoops(a);
           if (group !== undefined && !groups.has(`${n}/${group}`)) groups.set(`${n}/${group}`, nextGroup++);
-          const from = frameOf(a);
-          const made = areaFrom(mapLoops(controlLoops(a), from, place(from)), { ...rest, ...(group !== undefined ? { group: groups.get(`${n}/${group}`)! } : {}) });
-          return made ? [made] : [];
-        })
-      );
-      const areas = [...value.areas, ...added];
-      return fits(areas) ? { value: { ...value, areas }, ids: added.map((_, i) => `a${value.areas.length + i}`) } : { value, ids: [] };
+          return areaFrom(placed[i]!, { ...rest, ...(group !== undefined ? { group: groups.get(`${n}/${group}`)! } : {}) }) ?? [];
+        });
+      });
+      const areas = nameDrawingAreas([...value.areas, ...added]);
+      return fits(areas) ? { value: { ...value, areas }, ids: areas.slice(value.areas.length).map((a) => a.id) } : { value, ids: [] };
     },
-    remove: (value, ids) => {
-      const gone = indexSet(ids);
-      return { ...value, areas: value.areas.filter((_, i) => !gone.has(i)) };
-    },
-    addShape: (value, shape, frame, tone = "fill") => {
-      const made = areaFrom(placeShape(shape.loops, frame), { kind: kindOf(tone), smooth: shape.smooth === true, name: shape.name });
-      const areas = made ? [...value.areas, made] : [];
-      return made && fits(areas) ? { value: { ...value, areas }, id: `a${value.areas.length}` } : null;
-    },
-    addText: (value, text, fontId, outline, frame) => {
-      const made = areaFrom(placeShape(outline.loops, frame), { kind: "fill", smooth: false, text: { value: text, fontId } });
-      const areas = made ? [...value.areas, made] : [];
-      return made && fits(areas) ? { value: { ...value, areas }, id: `a${value.areas.length}` } : null;
-    },
-    setTone: (value, ids, tone) => {
-      const set = indexSet(ids);
-      return withAreas(value, (a, i) => (set.has(i) ? { ...a, kind: kindOf(tone) } : a));
-    },
-    setGroup: (value, ids, group) => {
-      const set = indexSet(ids);
-      return withAreas(value, (a, i) => {
-        if (!set.has(i)) return a;
+    remove: (value, ids) => ({ ...value, areas: named(value).areas.filter((a) => !ids.includes(a.id)) }),
+    addShape: (value, shape, frame, tone = "fill") => add(value, placeShape(shape.loops, frame), { kind: kindOf(tone), smooth: shape.smooth === true, name: shape.name }),
+    addText: (value, text, fontId, outline, frame) => add(value, placeShape(outline.loops, frame), { kind: "fill", smooth: false, text: { value: text, fontId } }),
+    setTone: (value, ids, tone) => withAreas(value, (a) => (ids.includes(a.id) ? { ...a, kind: kindOf(tone) } : a)),
+    setGroup: (value, ids, group) =>
+      withAreas(value, (a) => {
+        if (!ids.includes(a.id)) return a;
         const { group: _g, ...rest } = a;
         return group === null ? rest : { ...rest, group };
-      });
+      }),
+    order: (value, ids, step) => {
+      const { areas } = named(value);
+      return { ...value, areas: moveInList(areas, new Set(areas.filter((a) => ids.includes(a.id))), step) };
     },
-    order: (value, ids, step) => ({ ...value, areas: moveInList(value.areas, new Set(ids.map((id) => value.areas[areaIndex(id)]!)), step) }),
-    flip: (value, ids, axis, [cx, cy]) => {
-      const set = indexSet(ids);
-      return withAreas(value, (a, i) => {
-        if (!set.has(i)) return a;
-        const { points: _p, loops: _l, ...rest } = a;
-        return areaFrom(controlLoops(a).map((l) => l.map(([x, y]): Point => (axis === "x" ? [2 * cx - x, y] : [x, 2 * cy - y]))), rest) ?? a;
-      });
-    },
+    flip: (value, ids, axis, [cx, cy]) =>
+      reshape(value, (a) => (ids.includes(a.id) ? controlLoops(a).map((l) => l.map(([x, y]): Point => (axis === "x" ? [2 * cx - x, y] : [x, 2 * cy - y]))) : null)),
     setPoints: (value, id, loops, smooth) =>
-      withAreas(value, (a, i) => {
-        if (i !== areaIndex(id)) return a;
-        const { points: _p, loops: _l, text: _t, ...rest } = a;
+      withAreas(value, (a) => {
+        if (a.id !== id) return a;
+        const { text: _t, ...rest } = withoutLoops(a);
         return areaFrom(loops, { ...rest, smooth }) ?? a;
       }),
     replace: (value, ids, shapes, name) => {
-      const gone = indexSet(ids);
-      const first = value.areas[areaIndex(ids[0]!)];
-      const kept = value.areas.filter((_, i) => !gone.has(i));
-      const made = shapes.flatMap((loops) => areaFrom(loops, { kind: first?.kind ?? "fill", smooth: false, name }) ?? []);
-      const areas = [...kept, ...made];
-      return made.length && fits(areas) ? { value: { ...value, areas }, ids: made.map((_, i) => `a${kept.length + i}`) } : null;
+      const { areas: before } = named(value);
+      const lowest = before.findIndex((a) => ids.includes(a.id));
+      const made = keepOnSheet(shapes).flatMap((loops) => areaFrom(loops, { kind: before[lowest]?.kind ?? "fill", smooth: false, name }) ?? []);
+      const kept = before.filter((a) => !ids.includes(a.id));
+      // Everything that lay above the lowest of them stays above
+      const areas = nameDrawingAreas([...kept.slice(0, lowest), ...made, ...kept.slice(lowest)]);
+      return made.length && lowest >= 0 && fits(areas) ? { value: { ...value, areas }, ids: areas.slice(lowest, lowest + made.length).map((a) => a.id) } : null;
     },
   };
 }
 
-/** New outlines for a text in a drawing: same height and place, width as the font needs it. */
-export function retypeDrawingText(value: GameDrawing, id: string, text: { value: string; fontId: string }, outline: { loops: Point[][]; ratio: number }): GameDrawing {
-  return {
-    ...value,
-    areas: value.areas.map((a, i) => {
-      if (i !== areaIndex(id)) return a;
-      const f = boxFrame(boundsOf(controlLoops(a)));
-      return areaFrom(placeShape(outline.loops, { ...f, width: f.height * outline.ratio }), { ...withoutLoops(a), smooth: false, text }) ?? a;
-    }),
-  };
+export interface DrawingText {
+  value: string;
+  fontId: string;
+}
+
+/**
+ * New outlines for a text in a drawing: same height and place, width as the font needs it. Null if the part no longer
+ * carries the text `before`, because it was changed, undone or deleted while the outlines were on their way.
+ */
+export function retypeDrawingText(value: GameDrawing, id: string, before: DrawingText, text: DrawingText, outline: { loops: Point[][]; ratio: number }): GameDrawing | null {
+  const { areas } = named(value);
+  const at = areas.findIndex((a) => a.id === id && a.text?.value === before.value && a.text.fontId === before.fontId);
+  if (at < 0) return null;
+  const f = boxFrame(boundsOf(controlLoops(areas[at]!)));
+  const loops = keepOnSheet([placeShape(outline.loops, { ...f, width: f.height * outline.ratio })])[0]!;
+  const made = areaFrom(loops, { ...withoutLoops(areas[at]!), smooth: false, text });
+  return made ? { ...value, areas: areas.map((a, i) => (i === at ? made : a)) } : null;
 }
 const withoutLoops = ({ points: _p, loops: _l, ...rest }: DrawingArea) => rest;
+const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
+const sizeChanged = (from: Frame[], to: Frame[]) => from.some((f, i) => !near(f.width, to[i]!.width) || !near(f.height, to[i]!.height));
+const sameCentre = (from: Frame[], to: Frame[]) => {
+  const [a, b] = [boxFrame(frameBounds(from)), boxFrame(frameBounds(to))];
+  return near(a.x, b.x) && near(a.y, b.y);
+};
 
 export const readDrawing = normalizeDrawing;
 
@@ -450,6 +489,21 @@ export type DrawnItems = ReadonlyArray<{ id: string; frame: any; loops: Point[][
 function freeId(params: LabelParams, list: ListName): string {
   const used = new Set(LISTS.flatMap((l) => (params[l] ?? []).map((b: any) => b.id)));
   for (let i = 1; ; i++) if (!used.has(`${ID_PREFIX[list]}-${i}`)) return `${ID_PREFIX[list]}-${i}`;
+}
+
+/** Every block gets an id of its own. Signs from earlier versions can hold the same one twice, and the editor finds blocks by it. */
+export function withUniqueBlockIds<P extends LabelParams>(params: P): P {
+  const seen = new Set<string>();
+  let next: LabelParams = params;
+  for (const list of LISTS) {
+    for (const [i, block] of (params[list] ?? []).entries()) {
+      if (block.id && !seen.has(block.id)) { seen.add(block.id); continue; }
+      const id = freeId(next, list);
+      seen.add(id);
+      next = { ...next, [list]: next[list].map((b: any, k: number) => (k === i ? { ...b, id } : b)) };
+    }
+  }
+  return next as P;
 }
 
 export function labelAdapter(drawn: DrawnItems): DesignAdapter<LabelParams> {
@@ -572,6 +626,8 @@ export function labelAdapter(drawn: DrawnItems): DesignAdapter<LabelParams> {
       }),
     replace: (value, ids, shapes, name) => {
       const wasCut = LISTS.some((l) => (value[l] ?? []).some((b: any) => b.id === ids[0] && b.knockout));
+      // Everything that lay above the lowest of the shapes stays above. Texts lie above all shapes anyway
+      const lowest = (value.shapeBlocks ?? []).findIndex((b: any) => ids.includes(b.id));
       let next = edit(value, (b) => (ids.includes(b.id) ? null : b));
       const made: string[] = [];
       for (const loops of shapes) {
@@ -581,7 +637,12 @@ export function labelAdapter(drawn: DrawnItems): DesignAdapter<LabelParams> {
         next = added.value;
         made.push(added.id);
       }
-      return made.length ? { value: next, ids: made } : null;
+      if (!made.length) return null;
+      if (lowest >= 0) {
+        const others = next.shapeBlocks.filter((b: any) => !made.includes(b.id));
+        next = { ...next, shapeBlocks: [...others.slice(0, lowest), ...next.shapeBlocks.filter((b: any) => made.includes(b.id)), ...others.slice(lowest)] };
+      }
+      return { value: next, ids: made };
     },
   };
 }

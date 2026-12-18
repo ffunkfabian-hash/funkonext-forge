@@ -16,7 +16,7 @@ import { Button, NumberField, ParameterField, relativeLuminance } from "@funkone
 import { apiRequest } from "./api.js";
 import { DesignPreview, DesignWindow, type DesignSheet } from "./DesignWindow.js";
 import { FontPicker } from "./FontPicker.js";
-import { drawingAdapter, retypeDrawingText, type DesignElement } from "./design-model.js";
+import { drawingAdapter, retypeDrawingText, type DesignElement, type DrawingText } from "./design-model.js";
 
 const boxStyle: React.CSSProperties = {
   display: "grid", gap: 10, padding: 12, borderRadius: 12, border: "1px solid var(--fnx-border)", background: "var(--fnx-surface-alt)",
@@ -155,33 +155,38 @@ export function FigureKitEditor({ parts: raw, colors, onChange }: { parts: unkno
  * Drawing sheet
  * -------------------------------------------------------------------------- */
 
-/** Text of a drawing: new letters are drawn by the server once typing pauses. */
-function DrawingTextFields({ element, onText }: { element: DesignElement; onText: (text: { value: string; fontId: string }) => Promise<void> }) {
+/** Text of a drawing: new letters are drawn by the server once typing pauses or the field is left. */
+function DrawingTextFields({ element, onText }: { element: DesignElement; onText: (text: DrawingText) => Promise<void> }) {
   const { value, fontId } = element.text!;
   const [text, setText] = React.useState(value);
   const [error, setError] = React.useState("");
-  const sent = React.useRef(value);
+  /** What was asked for last; it becomes the text of the element when the answer arrives. */
+  const wanted = React.useRef({ value, fontId });
   React.useEffect(() => {
-    if (value === sent.current) return;
-    sent.current = value;
+    if (value === wanted.current.value && fontId === wanted.current.fontId) return;
+    wanted.current = { value, fontId };
     setText(value);
-  }, [value]);
-  const send = (next: { value: string; fontId: string }) => {
-    sent.current = next.value;
+  }, [value, fontId]);
+  const send = (next: DrawingText) => {
+    wanted.current = next;
     setError("");
-    onText(next).catch((err: any) => setError(err.message));
+    onText(next).catch((err: any) => {
+      setError(err.message);
+      if (wanted.current === next) wanted.current = { value, fontId };
+    });
   };
-  const latest = React.useRef(send);
-  latest.current = send;
+  const sendTyped = () => { if (text.trim() && text !== wanted.current.value) send({ value: text, fontId: wanted.current.fontId }); };
+  const latest = React.useRef(sendTyped);
+  latest.current = sendTyped;
   React.useEffect(() => {
-    if (!text.trim() || text === sent.current) return;
-    const timer = setTimeout(() => latest.current({ value: text, fontId }), 450);
+    const timer = setTimeout(() => latest.current(), 450);
     return () => clearTimeout(timer);
-  }, [text, fontId]);
+  }, [text]);
+  React.useEffect(() => () => latest.current(), []);
   return (
     <>
       <ParameterField id="de-text" label="Text">
-        <input id="de-text" data-text-field className="fnx-input" maxLength={60} value={text} onChange={(e) => setText(e.target.value)} />
+        <input id="de-text" data-text-field className="fnx-input" maxLength={60} value={text} onChange={(e) => setText(e.target.value)} onBlur={sendTyped} />
       </ParameterField>
       <FontPicker id="de-font" value={fontId} onChange={(id) => send({ value: text.trim() ? text : value, fontId: id })} />
       {error && <p role="alert" style={noteStyle}>{error}</p>}
@@ -220,9 +225,19 @@ export function DrawingEditor({
     mirrored: value.mirror,
     keepsRotation: false,
   };
-  const setText = async (id: string, text: { value: string; fontId: string }) => {
+  // Answers can arrive late and out of order: only the newest one counts, and only for the text it was asked for
+  const publish = React.useRef(onChange);
+  publish.current = onChange;
+  const requests = React.useRef(new Map<string, number>());
+  const setText = async (id: string, text: DrawingText) => {
+    const before = newest.current.areas.find((a) => a.id === id)?.text;
+    if (!before) return;
+    const request = (requests.current.get(id) ?? 0) + 1;
+    requests.current.set(id, request);
     const outline = await apiRequest<{ loops: DrawingPoint[][]; ratio: number }>("/public/design/text", { method: "POST", body: JSON.stringify({ text: text.value, fontId: text.fontId }) });
-    onChange(retypeDrawingText(newest.current, id, text, outline));
+    if (requests.current.get(id) !== request) return;
+    const next = retypeDrawingText(newest.current, id, before, text, outline);
+    if (next) publish.current(next);
   };
   const options = (
     <>

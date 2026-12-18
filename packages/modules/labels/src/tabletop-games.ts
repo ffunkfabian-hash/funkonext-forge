@@ -21,6 +21,7 @@ import {
   RISK_CLASS_NOTICES,
   clampToBounds,
   computeInputDigest,
+  drawingLoops,
   evaluatePrintabilityG2,
   getPrinterProfile,
   mmText,
@@ -36,6 +37,7 @@ import {
   buildTextContoursMm,
   extractSolidFromManifold,
   getCuratedVectorIcon,
+  outlinesTooTangled,
   scaleIconPolygonsMm,
   scaleSafeSvgPolygonsMm,
   validateGeometryParts,
@@ -307,6 +309,10 @@ function weightedChipMinThickness(p: TabletopGamesParameters): number {
   return Number((WASHERS[p.washerKind].h + 0.2 + 1.6).toFixed(2));
 }
 
+/** As printed: a chip grows if its washer needs the room. */
+const chipHeight = (p: TabletopGamesParameters): number =>
+  p.chipStyle === "weighted" ? Math.max(p.chipThicknessMm, weightedChipMinThickness(p)) : p.chipThicknessMm;
+
 export function validateTabletopGamesParameters(raw: Record<string, unknown>): StructuredIssue[] {
   const p = normalizeTabletopGamesParameters(raw);
   const issues = reportClampedParameters(raw, p, GAME_PARAMETER_BOUNDS, "GAME.PARAMETER_CLAMPED", ["plateNumber"]);
@@ -380,6 +386,10 @@ function report(ctx: Ctx, code: string, severity: StructuredIssue["severity"], f
 function ownShape(ctx: Ctx, source: "drawing" | "svg", sizeMm: number): { outline: any; details: any | null } | null {
   const { CrossSection, p, issues } = ctx;
   if (source === "drawing") {
+    if (outlinesTooTangled(p.drawing.areas.flatMap(drawingLoops))) {
+      report(ctx, "DRAWING_TOO_INTRICATE", "blocker", "drawing", "Deine Zeichnung hat zu viele Ecken oder Überschneidungen.", "Lösche einige Teile oder verwende einfachere Formen.");
+      return null;
+    }
     const shape = drawingSections(CrossSection, p.drawing);
     if (!shape) {
       report(ctx, "DRAWING_EMPTY", "blocker", "drawing", "Auf der Zeichenfläche ist noch keine Fläche.", "Eine Form einfügen oder freihändig zeichnen.");
@@ -517,7 +527,7 @@ function buildChip(ctx: Ctx): Piece & { pauseAtMm?: number } {
   const { Manifold, CrossSection, p } = ctx;
   const R = p.chipDiameterMm / 2;
   const washer = WASHERS[p.washerKind];
-  const T = p.chipStyle === "weighted" ? Math.max(p.chipThicknessMm, weightedChipMinThickness(p)) : p.chipThicknessMm;
+  const T = chipHeight(p);
   let chip = lathe(Manifold, [[R - 0.4, 0], [R, 0.4], [R, T - 0.4], [R - 0.4, T]], 96);
 
   const rimWidth = Math.max(3.4, R * 0.18);
@@ -909,7 +919,7 @@ function buildChipRack(ctx: Ctx): NamedPiece[] {
   const { Manifold, CrossSection, p } = ctx;
   const r = p.chipDiameterMm / 2 + 0.6;
   const pitch = 2 * r + 1.6;
-  const length = p.chipsPerColumn * p.chipThicknessMm * 1.03 + 1.5;
+  const length = p.chipsPerColumn * chipHeight(p) * 1.03 + 1.5;
   const floor = 2;
   const block = roundedRect(CrossSection, p.rackColumns * pitch + 2.4, length + 6, 4).extrude(floor + r * 0.86);
   const trough = Manifold.cylinder(length, r, r, 96, true).rotate([90, 0, 0]);

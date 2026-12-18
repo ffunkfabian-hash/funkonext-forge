@@ -9,7 +9,52 @@ export type OutlineShape = Point[][];
 export const OUTLINE_OPERATIONS = ["union", "subtract", "intersect", "exclude", "split", "offset", "round", "outline"] as const;
 export type OutlineOperation = (typeof OUTLINE_OPERATIONS)[number];
 
-const MAX_POINTS = 20_000;
+const MAX_POINTS = 8000;
+/** Far above anything drawn on purpose, but low enough to be computed in a few hundredths of a second. */
+const MAX_CROSSINGS = 5000;
+const MAX_COMPARED_EDGES = 12_000_000;
+/** Growing rounds every corner. Where corners lie closer together than the radius, their arcs all cross each other. */
+const MAX_CROWDED_CORNERS = 150_000;
+
+/** Outlines that cross each other very often take minutes to fill. Found out here by counting, which stops early. */
+export function outlinesTooTangled(loops: ReadonlyArray<ReadonlyArray<readonly [number, number]>>): boolean {
+  const edges: Array<readonly [minX: number, maxX: number, ax: number, ay: number, bx: number, by: number]> = [];
+  for (const loop of loops) {
+    loop.forEach(([bx, by], i) => {
+      const [ax, ay] = loop[(i || loop.length) - 1]!;
+      edges.push([Math.min(ax, bx), Math.max(ax, bx), ax, ay, bx, by]);
+    });
+  }
+  edges.sort((a, b) => a[0] - b[0]);
+  let crossings = 0;
+  let compared = 0;
+  for (let i = 0; i < edges.length; i++) {
+    const [, maxX, ax, ay, bx, by] = edges[i]!;
+    for (let k = i + 1; k < edges.length && edges[k]![0] <= maxX; k++) {
+      if (++compared > MAX_COMPARED_EDGES) return true;
+      const [, , cx, cy, dx, dy] = edges[k]!;
+      const sideC = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+      const sideD = (bx - ax) * (dy - ay) - (by - ay) * (dx - ax);
+      if (sideC * sideD >= 0) continue;
+      const sideA = (dx - cx) * (ay - cy) - (dy - cy) * (ax - cx);
+      const sideB = (dx - cx) * (by - cy) - (dy - cy) * (bx - cx);
+      if (sideA * sideB < 0 && ++crossings > MAX_CROSSINGS) return true;
+    }
+  }
+  return false;
+}
+
+function cornersTooCrowded(loops: Point[][], radius: number): boolean {
+  const corners = loops.flat().sort((a, b) => a[0] - b[0]);
+  let crowded = 0;
+  for (let i = 0; i < corners.length; i++) {
+    const [x, y] = corners[i]!;
+    for (let k = i + 1; k < corners.length && corners[k]![0] - x < 2 * radius; k++) {
+      if (Math.abs(corners[k]![1] - y) < 2 * radius && ++crowded > MAX_CROWDED_CORNERS) return true;
+    }
+  }
+  return false;
+}
 
 /** Reads shapes from a request; null when something in it is not a usable outline. */
 export function parseOutlineShapes(raw: unknown): OutlineShape[] | null {
@@ -31,21 +76,27 @@ export function parseOutlineShapes(raw: unknown): OutlineShape[] | null {
  * Combines flat shapes the way PowerPoint and CAD programs do. The first shape is the base for "subtract".
  * "offset" grows (positive) or shrinks every shape by `amount`, "round" rounds all its corners with that radius,
  * "outline" leaves a line of that width along its edge.
- * The result may be empty when nothing is left.
+ * The result may be empty when nothing is left. Null if the shapes are too intricate to be computed in time.
  */
-export async function combineOutlines(operation: OutlineOperation, shapes: OutlineShape[], amount = 0): Promise<OutlineShape[]> {
-  return withManifoldScope((wasm) => {
+export async function combineOutlines(operation: OutlineOperation, shapes: OutlineShape[], amount = 0): Promise<OutlineShape[] | null> {
+  if (outlinesTooTangled(shapes.flat())) return null;
+  const { combined } = await withManifoldScope((wasm): { combined: OutlineShape[] | null } => {
     // A single outline may cross itself when drawn by hand and is then filled completely
     const sections: any[] = shapes.map((s) => (s.length > 1 ? wasm.CrossSection.evenOdd(s) : wasm.CrossSection.nonZero(s)));
     const all = () => wasm.CrossSection.union(sections);
     const common = () => sections.slice(1).reduce((a, b) => a.intersect(b), sections[0]);
     const grow = (section: any, by: number) => section.offset(by, "Round", 2, 48);
+    if (operation === "offset" || operation === "round" || operation === "outline") {
+      const radius = Math.abs(amount) * (operation === "round" ? 2 : operation === "outline" ? 0.5 : 1);
+      sections.forEach((s, i) => (sections[i] = s.simplify(0.03)));
+      if (cornersTooCrowded(sections.flatMap((s) => s.toPolygons() as Point[][]), radius)) return { combined: null };
+    }
     let results: any[];
     switch (operation) {
       case "union": results = [all()]; break;
-      case "subtract": results = [sections.slice(1).reduce((a, b) => a.subtract(b), sections[0])]; break;
+      case "subtract": results = [sections.length > 1 ? sections[0].subtract(wasm.CrossSection.union(sections.slice(1))) : sections[0]]; break;
       case "intersect": results = [common()]; break;
-      case "exclude": results = [sections.slice(1).reduce((a, b) => a.add(b).subtract(a.intersect(b)), sections[0])]; break;
+      case "exclude": results = [wasm.CrossSection.evenOdd(sections.flatMap((s) => s.toPolygons()))]; break;
       case "split": results = all().decompose(); break;
       case "offset": results = sections.map((s) => grow(s, amount)); break;
       case "round": results = sections.map((s) => {
@@ -54,14 +105,16 @@ export async function combineOutlines(operation: OutlineOperation, shapes: Outli
       }); break;
       case "outline": results = sections.map((s) => grow(s, Math.abs(amount) / 2).subtract(grow(s, -Math.abs(amount) / 2))); break;
     }
-    return results
+    const combined = results
       .map((s): OutlineShape =>
         (s.simplify(0.02).toPolygons() as Point[][])
           .map((loop) => loop.map(([x, y]): Point => [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000]))
           .filter((loop) => loop.length >= 3)
       )
       .filter((s) => s.length > 0);
+    return { combined };
   });
+  return combined;
 }
 
 /** Outlines of a text in a box of 100 × 100 units with its natural width : height; null without visible characters. */

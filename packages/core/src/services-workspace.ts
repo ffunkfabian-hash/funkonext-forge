@@ -30,6 +30,7 @@ import {
   exportBinaryStl,
   exportStlZip,
   getBundledDefaultFont,
+  DEFAULT_FONT_ID,
   resolveCuratedFont,
 } from "@funkonext/geometry";
 import type { ForgeDatabase } from "./db.js";
@@ -538,11 +539,12 @@ export class ProjectService {
     const pinnedFonts: DependencyManifest["fonts"] = [];
     const seenFontIds = new Set<string>();
     const textBlocks = Array.isArray(parameters?.textBlocks) ? (parameters!.textBlocks as Array<{ fontAssetId?: string }>) : [];
-    for (const tb of textBlocks) {
-      if (typeof tb?.fontAssetId === "string" && !seenFontIds.has(tb.fontAssetId)) {
-        const resolved = resolveCuratedFont(tb.fontAssetId);
+    // Labels choose a font per text, all other modules one for everything
+    for (const fontAssetId of [...textBlocks.map((tb) => tb?.fontAssetId), parameters?.textFontId]) {
+      if (typeof fontAssetId === "string" && !seenFontIds.has(fontAssetId)) {
+        const resolved = resolveCuratedFont(fontAssetId);
         if (resolved) {
-          seenFontIds.add(tb.fontAssetId);
+          seenFontIds.add(fontAssetId);
           pinnedFonts.push({
             fontId: resolved.meta.fontAssetId,
             version: resolved.meta.version,
@@ -553,7 +555,8 @@ export class ProjectService {
         }
       }
     }
-    if (pinnedFonts.length === 0) {
+    // Also draws the characters the chosen fonts do not have
+    if (!seenFontIds.has(DEFAULT_FONT_ID)) {
       pinnedFonts.push({
         fontId: fontInfo.fontId,
         version: fontInfo.version,

@@ -672,6 +672,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     limits.design.hit(req.clientIp);
     const body = (req.body || {}) as { text?: unknown; fontId?: unknown };
     const text = typeof body.text === "string" ? body.text.trim().slice(0, 60) : "";
+    platform.safety.checkAndLog(req.actor, "public_preview", [text], { ip: req.clientIp });
     await getManifoldWasm();
     const outlines = text ? textOutlines(text, String(body.fontId ?? "")) : null;
     if (!outlines || outlines.missing.length > 0) {
@@ -685,7 +686,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   });
 
   /** Joins, cuts, grows or rounds shapes for the design window. */
-  app.post("/api/v1/public/design/combine", async (req, reply) => {
+  app.post("/api/v1/public/design/combine", { bodyLimit: 512 * 1024 }, async (req, reply) => {
     limits.design.hit(req.clientIp);
     const body = (req.body || {}) as { operation?: unknown; shapes?: unknown; amount?: unknown };
     const operation = OUTLINE_OPERATIONS.find((o) => o === body.operation);
@@ -694,7 +695,15 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       return reply.code(422).send({ code: "DESIGN.SHAPES_INVALID", message: "Diese Formen lassen sich nicht bearbeiten.", requestId: req.requestId });
     }
     const amount = typeof body.amount === "number" && Number.isFinite(body.amount) ? Math.max(-50, Math.min(50, body.amount)) : 0;
-    return { shapes: await combineOutlines(operation, shapes, amount) };
+    const combined = await combineOutlines(operation, shapes, amount);
+    if (!combined) {
+      return reply.code(422).send({
+        code: "DESIGN.SHAPES_TOO_INTRICATE",
+        message: "Diese Formen haben zu viele Ecken oder Überschneidungen. Nimm weniger Formen auf einmal, einfachere Formen oder einen kleineren Abstand.",
+        requestId: req.requestId,
+      });
+    }
+    return { shapes: combined };
   });
 
   app.get("/api/v1/public/foundation", async () => ({

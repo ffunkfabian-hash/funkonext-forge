@@ -122,7 +122,7 @@ describe("Zeichenfenster: Zeichnungen der Spielobjekte", () => {
     let value = adapter.addText(start, text.value, text.fontId, { name: "Ö", loops: [SQUARE, SQUARE.map(([x, y]): Point => [x / 2 + 25, y / 2 + 25])], ratio: 1 }, frame(50, 50, 30, 30))!.value;
     value = adapter.setTone(add(value, frame(20, 20, 10, 10)).value, ["a1"], "accent");
     expect(normalizeDrawing(JSON.parse(JSON.stringify(value)))).toEqual(value);
-    const wide = retypeDrawingText(value, "a0", { ...text, value: "ÖÖ" }, { loops: [SQUARE], ratio: 2 });
+    const wide = retypeDrawingText(value, "a0", text, { ...text, value: "ÖÖ" }, { loops: [SQUARE], ratio: 2 })!;
     close(adapter.elements(wide)[0]!.frame, frame(50, 50, 60, 30));
     // Ein Motiv hat keine zweite Farbe
     expect(drawingAdapter(false).setTone(value, ["a0"], "accent").areas[0]!.kind).toBe("fill");
@@ -191,7 +191,7 @@ describe("Formen, Schriften und Schnittstellen", () => {
   it("verbindet, schneidet, rundet und umrandet", async () => {
     const a = [SQUARE];
     const b = [SQUARE.map(([x, y]): Point => [x + 50, y])];
-    const sum = async (...args: Parameters<typeof combineOutlines>) => (await combineOutlines(...args)).reduce((n, s) => n + area(s), 0);
+    const sum = async (...args: Parameters<typeof combineOutlines>) => (await combineOutlines(...args))!.reduce((n, s) => n + area(s), 0);
     expect(await sum("union", [a, b])).toBeCloseTo(15000, -1);
     expect(await sum("subtract", [a, b])).toBeCloseTo(5000, -1);
     expect(await sum("intersect", [a, b])).toBeCloseTo(5000, -1);

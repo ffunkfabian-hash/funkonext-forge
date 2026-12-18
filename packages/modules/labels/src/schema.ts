@@ -1,7 +1,7 @@
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import type { ErrorObject } from "ajv";
-import { OUTLINE_SHAPES, type StructuredIssue } from "@funkonext/contracts";
+import { OUTLINE_SHAPES, drawingOutline, type StructuredIssue } from "@funkonext/contracts";
 import type { LabelParameters } from "./types.js";
 
 const ajv = new Ajv2020({ strict: true, allErrors: true, allowUnionTypes: true });
@@ -478,7 +478,7 @@ export function validateLabelsParameters(raw: unknown): { valid: boolean; data?:
     }
   }
 
-  const shapePoints = (p.shapeBlocks ?? []).reduce((n, b) => n + b.loops.reduce((m, l) => m + l.length, 0), 0);
+  const shapePoints = (p.shapeBlocks ?? []).reduce((n, b) => n + b.loops.reduce((m, l) => m + drawingOutline({ points: l, smooth: b.smooth }).length, 0), 0);
   if (shapePoints > 20000) {
     issues.push({
       code: "LABEL.TOO_MANY_POINTS",

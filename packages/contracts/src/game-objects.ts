@@ -28,6 +28,8 @@ export const BALL_REST = Math.SQRT1_2;
 export type DrawingPoint = [number, number];
 export type DrawingAreaKind = "fill" | "hole" | "accent";
 export interface DrawingArea {
+  /** Names the part while it is edited, whatever its place in the list. Every normalized drawing has them. */
+  id?: string;
   kind: DrawingAreaKind;
   smooth: boolean;
   /** Closed outline on the sheet, x to the right and y upwards, both 0–100. */
@@ -142,9 +144,24 @@ export function normalizeFigureParts(raw: unknown): FigurePart[] {
   return parts.length > 0 ? parts : FIGURE_STARTERS[0]!.parts.map((p) => ({ ...p }));
 }
 
+/** Gives every part a name of its own and keeps the ones that are there. */
+export function nameDrawingAreas(areas: DrawingArea[]): Array<DrawingArea & { id: string }> {
+  const used = new Set<string>();
+  const kept = areas.map((a) => {
+    const id = a.id !== undefined && /^a\d{1,9}$/.test(a.id) && !used.has(a.id) ? a.id : undefined;
+    if (id) used.add(id);
+    return id;
+  });
+  return areas.map((a, i) => {
+    let id = kept[i];
+    for (let n = i; !id; n++) if (!used.has(`a${n}`)) used.add((id = `a${n}`));
+    return { ...a, id };
+  });
+}
+
 /** Keeps only areas with at least three valid points. A missing drawing becomes the first starter, an emptied one stays empty. */
 export function normalizeDrawing(raw: unknown): GameDrawing {
-  if (!isRecord(raw) || !Array.isArray(raw.areas)) return structuredClone(DRAWING_STARTERS[0]!.drawing);
+  if (!isRecord(raw) || !Array.isArray(raw.areas)) return normalizeDrawing(DRAWING_STARTERS[0]!.drawing);
   const limit = (v: number) => round1(Math.min(DRAWING_SIZE, Math.max(0, v)));
   const loopOf = (value: unknown): DrawingPoint[] =>
     (Array.isArray(value) ? value : [])
@@ -161,6 +178,7 @@ export function normalizeDrawing(raw: unknown): GameDrawing {
       ? { value: a.text.value.slice(0, 60), fontId: a.text.fontId.slice(0, 80) }
       : undefined;
     return [{
+      ...(typeof a.id === "string" ? { id: a.id } : {}),
       kind: a.kind === "hole" || a.kind === "accent" ? a.kind : "fill",
       smooth: a.smooth === true,
       points,
@@ -170,7 +188,7 @@ export function normalizeDrawing(raw: unknown): GameDrawing {
       ...(Number.isInteger(a.group) ? { group: a.group as number } : {}),
     }];
   });
-  return { mirror: raw.mirror === true, foot: raw.foot === true, areas };
+  return { mirror: raw.mirror === true, foot: raw.foot === true, areas: nameDrawingAreas(areas) };
 }
 
 /** The printed outline of an area: its points, or a closed curve through them. */
@@ -179,7 +197,8 @@ export function drawingOutline(areaOnSheet: Pick<DrawingArea, "points" | "smooth
   const n = pts.length;
   if (!areaOnSheet.smooth || n < 3) return pts;
   const out: DrawingPoint[] = [];
-  const steps = 8;
+  // Many points already follow the curve closely and need fewer steps in between
+  const steps = Math.max(2, Math.min(8, Math.ceil(240 / n)));
   for (let i = 0; i < n; i++) {
     const [a, b, c, d] = [pts[(i + n - 1) % n]!, pts[i]!, pts[(i + 1) % n]!, pts[(i + 2) % n]!];
     for (let k = 0; k < steps; k++) {

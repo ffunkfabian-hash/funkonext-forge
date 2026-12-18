@@ -26,8 +26,13 @@ export function isContactPayload(payload: unknown): payload is string {
 /** `MECARD:N:Alex Beispiel;TEL:+49 30 1234;;` — empty fields are left out to keep the code coarse. */
 export function buildContactPayload(contact: Partial<ContactCard>): string {
   const parts = FIELDS.flatMap(([key, tag, maxLength]) => {
-    let value = String(contact[key] ?? "").replace(/\s+/g, " ").trim().slice(0, maxLength);
-    if (key === "phone") value = value.replace(/[^\d+*#]/g, "");
+    let value = String(contact[key] ?? "").replace(/\s+/g, " ").trim();
+    value = [...value].slice(0, maxLength).join("");
+    if (key === "phone") {
+      // +49 (0)30: the zero in brackets is only dialled within the country
+      if (/^(?:\+|00)/.test(value)) value = value.replace(/\(\s*0\s*\)/, "");
+      value = value.replace(/[^\d+*#]/g, "");
+    }
     if (key === "website" && value && !/^[a-z][a-z0-9+.-]*:/i.test(value)) value = `https://${value}`;
     return value ? [`${tag}:${escapeField(value)}`] : [];
   });

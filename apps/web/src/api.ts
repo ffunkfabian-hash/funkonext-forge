@@ -14,13 +14,23 @@ export async function apiRequest<T = any>(path: string, init: RequestInit = {}):
   if (csrfToken && init.method && !["GET", "HEAD"].includes(init.method.toUpperCase())) {
     headers.set("x-csrf-token", csrfToken);
   }
-  const res = await fetch(`/api/v1${path}`, {
-    ...init,
-    headers,
-    credentials: "include",
-  });
-  const text = await res.text();
-  const data = text ? JSON.parse(text) : {};
+  let res: Response;
+  let text: string;
+  try {
+    res = await fetch(`/api/v1${path}`, { ...init, headers, credentials: "include" });
+    text = await res.text();
+  } catch (err) {
+    // The browser's own message is English and says nothing about what to do
+    if (err instanceof DOMException && err.name === "AbortError") throw err;
+    throw new Error("Keine Verbindung zum Server. Prüfe deine Internetverbindung und versuche es noch einmal.");
+  }
+  let data: any = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    // A proxy in between answers with a page of its own while the server restarts
+    throw new Error("Der Server ist gerade nicht erreichbar. Bitte versuche es gleich noch einmal.");
+  }
   if (!res.ok) {
     const err = new Error(friendlyErrorMessage(data.code, data.message) || `HTTP ${res.status}`);
     (err as Error & { code?: string; status?: number; serverState?: unknown }).code = data.code;
