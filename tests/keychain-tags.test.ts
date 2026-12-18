@@ -11,7 +11,7 @@ import { createApiApp } from "../apps/api/src/app.js";
 import {
   CURATED_KEYCHAIN_TEMPLATES, DEFAULT_TAG_PARAMS, executeKeychainTagGeometry, listKeychainDesigns, normalizeKeychainTagParameters,
 } from "../packages/modules/labels/src/index.js";
-import { setTagText, tagAdapter, tagBodyBounds } from "../apps/web/src/keychain-adapter.js";
+import { addTagCode, setTagText, tagAdapter, tagBodyBounds } from "../apps/web/src/keychain-adapter.js";
 
 const build = (parameters: unknown, purpose: "preview" | "export" = "preview") =>
   executeKeychainTagGeometry({
@@ -138,6 +138,20 @@ describe("Freie Ebenen", () => {
     expect(await found(code, layer("r", "relief", 8, 8, { x: 8 }))).toEqual(["TAG.QR_COVERED"]);
     expect(await found({ ...code, x: 25 })).toEqual(["TAG.QR_COVERED"]);
     expect(await found({ ...code, color: "#15232D", ink: "#F8FAFC" })).toEqual(["TAG.QR_CONTRAST"]);
+    expect(await found(code, layer("r", "inset", 12, 12, { x: 8 }))).toEqual(["TAG.QR_COVERED"]);
+    expect(await found(layer("r", "inset", 12, 12, { x: 8 }), code)).toEqual([]);
+    expect(await found(code, { ...code, id: "qr2", x: 2 })).toEqual(["TAG.QR_COVERED"]);
+    expect(await found(layer("r", "relief", 40, 34, { x: 8, path: SQUARE, depth: 0.6 }), { ...code, op: "relief", depth: 1.2 })).toEqual([]);
+    const ringed = { ...design(body, layer("o", "cut", 5, 5, { x: -12, role: "bore" }), code), eyeClearanceMm: 8 };
+    expect(codes(await build(ringed))).toContain("TAG.QR_COVERED");
+    const overWord = { ...word({ base: "plate" }), layers: [{ ...code, x: 0 }] };
+    expect(codes(await build(overWord))).toContain("TAG.QR_COVERED");
+    // A code cannot be a hole or lie on the back
+    for (const odd of [{ op: "cut" }, { op: "engrave", back: true }, { op: "relief", solid: "dome" }]) {
+      const r = await build(design(body, { ...code, ...odd } as TagLayer));
+      expect(codes(r).filter((c) => c.startsWith("TAG.QR")), JSON.stringify(odd)).toEqual([]);
+      expect(r.parts.length).toBe(3);
+    }
   });
 
   it("warnt bei dünnen Ösen, sperrt zerfallende Körper und fehlende Grundform", async () => {
@@ -147,6 +161,30 @@ describe("Freie Ebenen", () => {
     expect(codes(await build(design(body, eye(-26))))).toContain("TAG.EYE_WEAK");
     expect(codes(await build(design(layer("a", "add", 20, 20, { x: -20 }), layer("b", "add", 20, 20, { x: 20 }))))).toContain("TAG.BODY_SPLIT");
     expect(codes(await build(design(layer("a", "relief", 20, 20))))).toContain("TAG.NO_BODY");
+  });
+
+  it("misst den Steg auch zu gewöhnlichen Löchern und zum Rand", async () => {
+    const body = layer("a", "add", 60, 40, { path: SQUARE });
+    const eye = layer("b", "cut", 6, 6, { x: -20, role: "bore" });
+    expect(codes(await build(design(body, eye)))).toEqual([]);
+    expect(codes(await build(design(body, eye, layer("c", "cut", 6, 6, { x: -13.7 }))))).toContain("TAG.EYE_WEAK");
+    expect(codes(await build(design(body, eye, layer("c", "cut", 6, 6, { x: -25 }))))).toContain("TAG.EYE_THIN");
+    expect(codes(await build(design(body, layer("c", "cut", 6, 6, { x: 26.7 }))))).toContain("TAG.BODY_THIN");
+  });
+
+  it("lange Texte passen samt Rand und Öse auf das Druckbett, unsichtbare sind leer", async () => {
+    for (const base of ["contour", "capsule", "plate"] as const) {
+      const r = await build(word({ text: "W".repeat(30), base, heightMm: 30, underline: true }));
+      expect(codes(r), base).toContain("TAG.TEXT_SHRUNK");
+      expect(r.issues.filter((i) => i.severity === "blocker"), base).toEqual([]);
+    }
+    expect(codes(await build(word({ text: "\u200B" })))).toContain("TAG.TEXT_EMPTY");
+  });
+
+  it("gekürzte Texte enden nie mitten in einem Emoji", () => {
+    const [l] = normalizeTagLayers([{ op: "inset", qr: "a".repeat(399) + "😀" }]);
+    expect(l!.qr).toBe("a".repeat(399));
+    expect(normalizeKeychainTagParameters({ word: { text: "a".repeat(39) + "😀" } }).word.text).toBe("a".repeat(39));
   });
 
   it("fremde Daten führen zu Meldungen, nie zu einem Absturz", async () => {
@@ -181,6 +219,9 @@ describe("Freie Ebenen", () => {
       expect(codes(await build(design(body, ...Array.from({ length: 59 }, (_, i) => one(i)))))).toContain("TAG.TOO_INTRICATE");
       expect(Date.now() - started).toBeLessThan(5000);
     }
+    const domes = (n: number) => Array.from({ length: n }, (_, i) => layer(`d${i}`, "relief", 90 - i, 90 - i, { solid: "dome", depth: 5, color: `#0000${(16 + i).toString(16)}` }));
+    expect(codes(await build(design(body, ...domes(30))))).toContain("TAG.TOO_INTRICATE");
+    expect(codes(await build(design(body, ...domes(6))))).not.toContain("TAG.TOO_INTRICATE");
     const many = Array.from({ length: 39 }, (_, i) => layer(`x${i}`, "relief", 8, 8, { x: (i % 8) * 10 - 35, y: Math.floor(i / 8) * 10 - 20 }));
     expect(codes(await build(design(body, ...many)))).not.toContain("TAG.TOO_INTRICATE");
   }, 30_000);
@@ -228,6 +269,48 @@ describe("Gestaltungsfenster für Anhänger", () => {
     const drawn = r.metadata!.designItems as any[];
     expect(tagAdapter(drawn).elements(changed).find((e) => e.id === t.id)!.loops.length).toBeGreaterThan(0);
   });
+
+  it("„Runde Linien“ lässt sich ein- und wieder ausschalten", async () => {
+    const { value, id } = adapter.addShape(start, triangle, { x: 0, y: 0, width: 20, height: 20, rotation: 0 })!;
+    const read = (v: Record<string, any>) => adapter.elements(v).find((e) => e.id === id)!;
+    const sharp = read(value);
+    let round = value;
+    for (let i = 0; i < 3; i++) round = adapter.setPoints(round, id, read(round).points!, true);
+    expect([read(round).smooth, read(round).points!.flat().length]).toEqual([true, 3]);
+    expect(read(round).loops.flat().length).toBe(24);
+    const drawn = Math.max(...read(round).loops.flat().map(([x]) => x));
+    expect(drawn).toBeCloseTo(read(round).frame.x + read(round).frame.width / 2, 1);
+    expect(volume(await build(round))).toBeGreaterThan(volume(await build(value)) + 10);
+    const back = read(adapter.setPoints(round, id, read(round).points!, false));
+    back.points!.flat().forEach((p, i) => p.forEach((v, axis) => expect(v).toBeCloseTo(sharp.points!.flat()[i]![axis]!, 1)));
+    expect(back.smooth).toBe(false);
+  });
+
+  it("sehr aufwendige Formen bleiben in den Grenzen des Generators", async () => {
+    const dots = Array.from({ length: 700 }, (_, i): Array<[number, number]> => {
+      const [x, y] = [(i % 30) * 1.5 - 22, Math.floor(i / 30) * 1.2 - 14];
+      return Array.from({ length: 20 }, (_, k) => [x + 0.4 * Math.cos((k * Math.PI) / 10), y + 0.4 * Math.sin((k * Math.PI) / 10)]);
+    });
+    const { value, id } = adapter.addShape(start, triangle, { x: 0, y: 0, width: 10, height: 10, rotation: 0 })!;
+    const made = adapter.replace(value, [id], [dots], "Punkte")!;
+    expect(normalizeTagLayers(made.value.layers).length).toBe(2);
+  });
+
+  it("ein neuer QR-Code landet auf einer freien Stelle", async () => {
+    const add = (params: any, bounds: any) => adapter.copy(params, addTagCode(params, bounds), addTagCode(params, bounds).layers.map((l) => l.id), [(f) => f]).value;
+    const busy = { ...start, layers: [start.layers[0], layer("o", "cut", 5, 5, { x: -24, role: "bore" }), layer("m", "relief", 14, 14, { x: -8 })] };
+    expect(codes(await build(add(busy, tagBodyBounds(busy.layers))))).toEqual([]);
+    for (const base of ["contour", "capsule", "plate"] as const) {
+      for (const text of ["Mia", "Längerer Name", "jL"]) {
+        const named = word({ base, text });
+        const outline = ((await build(named)).metadata!.designOutline as Array<Array<[number, number]>>).flat();
+        const [xs, ys] = [outline.map((p) => p[0]), outline.map((p) => p[1])];
+        const r = await build(add(named, { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }));
+        expect(codes(r).filter((c) => /QR|SPLIT|THIN|CORE/.test(c)), `${base} ${text}`).toEqual([]);
+        expect(groupTouchingParts(r.parts).length).toBe(1);
+      }
+    }
+  }, 30_000);
 
   it("Grundkörper-Maß folgt Drehung und Größe", () => {
     const b = tagBodyBounds([layer("a", "add", 60, 20, { angle: 90 })]);

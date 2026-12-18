@@ -45,8 +45,8 @@ export interface DesignSheet {
   toneOrder?: string[];
   /** Tone of the elements that form the piece itself and lie below everything else. */
   bodyTone?: string;
-  /** Printed decoration that cannot be moved, such as the border of a sign. */
-  border?: Array<{ loops: Point[][]; fill: string }>;
+  /** Printed decoration that cannot be moved, such as the border of a sign. `under` names the tone that lies on top of it. */
+  border?: Array<{ loops: Point[][]; fill: string; under?: string }>;
   /** Holes of the piece; `back` marks pockets that are open on the back only. */
   holes: Array<{ x: number; y: number; r: number; back?: boolean }>;
   gridStep: number;
@@ -159,15 +159,22 @@ function Handle({ at, r, hit, round = false, muted = false, filled = false, labe
   );
 }
 
+/** Elements and fixed decoration from bottom to top; decoration without a place of its own is left to the caller. */
+function stacked(elements: DesignElement[], sheet: DesignSheet): Array<DesignElement | { loops: Point[][]; fill: string; under?: string }> {
+  const { toneOrder } = sheet;
+  if (!toneOrder) return elements;
+  return toneOrder.flatMap((tone) => [...(sheet.border ?? []).filter((b) => b.under === tone), ...elements.filter((e) => e.tone === tone)]);
+}
+
 /** Small picture of a design for the parameter panel. */
 export function DesignPreview({ elements, sheet }: { elements: DesignElement[]; sheet: DesignSheet }) {
   const { bounds: b } = sheet;
   const [w, h] = [b.x1 - b.x0, b.y1 - b.y0];
-  const layers = sheet.toneOrder ? sheet.toneOrder.flatMap((tone) => elements.filter((e) => e.tone === tone)) : elements;
   return (
     <svg className="fnx-design-preview" viewBox={`${b.x0 - w * 0.02} ${-b.y1 - h * 0.02} ${w * 1.04} ${h * 1.04}`} aria-hidden="true">
       {sheet.outline ? <path d={pathOf(sheet.outline)} fill={sheet.fill} /> : <rect x={b.x0} y={-b.y1} width={w} height={h} fill={sheet.fill} />}
-      {layers.map((e) => {
+      {stacked(elements, sheet).map((e, i) => {
+        if (!("id" in e)) return <path key={`b${i}`} d={pathOf(e.loops)} fill={e.fill} fillRule="evenodd" />;
         const look = { fill: e.fill ?? sheet.toneFill[e.tone] ?? "#888", fillRule: e.loops.length > 1 ? ("evenodd" as const) : ("nonzero" as const) };
         return (
           <React.Fragment key={e.id}>
@@ -176,7 +183,7 @@ export function DesignPreview({ elements, sheet }: { elements: DesignElement[]; 
           </React.Fragment>
         );
       })}
-      {sheet.border?.map((b, i) => <path key={i} d={pathOf(b.loops)} fill={b.fill} fillRule="evenodd" />)}
+      {sheet.border?.filter((b) => !b.under).map((b, i) => <path key={i} d={pathOf(b.loops)} fill={b.fill} fillRule="evenodd" />)}
       {sheet.holes.filter((hole) => !hole.back).map((hole, i) => <circle key={i} cx={hole.x} cy={-hole.y} r={hole.r} fill="var(--fnx-surface)" />)}
     </svg>
   );
@@ -202,6 +209,7 @@ export function DesignWindow<V>({
   adapter,
   sheet,
   notes,
+  hints = [],
   onChange,
   onClose,
   sheetPanel,
@@ -213,6 +221,8 @@ export function DesignWindow<V>({
   sheet: DesignSheet;
   /** Why the piece cannot be printed at the moment. */
   notes: string[];
+  /** What can be printed but will probably disappoint. */
+  hints?: string[];
   onChange: (value: V) => void;
   onClose: () => void;
   /** Settings of the whole sheet, shown while nothing is selected. */
@@ -838,9 +848,10 @@ export function DesignWindow<V>({
             {!passive && layers.filter((e) => e.kind !== "shape").map((e) => (
               <path key={e.id} d={pathOf([corner4(frameNow(e))])} fill="transparent" style={{ cursor: "move" }} onPointerDown={(ev) => onElementDown(ev, e)} />
             ))}
-            {layers.filter((e) => e.tone !== sheet.bodyTone).map(drawElement)}
+            {stacked(elements, sheet).map((e, i) =>
+              "id" in e ? e.tone !== sheet.bodyTone && drawElement(e) : <path key={`b${i}`} d={pathOf(e.loops)} fill={e.fill} fillRule="evenodd" pointerEvents="none" />)}
             <g pointerEvents="none">
-              {sheet.border?.map((b, i) => <path key={i} d={pathOf(b.loops)} fill={b.fill} fillRule="evenodd" />)}
+              {sheet.border?.filter((b) => !b.under).map((b, i) => <path key={i} d={pathOf(b.loops)} fill={b.fill} fillRule="evenodd" />)}
               {sheet.holes.map((h, i) => <circle key={i} cx={h.x} cy={-h.y} r={h.r} fill={h.back ? "none" : "rgba(15,23,42,0.75)"} stroke="#cbd5e1" strokeDasharray={h.back ? "4 3" : undefined} strokeWidth={1} vectorEffect="non-scaling-stroke" />)}
               {grid && (
                 <path
@@ -916,6 +927,7 @@ export function DesignWindow<V>({
               : readout ? <span className="fnx-tabular">{readout}{readout.endsWith("°") ? "" : ` ${sheet.unit}`}</span>
               : busy ? "Wird berechnet …"
               : notes.length > 0 ? <strong>Noch nicht druckbar: {notes[0]}</strong>
+              : hints.length > 0 ? <strong>Hinweis: {hints[0]}</strong>
               : tool === "points" && !editing ? "Wähle zuerst eine Form aus. Texte und QR-Codes haben keine einzelnen Punkte."
               : editing && !showPoints ? "Diese Form hat zu viele Punkte zum Bearbeiten von Hand."
               : coarse ? (activeTool.touchHint ?? activeTool.hint) : activeTool.hint}

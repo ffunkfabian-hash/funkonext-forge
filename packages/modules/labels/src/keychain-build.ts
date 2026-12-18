@@ -4,8 +4,9 @@
  */
 import {
   MAX_TAG_TOTAL_POINTS,
-  decodeTagPath,
+  getPrinterProfile,
   mmText,
+  tagLayerLoops,
   type KeychainTagParameters,
   type StructuredIssue,
   type TagLayer,
@@ -23,6 +24,10 @@ const MIN_WEB = 1.2;
 const MAX_CORNERS = 10_000;
 const MAX_CORNERS_ON_LEVELS = 60_000;
 const MAX_FITTED_HOLES = 16;
+/** Raised bodies are cut out of every other colour in 3D, which takes far more time and memory. Templates have up to 5. */
+const MAX_RAISED = 12;
+const MAX_RAISED_CORNERS = 700;
+const MAX_WORD_WIDTH = 180;
 const ARC = 64;
 const EMPTY_AREA = 1e-4;
 /** Points closer to the line than this (mm) are left out; no printer shows them and they cost a lot of time. */
@@ -38,6 +43,16 @@ const BODY_SLOPE: Record<string, (u: number, steepFrom: number) => number> = {
   stepped: (u) => (u < 0.45 ? 0 : u < 0.76 ? 0.48 : 1),
   chamfer: (u, from) => (u <= from ? 0 : (u - from) / (1 - from)),
 };
+
+/** A layer seen from above. */
+interface Flat {
+  section: any;
+  op: TagOperation;
+  depth: number;
+  order: number;
+  solid?: boolean;
+  code?: boolean;
+}
 
 interface Shape {
   section: any;
@@ -117,9 +132,11 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
 
   /* ---- Outlines of the layers ---- */
 
+  let unknownCharacters = false;
   const textSection = (text: string, fontId: string | undefined, field: string) => {
     const t = buildTextContoursMm(text, 20, { fontId: fontId ?? DEFAULT_FONT_ID, curveSteps: 5, fieldPath: field });
     if (t.missingCharacters.length) {
+      unknownCharacters = true;
       add("TEXT_CHARACTERS", "blocker", field, `Diese Zeichen gibt es in der Schrift nicht: ${t.missingCharacters.join(" ")}`, "Zeichen entfernen oder eine andere Schrift wählen.");
     }
     return t.polygons.length ? { section: CrossSection.evenOdd(t.polygons), width: t.boundsMm.width, height: t.boundsMm.height } : null;
@@ -128,7 +145,7 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
   let points = 0;
   let corners = 0;
   const outlines: Loops = [];
-  const tooMuch = () => add("TOO_INTRICATE", "blocker", "layers", "Der Anhänger hat zu viele Teile oder Überschneidungen, um ihn zu berechnen.", "Einige Teile löschen oder einfachere Formen verwenden.");
+  const tooMuch = () => add("TOO_INTRICATE", "blocker", "layers", "Der Anhänger hat zu viele Teile, Aufsätze oder Überschneidungen, um ihn zu berechnen.", "Einige Teile löschen oder einfachere Formen verwenden.");
   const layerSection = (layer: TagLayer, at: string): { section: any; ink?: any } | null => {
     const place = (s: any) => s.rotate(layer.angle).translate([layer.x, layer.y]);
     if (layer.qr !== undefined) {
@@ -146,7 +163,7 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
       return { section: square, ...(code.polygons.length ? { ink: place(CrossSection.nonZero(code.polygons)) } : {}) };
     }
     if (layer.path) {
-      const loops = decodeTagPath(layer.path);
+      const loops = tagLayerLoops(layer);
       points += loops.reduce((n, l) => n + l.length, 0);
       if (points > MAX_TAG_TOTAL_POINTS || outlinesTooTangled(loops)) {
         add("TOO_INTRICATE", "blocker", "layers", `„${layer.name}“ ist zu verschlungen, um es zu berechnen.`, "Form vereinfachen oder entfernen.");
@@ -164,8 +181,9 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
     return { section };
   };
 
-  const codes: any[] = [];
-  const above: any[] = [];
+  const codes: Flat[] = [];
+  /** Everything that can hide a QR code. */
+  const marks: Flat[] = [];
   const groups: Record<TagOperation, Shape[]> = { add: [], cut: [], intersect: [], region: [], inset: [], engrave: [], relief: [] };
   const pockets: Array<{ section: any; depth: number; name: string; wall: number; head: boolean }> = [];
   const raised: Array<{ layer: TagLayer; section: any; material: number }> = [];
@@ -181,10 +199,14 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
     const w = p.word;
     const text = w.text.trim() ? textSection(w.text.trim(), w.fontId, "word/text") : null;
     if (!text) {
-      if (!w.text.trim()) add("TEXT_EMPTY", "blocker", "word/text", "Gib einen Text ein.");
+      if (!unknownCharacters) add("TEXT_EMPTY", "blocker", "word/text", "Gib einen Text ein.");
       return null;
     }
-    const k = Math.min(w.heightMm / text.height, 180 / text.width);
+    // The whole tag has to fit on the bed, with its margin, its eye and the round ends of a capsule
+    const ends = w.base === "capsule" ? (w.underline ? 1.15 : 1) : 0;
+    const around = 2 * w.marginMm + (w.eye === "left" ? (w.eyeMm / 2 + 2.7) * 1.65 : 0) + (w.underline ? 1.6 : 0);
+    const bed = Math.max(...getPrinterProfile(p.printerProfileId).usableVolumeMm.slice(0, 2));
+    const k = Math.min(w.heightMm / text.height, Math.max(10, Math.min(MAX_WORD_WIDTH, bed) - around) / (text.width + ends * text.height));
     if (k * text.height < w.heightMm - 0.05) {
       add("TEXT_SHRUNK", "info", "word/heightMm", `Der Text ist sehr lang und wird deshalb ${mmText(Math.round(k * text.height * 10) / 10)} mm hoch.`);
     }
@@ -233,9 +255,11 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
     if (w.border) {
       const line = grow(body, -0.28).subtract(grow(body, -Math.min(1.34, w.marginMm * 0.82)));
       groups.inset.push({ section: line, depth: Math.min(0.6, thickness - 0.6), material: 1 });
+      marks.push({ section: line, op: "inset", depth: 0.6, order: -1 });
       generated.unshift({ id: "word-border", loops: polygonsOf(line), tone: "area" });
     }
     groups.relief.push({ section: face, depth: 1, material: 2 });
+    marks.push({ section: face, op: "relief", depth: 1, order: -1 });
     decoration.push({ name: "Schriftzug", section: face, points: 0 });
     generated.push({ id: "word-text", loops: polygonsOf(face), tone: "motif" });
   }
@@ -270,7 +294,8 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
       pockets.push({ section, depth: used, name: layer.name, wall, head: role === "module-counterbore" });
       return;
     }
-    if (!made.ink && ["relief", "engrave", "cut"].includes(op)) above.push(section);
+    const flat: Flat = { section, op, depth: used, order: i, solid: op === "relief" && Boolean(layer.solid), code: Boolean(made.ink) };
+    if (op !== "add" && op !== "intersect") marks.push(flat);
     if (op === "relief" || op === "engrave") {
       decoration.push({ name: layer.name, section, points: section.numVert() });
     }
@@ -281,7 +306,7 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
     groups[op].push({ section, depth: used, material });
     if (made.ink) {
       const ink = colorIndex(layer.ink ?? "#15232D");
-      codes.push(section);
+      codes.push(flat);
       if (relativeLuminance(colors[ink]!) > relativeLuminance(colors[material]!) || contrastRatio(colors[ink]!, colors[material]!) < 4.5) {
         add("QR_CONTRAST", "warning", "layers", "Die Farben des QR-Codes unterscheiden sich zu wenig, viele Handys lesen ihn so nicht.", "Dunkle Felder auf hellem Grund verwenden.");
       }
@@ -291,7 +316,8 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
     }
   });
 
-  if (corners > MAX_CORNERS || bores.length + pockets.length > MAX_FITTED_HOLES || outlinesTooTangled(outlines)) {
+  const raisedCorners = raised.reduce((n, r) => n + CrossSection.hull([r.section]).numVert(), 0);
+  if (raised.length > MAX_RAISED || raisedCorners > MAX_RAISED_CORNERS || corners > MAX_CORNERS || bores.length + pockets.length > MAX_FITTED_HOLES || outlinesTooTangled(outlines)) {
     tooMuch();
     return null;
   }
@@ -464,8 +490,15 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
 
   /* ---- What to look out for when printing ---- */
 
+  const hides = (m: Flat, code: Flat) => {
+    if (m.op === "cut" || m.op === "engrave" || m.solid || m.code) return true;
+    const later = m.order > code.order;
+    if (m.op === "relief") return code.op !== "relief" || m.depth > code.depth || (m.depth === code.depth && later);
+    if (m.op === "inset") return code.op === "region" || (code.op === "inset" && later);
+    return code.op === "region" && later;
+  };
   for (const code of codes) {
-    if (above.some((s) => !isEmpty(s.intersect(code))) || !covers(safety, code, 0.02)) {
+    if (marks.some((m) => m !== code && hides(m, code) && !isEmpty(m.section.intersect(code.section))) || !covers(motifSpace, code.section, 0.02)) {
       add("QR_COVERED", "warning", "layers", "Ein anderes Teil oder der Rand verdeckt den QR-Code, dann lässt er sich nicht scannen.", "Den Code auf eine freie Fläche schieben.");
     }
   }
@@ -473,18 +506,25 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
   let webMm: number | null = null;
   if (bores.length) {
     const rim = polygonsOf(base);
-    webMm = Math.min(...bores.map((bore, i) => Math.min(
-      covers(base, bore) ? closestPoints(polygonsOf(bore), rim).distance : 0,
-      ...bores.slice(0, i).map((other) => closestPoints(polygonsOf(bore), polygonsOf(other)).distance)
-    )));
-    if (webMm < TAG_PRINT.web - 0.005) {
+    // Openings that run into each other count as one
+    const openings = pieces(cuts).filter((s) => !isEmpty(s.intersect(base)))
+      .map((s) => ({ s, loops: polygonsOf(s), bore: bores.some((b) => !isEmpty(b.intersect(s))) }));
+    const webs = openings.filter((o) => o.bore).map((o) => Math.min(
+      covers(base, o.s) ? closestPoints(o.loops, rim).distance : 0,
+      ...openings.filter((other) => other !== o).map((other) => closestPoints(o.loops, other.loops).distance)
+    ));
+    webMm = webs.length ? Math.min(...webs) : null;
+    if (webMm !== null && webMm < TAG_PRINT.web - 0.005) {
       add(webMm < MIN_WEB ? "EYE_WEAK" : "EYE_THIN", "warning", "layers",
         webMm < 0.005 ? "Eine Öse ist zum Rand hin offen." : `Neben einer Öse bleiben nur ${mmText(Math.round(webMm * 10) / 10)} mm Material stehen.`,
         `Öffnung verkleinern oder verschieben, bis ringsum ${mmText(TAG_PRINT.web)} mm bleiben.`);
     }
   }
-  const core = grow(body, -TAG_PRINT.wall / 2);
-  if (pieces(core).length > bodyPieces.length || isEmpty(core)) {
+  // A wall of nominal width measures a little less between the corners of round openings
+  const core = grow(body, -TAG_PRINT.wall / 2 + 0.03);
+  // Where a wall is thinner than that, its opening runs into the edge or into the next opening
+  const holes = (s: any) => polygonsOf(s).filter((loop) => signedArea(loop) < -EMPTY_AREA).length;
+  if (pieces(core).length > bodyPieces.length || isEmpty(core) || holes(core) < holes(body)) {
     add("BODY_THIN", "warning", "layers", `Der Grundkörper ist an einer Stelle schmaler als ${mmText(TAG_PRINT.wall)} mm und kann dort brechen.`, "Durchbrüche verkleinern oder die Form verbreitern.");
   }
   const fine = decoration.filter(({ section, points: n }) => {

@@ -8,7 +8,7 @@ import { DesignPreview, DesignWindow, Num, type DesignSheet } from "./DesignWind
 import { DEFAULT_FONT_ID, FontPicker } from "./FontPicker.js";
 import { QrContentFields } from "./QrContentFields.js";
 import { boundsOf, type Bounds, type DesignElement, type DrawnItems, type Point } from "./design-model.js";
-import { TAG_TONE_ORDER, layerColor, setTagText, tagAdapter, tagBodyBounds } from "./keychain-adapter.js";
+import { TAG_TONE_ORDER, addTagCode, layerColor, setTagText, tagAdapter, tagBodyBounds } from "./keychain-adapter.js";
 
 type Params = Record<string, any>;
 export type TagGeometry = { metadata?: Record<string, any>; issues?: any[] } | null;
@@ -52,7 +52,7 @@ export function KeychainDesigner({ params, geometry, onChange }: { params: Param
   const metadata = last.current;
   const drawn = metadata.designItems as DrawnItems | undefined;
   const adapter = React.useMemo(() => tagAdapter(drawn ?? []), [drawn]);
-  const notes = [...new Set((geometry?.issues ?? []).filter((i) => i.severity === "blocker").map((i) => issueUserText(i)))];
+  const texts = (severity: string) => [...new Set((geometry?.issues ?? []).filter((i) => i.severity === severity).map((i) => issueUserText(i)))];
 
   const outline = (metadata.designOutline as Point[][] | undefined) ?? [];
   const body = word ? boundsOf(outline) : tagBodyBounds(layers);
@@ -78,7 +78,7 @@ export function KeychainDesigner({ params, geometry, onChange }: { params: Param
     toneOrder: TAG_TONE_ORDER,
     bodyTone: "add",
     // The hole of the eye is part of the outline already
-    border: generated.filter((g) => g.tone !== "cut").map((g) => ({ loops: g.loops, fill: params.colors[g.tone === "area" ? 1 : 2] })),
+    border: generated.filter((g) => g.tone !== "cut").map((g) => ({ loops: g.loops, fill: params.colors[g.tone === "area" ? 1 : 2], under: g.tone === "area" ? "inset" : "relief" })),
     holes: [],
     gridStep: 5,
     mirrored: false,
@@ -138,12 +138,8 @@ export function KeychainDesigner({ params, geometry, onChange }: { params: Param
   };
 
   const addQr = () => {
-    const size = Math.max(16, Math.min(30, Math.min(body.x1 - body.x0, body.y1 - body.y0) - 6));
-    const code: TagLayer = {
-      id: "new", name: "QR-Code", op: "inset", qr: "https://example.org", color: "#F8FAFC", ink: "#15232D",
-      w: size, h: size, x: (body.x0 + body.x1) / 2, y: (body.y0 + body.y1) / 2, angle: 0, depth: 0.8,
-    };
-    const made = adapter.copy(params, { layers: [code] }, ["new"], [(f) => f]);
+    const added = addTagCode(params, body);
+    const made = adapter.copy(params, added, added.layers.map((l) => l.id), [(f) => f]);
     if (made.ids.length) onChange(made.value);
   };
 
@@ -159,7 +155,8 @@ export function KeychainDesigner({ params, geometry, onChange }: { params: Param
           value={params}
           adapter={adapter}
           sheet={sheet}
-          notes={notes}
+          notes={texts("blocker")}
+          hints={texts("warning")}
           onChange={onChange}
           onClose={() => setOpen(false)}
           elementPanel={elementPanel}

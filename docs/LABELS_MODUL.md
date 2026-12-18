@@ -96,5 +96,5 @@ Das Modul `keychain-tags` übernimmt den Ebenen-Kern der Keychain Forge. Was sch
 - **Aufbau:** Datentyp und Grenzen in `packages/contracts/src/keychain-tags.ts`, Geometrie in `keychain-build.ts`, Prüfung und Freigabe in `keychain-tags.ts`, übernommene Vorlagen in `keychain-designs.ts`, Startvorlagen in `keychain-templates.ts`.
 - **Schriftzug oder Entwurf:** `family: "word"` baut den Anhänger aus einem Wort (Kontur, Kapsel, Platte). `family: "design"` besteht aus frei bearbeitbaren Ebenen.
 - **Größe ändern:** `scaleTagLayers` vergrößert den Entwurf, Öse, Bohrungen und Skalen behalten ihr Maß.
-- **QR-Codes:** Jeder Code wird zurückgelesen. `TAG.QR_COVERED` meldet, wenn ein anderes Teil oder der Rand ihn verdeckt, `TAG.QR_CONTRAST` zu schwache oder vertauschte Farben.
-- **Rechenzeit:** `TAG.TOO_INTRICATE` lehnt überladene Entwürfe ab, bevor sie den Server minutenlang belegen. Die Grenzen liegen bei einem Vielfachen der aufwendigsten Vorlage.
+- **QR-Codes:** Jeder Code wird zurückgelesen. `TAG.QR_COVERED` meldet, wenn Schrift, ein anderes Teil, der freie Ring oder der Rand ihn verdeckt, `TAG.QR_CONTRAST` zu schwache oder vertauschte Farben.
+- **Rechenzeit:** `TAG.TOO_INTRICATE` lehnt überladene Entwürfe ab, bevor sie den Server minutenlang belegen. Für Aufsätze gilt eine eigene, engere Grenze, weil sie räumlich aus allen anderen Farben geschnitten werden.

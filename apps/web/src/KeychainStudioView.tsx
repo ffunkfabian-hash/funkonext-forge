@@ -1,6 +1,6 @@
 import React from "react";
 import {
-  MAX_TAG_TEXT, TAG_BODY_PROFILES, TAG_BOUNDS, TAG_WORD_BOUNDS, isTagText, scaleTagLayers, type TagLayer,
+  MAX_TAG_TEXT, TAG_BODY_PROFILES, TAG_BOUNDS, TAG_WORD_BOUNDS, isTagText, normalizeTagLayers, normalizeTagWord, scaleTagLayers, type TagLayer,
 } from "@funkonext/contracts";
 import { Badge, Button, Card, NumberField, ParameterField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import { FontPicker } from "./FontPicker.js";
@@ -94,7 +94,14 @@ const ColorField = ({ id, label, value, onChange }: { id: string; label: string;
 );
 
 /** All settings of a key tag, for members and guests alike. */
-export function KeychainParameterPanel({ params, geometry, onChange }: { params: Params; geometry?: TagGeometry; onChange: (next: Params) => void }) {
+export function KeychainParameterPanel({ params: stored, geometry, onChange }: { params: Params; geometry?: TagGeometry; onChange: (next: Params) => void }) {
+  // Projects can also be created through the interface for programs, with anything in them
+  const params = React.useMemo<Params>(() => ({
+    ...stored,
+    layers: normalizeTagLayers(stored.layers),
+    word: normalizeTagWord(stored.word),
+    colors: ["#26364E", "#77C8BF", "#FFF1D5"].map((hex, i) => (Array.isArray(stored.colors) && typeof stored.colors[i] === "string" ? stored.colors[i] : hex)),
+  }), [stored]);
   const set = (changes: Params) => onChange({ ...params, ...changes });
   const setWord = (changes: Params) => set({ word: { ...params.word, ...changes } });
   const word = params.word as Record<string, any>;

@@ -2,6 +2,7 @@
  * Key tags built from layers: outlines that are added, cut, inlaid, engraved or raised.
  * Editor and generator share this file, so the sheet shows exactly the outlines that are printed.
  */
+import { drawingOutline } from "./game-objects.js";
 import { normalizeHex, type MaterialId, type PrinterProfileId } from "./platform-foundation.js";
 
 export type TagPoint = [number, number];
@@ -31,6 +32,8 @@ export interface TagLayer {
    * small in memory and in stored projects.
    */
   path?: string;
+  /** The points of `path` are joined by curves instead of straight lines. */
+  smooth?: boolean;
   /** Outlines are joined instead of being filled even-odd. */
   merge?: boolean;
   /** Text of this layer. It is set in `fontId` and fitted into the box; with a `path` the outlines are used as they are. */
@@ -110,8 +113,8 @@ export const TAG_DEPTH_BOUNDS = { min: 0.2, max: 5, step: 0.1 } as const;
 export const MAX_TAG_LAYERS = 60;
 export const MAX_TAG_TEXT = 40;
 export const MAX_TAG_QR = 400;
-const MAX_LAYER_POINTS = 8000;
-const MAX_LAYER_LOOPS = 600;
+export const MAX_LAYER_POINTS = 8000;
+export const MAX_LAYER_LOOPS = 600;
 export const MAX_TAG_TOTAL_POINTS = 24_000;
 const SCALE = 10_000;
 
@@ -123,6 +126,10 @@ export function decodeTagPath(path: string): TagPoint[][] {
     })
   );
 }
+
+/** Outlines of a layer as they are printed, in its box from -1 to 1. */
+export const tagLayerLoops = (layer: Pick<TagLayer, "path" | "smooth">): TagPoint[][] =>
+  decodeTagPath(layer.path ?? "").map((points) => drawingOutline({ points, smooth: layer.smooth === true }));
 
 /** Points that become equal by rounding are dropped, and so are outlines that enclose nothing. */
 export function encodeTagPath(loops: ReadonlyArray<ReadonlyArray<readonly [number, number]>>): string {
@@ -162,9 +169,13 @@ const number = (v: unknown, fallback: number, min: number, max: number): number 
   const n = typeof v === "number" && Number.isFinite(v) ? v : fallback;
   return Math.round(Math.min(max, Math.max(min, n)) * 10_000) / 10_000;
 };
+/** Cutting may split an emoji in two; the half that is left is no valid character. */
+const shorten = (v: string, max: number) => v.slice(0, max).replace(/\p{Surrogate}/gu, "");
+/** A code has to lie on the front in one piece. */
+const QR_OPERATIONS: readonly TagOperation[] = ["inset", "relief", "region"];
 const FONT_ID = /^[a-z0-9-]{1,60}$/;
 // eslint-disable-next-line no-control-regex
-const line = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, max) : "");
+const line = (v: unknown, max: number) => (typeof v === "string" ? shorten(v.replace(/[\u0000-\u001f\u007f]+/g, " "), max) : "");
 const oneOf = <T extends string>(v: unknown, list: readonly T[], fallback: T): T => (list.includes(v as T) ? (v as T) : fallback);
 
 /** Reads layers from stored or foreign data. Whatever is not usable is left out. */
@@ -178,7 +189,7 @@ export function normalizeTagLayers(raw: unknown): TagLayer[] {
     const path = typeof entry.path === "string" ? entry.path : "";
     const points = path ? tagPathPoints(path) : 0;
     const text = typeof entry.text === "string" ? line(entry.text, MAX_TAG_TEXT) : undefined;
-    const qr = typeof entry.qr === "string" ? entry.qr.slice(0, MAX_TAG_QR) : undefined;
+    const qr = typeof entry.qr === "string" ? shorten(entry.qr, MAX_TAG_QR) : undefined;
     if (!points && text === undefined && qr === undefined) continue;
     total += points;
     if (total > MAX_TAG_TOTAL_POINTS) break;
@@ -192,9 +203,10 @@ export function normalizeTagLayers(raw: unknown): TagLayer[] {
     layers.push({
       id,
       name: line(entry.name, 60).trim() || "Form",
-      op: entry.op as TagOperation,
+      op: qr !== undefined ? oneOf(entry.op, QR_OPERATIONS, "inset") : (entry.op as TagOperation),
       ...(role ? { role } : {}),
       ...(points ? { path } : {}),
+      ...(points && entry.smooth === true ? { smooth: true } : {}),
       ...(entry.merge === true ? { merge: true } : {}),
       ...(text !== undefined ? { text } : {}),
       ...(typeof entry.fontId === "string" && FONT_ID.test(entry.fontId) ? { fontId: entry.fontId } : {}),
@@ -208,8 +220,8 @@ export function normalizeTagLayers(raw: unknown): TagLayer[] {
       ...(material !== undefined ? { material } : {}),
       ...(color ? { color } : {}),
       ...(ink ? { ink } : {}),
-      ...(entry.back === true ? { back: true } : {}),
-      ...(TAG_SOLID_PROFILES.includes(entry.solid as TagSolidProfile) ? { solid: entry.solid as TagSolidProfile } : {}),
+      ...(entry.back === true && qr === undefined ? { back: true } : {}),
+      ...(qr === undefined && TAG_SOLID_PROFILES.includes(entry.solid as TagSolidProfile) ? { solid: entry.solid as TagSolidProfile } : {}),
       ...(entry.fixed === true ? { fixed: true } : {}),
       ...(entry.joint === true ? { joint: true } : {}),
       ...(entry.hidden === true ? { hidden: true } : {}),
