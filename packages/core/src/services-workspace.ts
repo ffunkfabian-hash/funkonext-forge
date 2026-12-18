@@ -7,6 +7,7 @@ import type {
   FitDefinition,
   FitTestVariant,
   GeometryPurpose,
+  GeometryRequest,
   GeometryResult,
   JobState,
   ProjectRevision,
@@ -37,7 +38,8 @@ import type { ForgeDatabase } from "./db.js";
 import { extractTextFromSvgBytes, extractUserTextFromParameters, type SafetyService } from "./content-guard.js";
 import { assertBatchSize } from "./csv.js";
 import type { AuthActor, PolicyService } from "./policy.js";
-import type { ModuleRegistry } from "./registry.js";
+import { GeometryCache } from "./geometry-cache.js";
+import type { ModuleRegistry, PrivateGeometryData } from "./registry.js";
 import { sha256Hex, validateUploadedAsset, type ObjectStore } from "./storage.js";
 
 function emitEvent(db: ForgeDatabase, eventType: string, aggregateId: string, payload: Record<string, unknown>) {
@@ -464,26 +466,32 @@ export class StyleService {
   }
 }
 
+export interface GeometryInput {
+  requestId?: string;
+  revisionId?: string;
+  workingCopyToken?: string;
+  actorUserId?: string;
+  purpose: GeometryPurpose;
+  moduleId: string;
+  moduleVersion: string;
+  qualityProfile: QualityProfileName;
+  parameters: Record<string, unknown>;
+}
+
+export type GeometryRunner = (request: GeometryRequest, privateData: PrivateGeometryData | null) => Promise<GeometryResult>;
+
 export class GeometryService {
+  private readonly cache = new GeometryCache();
+  private readonly inProgress = new Map<string, Promise<GeometryResult>>();
+
   constructor(private readonly registry: ModuleRegistry) {}
 
-  public async execute(
-    input: {
-      requestId?: string;
-      revisionId?: string;
-      workingCopyToken?: string;
-      actorUserId?: string;
-      purpose: GeometryPurpose;
-      moduleId: string;
-      moduleVersion: string;
-      qualityProfile: QualityProfileName;
-      parameters: Record<string, unknown>;
-    },
-    signal?: AbortSignal
-  ): Promise<GeometryResult> {
-    if (signal?.aborted) {
-      throw new Error("CORE.GEOMETRY_ABORTED: Berechnung wurde abgebrochen.");
-    }
+  /** Builds the model. The server replaces this to compute in another thread. */
+  public runner: GeometryRunner = (request, privateData) =>
+    this.registry.get(request.moduleId, request.moduleVersion)!.buildGeometry(request, privateData);
+
+  /** Completes a request and fetches the private data it needs. */
+  public prepare(input: GeometryInput): { request: GeometryRequest; privateData: PrivateGeometryData | null } {
     const impl = this.registry.get(input.moduleId, input.moduleVersion);
     if (!impl) {
       throw new Error(
@@ -497,7 +505,7 @@ export class GeometryService {
       engineVersion: impl.release.engineVersion,
       parameters: input.parameters,
     });
-    const res = await impl.buildGeometry({
+    const request: GeometryRequest = {
       requestId: input.requestId || randomUUID(),
       revisionId: input.revisionId,
       workingCopyToken: input.workingCopyToken,
@@ -509,11 +517,47 @@ export class GeometryService {
       qualityProfile: input.qualityProfile,
       parameters: input.parameters,
       inputDigest,
-    });
+    };
+    return { request, privateData: impl.loadPrivateData?.(request) ?? null };
+  }
+
+  public async execute(input: GeometryInput, signal?: AbortSignal): Promise<GeometryResult> {
+    if (signal?.aborted) {
+      throw new Error("CORE.GEOMETRY_ABORTED: Berechnung wurde abgebrochen.");
+    }
+    const { request, privateData } = this.prepare(input);
+    // Never shared: what contains private data, whoever asks next might not be allowed to see it
+    const res =
+      request.purpose === "preview" && !privateData ? await this.buildShared(request) : await this.runner(request, privateData);
     if (signal?.aborted) {
       throw new Error("CORE.GEOMETRY_ABORTED: Ergebnis verworfen, da bereits eine neuere Anfrage vorliegt.");
     }
     return res;
+  }
+
+  /** Previews without private data: the same model is computed once, also when several people ask at the same time. */
+  private async buildShared(request: GeometryRequest): Promise<GeometryResult> {
+    const key = `${request.qualityProfile}:${request.inputDigest}`;
+    let result = this.cache.get(key);
+    if (!result) {
+      let job = this.inProgress.get(key);
+      if (!job) {
+        // The one who computes must not appear in the answer for the others
+        const { actorUserId: _a, revisionId: _r, workingCopyToken: _w, ...neutral } = request;
+        job = this.runner(neutral, null).finally(() => this.inProgress.delete(key));
+        this.inProgress.set(key, job);
+        result = await job;
+        this.cache.set(key, result);
+      } else {
+        result = await job;
+      }
+    }
+    return {
+      ...result,
+      requestId: request.requestId,
+      ...(request.revisionId === undefined ? {} : { revisionId: request.revisionId }),
+      ...(request.workingCopyToken === undefined ? {} : { workingCopyToken: request.workingCopyToken }),
+    };
   }
 }
 

@@ -28,3 +28,10 @@
 
 ## 4. Laufende Kostentreiber (Betreiberhinweis)
 Kostenlosigkeit für Mitglieder bedeutet nicht kostenfreie Infrastruktur: Bei produktivem Betrieb entstehen je nach Wachstum Kosten für Hosting/Compute (API + Geometrie-Worker), Datenbank, privaten Objektspeicher (Assets/Exporte mit 7-Tage-Ablauf) sowie Transaktionsmail-Kontingente.
+
+## 5. Geschwindigkeit: Rechen-Threads und Vorschaubilder
+- **Rechen-Threads:** Modelle und Vorschaubilder entstehen in eigenen Threads, der Server antwortet währenddessen weiter. `FORGE_COMPUTE_THREADS` legt die Anzahl fest (Vorgabe 1, auf Render 0). Je Thread etwa 100 MB RAM einplanen; mehr Threads als Prozessorkerne bringen nichts. Stürzt ein Thread ab oder rechnet er länger als drei Minuten, geht nur diese eine Berechnung verloren.
+- **Fertige Modelle** bleiben bis 24 MB im Arbeitsspeicher. Modelle mit privaten Logos oder Messobjekten werden nie gemerkt.
+- **Vorschaubilder des Katalogs** liegen im Ordner `thumbnails` neben der Datenbank (`FORGE_THUMBNAIL_DIR`, vollständig etwa 200 MB). Er ist nur ein Zwischenspeicher: nicht sichern, darf jederzeit geleert werden. Beim Start verschwinden Bilder geänderter oder zurückgezogener Modelle. Bilder aus der Mitglieder-Community werden dort nie abgelegt.
+- **Vorabzeichnen:** Mit `NODE_ENV=production` zeichnet der Server fehlende Bilder nach dem Start im Hintergrund, mit halber Last und immer hinter den Anfragen von Besuchern. `FORGE_PRERENDER_THUMBNAILS=0` schaltet das ab.
+- **Render (kostenlos):** Vorgabe ist dort beides aus, weil ein Zehntel Prozessorkern und 512 MB dafür nicht reichen. Der Bilderordner geht dort bei jedem Einschlafen verloren.
