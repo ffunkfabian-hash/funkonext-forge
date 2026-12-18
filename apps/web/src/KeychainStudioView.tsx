@@ -98,6 +98,7 @@ export function KeychainParameterPanel({ params: stored, geometry, onChange }: {
   // Projects can also be created through the interface for programs, with anything in them
   const params = React.useMemo<Params>(() => ({
     ...stored,
+    family: stored.family === "design" ? "design" : "word",
     layers: normalizeTagLayers(stored.layers),
     word: normalizeTagWord(stored.word),
     colors: ["#26364E", "#77C8BF", "#FFF1D5"].map((hex, i) => (Array.isArray(stored.colors) && typeof stored.colors[i] === "string" ? stored.colors[i] : hex)),

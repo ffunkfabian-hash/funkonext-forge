@@ -24,6 +24,8 @@ const MIN_WEB = 1.2;
 const MAX_CORNERS = 10_000;
 const MAX_CORNERS_ON_LEVELS = 60_000;
 const MAX_FITTED_HOLES = 16;
+/** One layer can hold hundreds of outlines, and every fitted hole is measured against all the others. */
+const MAX_BORE_OUTLINES = 32;
 /** Raised bodies are cut out of every other colour in 3D, which takes far more time and memory. Templates have up to 5. */
 const MAX_RAISED = 12;
 const MAX_RAISED_CORNERS = 700;
@@ -317,7 +319,7 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
   });
 
   const raisedCorners = raised.reduce((n, r) => n + CrossSection.hull([r.section]).numVert(), 0);
-  if (raised.length > MAX_RAISED || raisedCorners > MAX_RAISED_CORNERS || corners > MAX_CORNERS || bores.length + pockets.length > MAX_FITTED_HOLES || outlinesTooTangled(outlines)) {
+  if (raised.length > MAX_RAISED || raisedCorners > MAX_RAISED_CORNERS || corners > MAX_CORNERS || bores.length + pockets.length > MAX_FITTED_HOLES || bores.reduce((n, b) => n + b.numContour(), 0) > MAX_BORE_OUTLINES || outlinesTooTangled(outlines)) {
     tooMuch();
     return null;
   }
@@ -513,8 +515,9 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
       covers(base, o.s) ? closestPoints(o.loops, rim).distance : 0,
       ...openings.filter((other) => other !== o).map((other) => closestPoints(o.loops, other.loops).distance)
     ));
-    webMm = webs.length ? Math.min(...webs) : null;
-    if (webMm !== null && webMm < TAG_PRINT.web - 0.005) {
+    // An eye beside the body holds nothing
+    webMm = bores.some((b) => isEmpty(b.intersect(base))) ? 0 : Math.min(...webs);
+    if (webMm < TAG_PRINT.web - 0.005) {
       add(webMm < MIN_WEB ? "EYE_WEAK" : "EYE_THIN", "warning", "layers",
         webMm < 0.005 ? "Eine Öse ist zum Rand hin offen." : `Neben einer Öse bleiben nur ${mmText(Math.round(webMm * 10) / 10)} mm Material stehen.`,
         `Öffnung verkleinern oder verschieben, bis ringsum ${mmText(TAG_PRINT.web)} mm bleiben.`);

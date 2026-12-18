@@ -170,6 +170,7 @@ describe("Freie Ebenen", () => {
     expect(codes(await build(design(body, eye, layer("c", "cut", 6, 6, { x: -13.7 }))))).toContain("TAG.EYE_WEAK");
     expect(codes(await build(design(body, eye, layer("c", "cut", 6, 6, { x: -25 }))))).toContain("TAG.EYE_THIN");
     expect(codes(await build(design(body, layer("c", "cut", 6, 6, { x: 26.7 }))))).toContain("TAG.BODY_THIN");
+    expect(codes(await build(design(body, layer("c", "cut", 6, 6, { x: 60, role: "bore" }))))).toContain("TAG.EYE_WEAK");
   });
 
   it("lange Texte passen samt Rand und Öse auf das Druckbett, unsichtbare sind leer", async () => {
@@ -219,6 +220,11 @@ describe("Freie Ebenen", () => {
       expect(codes(await build(design(body, ...Array.from({ length: 59 }, (_, i) => one(i)))))).toContain("TAG.TOO_INTRICATE");
       expect(Date.now() - started).toBeLessThan(5000);
     }
+    const perforated = encodeTagPath(Array.from({ length: 576 }, (_, i) => [[0, 0], [1, 0], [0, 1]].map(([x, y]): [number, number] => [((i % 24) + x! * 0.5) / 12 - 1, (Math.floor(i / 24) + y! * 0.5) / 12 - 1])));
+    const started = Date.now();
+    expect(codes(await build(design(body, layer("p", "cut", 60, 60, { path: perforated, role: "bore" }))))).toContain("TAG.TOO_INTRICATE");
+    expect(codes(await build(design(body, layer("p", "cut", 60, 60, { path: perforated }))))).not.toContain("TAG.TOO_INTRICATE");
+    expect(Date.now() - started).toBeLessThan(8000);
     const domes = (n: number) => Array.from({ length: n }, (_, i) => layer(`d${i}`, "relief", 90 - i, 90 - i, { solid: "dome", depth: 5, color: `#0000${(16 + i).toString(16)}` }));
     expect(codes(await build(design(body, ...domes(30))))).toContain("TAG.TOO_INTRICATE");
     expect(codes(await build(design(body, ...domes(6))))).not.toContain("TAG.TOO_INTRICATE");
