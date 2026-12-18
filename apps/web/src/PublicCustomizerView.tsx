@@ -2,6 +2,7 @@ import React from "react";
 import { Badge, Button, Card, ExportBlockNotice, NumberField, ParameterField, PrintHelp, startsWithPinnedViewport, Viewport3D } from "@funkonext/ui";
 import { issueUserText, modelNotice } from "@funkonext/contracts";
 import { apiRequest } from "./api.js";
+import { withUniqueBlockIds } from "./design-model.js";
 import { clearGuestDraft, loadGuestDraft, saveGuestDraft } from "./guest-draft.js";
 import { GuestLabelPanel, GuestSparePartPanel } from "./GuestParameterPanels.js";
 import { HistoryButtons, HistoryProvider, useHistory, useHistoryShortcuts } from "./history.js";
@@ -66,7 +67,7 @@ export function PublicCustomizerView({
         setMeta({ title: c.title, moduleId: c.moduleId, moduleVersion: c.moduleVersion });
         const draft = loadGuestDraft(slug, { moduleId: c.moduleId, moduleVersion: c.moduleVersion });
         setRestored(Boolean(draft));
-        setParams(structuredClone(draft?.parameters ?? c.parameters));
+        setParams(withUniqueBlockIds(structuredClone(draft?.parameters ?? c.parameters)));
         setDefaultParams(structuredClone(c.parameters));
       })
       .catch((err: any) => {
