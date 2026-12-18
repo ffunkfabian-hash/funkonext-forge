@@ -75,8 +75,10 @@ const HOMOGLYPH_MAP: Record<string, string> = {
   "\u03B9": "i", // ι
 };
 
+const HOMOGLYPH_RX = new RegExp(`[${Object.keys(HOMOGLYPH_MAP).join("")}]`, "g");
+
 function stripInvisibleAndHomoglyphs(raw: string): string {
-  let out = raw
+  return raw
     .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF\u00AD]/g, "")
     .replace(/ä/gi, "ae")
     .replace(/ö/gi, "oe")
@@ -84,13 +86,8 @@ function stripInvisibleAndHomoglyphs(raw: string): string {
     .replace(/ß/g, "ss")
     .normalize("NFKD")
     .replace(/[\u0300-\u036F]/g, "")
-    .toLowerCase();
-
-  let mapped = "";
-  for (const ch of out) {
-    mapped += HOMOGLYPH_MAP[ch] ?? ch;
-  }
-  return mapped;
+    .toLowerCase()
+    .replace(HOMOGLYPH_RX, (ch) => HOMOGLYPH_MAP[ch]!);
 }
 
 function decodeLeetspeak(norm: string): string {
@@ -126,29 +123,40 @@ function leetMatchUsesLetters(rx: RegExp, leet: string, norm: string): boolean {
   return m !== null && /[a-z]/.test(norm.slice(m.index, m.index + m[0].length));
 }
 
-/** Letters following `index`; a repeated letter counts once, so "heillll" is still "heil". */
-function countLettersFrom(text: string, index: number): number {
+/** Whether more than two letters follow from `index`; a repeated letter counts once, so "heillll" is still "heil". */
+function isFollowedByWord(text: string, index: number): boolean {
   let n = 0;
-  for (let i = index; /[a-z]/.test(text[i] ?? ""); i++) if (text[i] !== text[i - 1]) n++;
-  return n;
+  for (let i = index; n < 3 && /[a-z]/.test(text[i] ?? ""); i++) if (text[i] !== text[i - 1]) n++;
+  return n > 2;
 }
 
 /** A text together with its letters and digits only, which all phrases are looked up in. */
 interface CompactText {
   text: string;
   compact: string;
+  /** Place of every letter and digit in `text`, worked out when the first phrase needs it. */
+  origin?: Uint32Array;
 }
-const compacted = (text: string): CompactText => ({ text, compact: text.replace(/[^a-z0-9]+/g, "") });
+
+function originOf(t: CompactText): Uint32Array {
+  if (t.origin) return t.origin;
+  const origin = new Uint32Array(t.compact.length);
+  for (let i = 0, n = 0; i < t.text.length; i++) {
+    const c = t.text.charCodeAt(i);
+    if ((c >= 97 && c <= 122) || (c >= 48 && c <= 57)) origin[n++] = i;
+  }
+  return (t.origin = origin);
+}
 
 /**
  * Finds a phrase even when it is split by separators ("H.A.K.E.N..."). A match that runs across a separator
  * and then stops in the middle of a word is a coincidence ("Mein Kampfsport", "White Powerbank") and does not
  * count. Up to two more letters are an inflection ("Haken-Kreuze") and still do.
  */
-function hasPhraseMatch({ text, compact }: CompactText, phrase: string): boolean {
+function hasPhraseMatch(searched: CompactText, phrase: string): boolean {
+  const { text, compact } = searched;
   if (!compact.includes(phrase)) return false;
-  const origin: number[] = [];
-  for (let i = 0; i < text.length; i++) if (/[a-z0-9]/.test(text[i]!)) origin.push(i);
+  const origin = originOf(searched);
   for (let at = compact.indexOf(phrase); at !== -1; at = compact.indexOf(phrase, at + 1)) {
     const start = origin[at]!;
     const end = origin[at + phrase.length - 1]!;
@@ -156,7 +164,7 @@ function hasPhraseMatch({ text, compact }: CompactText, phrase: string): boolean
     const startsMidWord = /[a-z]/.test(text[start - 1] ?? "");
     const endsMidWord = /[0-9]/.test(phrase.slice(-1))
       ? /[0-9]/.test(text[end + 1] ?? "")
-      : countLettersFrom(text, end + 1) > 2;
+      : isFollowedByWord(text, end + 1);
     if (!startsMidWord && !endsMidWord) return true;
   }
   return false;
@@ -468,16 +476,48 @@ export function extractTextFromSvgBytes(bytes: Uint8Array, originalFilename = ""
  * Templates hold a handful of texts and an embedded graphic at most 2 million characters. More than this is
  * refused instead of being checked only in part, so nothing can slip past behind a mass of other texts.
  */
-const MAX_CHECKED_TEXTS = 50_000;
+const MAX_CHECKED_TEXTS = 200_000;
 const MAX_CHECKED_CHARACTERS = 4_000_000;
 
-function assertCheckableAmount(texts: Array<string | null | undefined>): void {
-  let characters = 0;
-  for (const text of texts) characters += text?.length ?? 0;
-  if (texts.length <= MAX_CHECKED_TEXTS && characters <= MAX_CHECKED_CHARACTERS) return;
+/** Amount and results of one check. Rows of a table share one, so texts they have in common are checked once. */
+export interface ContentCheckRun {
+  characters: number;
+  results: Map<string, readonly ContentGuardMatch[]>;
+}
+export const newContentCheckRun = (): ContentCheckRun => ({ characters: 0, results: new Map() });
+
+function tooMuchText(): Error {
   const message = "Das sind zu viele Texte auf einmal. Entferne einige oder kürze sie.";
   const issues: StructuredIssue[] = [{ code: "CORE.TOO_MUCH_TEXT", severity: "blocker", fieldPaths: [], messageKey: message }];
-  throw Object.assign(new Error(`CORE.TOO_MUCH_TEXT: ${message}`), { statusCode: 400, code: "CORE.TOO_MUCH_TEXT", issues });
+  return Object.assign(new Error(`CORE.TOO_MUCH_TEXT: ${message}`), { statusCode: 400, code: "CORE.TOO_MUCH_TEXT", issues });
+}
+
+const CHUNK = 8_192;
+/**
+ * Brings a text into the form that is searched, in pieces: a single character can stand for up to 18 letters, so
+ * the amount is only known on the way.
+ */
+function prepareText(text: string, run: ContentCheckRun): { plain: CompactText; decoded: CompactText } {
+  const [norm, leet, compact, compactLeet]: [string[], string[], string[], string[]] = [[], [], [], []];
+  for (let at = 0; at < text.length; ) {
+    let end = Math.min(at + CHUNK, text.length);
+    // Cuts between two plain characters, so accents stay with their letter; never through a pair of surrogates
+    const last = Math.min(end + CHUNK, text.length);
+    let cut = end;
+    while (cut < last && (text.charCodeAt(cut) > 127 || text.charCodeAt(cut - 1) > 127)) cut++;
+    if (cut < last) end = cut;
+    else if (end < text.length && (text.charCodeAt(end) & 0xfc00) === 0xdc00) end++;
+    const part = stripInvisibleAndHomoglyphs(text.slice(at, end));
+    run.characters += Math.max(part.length, end - at);
+    if (run.characters > MAX_CHECKED_CHARACTERS) throw tooMuchText();
+    const decoded = decodeLeetspeak(part);
+    norm.push(part);
+    leet.push(decoded);
+    compact.push(part.replace(/[^a-z0-9]+/g, ""));
+    compactLeet.push(decoded.replace(/[^a-z0-9]+/g, ""));
+    at = end;
+  }
+  return { plain: { text: norm.join(""), compact: compact.join("") }, decoded: { text: leet.join(""), compact: compactLeet.join("") } };
 }
 
 /** The same text does not have to be checked twice. */
@@ -485,92 +525,90 @@ const distinctTexts = (inputs: Array<string | null | undefined>): string[] => [
   ...new Set(inputs.map((s) => (typeof s === "string" ? s.trim() : "")).filter((s) => s.length > 0)),
 ];
 
+const NO_MATCHES: readonly ContentGuardMatch[] = [];
+function checkText(seg: string, run: ContentCheckRun): readonly ContentGuardMatch[] {
+  const matches: ContentGuardMatch[] = [];
+  const addMatch = (match: ContentGuardMatch) => matches.push(match);
+  const excerpt = seg.slice(0, 80);
+
+  // 1a. Direct forbidden Unicode symbols
+  for (const rule of FORBIDDEN_UNICODE_RULES) {
+    if (rule.rx.test(seg)) {
+      addMatch({ severity: "blocked", category: rule.category, ruleId: rule.ruleId, label: rule.label, excerpt });
+    }
+  }
+
+  const { plain, decoded } = prepareText(seg, run);
+  const [norm, leet] = [plain.text, decoded.text];
+
+  // 1b. Hard-block unambiguous phrases (catches leetspeak & separator evasion)
+  for (const rule of HARD_BLOCK_COMPACT_PHRASES) {
+    if (hasPhraseMatch(plain, rule.phrase) || hasPhraseMatch(decoded, rule.phrase)) {
+      addMatch({ severity: "blocked", category: rule.category, ruleId: rule.ruleId, label: rule.label, excerpt });
+    }
+  }
+
+  // 1c. Hard-block short tokens / acronyms (strict word boundary + spaced evasion)
+  for (const rule of HARD_BLOCK_BOUNDARY_RULES) {
+    if (
+      hasWordBoundaryMatch(norm, rule.token) ||
+      (leet.includes(rule.token) && leetMatchUsesLetters(boundaryPattern(rule.token), leet, norm)) ||
+      (rule.spacedRx && (rule.spacedRx.test(norm) || leetMatchUsesLetters(rule.spacedRx, leet, norm)))
+    ) {
+      addMatch({ severity: "blocked", category: rule.category, ruleId: rule.ruleId, label: rule.label, excerpt });
+    }
+  }
+
+  // 2. Suspicious / borderline review flags
+  for (const rule of SUSPICIOUS_REVIEW_RULES) {
+    const hit = rule.boundaryOnly
+      ? hasWordBoundaryMatch(norm, rule.phrase) || hasWordBoundaryMatch(leet, rule.phrase)
+      : hasPhraseMatch(plain, rule.phrase) || hasPhraseMatch(decoded, rule.phrase);
+    if (hit) {
+      addMatch({
+        severity: "review_flag",
+        category: "suspicious_symbol",
+        ruleId: rule.ruleId,
+        label: rule.label,
+        excerpt,
+      });
+    }
+  }
+
+  // 3. Trademark & club notices (allowed privately, flagged for public moderation)
+  for (const rule of TRADEMARK_RULES) {
+    const hit =
+      hasWordBoundaryMatch(norm, rule.token) ||
+      (rule.compactPhrase ? hasPhraseMatch(plain, rule.compactPhrase) : false);
+    if (hit) {
+      addMatch({
+        severity: "trademark_notice",
+        category: "trademark",
+        ruleId: rule.ruleId,
+        label: rule.label,
+        excerpt,
+      });
+    }
+  }
+  return matches.length ? matches : NO_MATCHES;
+}
+
 /**
  * Evaluates arbitrary user texts against all 3 tiers:
  * 1) Hard-block (extremism / terrorism / hate speech / forbidden § 86a symbols)
  * 2) Review flag (borderline / suspicious motifs)
  * 3) Trademark notice (private allowed with notice; public flagged for moderator review)
  */
-export function evaluateContentSafety(inputs: Array<string | null | undefined>): ContentGuardResult {
+export function evaluateContentSafety(inputs: Array<string | null | undefined>, run: ContentCheckRun = newContentCheckRun()): ContentGuardResult {
   const segments = distinctTexts(inputs);
+  const open = segments.filter((s) => !run.results.has(s));
+  if (run.results.size + open.length > MAX_CHECKED_TEXTS || run.characters + open.reduce((n, s) => n + s.length, 0) > MAX_CHECKED_CHARACTERS) throw tooMuchText();
+  for (const seg of open) run.results.set(seg, checkText(seg, run));
 
-  if (segments.length === 0) {
-    return { allowed: true, blocked: false, requiresReview: false, hasTrademarkNotice: false, matches: [], issues: [] };
-  }
-
-  const matches: ContentGuardMatch[] = [];
-  const seenRules = new Set<string>();
-
-  const addMatch = (match: ContentGuardMatch) => {
-    if (seenRules.has(match.ruleId)) return;
-    seenRules.add(match.ruleId);
-    matches.push(match);
-  };
-
-  for (const seg of segments) {
-    const excerpt = seg.slice(0, 80);
-
-    // 1a. Direct forbidden Unicode symbols
-    for (const rule of FORBIDDEN_UNICODE_RULES) {
-      if (rule.rx.test(seg)) {
-        addMatch({ severity: "blocked", category: rule.category, ruleId: rule.ruleId, label: rule.label, excerpt });
-      }
-    }
-
-    const norm = stripInvisibleAndHomoglyphs(seg);
-    const leet = decodeLeetspeak(norm);
-    const [plain, decoded] = [compacted(norm), compacted(leet)];
-
-    // 1b. Hard-block unambiguous phrases (catches leetspeak & separator evasion)
-    for (const rule of HARD_BLOCK_COMPACT_PHRASES) {
-      if (hasPhraseMatch(plain, rule.phrase) || hasPhraseMatch(decoded, rule.phrase)) {
-        addMatch({ severity: "blocked", category: rule.category, ruleId: rule.ruleId, label: rule.label, excerpt });
-      }
-    }
-
-    // 1c. Hard-block short tokens / acronyms (strict word boundary + spaced evasion)
-    for (const rule of HARD_BLOCK_BOUNDARY_RULES) {
-      if (
-        hasWordBoundaryMatch(norm, rule.token) ||
-        (leet.includes(rule.token) && leetMatchUsesLetters(boundaryPattern(rule.token), leet, norm)) ||
-        (rule.spacedRx && (rule.spacedRx.test(norm) || leetMatchUsesLetters(rule.spacedRx, leet, norm)))
-      ) {
-        addMatch({ severity: "blocked", category: rule.category, ruleId: rule.ruleId, label: rule.label, excerpt });
-      }
-    }
-
-    // 2. Suspicious / borderline review flags
-    for (const rule of SUSPICIOUS_REVIEW_RULES) {
-      const hit = rule.boundaryOnly
-        ? hasWordBoundaryMatch(norm, rule.phrase) || hasWordBoundaryMatch(leet, rule.phrase)
-        : hasPhraseMatch(plain, rule.phrase) || hasPhraseMatch(decoded, rule.phrase);
-      if (hit) {
-        addMatch({
-          severity: "review_flag",
-          category: "suspicious_symbol",
-          ruleId: rule.ruleId,
-          label: rule.label,
-          excerpt,
-        });
-      }
-    }
-
-    // 3. Trademark & club notices (allowed privately, flagged for public moderation)
-    for (const rule of TRADEMARK_RULES) {
-      const hit =
-        hasWordBoundaryMatch(norm, rule.token) ||
-        (rule.compactPhrase ? hasPhraseMatch(plain, rule.compactPhrase) : false);
-      if (hit) {
-        addMatch({
-          severity: "trademark_notice",
-          category: "trademark",
-          ruleId: rule.ruleId,
-          label: rule.label,
-          excerpt,
-        });
-      }
-    }
-  }
+  // Every rule is reported once, with the first text it was found in
+  const found = new Map<string, ContentGuardMatch>();
+  for (const seg of segments) for (const m of run.results.get(seg)!) if (!found.has(m.ruleId)) found.set(m.ruleId, m);
+  const matches = [...found.values()];
 
   const blocked = matches.some((m) => m.severity === "blocked");
   const requiresReview = matches.some((m) => m.severity === "review_flag");
@@ -648,7 +686,6 @@ export class SafetyService {
     texts: Array<string | null | undefined>,
     opts: { targetId?: string; ip?: string; logTrademark?: boolean } = {}
   ): ContentGuardResult {
-    assertCheckableAmount(texts);
     const res = evaluateContentSafety(texts);
     const now = new Date().toISOString();
     const ipHash = hashIp(opts.ip);
