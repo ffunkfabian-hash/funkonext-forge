@@ -329,6 +329,20 @@ describe("Server-Befunde: Serien, Datenschutz, Filter, Limits, Cloud-Sync", () =
       expect(evaluateContentSafety([text]).blocked).toBe(true);
     });
 
+    it("bleibt auch bei sehr vielen und sehr langen Texten schnell und lässt nichts ungeprüft", async () => {
+      const preview = (parameters: Record<string, unknown>) =>
+        api.app.inject({ method: "POST", url: "/api/v1/public/collections/spiel-pokerchip-klassisch/preview", payload: { parameters } });
+      const many = Array.from({ length: 40_000 }, (_, i) => `w${i.toString(36)}x`);
+      const started = Date.now();
+      expect((await preview({ note: many })).statusCode).toBe(200);
+      expect((await preview({ note: "ab c,".repeat(400_000) })).statusCode).toBe(200);
+      expect((await preview({ note: [...many, "Sieg Heil"] })).json().code).toBe("CORE.CONTENT_BLOCKED");
+      expect((await preview({ note: `${"ab c,".repeat(400_000)} Hakenkreuz` })).json().code).toBe("CORE.CONTENT_BLOCKED");
+      expect((await preview({ note: [...many, ...many] })).json().code).toBe("CORE.TOO_MUCH_TEXT");
+      expect((await preview({ note: "ab c,".repeat(900_000) })).json().code).toBe("CORE.TOO_MUCH_TEXT");
+      expect(Date.now() - started).toBeLessThan(12_000);
+    }, 30_000);
+
     it("prüft auch Profilnamen und Projekttitel", async () => {
       const reg = await call("POST", "/auth/register", undefined, { email: "boese@server.test", password: PASSWORD, displayName: "Sieg Heil" });
       expect(reg.body.code).toBe("CORE.CONTENT_BLOCKED");

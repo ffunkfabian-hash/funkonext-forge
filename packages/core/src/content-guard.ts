@@ -112,10 +112,13 @@ function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function hasWordBoundaryMatch(haystack: string, needle: string): boolean {
-  const rx = new RegExp(`(^|[^a-z0-9])${escapeRegex(needle)}($|[^a-z0-9])`, "i");
-  return rx.test(haystack);
+const boundaryPatterns = new Map<string, RegExp>();
+function boundaryPattern(needle: string): RegExp {
+  let rx = boundaryPatterns.get(needle);
+  if (!rx) boundaryPatterns.set(needle, (rx = new RegExp(`(^|[^a-z0-9])${escapeRegex(needle)}($|[^a-z0-9])`, "i")));
+  return rx;
 }
+const hasWordBoundaryMatch = (haystack: string, needle: string): boolean => haystack.includes(needle) && boundaryPattern(needle).test(haystack);
 
 /** Matches in leetspeak-decoded text only count if letters were involved: "1515" is a number, not "isis". */
 function leetMatchUsesLetters(rx: RegExp, leet: string, norm: string): boolean {
@@ -130,20 +133,22 @@ function countLettersFrom(text: string, index: number): number {
   return n;
 }
 
+/** A text together with its letters and digits only, which all phrases are looked up in. */
+interface CompactText {
+  text: string;
+  compact: string;
+}
+const compacted = (text: string): CompactText => ({ text, compact: text.replace(/[^a-z0-9]+/g, "") });
+
 /**
  * Finds a phrase even when it is split by separators ("H.A.K.E.N..."). A match that runs across a separator
  * and then stops in the middle of a word is a coincidence ("Mein Kampfsport", "White Powerbank") and does not
  * count. Up to two more letters are an inflection ("Haken-Kreuze") and still do.
  */
-function hasPhraseMatch(text: string, phrase: string): boolean {
-  let compact = "";
+function hasPhraseMatch({ text, compact }: CompactText, phrase: string): boolean {
+  if (!compact.includes(phrase)) return false;
   const origin: number[] = [];
-  for (let i = 0; i < text.length; i++) {
-    if (/[a-z0-9]/.test(text[i]!)) {
-      compact += text[i];
-      origin.push(i);
-    }
-  }
+  for (let i = 0; i < text.length; i++) if (/[a-z0-9]/.test(text[i]!)) origin.push(i);
   for (let at = compact.indexOf(phrase); at !== -1; at = compact.indexOf(phrase, at + 1)) {
     const start = origin[at]!;
     const end = origin[at + phrase.length - 1]!;
@@ -460,15 +465,34 @@ export function extractTextFromSvgBytes(bytes: Uint8Array, originalFilename = ""
 }
 
 /**
+ * Templates hold a handful of texts and an embedded graphic at most 2 million characters. More than this is
+ * refused instead of being checked only in part, so nothing can slip past behind a mass of other texts.
+ */
+const MAX_CHECKED_TEXTS = 50_000;
+const MAX_CHECKED_CHARACTERS = 4_000_000;
+
+function assertCheckableAmount(texts: Array<string | null | undefined>): void {
+  let characters = 0;
+  for (const text of texts) characters += text?.length ?? 0;
+  if (texts.length <= MAX_CHECKED_TEXTS && characters <= MAX_CHECKED_CHARACTERS) return;
+  const message = "Das sind zu viele Texte auf einmal. Entferne einige oder kürze sie.";
+  const issues: StructuredIssue[] = [{ code: "CORE.TOO_MUCH_TEXT", severity: "blocker", fieldPaths: [], messageKey: message }];
+  throw Object.assign(new Error(`CORE.TOO_MUCH_TEXT: ${message}`), { statusCode: 400, code: "CORE.TOO_MUCH_TEXT", issues });
+}
+
+/** The same text does not have to be checked twice. */
+const distinctTexts = (inputs: Array<string | null | undefined>): string[] => [
+  ...new Set(inputs.map((s) => (typeof s === "string" ? s.trim() : "")).filter((s) => s.length > 0)),
+];
+
+/**
  * Evaluates arbitrary user texts against all 3 tiers:
  * 1) Hard-block (extremism / terrorism / hate speech / forbidden § 86a symbols)
  * 2) Review flag (borderline / suspicious motifs)
  * 3) Trademark notice (private allowed with notice; public flagged for moderator review)
  */
 export function evaluateContentSafety(inputs: Array<string | null | undefined>): ContentGuardResult {
-  const segments = inputs
-    .map((s) => (typeof s === "string" ? s.trim() : ""))
-    .filter((s) => s.length > 0);
+  const segments = distinctTexts(inputs);
 
   if (segments.length === 0) {
     return { allowed: true, blocked: false, requiresReview: false, hasTrademarkNotice: false, matches: [], issues: [] };
@@ -495,10 +519,11 @@ export function evaluateContentSafety(inputs: Array<string | null | undefined>):
 
     const norm = stripInvisibleAndHomoglyphs(seg);
     const leet = decodeLeetspeak(norm);
+    const [plain, decoded] = [compacted(norm), compacted(leet)];
 
     // 1b. Hard-block unambiguous phrases (catches leetspeak & separator evasion)
     for (const rule of HARD_BLOCK_COMPACT_PHRASES) {
-      if (hasPhraseMatch(norm, rule.phrase) || hasPhraseMatch(leet, rule.phrase)) {
+      if (hasPhraseMatch(plain, rule.phrase) || hasPhraseMatch(decoded, rule.phrase)) {
         addMatch({ severity: "blocked", category: rule.category, ruleId: rule.ruleId, label: rule.label, excerpt });
       }
     }
@@ -507,7 +532,7 @@ export function evaluateContentSafety(inputs: Array<string | null | undefined>):
     for (const rule of HARD_BLOCK_BOUNDARY_RULES) {
       if (
         hasWordBoundaryMatch(norm, rule.token) ||
-        leetMatchUsesLetters(new RegExp(`(^|[^a-z0-9])${rule.token}($|[^a-z0-9])`), leet, norm) ||
+        (leet.includes(rule.token) && leetMatchUsesLetters(boundaryPattern(rule.token), leet, norm)) ||
         (rule.spacedRx && (rule.spacedRx.test(norm) || leetMatchUsesLetters(rule.spacedRx, leet, norm)))
       ) {
         addMatch({ severity: "blocked", category: rule.category, ruleId: rule.ruleId, label: rule.label, excerpt });
@@ -518,7 +543,7 @@ export function evaluateContentSafety(inputs: Array<string | null | undefined>):
     for (const rule of SUSPICIOUS_REVIEW_RULES) {
       const hit = rule.boundaryOnly
         ? hasWordBoundaryMatch(norm, rule.phrase) || hasWordBoundaryMatch(leet, rule.phrase)
-        : hasPhraseMatch(norm, rule.phrase) || hasPhraseMatch(leet, rule.phrase);
+        : hasPhraseMatch(plain, rule.phrase) || hasPhraseMatch(decoded, rule.phrase);
       if (hit) {
         addMatch({
           severity: "review_flag",
@@ -534,7 +559,7 @@ export function evaluateContentSafety(inputs: Array<string | null | undefined>):
     for (const rule of TRADEMARK_RULES) {
       const hit =
         hasWordBoundaryMatch(norm, rule.token) ||
-        (rule.compactPhrase ? hasPhraseMatch(norm, rule.compactPhrase) : false);
+        (rule.compactPhrase ? hasPhraseMatch(plain, rule.compactPhrase) : false);
       if (hit) {
         addMatch({
           severity: "trademark_notice",
@@ -623,6 +648,7 @@ export class SafetyService {
     texts: Array<string | null | undefined>,
     opts: { targetId?: string; ip?: string; logTrademark?: boolean } = {}
   ): ContentGuardResult {
+    assertCheckableAmount(texts);
     const res = evaluateContentSafety(texts);
     const now = new Date().toISOString();
     const ipHash = hashIp(opts.ip);
