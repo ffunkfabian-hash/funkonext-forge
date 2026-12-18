@@ -548,7 +548,8 @@ h1, h2, h3 { overflow-wrap: break-word; hyphens: auto; }
     grid-template-columns: minmax(270px, 340px) minmax(0, 1fr);
   }
   .fnx-editor-shell > aside { max-height: 72dvh; }
-  .fnx-editor-shell > section { position: sticky; top: 68px; }
+  /* Only with two columns: with a third panel below, the preview would stay on top of it */
+  .fnx-editor-shell--two-col > section { position: sticky; top: 68px; }
   .fnx-editor-shell > aside:last-child { grid-column: 1 / -1; max-height: none; }
 }
 /* Tablet Portrait & Smartphones (<= 900px): 1 column with 3D Viewport FIRST above parameters! */

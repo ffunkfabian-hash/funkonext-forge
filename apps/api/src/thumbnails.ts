@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const MAX_IN_MEMORY = 600;
@@ -67,9 +67,16 @@ export class ThumbnailStore {
   public async removeAllExcept(keep: ReadonlySet<string>): Promise<number> {
     if (!this.dir) return 0;
     const files = await readdir(this.dir).catch(() => [] as string[]);
-    const old = files.filter((f) => f.endsWith(".tmp") || (f.endsWith(SUFFIX) && !keep.has(f.slice(0, -SUFFIX.length))));
-    for (const file of old) await rm(path.join(this.dir, file), { force: true }).catch(() => {});
-    return old.length;
+    let removed = 0;
+    for (const file of files) {
+      const target = path.join(this.dir, file);
+      // A fresh draft is just being written
+      const isOld = file.endsWith(".tmp")
+        ? await stat(target).then((s) => Date.now() - s.mtimeMs > 60_000, () => false)
+        : file.endsWith(SUFFIX) && !keep.has(file.slice(0, -SUFFIX.length));
+      if (isOld) await rm(target, { force: true }).then(() => removed++, () => {});
+    }
+    return removed;
   }
 
   private remember(key: string, png: Buffer): void {

@@ -432,7 +432,8 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
         if (!(await thumbnails.write(`${thumb.key}-sm`, await drawThumbnail(thumb.spec, "sm", "background")))) break;
         drawn++;
       } catch (err) {
-        if (!options.signal?.aborted) console.error(`[thumbnails] ${slug}:`, err instanceof Error ? err.message : err);
+        if (options.signal?.aborted || !compute.parallel) break;
+        console.error(`[thumbnails] ${slug}:`, err instanceof Error ? err.message : err);
       }
       // Half the time off, for other things running on the same machine
       await new Promise((resolve) => setTimeout(resolve, performance.now() - started));

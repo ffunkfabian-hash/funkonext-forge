@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { Agent, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -285,12 +285,15 @@ describe("Vorschaubilder auf der Festplatte", () => {
     writeFileSync(join(thumbnailDir, file!), "von der Platte");
     writeFileSync(join(thumbnailDir, "0000000000000000-sm.png"), "alt");
     writeFileSync(join(thumbnailDir, "halb.tmp"), "Absturz");
+    const before = new Date(Date.now() - 120_000);
+    utimesSync(join(thumbnailDir, "halb.tmp"), before, before);
+    writeFileSync(join(thumbnailDir, "neu.tmp"), "wird gerade geschrieben");
     const second = createApiApp({ thumbnailDir });
     const again = await second.app.inject({ url });
     expect(again.body).toBe("von der Platte");
     expect(again.headers.etag).toBe(drawn.headers.etag);
     expect(await second.maintainThumbnails({ prerender: false })).toEqual({ removed: 2, drawn: 0 });
-    expect(readdirSync(thumbnailDir)).toEqual([file]);
+    expect(readdirSync(thumbnailDir).sort()).toEqual([file, "neu.tmp"].sort());
     await second.app.close();
   });
 
