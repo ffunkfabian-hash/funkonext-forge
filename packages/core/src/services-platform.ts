@@ -524,7 +524,8 @@ export class CatalogService {
     q?: string;
     sort?: "recommended" | "for_you" | "top" | "popular" | "newest";
     page?: number;
-    limit?: number;
+    /** At most 100, so that a request cannot fetch the whole catalog. "all" is for the server itself. */
+    limit?: number | "all";
     viewerUserId?: string;
   }) {
     const dbAllRows = this.db.db
@@ -756,8 +757,8 @@ export class CatalogService {
     const testPiece = filtered.findIndex((item) => item.slug === REFERENCE_TEST_PIECE_SLUG);
     if (testPiece >= 0) filtered.push(...filtered.splice(testPiece, 1));
 
-    const limit = Math.max(1, Math.min(100, Math.round(Number(opts?.limit) || 48)));
     const total = filtered.length;
+    const limit = opts?.limit === "all" ? Math.max(1, total) : Math.max(1, Math.min(100, Math.round(Number(opts?.limit) || 48)));
     const totalPages = Math.max(1, Math.ceil(total / limit));
     const page = Math.max(1, Math.min(totalPages, Math.round(Number(opts?.page) || 1)));
     const start = (page - 1) * limit;

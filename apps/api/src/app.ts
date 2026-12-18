@@ -259,7 +259,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     if (!cachedSitemap || cachedSitemap.baseUrl !== baseUrl || cachedSitemap.expiresAt < now) {
       cachedSitemap = {
         baseUrl,
-        expiresAt: now + 10 * 60 * 1000,
+        expiresAt: now + 3600_000, // as long as the Cache-Control below
         xml: buildSitemapXml(platform, baseUrl),
       };
     }
