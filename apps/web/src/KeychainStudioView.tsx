@@ -5,6 +5,7 @@ import {
 import { Badge, Button, Card, NumberField, ParameterField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import { FontPicker } from "./FontPicker.js";
 import { KeychainDesigner, LayerContent, TAG_COLOR_LABELS, type TagGeometry } from "./KeychainDesigner.js";
+import { KeychainRearFields } from "./KeychainRear.js";
 import { PrinterMaterialPicker } from "./PrinterMaterialPicker.js";
 import { apiRequest } from "./api.js";
 import { tagBodyBounds } from "./keychain-adapter.js";
@@ -194,6 +195,8 @@ export function KeychainParameterPanel({ params: stored, geometry, onChange }: {
         {params.bodyProfile === "flat" && number("bevelMm", "Fase an den Kanten")}
         {!isWord && number("eyeClearanceMm", "Freier Ring um die Öse")}
       </div>
+
+      <KeychainRearFields params={params} geometry={geometry ?? null} onChange={onChange} />
 
       <div className="fnx-grid fnx-grid-2">
         {(params.colors as string[]).map((hex, i) => (

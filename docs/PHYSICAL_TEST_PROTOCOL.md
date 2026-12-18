@@ -105,6 +105,9 @@
   - [ ] **Schachfigur + Sockel-Caddy:** Figur sitzt fest im Caddy und steht entnommen plan auf dem Brett
   - [ ] **Gyro-Fidget:** Alle Ringe drehen sich nach kurzem Lösen frei um 360°, ohne herauszufallen
   - [ ] **Signalpfeife:** Klarer, lauter Pfeifton bei leichtem Anblasen (3 Perimeter für luftdichte Kammer)
+  - [ ] **Chip mit Schiebehalter:** Chip rastet hörbar ein, fällt beim Schütteln nicht heraus und lässt sich mit dem Daumen lösen. Nach 50 Wechseln keine Risse an den Schienen. Klemmt er → `coinSideClearanceMm` um `0,05 mm` erhöhen
+  - [ ] **Schrauberknauf:** Ein ¼″-Bit sitzt ohne Wackeln und lässt sich wieder herausziehen
+  - [ ] **Rückseitenteile:** Zapfen passt ohne Kraft in die Aufnahme. Steckzapfen halten und brechen beim Einstecken nicht, sonst `Spiel der Zapfen` um `0,05 mm` ändern. Einschmelzmuttern drücken sich vorn nicht durch
 - **Kalibrier-Anpassung:** Käfig/Caddy zu stramm → `holderClearanceMm` von `0,30` auf `0,36 mm` erhöhen; Gyro verklebt → `gyroClearanceMm` auf `0,42–0,45 mm`.
 
 ### 8. Spiele, Pillendosen, Pillenteiler und Visitenkarten

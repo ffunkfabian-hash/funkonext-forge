@@ -472,6 +472,9 @@ export const GADGET_SIZE_BOUNDS = {
   whistle: { min: 42, max: 64, step: 1, defaultValue: 52 },
   gyro_fidget: { min: 34, max: 58, step: 2, defaultValue: 44 },
   pocket_stand: { min: 54, max: 78, step: 2, defaultValue: 64 },
+  // The coin and `bodyScalePct` set the size of these two
+  coin_slide: { min: 20, max: 30, step: 1, defaultValue: 24 },
+  body: { min: 14, max: 78, step: 1, defaultValue: 24 },
 } as const satisfies Record<string, NumericParameterBounds & { defaultValue: number }>;
 
 export const GADGET_PARAMETER_BOUNDS = {
@@ -482,6 +485,13 @@ export const GADGET_PARAMETER_BOUNDS = {
   slotWidthMm: { min: 9.5, max: 14.5, step: 0.5 },
   tiltAngleDeg: { min: 56, max: 74, step: 1 },
   whistleWidthMm: { min: 15, max: 22, step: 1 },
+  coinDiameterMm: { min: 20, max: 29, step: 0.05 },
+  coinThicknessMm: { min: 1.8, max: 3.2, step: 0.05 },
+  coinSideClearanceMm: { min: 0.18, max: 0.7, step: 0.01 },
+  coinTopClearanceMm: { min: 0.2, max: 0.75, step: 0.01 },
+  ringMm: { min: 3, max: 8, step: 0.1 },
+  ringLengthMm: { min: 3, max: 14, step: 0.1 },
+  bodyScalePct: { min: 50, max: 220, step: 5 },
 } as const satisfies Record<string, NumericParameterBounds>;
 
 export const GAME_PARAMETER_BOUNDS = {

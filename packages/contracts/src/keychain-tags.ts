@@ -97,6 +97,8 @@ export interface KeychainTagParameters {
   word: TagWord;
   /** In a "word" tag these lie on top of the text. */
   layers: TagLayer[];
+  /** Part for the socket in the back (see tag-rear.ts), printed beside the tag. */
+  rearModule: "none" | "ties" | "webbing" | "cord" | "magnet" | "hanger";
 }
 
 export const TAG_BOUNDS = {
