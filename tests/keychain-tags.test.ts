@@ -1,0 +1,255 @@
+import { readFileSync } from "node:fs";
+import jsQR from "jsqr";
+import { describe, expect, it } from "vitest";
+import {
+  decodeTagPath, encodeTagPath, normalizeTagLayers, scaleTagLayers, tagCirclePath,
+  type GeometryRequest, type KeychainTagParameters, type TagLayer, type TagWord,
+} from "../packages/contracts/src/index.js";
+import { groupTouchingParts } from "../packages/geometry/src/index.js";
+import { evaluateContentSafety, extractUserTextFromParameters } from "../packages/core/src/index.js";
+import { createApiApp } from "../apps/api/src/app.js";
+import {
+  CURATED_KEYCHAIN_TEMPLATES, DEFAULT_TAG_PARAMS, executeKeychainTagGeometry, listKeychainDesigns, normalizeKeychainTagParameters,
+} from "../packages/modules/labels/src/index.js";
+import { setTagText, tagAdapter, tagBodyBounds } from "../apps/web/src/keychain-adapter.js";
+
+const build = (parameters: unknown, purpose: "preview" | "export" = "preview") =>
+  executeKeychainTagGeometry({
+    requestId: "t", revisionId: "t", purpose, moduleId: "keychain-tags", moduleVersion: "1.1.0", qualityProfile: "standard", parameters,
+  } as unknown as GeometryRequest);
+const codes = (r: Awaited<ReturnType<typeof build>>) => r.issues.map((i) => i.code);
+const volume = (r: Awaited<ReturnType<typeof build>>) => r.parts.reduce((sum, p) => sum + p.volumeMm3, 0);
+const word = (w: Partial<TagWord>, rest: Partial<KeychainTagParameters> = {}) => ({ ...DEFAULT_TAG_PARAMS, ...rest, word: { ...DEFAULT_TAG_PARAMS.word, ...w } });
+const layer = (id: string, op: TagLayer["op"], w: number, h: number, rest: Partial<TagLayer> = {}): TagLayer => ({
+  id, name: id, op, path: tagCirclePath(), w, h, x: 0, y: 0, angle: 0, depth: 1, ...rest,
+});
+const design = (...layers: TagLayer[]) => ({ ...DEFAULT_TAG_PARAMS, family: "design" as const, layers });
+const SQUARE = "-10000,-10000 10000,-10000 10000,10000 -10000,10000";
+
+describe("Anhänger aus der Keychain Forge", () => {
+  // Volume, size and number of colours, computed once with the original generator
+  const reference = JSON.parse(readFileSync(new URL("./fixtures/keychain-reference.json", import.meta.url), "utf8")) as Record<string, [number, number, number, number, number]>;
+  const designs = listKeychainDesigns();
+
+  it("übernimmt 1.051 Entwürfe mit eindeutigen Adressen und lesbaren Namen", () => {
+    expect(designs.length).toBe(1051);
+    expect(new Set(designs.map((d) => d.slug)).size).toBe(designs.length);
+    expect(new Set(designs.map((d) => d.title)).size).toBe(designs.length);
+    expect(designs.filter((d) => /\b(Settings|Keyboard|Playlist|Filter \d|Battery|Arrow)\b/.test(d.title)).map((d) => d.title)).toEqual([]);
+  });
+
+  it("baut dieselben Körper wie das Original (Stichprobe über alle Gruppen)", async () => {
+    const wrong: string[] = [];
+    for (let i = 0; i < designs.length; i += 9) {
+      const d = designs[i]!;
+      const expected = reference[d.formerId];
+      if (!expected) continue;
+      const r = await build(d.parameters());
+      const [vol, x, y, z, colors] = expected;
+      const off = Math.max(...r.dimensionsMm.map((v, axis) => Math.abs(v - [x, y, z][axis]!)));
+      if (Math.abs(volume(r) - vol) / vol > 0.004 || off > 0.06 || r.parts.length !== colors || codes(r).some((c) => c.startsWith("CORE."))) {
+        wrong.push(`${d.title}: ${volume(r).toFixed(0)} statt ${vol} mm³, ${r.dimensionsMm} statt ${[x, y, z]}, ${codes(r)}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  }, 60_000);
+
+  it("liest die gespeicherten Entwürfe unverändert zurück", () => {
+    for (const d of designs.filter((_, i) => i % 40 === 0)) {
+      const p = d.parameters();
+      expect(normalizeKeychainTagParameters(JSON.parse(JSON.stringify(p))).layers.length, d.title).toBe(p.layers.length);
+    }
+  });
+});
+
+describe("Anhänger mit Schriftzug", () => {
+  it.each(CURATED_KEYCHAIN_TEMPLATES.map((t) => [t.title, t] as const))("%s: ein Stück ohne Mängel", async (_title, t) => {
+    const r = await build(t.parameters, "export");
+    expect(r.issues.filter((i) => i.severity !== "info").map((i) => `${i.code} ${i.messageKey}`)).toEqual([]);
+    expect(groupTouchingParts(r.parts).length).toBe(1);
+    const label = t.approximateDimensionsMm.replace(" mm", "").split(" × ").map((v) => Number(v.replace(",", ".")));
+    r.dimensionsMm.forEach((v, axis) => expect(Math.abs(v - label[axis]!), t.approximateDimensionsMm).toBeLessThan(0.1));
+  });
+
+  it.each(["contour", "capsule", "plate"] as const)("Grundform %s trägt Umlaute, i-Punkte und getrennte Wörter", async (base) => {
+    for (const eye of ["left", "top", "none"] as const) {
+      const r = await build(word({ text: "Süße Mia & Ida", base, eye }), "export");
+      expect(r.issues.filter((i) => i.severity !== "info").map((i) => i.code), eye).toEqual([]);
+      expect(groupTouchingParts(r.parts).length, eye).toBe(1);
+    }
+  });
+
+  it("sperrt leeren Text und fremde Schriftzeichen", async () => {
+    expect(codes(await build(word({ text: "  " })))).toContain("TAG.TEXT_EMPTY");
+    const r = await build(word({ text: "漢字" }));
+    expect(r.issues.some((i) => i.severity === "blocker")).toBe(true);
+  });
+});
+
+describe("Freie Ebenen", () => {
+  it("Loch, Einlage, Gravur und Relief ergeben die erwarteten Volumen", async () => {
+    const body = layer("a", "add", 60, 40, { path: SQUARE });
+    const flat = { ...design(body), bevelMm: 0, thicknessMm: 4 };
+    expect(volume(await build(flat))).toBeCloseTo(60 * 40 * 4, 0);
+    const cut = await build({ ...flat, layers: [body, layer("b", "cut", 10, 10, { path: SQUARE })] });
+    expect(volume(cut)).toBeCloseTo((60 * 40 - 100) * 4, 0);
+    const inset = await build({ ...flat, layers: [body, layer("b", "inset", 10, 10, { path: SQUARE, depth: 0.6 })] });
+    expect(volume(inset)).toBeCloseTo(60 * 40 * 4, 0);
+    expect(inset.parts[1]!.volumeMm3).toBeCloseTo(60, 0);
+    for (const back of [false, true]) {
+      const engraved = await build({ ...flat, layers: [body, layer("b", "engrave", 10, 10, { path: SQUARE, depth: 0.6, ...(back ? { back } : {}) })] });
+      expect(volume(engraved)).toBeCloseTo(60 * 40 * 4 - 60, 0);
+      expect(engraved.dimensionsMm).toEqual([60, 40, 4]);
+    }
+    const relief = await build({ ...flat, layers: [body, layer("b", "relief", 10, 10, { path: SQUARE, depth: 1.5 })] });
+    expect(relief.dimensionsMm[2]).toBe(5.5);
+  });
+
+  it("der eingefügte QR-Code lässt sich vom Anhänger ablesen", async () => {
+    const r = await build(design(layer("a", "add", 60, 40, { path: SQUARE }), {
+      id: "qr", name: "QR", op: "inset", qr: "https://example.org", color: "#F8FAFC", ink: "#15232D", w: 26, h: 26, x: 8, y: 0, angle: 0, depth: 0.8,
+    }), "export");
+    expect(r.issues.filter((i) => i.severity === "blocker").map((i) => i.messageKey)).toEqual([]);
+    const squares = (r.metadata!.designItems as Array<{ loops: Array<Array<[number, number]>> }>)[0]!.loops.slice(1);
+    // Draws the squares that are printed and lets a QR reader look at the picture
+    const px = 330;
+    const image = new Uint8ClampedArray(px * px * 4).fill(255);
+    for (let row = 0; row < px; row++) {
+      for (let col = 0; col < px; col++) {
+        const [x, y] = [8 - 13 + ((col + 0.5) / px) * 26, 13 - ((row + 0.5) / px) * 26];
+        let dark = false;
+        for (const loop of squares) {
+          loop.forEach(([ax, ay], i) => {
+            const [bx, by] = loop[(i + 1) % loop.length]!;
+            if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) dark = !dark;
+          });
+        }
+        if (dark) image.fill(0, (row * px + col) * 4, (row * px + col) * 4 + 3);
+      }
+    }
+    expect((jsQR as any)(image, px, px)?.data).toBe("https://example.org");
+  });
+
+  it("warnt, wenn ein QR-Code verdeckt oder zu blass ist", async () => {
+    const body = layer("a", "add", 60, 40, { path: SQUARE });
+    const code = { id: "qr", name: "QR", op: "inset" as const, qr: "https://example.org", color: "#F8FAFC", ink: "#15232D", w: 26, h: 26, x: 8, y: 0, angle: 0, depth: 0.8 };
+    const found = async (...more: TagLayer[]) => codes(await build(design(body, ...more))).filter((c) => c.startsWith("TAG.QR"));
+    expect(await found(code)).toEqual([]);
+    expect(await found(code, layer("r", "relief", 8, 8, { x: 8 }))).toEqual(["TAG.QR_COVERED"]);
+    expect(await found({ ...code, x: 25 })).toEqual(["TAG.QR_COVERED"]);
+    expect(await found({ ...code, color: "#15232D", ink: "#F8FAFC" })).toEqual(["TAG.QR_CONTRAST"]);
+  });
+
+  it("warnt bei dünnen Ösen, sperrt zerfallende Körper und fehlende Grundform", async () => {
+    const body = layer("a", "add", 60, 40);
+    const eye = (x: number) => layer("b", "cut", 6, 6, { x, role: "bore" });
+    expect(codes(await build(design(body, eye(-20))))).not.toContain("TAG.EYE_THIN");
+    expect(codes(await build(design(body, eye(-26))))).toContain("TAG.EYE_WEAK");
+    expect(codes(await build(design(layer("a", "add", 20, 20, { x: -20 }), layer("b", "add", 20, 20, { x: 20 }))))).toContain("TAG.BODY_SPLIT");
+    expect(codes(await build(design(layer("a", "relief", 20, 20))))).toContain("TAG.NO_BODY");
+  });
+
+  it("fremde Daten führen zu Meldungen, nie zu einem Absturz", async () => {
+    const star = encodeTagPath([Array.from({ length: 3000 }, (_, i): [number, number] => [Math.cos(i * 2.4), Math.sin(i * 2.4)])]);
+    const cases: unknown[] = [
+      {}, { family: "design" }, { family: "design", layers: "x" }, { family: "design", layers: [null, 5, {}, { op: "add", path: "1,2" }] },
+      design(layer("a", "add", 60, 40, { path: star })), design({ ...layer("a", "add", NaN, Infinity), x: -1e9 }),
+      design(layer("a", "add", 60, 40), layer("b", "cut", 200, 200)), { ...DEFAULT_TAG_PARAMS, colors: ["rot"], word: null, thicknessMm: "4" },
+      design(...Array.from({ length: 200 }, (_, i) => layer(`x${i}`, "add", 10, 10))),
+    ];
+    for (const c of cases) {
+      const r = await build(c);
+      expect(Array.isArray(r.issues)).toBe(true);
+      expect(r.parts.length > 0 || r.issues.some((i) => i.severity === "blocker"), JSON.stringify(c).slice(0, 120)).toBe(true);
+    }
+    expect(normalizeTagLayers([{ op: "add", path: "a,b c,d e,f" }, { op: "constructor", path: SQUARE }])).toEqual([]);
+  }, 30_000);
+
+  it("lehnt überladene Entwürfe sofort ab, statt den Server minutenlang zu beschäftigen", async () => {
+    const wave = encodeTagPath([Array.from({ length: 400 }, (_, i): [number, number] => {
+      const [a, r] = [(i * Math.PI) / 200, 0.8 + 0.2 * Math.sin((i * Math.PI) / 5)];
+      return [r * Math.cos(a), r * Math.sin(a)];
+    })]);
+    const body = layer("a", "add", 100, 100, { path: wave });
+    const crowds = [
+      (i: number) => layer(`x${i}`, "cut", 5, 5, { path: wave, role: "bore", x: (i % 10) * 6 - 27, y: Math.floor(i / 10) * 6 - 15 }),
+      (i: number) => layer(`x${i}`, "inset", 98, 98, { path: wave, angle: i * 3, depth: 0.2 + i * 0.05 }),
+      (i: number): TagLayer => ({ ...layer(`x${i}`, "relief", 90, 10, { y: i - 30, angle: i }), path: undefined, text: "W@&%".repeat(10) }) as TagLayer,
+    ];
+    for (const one of crowds) {
+      const started = Date.now();
+      expect(codes(await build(design(body, ...Array.from({ length: 59 }, (_, i) => one(i)))))).toContain("TAG.TOO_INTRICATE");
+      expect(Date.now() - started).toBeLessThan(5000);
+    }
+    const many = Array.from({ length: 39 }, (_, i) => layer(`x${i}`, "relief", 8, 8, { x: (i % 8) * 10 - 35, y: Math.floor(i / 8) * 10 - 20 }));
+    expect(codes(await build(design(body, ...many)))).not.toContain("TAG.TOO_INTRICATE");
+  }, 30_000);
+
+  it("beim Vergrößern behalten Öse und Skalen ihr Maß", () => {
+    const [body, eye] = scaleTagLayers([layer("a", "add", 60, 40), layer("b", "cut", 6, 6, { x: -20, role: "bore" })], 1.5);
+    expect([body!.w, body!.h, eye!.w, eye!.x]).toEqual([90, 60, 6, -30]);
+  });
+});
+
+describe("Gestaltungsfenster für Anhänger", () => {
+  const adapter = tagAdapter([]);
+  const start = design(layer("base", "add", 60, 40, { path: SQUARE, role: "base" })) as Record<string, any>;
+  const triangle = { name: "Dreieck", loops: [[[0, 0], [100, 0], [50, 100]] as Array<[number, number]>] };
+
+  it("setzt, verschiebt, kopiert, spiegelt und ordnet Formen", async () => {
+    const added = adapter.addShape(start, triangle, { x: 5, y: 2, width: 12, height: 10, rotation: 30 })!;
+    const made = adapter.elements(added.value).find((e) => e.id === added.id)!;
+    expect([made.tone, made.frame]).toEqual(["relief", { x: 5, y: 2, width: 12, height: 10, rotation: 30 }]);
+    const flipped = adapter.flip(added.value, [added.id], "x", [0, 0]);
+    expect(flipped.layers[1]).toMatchObject({ x: -5, angle: -30 });
+    expect(decodeTagPath(adapter.flip(flipped, [added.id], "x", [0, 0]).layers[1].path)).toEqual(decodeTagPath(added.value.layers[1].path));
+    const copied = adapter.copy(added.value, added.value, [added.id], [(f) => ({ ...f, x: f.x + 10 })]);
+    expect(copied.value.layers.map((l: TagLayer) => l.x)).toEqual([0, 5, 15]);
+    expect(adapter.order(copied.value, copied.ids, "back").layers[0].id).toBe(copied.ids[0]);
+    expect((await build(copied.value)).issues.filter((i) => i.severity === "blocker")).toEqual([]);
+  });
+
+  it("wechselt die Aufgabe einer Form und zurück, ohne die Öse oder Farben zu verlieren", () => {
+    const { value, id } = adapter.addShape(start, triangle, { x: 0, y: 0, width: 10, height: 10, rotation: 0 }, "cut")!;
+    expect(value.layers[1].op).toBe("cut");
+    const back = adapter.setTone(value, [id], "back").layers[1];
+    expect([back.op, back.back, back.depth]).toEqual(["engrave", true, 0.6]);
+    const relief = adapter.setTone({ ...value, layers: [start.layers[0], { ...value.layers[1], op: "relief", material: 0 }] }, [id], "inset").layers[1];
+    expect([relief.op, relief.material]).toEqual(["inset", 0]);
+  });
+
+  it("gesetzter Text bleibt änderbar", async () => {
+    const t = adapter.addText(start, "AB", "font-fredoka", { ...triangle, ratio: 2 }, { x: 0, y: 0, width: 30, height: 15, rotation: 0 })!;
+    expect(t.value.layers[1]).toMatchObject({ text: "AB", w: 20, h: 10 });
+    const changed = setTagText(t.value, t.id, { text: "Öl" }, "font-fredoka");
+    expect(changed.layers[1].path).toBeUndefined();
+    const r = await build(changed);
+    expect(r.issues.filter((i) => i.severity === "blocker")).toEqual([]);
+    const drawn = r.metadata!.designItems as any[];
+    expect(tagAdapter(drawn).elements(changed).find((e) => e.id === t.id)!.loops.length).toBeGreaterThan(0);
+  });
+
+  it("Grundkörper-Maß folgt Drehung und Größe", () => {
+    const b = tagBodyBounds([layer("a", "add", 60, 20, { angle: 90 })]);
+    expect([Math.round(b.x1 - b.x0), Math.round(b.y1 - b.y0)]).toEqual([20, 60]);
+  });
+});
+
+describe("Anhänger im Katalog", () => {
+  it("die Inhaltsprüfung liest Texte und Namen, aber keine Koordinaten", () => {
+    const hits = (params: unknown) => evaluateContentSafety(extractUserTextFromParameters(params)).matches.map((m) => m.category);
+    expect(listKeychainDesigns().filter((d) => hits(d.parameters()).length > 0).map((d) => d.title)).toEqual([]);
+    expect(hits({ path: "1488" + ",0 5,5 0,5" })).toEqual([]);
+    for (const key of ["text", "name", "qr"]) expect(hits({ layers: [{ [key]: "1488" }] }).length, key).toBeGreaterThan(0);
+    expect(hits({ path: "Sieg 1488" }).length).toBeGreaterThan(0);
+  });
+
+  it("stehen in einer eigenen Kategorie und lassen sich als Gast öffnen", async () => {
+    const { app } = createApiApp();
+    const list = (await app.inject({ method: "GET", url: `/api/v1/public/collections?category=${encodeURIComponent("Schlüsselanhänger")}&limit=5` })).json();
+    expect(list.items.length).toBe(5);
+    const detail = await app.inject({ method: "GET", url: "/api/v1/public/collections/anhaenger-adler/customizer" });
+    expect(detail.statusCode).toBe(200);
+    await app.close();
+  });
+});

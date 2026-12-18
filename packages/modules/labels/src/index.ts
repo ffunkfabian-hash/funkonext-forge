@@ -19,3 +19,7 @@ export * from "./tabletop-shapes.js";
 export * from "./tabletop-custom.js";
 export * from "./tabletop-games.js";
 export * from "./tabletop-templates.js";
+export * from "./keychain-build.js";
+export * from "./keychain-tags.js";
+export * from "./keychain-designs.js";
+export * from "./keychain-templates.js";

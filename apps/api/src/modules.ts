@@ -4,6 +4,7 @@ import {
   registerDinSignsModule,
   registerGadgets3dModule,
   registerHingeBoxModule,
+  registerKeychainTagsModule,
   registerLabelsModule,
   registerOrganizerModule,
   registerStampCraftModule,
@@ -22,6 +23,7 @@ export function registerModules(platform: ForgePlatform): void {
   registerBrickBuilderModule(platform);
   registerGadgets3dModule(platform);
   registerTabletopGamesModule(platform);
+  registerKeychainTagsModule(platform);
   registerDinSignsModule(platform);
   registerOrganizerModule(platform);
 }

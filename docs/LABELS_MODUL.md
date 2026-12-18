@@ -88,3 +88,13 @@ Gemäß Masterprompt 01 & 02 wurden alle übergreifenden Fähigkeiten zentral im
 - **Schriften:** `packages/geometry/src/fonts.ts`. Fehlt einer Schrift ein Zeichen, springt DejaVu Sans ein. Alle Generatoren mit Text nehmen `textFontId` an; eine unbekannte Kennung ergibt die Standardschrift. Neue Schrift: Paket in `packages/geometry/package.json`, Eintrag in `fonts.ts`, danach `npm run licenses` und die Liste in `LegalPages.tsx` ergänzen.
 - **Rückgängig:** `apps/web/src/history.tsx`. Schnelle Änderungen innerhalb von 700 ms zählen als ein Schritt, jede Aktion im Zeichenfenster als eigener.
 - **Material und Farbwechsel:** `packages/ui/src/print-help.ts` schätzt aus Volumen und Oberfläche, ohne Stützen und Spülabfall. Ein Farbwechsel nach Höhe wird nur vorgeschlagen, wenn die Farben übereinanderliegen.
+
+## 8. Schlüsselanhänger
+
+Das Modul `keychain-tags` übernimmt den Ebenen-Kern der Keychain Forge. Was schon da ist und was noch kommt, steht in `docs/KEYCHAIN_UEBERNAHME.md`.
+
+- **Aufbau:** Datentyp und Grenzen in `packages/contracts/src/keychain-tags.ts`, Geometrie in `keychain-build.ts`, Prüfung und Freigabe in `keychain-tags.ts`, übernommene Vorlagen in `keychain-designs.ts`, Startvorlagen in `keychain-templates.ts`.
+- **Schriftzug oder Entwurf:** `family: "word"` baut den Anhänger aus einem Wort (Kontur, Kapsel, Platte). `family: "design"` besteht aus frei bearbeitbaren Ebenen.
+- **Größe ändern:** `scaleTagLayers` vergrößert den Entwurf, Öse, Bohrungen und Skalen behalten ihr Maß.
+- **QR-Codes:** Jeder Code wird zurückgelesen. `TAG.QR_COVERED` meldet, wenn ein anderes Teil oder der Rand ihn verdeckt, `TAG.QR_CONTRAST` zu schwache oder vertauschte Farben.
+- **Rechenzeit:** `TAG.TOO_INTRICATE` lehnt überladene Entwürfe ab, bevor sie den Server minutenlang belegen. Die Grenzen liegen bei einem Vielfachen der aufwendigsten Vorlage.

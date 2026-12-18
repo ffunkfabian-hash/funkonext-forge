@@ -135,6 +135,12 @@ describe("F1 Neuladen nach fehlendem Chunk: genau einmal", () => {
     expect(isKnownRoute("/collections/a/b")).toBe(false);
     expect(isKnownRoute("/app/zzz")).toBe(false);
   });
+
+  it("jeder Generator im Menü führt auf eine bekannte Ansicht", () => {
+    const paths = [...read("apps/web/src/generators.tsx").matchAll(/path: "([^"]+)"/g)].map((m) => m[1]!);
+    expect(paths.length).toBeGreaterThanOrEqual(11);
+    expect(paths.filter((path) => !isKnownRoute(path))).toEqual([]);
+  });
 });
 
 describe("F4/F7 Gestaltung: Kontrast und mobile Fußleiste", () => {

@@ -43,8 +43,10 @@ export interface DesignSheet {
   toneFill: Record<string, string>;
   /** Draws the elements by tone instead of in layers, the way the generator combines them. */
   toneOrder?: string[];
+  /** Tone of the elements that form the piece itself and lie below everything else. */
+  bodyTone?: string;
   /** Printed decoration that cannot be moved, such as the border of a sign. */
-  border?: { loops: Point[][]; fill: string };
+  border?: Array<{ loops: Point[][]; fill: string }>;
   /** Holes of the piece; `back` marks pockets that are open on the back only. */
   holes: Array<{ x: number; y: number; r: number; back?: boolean }>;
   gridStep: number;
@@ -166,7 +168,7 @@ export function DesignPreview({ elements, sheet }: { elements: DesignElement[]; 
     <svg className="fnx-design-preview" viewBox={`${b.x0 - w * 0.02} ${-b.y1 - h * 0.02} ${w * 1.04} ${h * 1.04}`} aria-hidden="true">
       {sheet.outline ? <path d={pathOf(sheet.outline)} fill={sheet.fill} /> : <rect x={b.x0} y={-b.y1} width={w} height={h} fill={sheet.fill} />}
       {layers.map((e) => {
-        const look = { fill: sheet.toneFill[e.tone] ?? "#888", fillRule: e.loops.length > 1 ? ("evenodd" as const) : ("nonzero" as const) };
+        const look = { fill: e.fill ?? sheet.toneFill[e.tone] ?? "#888", fillRule: e.loops.length > 1 ? ("evenodd" as const) : ("nonzero" as const) };
         return (
           <React.Fragment key={e.id}>
             {sheet.mirrored && <path d={pathOf(mirrored(e.loops, (b.x0 + b.x1) / 2))} {...look} />}
@@ -174,7 +176,7 @@ export function DesignPreview({ elements, sheet }: { elements: DesignElement[]; 
           </React.Fragment>
         );
       })}
-      {sheet.border && <path d={pathOf(sheet.border.loops)} fill={sheet.border.fill} fillRule="evenodd" />}
+      {sheet.border?.map((b, i) => <path key={i} d={pathOf(b.loops)} fill={b.fill} fillRule="evenodd" />)}
       {sheet.holes.filter((hole) => !hole.back).map((hole, i) => <circle key={i} cx={hole.x} cy={-hole.y} r={hole.r} fill="var(--fnx-surface)" />)}
     </svg>
   );
@@ -765,6 +767,20 @@ export function DesignWindow<V>({
   };
   const moveStep = sheet.unit ? 0.5 : 1;
 
+  const drawElement = (e: DesignElement) => {
+    const loops = livePoints?.id === e.id ? null : loopsNow(e);
+    const shown = loops ?? e.loops;
+    const common = { fill: e.fill ?? sheet.toneFill[e.tone] ?? "#888", fillRule: shown.length > 1 ? ("evenodd" as const) : ("nonzero" as const) };
+    return (
+      <g key={e.id} opacity={livePoints?.id === e.id ? 0.35 : 1} onPointerDown={(ev) => onElementDown(ev, e)} style={{ cursor: passive ? "inherit" : "move" }} pointerEvents={passive ? "none" : "auto"}>
+        {sheet.mirrored && <path d={pathOf(mirrored(shown, middle[0]))} {...common} pointerEvents="none" />}
+        {shown.length > 0
+          ? <path d={pathOf(shown)} {...common} stroke={e.tone === "hole" || e.tone === "cut" ? "#94a3b8" : "none"} strokeWidth={1} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
+          : <path d={pathOf([corner4(frameNow(e))])} fill="rgba(148,163,184,0.25)" stroke="#94a3b8" strokeDasharray="4 3" strokeWidth={1} vectorEffect="non-scaling-stroke" />}
+      </g>
+    );
+  };
+
   return (
     <Dialog onClose={escape} labelledBy="fnx-design-title" className="fnx-design" dismissOnBackdrop={false}>
       <header className="fnx-design-bar">
@@ -817,25 +833,14 @@ export function DesignWindow<V>({
             {sheet.outline
               ? <path d={pathOf(sheet.outline)} fill={sheet.fill} stroke="#64748b" strokeWidth={1} vectorEffect="non-scaling-stroke" />
               : <rect x={bounds.x0} y={-bounds.y1} width={sheetW} height={sheetH} fill={sheet.fill} stroke="#64748b" strokeWidth={1} vectorEffect="non-scaling-stroke" />}
+            {layers.filter((e) => e.tone === sheet.bodyTone).map(drawElement)}
             {/* Letters and codes are hard to hit, so their whole box can be grabbed where nothing else is */}
             {!passive && layers.filter((e) => e.kind !== "shape").map((e) => (
               <path key={e.id} d={pathOf([corner4(frameNow(e))])} fill="transparent" style={{ cursor: "move" }} onPointerDown={(ev) => onElementDown(ev, e)} />
             ))}
-            {layers.map((e) => {
-              const loops = livePoints?.id === e.id ? null : loopsNow(e);
-              const shown = loops ?? e.loops;
-              const common = { fill: sheet.toneFill[e.tone] ?? "#888", fillRule: shown.length > 1 ? ("evenodd" as const) : ("nonzero" as const) };
-              return (
-                <g key={e.id} opacity={livePoints?.id === e.id ? 0.35 : 1} onPointerDown={(ev) => onElementDown(ev, e)} style={{ cursor: passive ? "inherit" : "move" }} pointerEvents={passive ? "none" : "auto"}>
-                  {sheet.mirrored && <path d={pathOf(mirrored(shown, middle[0]))} {...common} pointerEvents="none" />}
-                  {shown.length > 0
-                    ? <path d={pathOf(shown)} {...common} stroke={e.tone === "hole" || e.tone === "cut" ? "#94a3b8" : "none"} strokeWidth={1} strokeDasharray="4 3" vectorEffect="non-scaling-stroke" />
-                    : <path d={pathOf([corner4(frameNow(e))])} fill="rgba(148,163,184,0.25)" stroke="#94a3b8" strokeDasharray="4 3" strokeWidth={1} vectorEffect="non-scaling-stroke" />}
-                </g>
-              );
-            })}
+            {layers.filter((e) => e.tone !== sheet.bodyTone).map(drawElement)}
             <g pointerEvents="none">
-              {sheet.border && <path d={pathOf(sheet.border.loops)} fill={sheet.border.fill} fillRule="evenodd" />}
+              {sheet.border?.map((b, i) => <path key={i} d={pathOf(b.loops)} fill={b.fill} fillRule="evenodd" />)}
               {sheet.holes.map((h, i) => <circle key={i} cx={h.x} cy={-h.y} r={h.r} fill={h.back ? "none" : "rgba(15,23,42,0.75)"} stroke="#cbd5e1" strokeDasharray={h.back ? "4 3" : undefined} strokeWidth={1} vectorEffect="non-scaling-stroke" />)}
               {grid && (
                 <path

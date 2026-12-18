@@ -16,6 +16,7 @@ const REPORT_REASONS = [
 const CATEGORIES = [
   "3D-Körper & Gadgets",
   "Spiele & Würfel",
+  "Schlüsselanhänger",
   "Beschriftungen & Schilder",
   "Ordnung, Gridfinity, Skådis & Kabel",
   "Kleine Ersatzteile",
@@ -731,6 +732,7 @@ export function CommunityHubView({
               <option value="all">Alle Generatoren</option>
               <option value="gadgets-3d">3D-Körper &amp; Gadgets</option>
               <option value="tabletop-games">Spiele &amp; Würfel</option>
+              <option value="keychain-tags">Schlüsselanhänger</option>
               <option value="labels">Beschriftungen &amp; Schilder</option>
               <option value="spare-parts">Kleine Ersatzteile</option>
               <option value="swap-tags">Wechselsysteme</option>

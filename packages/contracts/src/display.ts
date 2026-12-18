@@ -19,6 +19,7 @@ const MODULE_LABELS: Record<string, string> = {
   "din-signs": "Hinweisschild",
   "organizer-systems": "Ordnungssystem",
   "tabletop-games": "Spiele",
+  "keychain-tags": "Schlüsselanhänger",
   "core-reference-coupon": "Prüfkörper",
 };
 

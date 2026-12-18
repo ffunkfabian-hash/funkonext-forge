@@ -52,7 +52,7 @@ function sheetOf(params: Params, metadata: Record<string, any>): DesignSheet {
     outline,
     fill: base,
     toneFill: { print: marking, cut: base },
-    ...(metadata.designBorder ? { border: { loops: metadata.designBorder as Point[][], fill: marking } } : {}),
+    ...(metadata.designBorder ? { border: [{ loops: metadata.designBorder as Point[][], fill: marking }] } : {}),
     holes: [...(mounting.holes ?? []), ...(mounting.pockets ?? [])].map((m: any) => ({ x: m.xMm, y: m.yMm, r: m.diameterMm / 2, back: Boolean(mounting.pockets) })),
     gridStep: Math.max(w, h) > 150 ? 10 : 5,
     mirrored: false,
