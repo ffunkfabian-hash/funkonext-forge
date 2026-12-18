@@ -18,6 +18,13 @@ export const CATEGORY_META: Record<string, CategoryMeta> = {
     description:
       "Spielwürfel, alle 6 Schachfiguren, Einkaufschips, Signalpfeifen, Gyro-Fidgets und Handyständer, auf Wunsch mit herausnehmbarem Halter.",
   },
+  "Spiele & Würfel": {
+    icon: "♟️",
+    color: "#b45309",
+    shortTag: "Spiele",
+    description:
+      "Pokerchips, Spielsteine, Figuren, Würfel mit 4 bis 20 Seiten, Würfeltürme, Kartenboxen und Sortiereinsätze, einzeln oder als ganzes Set.",
+  },
   "Beschriftungen & Schilder": {
     icon: "🏷️",
     color: "#3b82f6",
@@ -30,7 +37,7 @@ export const CATEGORY_META: Record<string, CategoryMeta> = {
     color: "#0ea5e9",
     shortTag: "Gridfinity & Skådis",
     description:
-      "42-mm-Gridfinity-Boxen & Grundplatten, Haken & Ablagen passend für IKEA Skådis, Snap-In-Kabelkämme, Kabel-Markierer & Eurobox-/Schubladen-Labelclips.",
+      "42-mm-Gridfinity-Boxen & Grundplatten, Haken & Ablagen passend für IKEA Skådis, Snap-In-Kabelkämme, Kabel-Markierer, Labelclips und Pillendosen von 1 × 7 bis 4 × 7 Tage.",
   },
   "Kleine Ersatzteile": {
     icon: "⚙️",

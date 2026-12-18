@@ -192,6 +192,7 @@ const STATIC_ROUTES = new Set([
   "/app/create/hinge-box",
   "/app/create/brick-builder",
   "/app/create/gadgets-3d",
+  "/app/create/games",
   "/app/create/din-signs",
   "/app/create/organizer",
 ]);

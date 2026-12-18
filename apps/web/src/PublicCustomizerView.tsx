@@ -1,12 +1,15 @@
 import React from "react";
-import { Badge, Button, Card, ExportBlockNotice, NumberField, ParameterField, startsWithPinnedViewport, Viewport3D } from "@funkonext/ui";
+import { Badge, Button, Card, ExportBlockNotice, NumberField, ParameterField, PrintHelp, startsWithPinnedViewport, Viewport3D } from "@funkonext/ui";
 import { issueUserText, modelNotice } from "@funkonext/contracts";
 import { apiRequest } from "./api.js";
 import { clearGuestDraft, loadGuestDraft, saveGuestDraft } from "./guest-draft.js";
 import { GuestLabelPanel, GuestSparePartPanel } from "./GuestParameterPanels.js";
+import { HistoryButtons, HistoryProvider, useHistory, useHistoryShortcuts } from "./history.js";
+import { TextFontField } from "./FontPicker.js";
 import { DownloadIcon } from "./Icons.js";
 import { SwapTagsParameterPanel } from "./SwapTagsStudioView.js";
 import { GadgetsParameterPanel } from "./GadgetsStudioView.js";
+import { GamesParameterPanel } from "./GamesStudioView.js";
 import { DinSignsParameterPanel, OrganizerParameterPanel } from "./DinAndOrganizerStudioViews.js";
 import {
   BrickBuilderParameterPanel,
@@ -148,8 +151,14 @@ export function PublicCustomizerView({
     }
   };
 
+  const { record, ...history } = useHistory<Record<string, any>>(params, setParams, slug);
+  const changeParams = (next: Record<string, any>) => {
+    record();
+    setParams(next);
+  };
+
   const resetToTemplate = () => {
-    if (defaultParams) setParams(structuredClone(defaultParams));
+    if (defaultParams) changeParams(structuredClone(defaultParams));
     setRestored(false);
   };
 
@@ -165,6 +174,8 @@ export function PublicCustomizerView({
     }
   };
 
+  useHistoryShortcuts(history, () => { if (params && !saving) void save(); });
+
   if (error && !params) {
     return (
       <Card>
@@ -178,15 +189,21 @@ export function PublicCustomizerView({
   }
 
   const updateField = (key: string, val: unknown) => {
-    setParams((prev) => (prev ? { ...prev, [key]: val } : prev));
+    changeParams({ ...params, [key]: val });
   };
 
   const isBlocking = (i: any) => i.severity === "error" || i.severity === "blocker";
   const blockers = (preview?.issues || []).filter(isBlocking);
   const hints = [...new Set((preview?.issues || []).filter((i) => !isBlocking(i)).map((i) => issueUserText(i)))];
-  const qualityCard = <QualityGateBanner geometry={preview as any} filePrefix={slug} />;
+  const qualityCard = (
+    <div style={{ display: "grid", gap: 12 }}>
+      <QualityGateBanner geometry={preview as any} filePrefix={slug} />
+      <PrintHelp parts={preview?.parts ?? []} />
+    </div>
+  );
 
   return (
+    <HistoryProvider value={history}>
     <div style={{ display: "grid", gap: 14 }}>
       <div className="fnx-editor-bar">
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
@@ -195,6 +212,7 @@ export function PublicCustomizerView({
           {busy && <Badge tone="warn">Berechne …</Badge>}
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          <HistoryButtons history={history} />
           <Button
             size="sm"
             disabled={Boolean(exporting) || blockers.length > 0}
@@ -256,6 +274,7 @@ export function PublicCustomizerView({
                   <ParameterField id="g-text" label="Text">
                     <input id="g-text" className="fnx-input" maxLength={24} value={params.labelText || ""} onChange={(e) => updateField("labelText", e.target.value)} />
                   </ParameterField>
+                  <TextFontField id="g-font" params={params} show={Boolean(params.labelText)} onChange={changeParams} />
                   <div className="fnx-grid fnx-grid-2">
                     <ParameterField id="g-len" label="Länge">
                       <NumberField id="g-len" min={25} max={140} step={1} unit="mm" value={params.lengthMm ?? 50} onValue={(v) => updateField("lengthMm", v)} />
@@ -274,7 +293,7 @@ export function PublicCustomizerView({
                   </div>
                   <div className="fnx-grid fnx-grid-2">
                     <ParameterField id="g-c1" label="Grundfarbe">
-                      <input id="g-c1" type="color" className="fnx-input" style={{ padding: 4 }} value={params.baseColorHex || "#2A3B4C"} onChange={(e) => updateField("baseColorHex", e.target.value)} />
+                      <input id="g-c1" type="color" className="fnx-input" style={{ padding: 4 }} value={params.colorHex || "#2A3B4C"} onChange={(e) => updateField("colorHex", e.target.value)} />
                     </ParameterField>
                     <ParameterField id="g-c2" label="Textfarbe">
                       <input id="g-c2" type="color" className="fnx-input" style={{ padding: 4 }} value={params.accentColorHex || "#E87A3E"} onChange={(e) => updateField("accentColorHex", e.target.value)} />
@@ -285,47 +304,52 @@ export function PublicCustomizerView({
 
               {/* Module 2: Labels & Signs */}
               {meta.moduleId === "labels" && (
-                <GuestLabelPanel params={params} base={defaultParams ?? params} onChange={setParams} />
+                <GuestLabelPanel params={params} geometry={preview} base={defaultParams ?? params} onChange={changeParams} />
               )}
 
               {/* Module 3: Spare Parts */}
               {meta.moduleId === "spare-parts" && (
-                <GuestSparePartPanel params={params} base={defaultParams ?? params} onChange={setParams} />
+                <GuestSparePartPanel params={params} base={defaultParams ?? params} onChange={changeParams} />
               )}
 
               {/* Module 4: Swap Tags & Interlocking Systems (Pilzkopf, Dovetail, Snap-Pin, Magnet) */}
               {meta.moduleId === "swap-tags" && (
-                <SwapTagsParameterPanel params={params} onChange={(next) => setParams(next)} />
+                <SwapTagsParameterPanel params={params} onChange={changeParams} />
               )}
 
               {/* Module 5: Stamp, Craft, Garden, Barista, Pattern Rollers & Door Signs */}
               {meta.moduleId === "stamp-craft" && (
-                <StampCraftParameterPanel params={params} onChange={(next) => setParams(next)} />
+                <StampCraftParameterPanel params={params} onChange={changeParams} />
               )}
 
               {/* Module 6: Hinge Boxes */}
               {meta.moduleId === "hinge-box" && (
-                <HingeBoxParameterPanel params={params} onChange={(next) => setParams(next)} />
+                <HingeBoxParameterPanel params={params} onChange={changeParams} />
               )}
 
               {/* Module 7: 8-mm Brick Builder */}
               {meta.moduleId === "brick-builder" && (
-                <BrickBuilderParameterPanel params={params} geometry={preview as any} onChange={(next) => setParams(next)} />
+                <BrickBuilderParameterPanel params={params} geometry={preview as any} onChange={changeParams} />
               )}
 
               {/* Module 8: 3D Gadgets & Removable Holders (Dice, Chess, Tokens, Whistles, Gyro, Stands) */}
               {meta.moduleId === "gadgets-3d" && (
-                <GadgetsParameterPanel params={params} onChange={(next) => setParams(next)} />
+                <GadgetsParameterPanel params={params} onChange={changeParams} />
+              )}
+
+              {/* Chips, pieces, figures, dice and accessories */}
+              {meta.moduleId === "tabletop-games" && (
+                <GamesParameterPanel params={params} geometry={preview as any} onChange={changeParams} />
               )}
 
               {/* Module 9: DIN / ISO-7010 Warning, Prohibition, Mandatory, Rescue & Info Signs */}
               {meta.moduleId === "din-signs" && (
-                <DinSignsParameterPanel params={params} geometry={preview as any} onChange={(next) => setParams(next)} />
+                <DinSignsParameterPanel params={params} geometry={preview as any} onChange={changeParams} />
               )}
 
               {/* Module 10: Organizer Systems (Gridfinity, IKEA Skådis, Cable Clips, Tags & Drawer Clips) */}
               {meta.moduleId === "organizer-systems" && (
-                <OrganizerParameterPanel params={params} onChange={(next) => setParams(next)} />
+                <OrganizerParameterPanel params={params} geometry={preview as any} onChange={changeParams} />
               )}
 
               {/* Hinweise; Gründe für eine Sperre stehen oben neben den Knöpfen. */}
@@ -354,5 +378,6 @@ export function PublicCustomizerView({
         {viewportPinned && <div>{qualityCard}</div>}
       </div>
     </div>
+    </HistoryProvider>
   );
 }

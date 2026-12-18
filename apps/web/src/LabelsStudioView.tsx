@@ -4,9 +4,13 @@ import { mmText } from "@funkonext/contracts";
 import { issueUserText, type GeometryResult, type LocaleCode } from "@funkonext/contracts";
 import { Badge, Button, Card, DataTable, DimensionInput, ParameterField } from "@funkonext/ui/primitives";
 import { apiRequest } from "./api.js";
+import { freeBlockId, setLabelQr } from "./guest-parameters.js";
+import { QrContentFields } from "./QrContentFields.js";
+import { FontPicker } from "./FontPicker.js";
+import { LabelDesigner, LabelOutlineSelect } from "./LabelDesigner.js";
 
 /**
- * Authenticated entry route `/app/create/labels` — lets members pick one of the 7 curated
+ * Authenticated entry route `/app/create/labels` — lets members pick one of the curated
  * parametric starter templates or start a fresh sign project (Section 18 & 25).
  */
 export function LabelsCreateView({
@@ -51,7 +55,7 @@ export function LabelsCreateView({
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
         <div>
           <Button size="sm" title="Zurück zu Mein Studio" onClick={onBack}>← Zurück</Button>
-          <h1 style={{ margin: "8px 0 4px" }}>Schilder</h1>
+          <h1 style={{ margin: "8px 0 4px" }}>Schilder &amp; Visitenkarten</h1>
           <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
             Wähle eine Startvorlage. Text, Größe, Farben und Befestigung passt du danach an.
           </p>
@@ -115,16 +119,9 @@ export function LabelsParameterPanel({
   geometry: GeometryResult | null;
   onChange: (next: any) => void;
 }) {
-  const [fonts, setFonts] = React.useState<any[]>([]);
   const [svgReport, setSvgReport] = React.useState<any>(null);
   const [uploadStatus, setUploadStatus] = React.useState("");
   const [svgRightsConfirmed, setSvgRightsConfirmed] = React.useState(false);
-
-  React.useEffect(() => {
-    apiRequest("/labels/fonts")
-      .then((r) => setFonts(r.items || []))
-      .catch(() => {});
-  }, []);
 
   const patch = (updater: (draft: any) => void) => {
     const next = JSON.parse(JSON.stringify(params));
@@ -153,21 +150,6 @@ export function LabelsParameterPanel({
         } else if (family === "flat_sign" && !["none", "adhesive", "screw", "magnet"].includes(d.mounting.kind)) {
           d.mounting = { kind: "adhesive" };
         }
-      }
-    });
-  };
-
-  const handleOutlineChange = (kind: string) => {
-    patch((d) => {
-      if (kind === "rectangle") d.outline = { kind: "rectangle" };
-      else if (kind === "rounded_rectangle") d.outline = { kind: "rounded_rectangle", cornerRadiusMm: 3 };
-      else if (kind === "circle") {
-        d.outline = { kind: "circle" };
-        d.size.heightMm = d.size.widthMm;
-      } else if (kind === "ellipse") d.outline = { kind: "ellipse" };
-      else if (kind === "hexagon") {
-        d.outline = { kind: "hexagon" };
-        d.size.heightMm = Number((d.size.widthMm * (Math.sqrt(3) / 2)).toFixed(2));
       }
     });
   };
@@ -207,7 +189,7 @@ export function LabelsParameterPanel({
             d.outline = { kind: "custom_svg", assetId: uploaded.assetId };
           } else {
             d.logoBlocks.push({
-              id: `logo-${d.logoBlocks.length + 1}`,
+              id: freeBlockId(d.logoBlocks, "logo"),
               assetId: uploaded.assetId,
               frame: { xMm: 0, yMm: 0, widthMm: Math.min(20, d.size.widthMm * 0.3), heightMm: Math.min(20, d.size.heightMm * 0.6), rotationDeg: 0 },
             });
@@ -230,6 +212,7 @@ export function LabelsParameterPanel({
 
   return (
     <div style={{ display: "grid", gap: 14 }}>
+      <LabelDesigner params={params} geometry={geometry as any} onChange={onChange} />
       <h2 style={{ margin: 0, fontSize: 16 }}>1. Schildfamilie &amp; Maße (mm)</h2>
 
       <ParameterField id="lbl-family" label="Schildfamilie">
@@ -242,16 +225,7 @@ export function LabelsParameterPanel({
         </select>
       </ParameterField>
 
-      <ParameterField id="lbl-outline" label="Außenkontur">
-        <select id="lbl-outline" className="fnx-select" value={params.outline.kind} onChange={(e) => handleOutlineChange(e.target.value)}>
-          <option value="rectangle">Rechteck</option>
-          <option value="rounded_rectangle">Abgerundetes Rechteck</option>
-          {params.family !== "insert_sign" && <option value="circle">Kreis</option>}
-          {params.family !== "insert_sign" && <option value="ellipse">Ellipse</option>}
-          {params.family !== "insert_sign" && <option value="hexagon">Sechseck (flach oben/unten)</option>}
-          {params.outline.kind === "custom_svg" && <option value="custom_svg">Eigene SVG-Kontur</option>}
-        </select>
-      </ParameterField>
+      <LabelOutlineSelect id="lbl-outline" params={params} onChange={onChange} />
 
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
         <DimensionInput
@@ -404,9 +378,7 @@ export function LabelsParameterPanel({
         <div key={tb.id} style={{ padding: 10, border: "1px solid var(--fnx-border)", borderRadius: 10, display: "grid", gap: 8 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <strong>Text #{idx + 1} ({tb.id})</strong>
-            {params.textBlocks.length > 1 && (
-              <Button size="sm" onClick={() => patch((d) => { d.textBlocks.splice(idx, 1); })}>Entfernen</Button>
-            )}
+            <Button size="sm" onClick={() => patch((d) => { d.textBlocks.splice(idx, 1); })}>Entfernen</Button>
           </div>
           <ParameterField id={`tb-txt-${idx}`} label="Inhalt (Umlaute & Mehrzeilig)">
             <textarea
@@ -417,20 +389,7 @@ export function LabelsParameterPanel({
               onChange={(e) => patch((d) => { d.textBlocks[idx].text = e.target.value; })}
             />
           </ParameterField>
-          <ParameterField id={`tb-font-${idx}`} label="Kuratierte Druckschrift">
-            <select
-              id={`tb-font-${idx}`}
-              className="fnx-select"
-              value={tb.fontAssetId}
-              onChange={(e) => patch((d) => { d.textBlocks[idx].fontAssetId = e.target.value; })}
-            >
-              {(fonts.length ? fonts : [{ fontAssetId: "font-dejavu-sans-bold", family: "DejaVu Sans", style: "Bold" }]).map((f) => (
-                <option key={f.fontAssetId} value={f.fontAssetId}>
-                  {f.family} {f.style}
-                </option>
-              ))}
-            </select>
-          </ParameterField>
+          <FontPicker id={`tb-font-${idx}`} value={tb.fontAssetId} onChange={(id) => patch((d) => { d.textBlocks[idx].fontAssetId = id; })} />
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
             <DimensionInput
               id={`tb-sz-${idx}`}
@@ -478,7 +437,7 @@ export function LabelsParameterPanel({
           onClick={() =>
             patch((d) => {
               d.textBlocks.push({
-                id: `text-${d.textBlocks.length + 1}`,
+                id: freeBlockId(d.textBlocks, "text"),
                 text: "NEUER TEXT",
                 fontAssetId: "font-dejavu-sans-bold",
                 fontSizeMm: 7,
@@ -504,7 +463,7 @@ export function LabelsParameterPanel({
             onClick={() =>
               patch((d) => {
                 d.qrBlocks.push({
-                  id: `qr-${d.qrBlocks.length + 1}`,
+                  id: freeBlockId(d.qrBlocks, "qr"),
                   payloadKind: "https_url",
                   payload: "https://funkonext.example",
                   errorCorrection: "M",
@@ -530,14 +489,12 @@ export function LabelsParameterPanel({
                   <strong>QR #{idx + 1} ({qb.id})</strong>
                   <Button size="sm" onClick={() => patch((d) => { d.qrBlocks.splice(idx, 1); })}>Entfernen</Button>
                 </div>
-                <ParameterField id={`qr-p-${idx}`} label="QR-Nutzlast">
-                  <input
-                    id={`qr-p-${idx}`}
-                    className="fnx-input"
-                    value={qb.payload}
-                    onChange={(e) => patch((d) => { d.qrBlocks[idx].payload = e.target.value; })}
-                  />
-                </ParameterField>
+                <QrContentFields
+                  idPrefix={`qr-p-${idx}`}
+                  payload={qb.payload}
+                  texts={params.textBlocks.map((t: any) => String(t.text ?? ""))}
+                  onPayload={(payload) => onChange(setLabelQr(params, idx, payload))}
+                />
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                   <DimensionInput
                     id={`qr-sz-${idx}`}

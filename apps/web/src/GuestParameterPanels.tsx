@@ -1,6 +1,9 @@
 import React from "react";
 import { NumberField, ParameterField } from "@funkonext/ui";
 import { readPath, resizeLabel, setLabelQr, setSparePartValue, sparePartFields } from "./guest-parameters.js";
+import { QrContentFields } from "./QrContentFields.js";
+import { FontPicker } from "./FontPicker.js";
+import { LabelDesigner, LabelOutlineSelect } from "./LabelDesigner.js";
 
 type PanelProps = {
   params: Record<string, any>;
@@ -16,7 +19,17 @@ function ColorField({ id, label, value, onValue }: { id: string; label: string; 
   );
 }
 
-export function GuestLabelPanel({ params, base, onChange }: PanelProps) {
+export function GuestLabelPanel({ params, base, geometry, onChange }: PanelProps & { geometry: any }) {
+  // Sizes are scaled from the last state that was not itself a change of size: typing "120" adds up no rounding,
+  // and what was moved by hand stays where it was put
+  const anchor = React.useRef(base);
+  const resized = React.useRef<Record<string, any> | null>(null);
+  if (params !== resized.current) anchor.current = params;
+  const resize = (change: { widthMm?: number; heightMm?: number }) => {
+    const next = resizeLabel(params, anchor.current, change);
+    resized.current = next;
+    onChange(next);
+  };
   const patch = (update: (draft: any) => void) => {
     const next = structuredClone(params);
     update(next);
@@ -27,8 +40,10 @@ export function GuestLabelPanel({ params, base, onChange }: PanelProps) {
   const isCircle = params.outline?.kind === "circle";
   return (
     <>
+      <LabelDesigner params={params} geometry={geometry} onChange={onChange} />
       {texts.map((block, i) => (
-        <ParameterField key={block.id ?? i} id={`gl-text-${i}`} label={texts.length > 1 ? `Text ${i + 1}` : "Text"}>
+        <React.Fragment key={block.id ?? i}>
+        <ParameterField id={`gl-text-${i}`} label={texts.length > 1 ? `Text ${i + 1}` : "Text"}>
           <textarea
             id={`gl-text-${i}`}
             className="fnx-input"
@@ -38,25 +53,26 @@ export function GuestLabelPanel({ params, base, onChange }: PanelProps) {
             onChange={(e) => patch((d) => { d.textBlocks[i].text = e.target.value; })}
           />
         </ParameterField>
+        <FontPicker id={`gl-font-${i}`} value={block.fontAssetId} onChange={(id) => patch((d) => { d.textBlocks[i].fontAssetId = id; })} />
+        </React.Fragment>
       ))}
       {codes.map((block, i) => (
-        <ParameterField key={block.id ?? i} id={`gl-qr-${i}`} label="Inhalt des QR-Codes" hint="Link mit https:// oder kurzer Text">
-          <input
-            id={`gl-qr-${i}`}
-            className="fnx-input"
-            maxLength={300}
-            value={block.payload ?? ""}
-            onChange={(e) => onChange(setLabelQr(params, i, e.target.value))}
-          />
-        </ParameterField>
+        <QrContentFields
+          key={block.id ?? i}
+          idPrefix={`gl-qr-${i}`}
+          payload={block.payload ?? ""}
+          texts={texts.map((t) => String(t.text ?? ""))}
+          onPayload={(payload) => onChange(setLabelQr(params, i, payload))}
+        />
       ))}
+      <LabelOutlineSelect id="gl-outline" params={params} onChange={onChange} />
       <div className="fnx-grid fnx-grid-2">
         <ParameterField id="gl-w" label={isCircle ? "Durchmesser" : "Breite"}>
-          <NumberField id="gl-w" min={20} max={260} step={1} unit="mm" value={params.size.widthMm} onValue={(v) => onChange(resizeLabel(params, base, { widthMm: v }))} />
+          <NumberField id="gl-w" min={20} max={260} step={1} unit="mm" value={params.size.widthMm} onValue={(v) => resize({ widthMm: v })} />
         </ParameterField>
         {!isCircle && (
           <ParameterField id="gl-h" label="Höhe">
-            <NumberField id="gl-h" {...(params.outline?.kind === "hexagon" ? { min: 17, max: 226 } : { min: 12, max: 180 })} step={1} unit="mm" value={params.size.heightMm} onValue={(v) => onChange(resizeLabel(params, base, { heightMm: v }))} />
+            <NumberField id="gl-h" {...(params.outline?.kind === "hexagon" ? { min: 17, max: 226 } : { min: 12, max: 180 })} step={1} unit="mm" value={params.size.heightMm} onValue={(v) => resize({ heightMm: v })} />
           </ParameterField>
         )}
         <ParameterField id="gl-t" label="Dicke">

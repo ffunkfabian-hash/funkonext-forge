@@ -33,6 +33,7 @@ import {
   withManifoldScope,
   type ManifoldWasm,
   validateGeometryParts,
+  withTextFont,
 } from "@funkonext/geometry";
 
 export const BRICK_BUILDER_MODULE_ID = "brick-builder" as const;
@@ -729,7 +730,7 @@ function buildSingleBrickSolid(
 }
 
 export async function buildBrickBuilderGeometry(request: GeometryRequest): Promise<GeometryResult> {
-  return withManifoldScope((wasm) => buildBrickBuilderGeometrySync(request, wasm));
+  return withManifoldScope((wasm) => withTextFont(request.parameters?.textFontId, () => buildBrickBuilderGeometrySync(request, wasm)));
 }
 
 function buildBrickBuilderGeometrySync(request: GeometryRequest, mod: ManifoldWasm): GeometryResult {

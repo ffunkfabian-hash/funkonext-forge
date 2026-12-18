@@ -456,6 +456,7 @@ export const referenceCouponParametersSchema = {
     holeDiameterMm: { type: "number", minimum: 0, maximum: 40 },
     holeFit: fitDefinitionSchema,
     labelText: { type: "string", maxLength: 24 },
+    textFontId: { type: "string", maxLength: 80 },
     labelDepthMm: { type: "number", minimum: 0.2, maximum: 3 },
     includeHardwareReference: { type: "boolean" },
     colorHex: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" },

@@ -275,7 +275,7 @@ export function LegalPageView({
             {services.googleLogin && (
               <li><strong>Anmeldung mit Google:</strong> Während der Weiterleitung zu Google schützt ein zusätzliches Cookie (<code>fnx_oauth_state</code>) den Vorgang. Es wird danach gelöscht, spätestens nach 10 Minuten.</li>
             )}
-            <li><strong>Speicher im Browser (<code>localStorage</code>):</strong> Hier liegen deine Einstellungen, zum Beispiel Sprache, Farbschema, Ansicht und bevorzugtes Dateiformat, sowie Zwischenstände deiner Projekte (<code>fnx-draft:*</code>). Die Zwischenstände werden beim Abmelden gelöscht.</li>
+            <li><strong>Speicher im Browser (<code>localStorage</code>):</strong> Hier liegen deine Einstellungen, zum Beispiel Sprache, Farbschema, Ansicht, bevorzugtes Dateiformat und deine Werte für die Filamentschätzung, sowie Zwischenstände deiner Projekte (<code>fnx-draft:*</code>). Die Zwischenstände werden beim Abmelden gelöscht.</li>
             <li><strong>Vorlagen ohne Konto anpassen:</strong> Deine Änderungen bleiben bis zu 7 Tage nur in deinem Browser (<code>fnx-draft:guest*</code>), damit du weiterarbeiten kannst. Willst du sie nach der Anmeldung als Projekt speichern, merkt sich der Browser das bis zu 24 Stunden. An uns übertragen werden sie erst, wenn du eine Vorschau, einen Download oder das Speichern auslöst.</li>
             <li><strong>Kein Tracking:</strong> Es gibt keine Analyse-, Werbe- oder Social-Media-Tracker und keine extern geladenen Schriften.</li>
           </ul>
@@ -362,6 +362,7 @@ export function LegalPageView({
           </p>
           <ul>
             <li><strong>DejaVu Fonts ({thirdParty["dejavu-fonts-ttf"]}):</strong> Bitstream Vera / DejaVu Fonts License. Schrift auf den Modellen.</li>
+            <li><strong>Weitere Schriften für die Modelle:</strong> Alfa Slab One, Bangers, Barlow Condensed, Bebas Neue, Caveat, Fredoka, Lobster, Montserrat, Nunito, Oswald, Pacifico, Patrick Hand, Playfair Display, Poppins, Press Start 2P und Saira Stencil One. Alle unter der SIL Open Font License 1.1.</li>
             <li><strong>Manifold ({thirdParty["manifold-3d"]}):</strong> Apache License 2.0. Berechnet die 3D-Körper.</li>
             <li><strong>three.js ({thirdParty.three}):</strong> MIT License. 3D-Vorschau im Editor.</li>
             <li><strong>opentype.js ({thirdParty["opentype.js"]}):</strong> MIT License. Liest Schriftkonturen.</li>

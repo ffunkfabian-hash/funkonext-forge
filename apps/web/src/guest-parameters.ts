@@ -1,3 +1,4 @@
+import { libraryShape } from "@funkonext/contracts";
 /**
  * Reine Funktionen für die vereinfachten Felder des freien Editors (Schilder und Ersatzteile).
  * Sie ändern genau die Pfade, die der jeweilige Generator liest.
@@ -49,6 +50,12 @@ export function resizeLabel(current: Params, base: Params, change: { widthMm?: n
     const minFontSizeMm = typeof b.minFontSizeMm === "number" ? Math.min(b.minFontSizeMm, fontSizeMm) : b.minFontSizeMm;
     return { ...block, fontSizeMm, minFontSizeMm, frame: scaledFrame(b.frame, fx, fy, false) };
   });
+  if (current.shapeBlocks) {
+    next.shapeBlocks = current.shapeBlocks.map((block: any, i: number) => {
+      const b = base.shapeBlocks?.[i];
+      return b ? { ...block, frame: scaledFrame(b.frame, fx, fy, false) } : block;
+    });
+  }
   for (const key of ["logoBlocks", "qrBlocks"] as const) {
     next[key] = (current[key] ?? []).map((block: any, i: number) => {
       const b = base[key]?.[i];
@@ -64,6 +71,26 @@ export function resizeLabel(current: Params, base: Params, change: { widthMm?: n
     }));
   }
   return next;
+}
+
+/** Außenform: eine Grundform oder eine Form aus der Bibliothek (`shape:<id>`). Regelmäßige Formen geben die Höhe vor. */
+export function setLabelOutline(current: Params, choice: string): Params {
+  const { widthMm, heightMm } = current.size;
+  const height = (v: number) => round2(Math.min(300, Math.max(12, v)));
+  if (choice.startsWith("shape:")) {
+    const shape = libraryShape(choice.slice(6));
+    if (!shape) return current;
+    return { ...current, outline: { kind: "shape", shapeId: shape.id }, size: { ...current.size, heightMm: height(widthMm / shape.ratio) } };
+  }
+  const size = { ...current.size, heightMm: choice === "circle" ? widthMm : choice === "hexagon" ? height(widthMm * (Math.sqrt(3) / 2)) : heightMm };
+  return { ...current, size, outline: choice === "rounded_rectangle" ? { kind: choice, cornerRadiusMm: Math.min(3, Math.floor(Math.min(widthMm, heightMm) / 2 - 1)) } : { kind: choice } };
+}
+
+/** Freie Kennung: Nach dem Löschen eines Teils darf die nächste keine vorhandene treffen. */
+export function freeBlockId(blocks: Array<{ id: string }>, prefix: string): string {
+  let n = blocks.length + 1;
+  while (blocks.some((b) => b.id === `${prefix}-${n}`)) n++;
+  return `${prefix}-${n}`;
 }
 
 /** QR-Inhalt: eine https-Adresse bleibt ein Link, alles andere wird als Text gespeichert. */

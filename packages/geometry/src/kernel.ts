@@ -97,6 +97,20 @@ export async function withManifoldScope<T extends object & { then?: never }>(bui
   }
 }
 
+/**
+ * Merges overlapping outlines of one colour, e.g. the joined letters of a script font, which an even-odd fill would
+ * turn into holes. Needs the loaded module; before that the outlines are returned unchanged.
+ */
+export function mergeOverlappingOutlines(polygons: Array<Array<[number, number]>>): Array<Array<[number, number]>> {
+  if (!loadedWasm || polygons.length < 2) return polygons;
+  const section = loadedWasm.CrossSection.nonZero(polygons);
+  try {
+    return section.toPolygons() as Array<Array<[number, number]>>;
+  } finally {
+    section.delete();
+  }
+}
+
 export const IDENTITY_MATRIX_4X4: number[] = [
   1, 0, 0, 0,
   0, 1, 0, 0,

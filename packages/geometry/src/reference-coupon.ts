@@ -20,7 +20,7 @@ import {
   type ManifoldWasm,
   validateGeometryParts,
 } from "./kernel.js";
-import { extrudeTextManifold, getBundledDefaultFont } from "./text.js";
+import { extrudeTextManifold, withTextFont, getBundledDefaultFont } from "./text.js";
 
 export const REFERENCE_COUPON_MODULE_ID = "core-reference-coupon" as const;
 export const REFERENCE_COUPON_VERSION = "1.0.0" as const;
@@ -114,7 +114,7 @@ export function validateReferenceCouponDomain(params: ReferenceCouponParameters)
 }
 
 export async function buildReferenceCouponGeometry(req: GeometryRequest): Promise<GeometryResult> {
-  return withManifoldScope((wasm) => buildReferenceCouponGeometrySync(req, wasm));
+  return withManifoldScope((wasm) => withTextFont((req.parameters as { textFontId?: unknown })?.textFontId, () => buildReferenceCouponGeometrySync(req, wasm)));
 }
 
 function buildReferenceCouponGeometrySync(req: GeometryRequest, wasm: ManifoldWasm): GeometryResult {

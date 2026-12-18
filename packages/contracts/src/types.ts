@@ -50,7 +50,7 @@ export type Capability =
   | "audit.read.moderation"
   | "audit.read.all";
 
-export type IssuePrefix = "CORE" | "LABEL" | "SPARE" | "BOX" | "CRAFT" | "BRICK" | "SWAP" | "GADGET" | "SIGN" | "ORG";
+export type IssuePrefix = "CORE" | "LABEL" | "SPARE" | "BOX" | "CRAFT" | "BRICK" | "SWAP" | "GADGET" | "SIGN" | "ORG" | "GAME";
 export type IssueSeverity = "blocker" | "warning" | "info";
 
 export interface StructuredIssue {
@@ -378,6 +378,8 @@ export interface ReferenceCouponParameters {
   holeDiameterMm: number;
   holeFit?: CylindricalFitDefinition;
   labelText: string;
+  /** Font of the label; without one the default font is used. */
+  textFontId?: string;
   labelDepthMm: number;
   includeHardwareReference: boolean;
   colorHex: string;

@@ -107,6 +107,13 @@
   - [ ] **Signalpfeife:** Klarer, lauter Pfeifton bei leichtem Anblasen (3 Perimeter für luftdichte Kammer)
 - **Kalibrier-Anpassung:** Käfig/Caddy zu stramm → `holderClearanceMm` von `0,30` auf `0,36 mm` erhöhen; Gyro verklebt → `gyroClearanceMm` auf `0,42–0,45 mm`.
 
+### 8. Spiele, Pillendosen, Pillenteiler und Visitenkarten
+- [ ] **Beschwerter Pokerchip:** Druckpause liegt auf der richtigen Schicht, die Unterlegscheibe sitzt bündig
+- [ ] **Kartenbox und Würfelturm:** Deckel hält und lässt sich abziehen, der Turm steht ohne Wackeln in der Schale, kein Würfel bleibt stecken
+- [ ] **Pillendose:** Deckel gleitet ohne Werkzeug, rastet vorn ein und fällt kopfüber nicht heraus. Klemmt er → `pillFitMm` von `0,20` auf `0,25–0,30 mm`
+- [ ] **Pillenteiler:** Klinge sitzt fest, Schneide steht mittig über dem Schlitz, Schraube drückt die Klinge nicht schief. Nur mit Handschuhen oder Zange montieren
+- [ ] **Visitenkarte:** QR-Code mit iPhone und Android scannen, der Kontakt lässt sich speichern. Schrift ab 4 mm ist lesbar
+
 ---
 
 ## Abnahme-Log (von Fabian nach echten Drucken auszufüllen)

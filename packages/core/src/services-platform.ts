@@ -147,6 +147,7 @@ export const REFERENCE_TEST_PIECE_SLUG = "referenz-pruefkoerper-50x26";
 
 export const CANONICAL_CATALOG_CATEGORIES = [
   "3D-Körper & Gadgets",
+  "Spiele & Würfel",
   "Beschriftungen & Schilder",
   "Ordnung, Gridfinity, Skådis & Kabel",
   "Kleine Ersatzteile",
@@ -160,6 +161,7 @@ export const CANONICAL_CATALOG_CATEGORIES = [
 
 export const CATEGORY_SAMPLE_SLUGS: Record<string, string> = {
   "3D-Körper & Gadgets": "gadget-spielwuerfel-d6-snap-kaefig",
+  "Spiele & Würfel": "spiel-pokerchip-klassisch",
   "Beschriftungen & Schilder": "din-warnschild-heisse-duese-3d-drucker",
   "Ordnung, Gridfinity, Skådis & Kabel": "gridfinity-box-2x1-4u-beschriftet",
   "Kleine Ersatzteile": "bedienknopf-d-welle-6mm",
@@ -174,6 +176,7 @@ export const CATEGORY_SAMPLE_SLUGS: Record<string, string> = {
 export function normalizeCatalogCategory(rawCategory: string, moduleId?: string): string {
   const c = String(rawCategory || "").trim();
   if ((CANONICAL_CATALOG_CATEGORIES as readonly string[]).includes(c)) return c;
+  if (moduleId === "tabletop-games") return "Spiele & Würfel";
   const low = c.toLowerCase();
   if (moduleId === "organizer-systems" || low.includes("gridfinity") || low.includes("skådis") || low.includes("skadis") || low.includes("kabel") || low.includes("ordnung") || low.includes("schubladen")) {
     return "Ordnung, Gridfinity, Skådis & Kabel";
@@ -241,7 +244,7 @@ export function normalizeCatalogSubcategory(rawSub: string, category: string, sl
     if (s === "Türschild") return "Türschilder";
     if (s === "Schiebeschild" || s === "Schilder & Alltag") return "Schiebeschilder (Frei/Besetzt)";
     if (s === "Werkstatt-Schild" || s === "Flache Schilder" || s === "Fundament-Referenz") return "Werkstatt- & Flache Schilder";
-    if (s === "Schablonen") return "Schablonen";
+    if (s === "Schablonen" || s === "Visitenkarten") return s;
     if (SIGN_SUBCATEGORIES.has(s)) return s;
     return "Werkstatt- & Flache Schilder";
   }
@@ -255,6 +258,18 @@ export function normalizeCatalogSubcategory(rawSub: string, category: string, sl
       if (sl.includes("staender")) return "Handyständer & Kabelwickler";
     }
     return s || "Spielwürfel D6";
+  }
+  if (category === "Spiele & Würfel") {
+    if (s === category) {
+      if (/eigen/.test(sl)) return "Selbst gestalten";
+      if (/pokerchip/.test(sl)) return "Pokerchips";
+      if (/steine|domino/.test(sl)) return "Spielsteine & Domino";
+      if (/wuerfel-/.test(sl)) return "Würfel";
+      if (/turm|staender|karten/.test(sl)) return "Spieltisch-Zubehör";
+      if (/sortier/.test(sl)) return "Sortiereinsätze";
+      return "Spielfiguren";
+    }
+    return s;
   }
   if (category === "Steck- & Wechselsysteme") {
     if (s === "Steck- & Wechselsysteme" || s === "Einsteckschilder") {
@@ -706,6 +721,10 @@ export class CatalogService {
         ["gadget-signalpfeife-akustik-holster", 21],
         ["plaetzchenform-herz-mit-stempel", 22],
         ["kisten-labelclip-eurobox-schrauben", 23],
+        ["spiel-pokerchip-klassisch", 3.1],
+        ["spiel-wuerfel-set-rollenspiel", 7.1],
+        ["spiel-wuerfelturm-burg", 12.1],
+        ["spiel-pokerchip-airless", 18.1],
         ["gadget-taschen-handystaender-kabelwickler", 24],
         ["klemmbaustein-basis-2x4", 25],
         ["bedienknopf-d-welle-6mm", 26],

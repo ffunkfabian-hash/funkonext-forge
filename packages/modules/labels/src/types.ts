@@ -6,7 +6,9 @@ export type LabelOutline =
   | { kind: "circle" }
   | { kind: "ellipse" }
   | { kind: "hexagon" }
-  | { kind: "custom_svg"; assetId: string };
+  | { kind: "custom_svg"; assetId: string }
+  /** Outline from the shape library, stretched to the size of the sign. */
+  | { kind: "shape"; shapeId: string };
 
 export interface LabelSize {
   widthMm: number;
@@ -38,8 +40,26 @@ export interface ElementFrame {
   rotationDeg: number;
 }
 
+/** Shape placed on the sign: from the library, drawn by hand or combined from others. */
+export interface LabelShapeBlock {
+  id: string;
+  name: string;
+  /** Outlines in a box of 100 × 100 units, y upwards, stretched to the frame and filled even-odd. */
+  loops: Array<Array<[number, number]>>;
+  /** Draws a closed curve through the points. */
+  smooth: boolean;
+  /** Cuts the shape out of everything below it instead of printing it. */
+  knockout: boolean;
+  /** Elements with the same number are selected and moved together. */
+  group?: number;
+  frame: ElementFrame;
+}
+
 export interface LabelTextBlock {
   id: string;
+  /** Cuts the text out of the shapes below it instead of printing it. */
+  knockout?: boolean;
+  group?: number;
   text: string;
   fontAssetId: string;
   fontSizeMm: number;
@@ -57,12 +77,14 @@ export interface LabelTextBlock {
 
 export interface LabelLogoBlock {
   id: string;
+  group?: number;
   assetId: string;
   frame: ElementFrame;
 }
 
 export interface LabelQrBlock {
   id: string;
+  group?: number;
   payloadKind: "text" | "https_url";
   payload: string;
   errorCorrection: "L" | "M" | "Q" | "H";
@@ -128,6 +150,8 @@ export interface LabelParameters {
   size: LabelSize;
   layout: LabelLayout;
   marking: LabelMarking;
+  /** Lowest layer, in printing order. */
+  shapeBlocks?: LabelShapeBlock[];
   textBlocks: LabelTextBlock[];
   logoBlocks: LabelLogoBlock[];
   qrBlocks: LabelQrBlock[];

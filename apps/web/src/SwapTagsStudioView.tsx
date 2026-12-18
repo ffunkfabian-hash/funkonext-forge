@@ -2,6 +2,7 @@ import React from "react";
 import { SWAP_TAG_PARAMETER_BOUNDS } from "@funkonext/contracts";
 import { NumberField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import { Badge, Button, Card, ParameterField } from "@funkonext/ui/primitives";
+import { TextFontField } from "./FontPicker.js";
 import { apiRequest } from "./api.js";
 
 const CONNECTOR_LABELS: Record<string, string> = {
@@ -152,6 +153,7 @@ export function SwapTagsParameterPanel({
           placeholder="z. B. Lucy (oder leer für 2er-Pad)"
         />
       </ParameterField>
+      <TextFontField id="sw-font" params={params} show={Boolean(params.labelText)} onChange={onChange} />
 
       <div className="fnx-grid fnx-grid-2">
         <ParameterField id="sw-fsize" label="Schriftgröße (mm)">

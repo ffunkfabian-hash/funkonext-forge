@@ -3,53 +3,13 @@ import { boxShapeLabel, BRICK_BUILDER_PARAMETER_BOUNDS, HINGE_BOX_PARAMETER_BOUN
 import { NumberField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import type { GeometryResult } from "@funkonext/contracts";
 import { Badge, Button, Card, ParameterField } from "@funkonext/ui/primitives";
+import { TextFontField } from "./FontPicker.js";
 import { apiRequest } from "./api.js";
 import { PrinterMaterialPicker } from "./PrinterMaterialPicker.js";
 import { SvgUploadControl } from "./SvgUploadControl.js";
+import { SYMBOL_OPTIONS } from "./symbol-options.js";
 
-const ICON_OPTIONS: Array<{ id: string; label: string; group: string }> = [
-  { id: "", label: "— Kein Symbol —", group: "Ohne" },
-  { id: "strawberry", label: "🍓 Erdbeere", group: "Garten & Kräuter" },
-  { id: "tomato", label: "🍅 Tomate", group: "Garten & Kräuter" },
-  { id: "chili", label: "🌶️ Chili / Peperoni", group: "Garten & Kräuter" },
-  { id: "leaf_herb", label: "🌿 Kräuterblatt", group: "Garten & Kräuter" },
-  { id: "flower", label: "🌸 Blume / Blüte", group: "Garten & Kräuter" },
-  { id: "sun", label: "☀️ Sonne", group: "Garten & Kräuter" },
-  { id: "water_drop", label: "💧 Wassertropfen", group: "Garten & Kräuter" },
-  { id: "cactus", label: "🌵 Kaktus", group: "Garten & Kräuter" },
-  { id: "carrot", label: "🥕 Karotte", group: "Garten & Kräuter" },
-  { id: "coffee_bean", label: "☕ Kaffeebohne", group: "Barista & Craft" },
-  { id: "heart", label: "❤️ Herz", group: "Barista & Craft" },
-  { id: "star", label: "⭐ Stern", group: "Barista & Craft" },
-  { id: "crown", label: "👑 Krone", group: "Barista & Craft" },
-  { id: "paw", label: "🐾 Pfote", group: "Barista & Craft" },
-  { id: "smiley", label: "😊 Smiley", group: "Barista & Craft" },
-  { id: "snowflake", label: "❄️ Schneeflocke", group: "Barista & Craft" },
-  { id: "moon", label: "🌙 Halbmond", group: "Barista & Craft" },
-  { id: "butterfly", label: "🦋 Schmetterling", group: "Barista & Craft" },
-  { id: "cat_face", label: "🐱 Katze", group: "Barista & Craft" },
-  { id: "bolt", label: "⚡ Blitz", group: "Alltag & Hobby" },
-  { id: "house", label: "🏠 Haus", group: "Alltag & Hobby" },
-  { id: "rocket", label: "🚀 Rakete", group: "Alltag & Hobby" },
-  { id: "football", label: "⚽ Fußball", group: "Alltag & Hobby" },
-  { id: "check_circle", label: "✅ Häkchen / OK", group: "Alltag & Hobby" },
-  { id: "warning_hobby", label: "⚠️ Achtung (Alltag)", group: "Alltag & Hobby" },
-  { id: "no_entry_hobby", label: "🚫 Stopp (Alltag)", group: "Alltag & Hobby" },
-  { id: "shield_crest", label: "🛡️ Vereins-Wappen (Schild)", group: "Sport & Verein (CC0)" },
-  { id: "diamond_crest", label: "💠 Rauten-Wappen", group: "Sport & Verein (CC0)" },
-  { id: "trophy_cup", label: "🏆 Pokal / Trophäe", group: "Sport & Verein (CC0)" },
-  { id: "laurel_wreath", label: "🏅 Meister- & Siegerkranz", group: "Sport & Verein (CC0)" },
-  { id: "whistle", label: "📣 Schiedsrichter-Pfeife", group: "Sport & Verein (CC0)" },
-  { id: "basketball", label: "🏀 Basketball", group: "Sport & Verein (CC0)" },
-  { id: "tennis_ball", label: "🎾 Tennisball", group: "Sport & Verein (CC0)" },
-  { id: "dumbbell", label: "🏋️ Fitness / Hantel", group: "Sport & Verein (CC0)" },
-  { id: "bicycle", label: "🚴 Radsport / Fahrrad", group: "Sport & Verein (CC0)" },
-  { id: "sailboat", label: "⛵ Segelclub / Boot", group: "Sport & Verein (CC0)" },
-  { id: "gamepad", label: "🎮 E-Sports / Gaming", group: "Sport & Verein (CC0)" },
-  { id: "music_note", label: "🎵 Musikverein / Note", group: "Sport & Verein (CC0)" },
-  { id: "flame_fire", label: "🔥 Feuerwehr / Flamme", group: "Sport & Verein (CC0)" },
-  { id: "anchor", label: "⚓ Anker / Hafenclub", group: "Sport & Verein (CC0)" },
-];
+const ICON_OPTIONS = [{ id: "", label: "— Kein Symbol —" }, ...SYMBOL_OPTIONS.map(([id, label]) => ({ id, label }))];
 
 const BRICK_SWATCHES = [
   "#F97316",
@@ -414,6 +374,7 @@ export function StampCraftParameterPanel({
           <input id="sc-t2" className="fnx-input" maxLength={28} value={params.secondaryText ?? ""} onChange={(e) => set("secondaryText", e.target.value)} />
         </ParameterField>
       </div>
+      <TextFontField id="sc-font" params={params} show={Boolean(params.primaryText || params.secondaryText)} onChange={onChange} />
 
       {kind !== "slide_door_sign" && (kind !== "pattern_roller" || params.outputMode === "embossing_folder") && (
         <>
@@ -709,6 +670,7 @@ export function HingeBoxParameterPanel({
           <input id="hb-text" className="fnx-input" maxLength={20} value={params.lidText ?? ""} onChange={(e) => set("lidText", e.target.value)} placeholder="z. B. SD CARDS" />
         </ParameterField>
       </div>
+      <TextFontField id="hb-font" params={params} show={Boolean(params.lidText)} onChange={onChange} />
 
       <div className="fnx-grid fnx-grid-3">
         <ParameterField id="hb-c1" label="Unterteil">
@@ -1007,6 +969,7 @@ export function BrickBuilderParameterPanel({
               <input id="bb-lbl" className="fnx-input" maxLength={16} value={params.singleBrick?.labelText || ""} onChange={(e) => setSingle("labelText", e.target.value)} placeholder="z. B. FORGE" />
             </ParameterField>
           )}
+          <TextFontField id="bb-font" params={params} show={params.singleBrick?.kind === "labeled_tile" && Boolean(params.singleBrick?.labelText)} onChange={onChange} />
 
           <ParameterField id="bb-col" label="Steinfarbe">
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>

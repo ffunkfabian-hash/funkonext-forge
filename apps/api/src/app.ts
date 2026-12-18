@@ -29,19 +29,26 @@ import {
 } from "@funkonext/core";
 import {
   CURATED_VECTOR_ICONS,
+  OUTLINE_OPERATIONS,
+  combineOutlines,
   export3mf,
   exportBinaryStl,
+  getManifoldWasm,
   listCuratedFonts,
+  listFontChoices,
+  parseOutlineShapes,
   parseSafeSvgGeometry,
   renderMeshStudioThumbnailPng,
   renderShareQrSvg,
   scaleSafeSvgPolygonsMm,
+  textOutlines,
 } from "@funkonext/geometry";
 import {
   CURATED_BRICK_TEMPLATES,
   CURATED_CRAFT_TEMPLATES,
   CURATED_DIN_SIGN_TEMPLATES,
   CURATED_GADGET_TEMPLATES,
+  CURATED_GAME_TEMPLATES,
   CURATED_HINGE_BOX_TEMPLATES,
   CURATED_LABEL_TEMPLATES,
   CURATED_ORGANIZER_TEMPLATES,
@@ -52,6 +59,7 @@ import {
   registerBrickBuilderModule,
   registerDinSignsModule,
   registerGadgets3dModule,
+  registerTabletopGamesModule,
   registerHingeBoxModule,
   registerLabelsModule,
   registerOrganizerModule,
@@ -136,6 +144,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   registerHingeBoxModule(platform);
   registerBrickBuilderModule(platform);
   registerGadgets3dModule(platform);
+  registerTabletopGamesModule(platform);
   registerDinSignsModule(platform);
   registerOrganizerModule(platform);
   platform.catalog.registerVirtualCatalogEntries(getParametricCatalogLibrary());
@@ -149,6 +158,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   const minute = 60_000;
   const limits = {
     preview: new RateLimiter(120, minute, "CORE.RATE_LIMIT", "Zu viele Vorschauen in kurzer Zeit. Bitte warte einen Moment."),
+    design: new RateLimiter(120, minute, "CORE.RATE_LIMIT", "Zu viele Änderungen in kurzer Zeit. Bitte warte einen Moment."),
     export: new RateLimiter(30, minute, "CORE.RATE_LIMIT", "Zu viele Exporte in kurzer Zeit. Bitte warte einen Moment."),
     login: new RateLimiter(60, 5 * minute, "CORE.RATE_LIMIT_LOGIN"),
     account: new RateLimiter(30, 60 * minute, "CORE.RATE_LIMIT", "Zu viele Anfragen von deinem Anschluss. Bitte versuche es später erneut."),
@@ -198,7 +208,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
 
   app.setErrorHandler((err: Error & { statusCode?: number; code?: string; issues?: unknown; serverState?: unknown }, req, reply) => {
     const rawMsg = err.message || "Unbekannter Fehler";
-    const codeMatch = rawMsg.match(/^((?:CORE|LABEL|SPARE|BOX|CRAFT|BRICK|SWAP|GADGET|SIGN|ORG)\.[A-Z0-9_]+):\s*(.*)$/);
+    const codeMatch = rawMsg.match(/^((?:CORE|LABEL|SPARE|BOX|CRAFT|BRICK|SWAP|GADGET|SIGN|ORG|GAME)\.[A-Z0-9_]+):\s*(.*)$/);
     const code = err.code || codeMatch?.[1] || "CORE.INTERNAL_ERROR";
     const message = codeMatch?.[2] || rawMsg;
     const status =
@@ -437,6 +447,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   for (const t of CURATED_HINGE_BOX_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "hinge-box", parameters: t.parameters as unknown as Record<string, unknown> });
   for (const t of CURATED_BRICK_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "brick-builder", parameters: t.parameters as unknown as Record<string, unknown> });
   for (const t of CURATED_GADGET_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "gadgets-3d", parameters: t.parameters as unknown as Record<string, unknown> });
+  for (const t of CURATED_GAME_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "tabletop-games", parameters: t.parameters as unknown as Record<string, unknown> });
   for (const t of CURATED_DIN_SIGN_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "din-signs", parameters: t.parameters as unknown as Record<string, unknown> });
   for (const t of CURATED_ORGANIZER_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "organizer-systems", parameters: t.parameters as unknown as Record<string, unknown> });
 
@@ -652,6 +663,38 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       report: res.report,
       issues: res.issues,
     };
+  });
+
+  app.get("/api/v1/public/fonts", async () => ({ items: listFontChoices() }));
+
+  /** Outlines of a text for the design window. */
+  app.post("/api/v1/public/design/text", async (req, reply) => {
+    limits.design.hit(req.clientIp);
+    const body = (req.body || {}) as { text?: unknown; fontId?: unknown };
+    const text = typeof body.text === "string" ? body.text.trim().slice(0, 60) : "";
+    await getManifoldWasm();
+    const outlines = text ? textOutlines(text, String(body.fontId ?? "")) : null;
+    if (!outlines || outlines.missing.length > 0) {
+      return reply.code(422).send({
+        code: "DESIGN.TEXT_NOT_DRAWABLE",
+        message: outlines ? `Diese Zeichen gibt es in keiner Schrift: ${outlines.missing.join(" ")}` : "Bitte gib einen Text ein.",
+        requestId: req.requestId,
+      });
+    }
+    return { loops: outlines.loops, ratio: outlines.ratio };
+  });
+
+  /** Joins, cuts, grows or rounds shapes for the design window. */
+  app.post("/api/v1/public/design/combine", async (req, reply) => {
+    limits.design.hit(req.clientIp);
+    const body = (req.body || {}) as { operation?: unknown; shapes?: unknown; amount?: unknown };
+    const operation = OUTLINE_OPERATIONS.find((o) => o === body.operation);
+    const shapes = parseOutlineShapes(body.shapes);
+    if (!operation || !shapes) {
+      return reply.code(422).send({ code: "DESIGN.SHAPES_INVALID", message: "Diese Formen lassen sich nicht bearbeiten.", requestId: req.requestId });
+    }
+    const amount = typeof body.amount === "number" && Number.isFinite(body.amount) ? Math.max(-50, Math.min(50, body.amount)) : 0;
+    return { shapes: await combineOutlines(operation, shapes, amount) };
   });
 
   app.get("/api/v1/public/foundation", async () => ({
@@ -1281,6 +1324,11 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   app.get("/api/v1/gadgets-3d/templates", async (req) => {
     platform.policy.assert(req.actor, "project.read.own");
     return withThumbnails(CURATED_GADGET_TEMPLATES);
+  });
+
+  app.get("/api/v1/tabletop-games/templates", async (req) => {
+    platform.policy.assert(req.actor, "project.read.own");
+    return withThumbnails(CURATED_GAME_TEMPLATES);
   });
 
   app.get("/api/v1/din-signs/templates", async (req) => {

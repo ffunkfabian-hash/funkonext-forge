@@ -13,7 +13,7 @@ import {
 } from "@funkonext/contracts";
 import { Badge, Button, Card, DataTable, ParameterField, isKnownRoute, readShareCode, claimChunkAutoReload, formatLongDateDe } from "@funkonext/ui/primitives";
 import { ErrorBoundary, NotFoundView } from "./ErrorBoundary.js";
-import { apiRequest, clearUserLocalRecovery, setCsrfToken } from "./api.js";
+import { apiRequest, clearUserLocalRecovery, setCsrfToken, duplicateProject } from "./api.js";
 import { applyClientSeo } from "./seo-client.js";
 import { GENERATORS } from "./generators.js";
 import {
@@ -88,6 +88,9 @@ const BrickBuilderCreateView = React.lazy(() =>
 );
 const GadgetsCreateView = React.lazy(() =>
   import("./GadgetsStudioView.js").then((m) => ({ default: m.GadgetsCreateView }))
+);
+const GamesCreateView = React.lazy(() =>
+  import("./GamesStudioView.js").then((m) => ({ default: m.GamesCreateView }))
 );
 const DinSignsCreateView = React.lazy(() =>
   import("./DinAndOrganizerStudioViews.js").then((m) => ({ default: m.DinSignsCreateView }))
@@ -346,7 +349,7 @@ export function App() {
           : `Öffentliche 3D-Druck-Kollektionen (${modelCountText} STL/3MF-Vorlagen) · Funkonext Forge`,
         description: hasCat
           ? `Kostenlose parametrische 3D-Druck-Modelle in der Kategorie ${categoryLabel(collectionCategory)} direkt im Browser anpassen und als STL/3MF herunterladen.`
-          : `Durchsuche ${modelCountText} kostenlose druckfertige 3D-Modelle aus ${collectionCategories.length || 10} Kategorien: Klappboxen, Klemmbausteine, Stempel, Schilder, Ersatzteile, Wechselsysteme & Sport/Verein.`,
+          : `Durchsuche ${modelCountText} kostenlose druckfertige 3D-Modelle aus ${collectionCategories.length || 11} Kategorien: Klappboxen, Klemmbausteine, Stempel, Schilder, Ersatzteile, Wechselsysteme & Sport/Verein.`,
         canonicalPath: hasCat ? `/collections?category=${encodeURIComponent(collectionCategory)}` : "/collections",
         robots: hasQ ? "noindex, follow" : "index, follow, max-image-preview:large, max-snippet:-1",
         jsonLd: {
@@ -652,6 +655,16 @@ export function App() {
         body: JSON.stringify({ title: "Prüfkörper", moduleId: "core-reference-coupon" }),
       });
       navigate(`/app/projects/${created.projectId}`);
+    } catch (err: any) {
+      setNotice(err.message);
+    }
+  };
+
+  const copyProject = async (id: string) => {
+    try {
+      const { project } = await apiRequest(`/projects/${encodeURIComponent(id)}`);
+      const current = project.revisions.find((r: any) => r.revisionId === project.currentRevisionId) ?? project.revisions[0];
+      navigate(`/app/projects/${await duplicateProject({ title: project.title, moduleId: project.moduleId, parameters: current.parameters })}`);
     } catch (err: any) {
       setNotice(err.message);
     }
@@ -989,8 +1002,8 @@ export function App() {
               </div>
               <div className="fnx-feature-grid">
                 <div className="fnx-feature-tile">
-                  <strong>🎲 3D-Körper &amp; Gadgets</strong>
-                  <div style={{ fontSize: 13, color: "var(--fnx-text-muted)", marginTop: 4 }}>Spielwürfel, 6 Schachfiguren, Pfeifen &amp; Einkaufschips mit herausnehmbarem Halter.</div>
+                  <strong>🎲 Spiele &amp; Gadgets</strong>
+                  <div style={{ fontSize: 13, color: "var(--fnx-text-muted)", marginTop: 4 }}>Pokerchips, Spielfiguren, Würfel bis 20 Seiten, Schachfiguren &amp; Einkaufschips.</div>
                 </div>
                 <div className="fnx-feature-tile">
                   <strong>🏷️ Schilder, Boxen &amp; Steine</strong>
@@ -1024,7 +1037,7 @@ export function App() {
                   </p>
                 </div>
                 <Button size="sm" onClick={() => navigate("/collections")}>
-                  Alle {collectionCategories.length || 10} Kollektionen →
+                  Alle {collectionCategories.length || 11} Kollektionen →
                 </Button>
               </div>
 
@@ -1050,7 +1063,7 @@ export function App() {
                   setCollectionPage(1);
                 }}
                 categoryAriaLabel="Kategorie auf Startseite filtern"
-                allCategoryLabel={`Alle ${collectionCategories.length || 10} Kategorien`}
+                allCategoryLabel={`Alle ${collectionCategories.length || 11} Kategorien`}
                 randomBusy={randomBusy}
                 onRandomClick={() => handleOpenRandomModel()}
                 viewMode={catalogViewMode}
@@ -1116,7 +1129,7 @@ export function App() {
                 <div className="fnx-collection-banner">
                   <div style={{ display: "grid", gap: 6, maxWidth: "68ch" }}>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-                      <Badge tone="ok">📦 {collectionCategories.length || 10} kuratierte Kollektionen</Badge>
+                      <Badge tone="ok">📦 {collectionCategories.length || 11} kuratierte Kollektionen</Badge>
                       {collectionTotalAll > 0 && (
                         <Badge>{collectionTotalAll.toLocaleString("de-DE")} druckbare 3D-Modelle</Badge>
                       )}
@@ -1551,6 +1564,7 @@ export function App() {
                         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                           <Button size="sm" variant="primary" onClick={() => navigate(`/app/projects/${p.id}`)}>Öffnen</Button>
                           <Button size="sm" onClick={() => navigate(`/app/profile?tab=share&projectId=${encodeURIComponent(p.id)}`)}>Teilen</Button>
+                          <Button size="sm" aria-label={`${p.title} duplizieren`} onClick={() => copyProject(p.id)}>Duplizieren</Button>
                           <Button size="sm" variant="danger" aria-label={`${p.title} löschen`} onClick={() => setProjectToDelete(p)}>Löschen</Button>
                         </div>
                       ),
@@ -1627,6 +1641,12 @@ export function App() {
               onBack={() => navigate("/app")}
             />
           )}
+          {isMember && route === "/app/create/games" && (
+            <GamesCreateView
+              onCreated={(id) => navigate(`/app/projects/${id}`)}
+              onBack={() => navigate("/app")}
+            />
+          )}
           {isMember && route === "/app/create/din-signs" && (
             <DinSignsCreateView
               onCreated={(id) => navigate(`/app/projects/${id}`)}
@@ -1647,6 +1667,7 @@ export function App() {
               userId={auth.user.id}
               locale={locale}
               onBack={() => navigate("/app")}
+              onOpenProject={(id) => navigate(`/app/projects/${id}`)}
             />
           )}
           {isMember && route === "/app/objects" && <MemberObjectsView />}

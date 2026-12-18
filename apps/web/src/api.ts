@@ -45,3 +45,10 @@ export function clearUserLocalRecovery(userId?: string | null) {
     // ignore storage errors
   }
 }
+
+/** Creates a copy of a project and returns its id. */
+export async function duplicateProject(source: { title: string; moduleId: string; parameters: unknown }): Promise<string> {
+  const title = `${source.title.replace(/ \(Kopie\)$/, "").slice(0, 70)} (Kopie)`;
+  const created = await apiRequest("/projects", { method: "POST", body: JSON.stringify({ title, moduleId: source.moduleId, parameters: source.parameters }) });
+  return created.projectId;
+}

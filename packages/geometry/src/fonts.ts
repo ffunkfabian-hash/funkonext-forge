@@ -3,14 +3,18 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import opentype, { type Font } from "opentype.js";
 import type { StructuredIssue } from "@funkonext/contracts";
-import { getManifoldWasm } from "./kernel.js";
+import { getManifoldWasm, mergeOverlappingOutlines } from "./kernel.js";
 
 const require = createRequire(import.meta.url);
+
+export type FontCategory = "Klar" | "Rund" | "Schmal" | "Schreibschrift" | "Elegant" | "Auffällig" | "Schablone" | "Technik";
 
 export interface CuratedFontMeta {
   fontAssetId: string;
   family: string;
   style: string;
+  /** What the font is good for, in plain words. */
+  category: FontCategory;
   version: string;
   sha256: string;
   license: string;
@@ -19,75 +23,129 @@ export interface CuratedFontMeta {
   recommendedMinStrokeMm: number;
 }
 
-const FONT_DEFINITIONS = [
-  {
-    fontAssetId: "font-dejavu-sans-bold",
-    family: "DejaVu Sans",
-    style: "Bold",
-    modulePath: "dejavu-fonts-ttf/ttf/DejaVuSans-Bold.ttf",
-    recommendedMinStrokeMm: 0.55,
-  },
-  {
-    fontAssetId: "font-dejavu-sans",
-    family: "DejaVu Sans",
-    style: "Regular",
-    modulePath: "dejavu-fonts-ttf/ttf/DejaVuSans.ttf",
-    recommendedMinStrokeMm: 0.45,
-  },
-  {
-    fontAssetId: "font-dejavu-mono-bold",
-    family: "DejaVu Sans Mono",
-    style: "Bold",
-    modulePath: "dejavu-fonts-ttf/ttf/DejaVuSansMono-Bold.ttf",
-    recommendedMinStrokeMm: 0.52,
-  },
-  {
-    fontAssetId: "font-dejavu-serif-bold",
-    family: "DejaVu Serif",
-    style: "Bold",
-    modulePath: "dejavu-fonts-ttf/ttf/DejaVuSerif-Bold.ttf",
-    recommendedMinStrokeMm: 0.48,
-  },
-] as const;
+interface FontDefinition {
+  fontAssetId: string;
+  family: string;
+  style: string;
+  category: FontCategory;
+  modulePath: string;
+  /** Further file with the letters of other European languages. */
+  extraPath?: string;
+  packageName: string;
+  license: string;
+  recommendedMinStrokeMm: number;
+}
 
-const loadedFonts = new Map<string, { font: Font; meta: CuratedFontMeta }>();
+const dejavu = (id: string, family: string, style: string, file: string, category: FontCategory, recommendedMinStrokeMm: number): FontDefinition => ({
+  fontAssetId: `font-dejavu-${id}`, family, style, category, recommendedMinStrokeMm,
+  modulePath: `dejavu-fonts-ttf/ttf/${file}.ttf`,
+  packageName: "dejavu-fonts-ttf",
+  license: "DejaVu Fonts License (Bitstream Vera / Arev permissive license)",
+});
+const openFont = (id: string, family: string, weight: number, style: string, category: FontCategory, recommendedMinStrokeMm: number): FontDefinition => ({
+  fontAssetId: `font-${id}`, family, style, category, recommendedMinStrokeMm,
+  modulePath: `@fontsource/${id}/files/${id}-latin-${weight}-normal.woff`,
+  extraPath: `@fontsource/${id}/files/${id}-latin-ext-${weight}-normal.woff`,
+  packageName: `@fontsource/${id}`,
+  license: "SIL Open Font License 1.1",
+});
 
-function ensureFontsLoaded() {
-  if (loadedFonts.size > 0) return;
-  for (const def of FONT_DEFINITIONS) {
-    const filePath = require.resolve(def.modulePath);
-    const buf = readFileSync(filePath);
-    const sha256 = createHash("sha256").update(buf).digest("hex");
-    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-    const font = opentype.parse(ab);
-    loadedFonts.set(def.fontAssetId, {
-      font,
-      meta: {
-        fontAssetId: def.fontAssetId,
-        family: def.family,
-        style: def.style,
-        version: "2.37.3",
-        sha256,
-        license: "DejaVu Fonts License (Bitstream Vera / Arev permissive license)",
-        redistributable: true,
-        filePath,
-        recommendedMinStrokeMm: def.recommendedMinStrokeMm,
-      },
-    });
-  }
+export const DEFAULT_FONT_ID = "font-dejavu-sans-bold";
+
+const FONT_DEFINITIONS: readonly FontDefinition[] = [
+  dejavu("sans-bold", "DejaVu Sans", "Bold", "DejaVuSans-Bold", "Klar", 0.55),
+  dejavu("sans", "DejaVu Sans", "Regular", "DejaVuSans", "Klar", 0.45),
+  openFont("montserrat", "Montserrat", 700, "Bold", "Klar", 0.5),
+  openFont("poppins", "Poppins", 700, "Bold", "Klar", 0.5),
+  openFont("fredoka", "Fredoka", 600, "SemiBold", "Rund", 0.5),
+  openFont("nunito", "Nunito", 800, "ExtraBold", "Rund", 0.5),
+  openFont("oswald", "Oswald", 600, "SemiBold", "Schmal", 0.5),
+  openFont("barlow-condensed", "Barlow Condensed", 700, "Bold", "Schmal", 0.5),
+  openFont("bebas-neue", "Bebas Neue", 400, "Großbuchstaben", "Schmal", 0.5),
+  openFont("pacifico", "Pacifico", 400, "Regular", "Schreibschrift", 0.45),
+  openFont("lobster", "Lobster", 400, "Regular", "Schreibschrift", 0.45),
+  openFont("caveat", "Caveat", 700, "Bold", "Schreibschrift", 0.4),
+  openFont("patrick-hand", "Patrick Hand", 400, "Regular", "Schreibschrift", 0.4),
+  dejavu("serif-bold", "DejaVu Serif", "Bold", "DejaVuSerif-Bold", "Elegant", 0.48),
+  openFont("playfair-display", "Playfair Display", 800, "ExtraBold", "Elegant", 0.35),
+  openFont("alfa-slab-one", "Alfa Slab One", 400, "Regular", "Auffällig", 0.5),
+  openFont("bangers", "Bangers", 400, "Comic", "Auffällig", 0.5),
+  openFont("saira-stencil-one", "Saira Stencil One", 400, "Regular", "Schablone", 0.5),
+  openFont("press-start-2p", "Press Start 2P", 400, "Pixel", "Technik", 0.6),
+  dejavu("mono-bold", "DejaVu Sans Mono", "Bold", "DejaVuSansMono-Bold", "Technik", 0.52),
+];
+
+export interface LoadedFont {
+  font: Font;
+  /** Same design, letters of other European languages. */
+  extra: Font | null;
+  /** Letters may overlap each other, so their outlines have to be merged. */
+  overlaps: boolean;
+  meta: CuratedFontMeta;
+}
+
+// Fonts are parsed on first use: all of them together would take memory that a small server needs elsewhere
+const loadedFonts = new Map<string, LoadedFont>();
+const fontMetas = new Map<string, CuratedFontMeta>();
+
+const readFont = (path: string): Font => {
+  const buf = readFileSync(require.resolve(path));
+  return opentype.parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+};
+
+function metaOf(def: FontDefinition): CuratedFontMeta {
+  const known = fontMetas.get(def.fontAssetId);
+  if (known) return known;
+  const filePath = require.resolve(def.modulePath);
+  const meta: CuratedFontMeta = {
+    fontAssetId: def.fontAssetId,
+    family: def.family,
+    style: def.style,
+    category: def.category,
+    version: (require(`${def.packageName}/package.json`) as { version: string }).version,
+    sha256: createHash("sha256").update(readFileSync(filePath)).digest("hex"),
+    license: def.license,
+    redistributable: true,
+    filePath,
+    recommendedMinStrokeMm: def.recommendedMinStrokeMm,
+  };
+  fontMetas.set(def.fontAssetId, meta);
+  return meta;
 }
 
 export function listCuratedFonts(): CuratedFontMeta[] {
-  ensureFontsLoaded();
-  return [...loadedFonts.values()].map((entry) => entry.meta);
+  return FONT_DEFINITIONS.map(metaOf);
 }
 
 /**
  * Strictly resolves a curated font by fontAssetId. NEVER falls back to an uncontrolled system font (Abnahme #3).
  */
-export function resolveCuratedFont(fontAssetId: string): { font: Font; meta: CuratedFontMeta } | null {
-  ensureFontsLoaded();
-  return loadedFonts.get(fontAssetId) ?? null;
+export function resolveCuratedFont(fontAssetId: string): LoadedFont | null {
+  const known = loadedFonts.get(fontAssetId);
+  if (known) return known;
+  const def = FONT_DEFINITIONS.find((d) => d.fontAssetId === fontAssetId);
+  if (!def) return null;
+  const loaded: LoadedFont = {
+    font: readFont(def.modulePath),
+    extra: def.extraPath ? readFont(def.extraPath) : null,
+    overlaps: Boolean(def.extraPath),
+    meta: metaOf(def),
+  };
+  loadedFonts.set(fontAssetId, loaded);
+  return loaded;
+}
+
+const hasGlyph = (font: Font, ch: string) => {
+  const glyph = font.charToGlyph(ch);
+  return Boolean(glyph) && glyph.index !== 0;
+};
+
+/** The font that draws one character: the chosen one, else DejaVu Sans Bold for symbols such as ♥. Null if neither has it. */
+export function fontForCharacter(chosen: LoadedFont, ch: string): Font | null {
+  if (/\s/.test(ch) || hasGlyph(chosen.font, ch)) return chosen.font;
+  if (chosen.extra && hasGlyph(chosen.extra, ch)) return chosen.extra;
+  const symbols = resolveCuratedFont(DEFAULT_FONT_ID)!.font;
+  return hasGlyph(symbols, ch) ? symbols : null;
 }
 
 function sampleQuad(p0: [number, number], p1: [number, number], p2: [number, number], steps: number): Array<[number, number]> {
@@ -162,12 +220,13 @@ function pathCommandsToPolygons(
   return polys;
 }
 
-function measureLineAdvance(font: Font, line: string, fontSizeMm: number, letterSpacingMm: number): number {
-  const unitsPerEm = (font as unknown as { unitsPerEm: number }).unitsPerEm || 2048;
-  const scale = fontSizeMm / unitsPerEm;
+function measureLineAdvance(chosen: LoadedFont, line: string, fontSizeMm: number, letterSpacingMm: number): number {
   const chars = [...line];
   let x = 0;
   for (let i = 0; i < chars.length; i++) {
+    const font = fontForCharacter(chosen, chars[i]!) ?? chosen.font;
+    const unitsPerEm = (font as unknown as { unitsPerEm: number }).unitsPerEm || 2048;
+    const scale = fontSizeMm / unitsPerEm;
     const g = font.charToGlyph(chars[i]!) as unknown as { advanceWidth?: number };
     x += (g.advanceWidth ?? unitsPerEm * 0.5) * scale;
     if (i < chars.length - 1) x += letterSpacingMm;
@@ -176,20 +235,21 @@ function measureLineAdvance(font: Font, line: string, fontSizeMm: number, letter
 }
 
 function buildLinePolygons(
-  font: Font,
+  chosen: LoadedFont,
   line: string,
   fontSizeMm: number,
   letterSpacingMm: number,
   curveSteps: number
 ): { polygons: Array<Array<[number, number]>>; advanceWidthMm: number } {
-  const unitsPerEm = (font as unknown as { unitsPerEm: number }).unitsPerEm || 2048;
-  const scale = fontSizeMm / unitsPerEm;
   const chars = [...line];
   let cursorX = 0;
   const allPolys: Array<Array<[number, number]>> = [];
 
   for (let i = 0; i < chars.length; i++) {
     const ch = chars[i]!;
+    const font = fontForCharacter(chosen, ch) ?? chosen.font;
+    const unitsPerEm = (font as unknown as { unitsPerEm: number }).unitsPerEm || 2048;
+    const scale = fontSizeMm / unitsPerEm;
     const g = font.charToGlyph(ch) as unknown as { advanceWidth?: number; getPath?: (x: number, y: number, sz: number) => { commands: any[] } };
     const p = font.getPath(ch, cursorX, 0, fontSizeMm);
     allPolys.push(...pathCommandsToPolygons(p.commands, curveSteps));
@@ -199,7 +259,7 @@ function buildLinePolygons(
 }
 
 function wrapTextLines(
-  font: Font,
+  font: LoadedFont,
   text: string,
   fontSizeMm: number,
   letterSpacingMm: number,
@@ -281,14 +341,12 @@ export function shapeTextBlockToPolygons(input: ShapedTextBlockInput): ShapedTex
     };
   }
 
-  const { font, meta } = resolved;
+  const { meta } = resolved;
   // Reproducible NFC normalization preserves accents, umlauts, and combining marks (Abnahme #2)
   const normalized = input.text.normalize("NFC");
   const missing = new Set<string>();
   for (const ch of normalized) {
-    if (/\s/.test(ch)) continue;
-    const glyph = font.charToGlyph(ch);
-    if (!glyph || glyph.index === 0) missing.add(ch);
+    if (!fontForCharacter(resolved, ch)) missing.add(ch);
   }
   if (missing.size > 0) {
     issues.push({
@@ -313,9 +371,9 @@ export function shapeTextBlockToPolygons(input: ShapedTextBlockInput): ShapedTex
   const curveSteps = input.curveSteps ?? 10;
 
   const layoutAtSize = (sizeMm: number) => {
-    const lines = wrapTextLines(font, normalized, sizeMm, input.letterSpacingMm, input.frame.widthMm, input.wrapMode);
+    const lines = wrapTextLines(resolved, normalized, sizeMm, input.letterSpacingMm, input.frame.widthMm, input.wrapMode);
     const lineStep = sizeMm * input.lineHeightFactor;
-    const built = lines.map((line) => buildLinePolygons(font, line, sizeMm, input.letterSpacingMm, curveSteps));
+    const built = lines.map((line) => buildLinePolygons(resolved, line, sizeMm, input.letterSpacingMm, curveSteps));
     const maxLineW = built.reduce((m, b) => Math.max(m, b.advanceWidthMm), 0);
     const totalH = Math.max(sizeMm, (lines.length - 1) * lineStep + sizeMm * 0.85);
 
@@ -421,7 +479,7 @@ export function shapeTextBlockToPolygons(input: ShapedTextBlockInput): ShapedTex
   );
 
   return {
-    polygons: finalPolys,
+    polygons: resolved.overlaps ? mergeOverlappingOutlines(finalPolys) : finalPolys,
     resolvedFontSizeMm: Number(chosenSize.toFixed(3)),
     visibleSizeMm: { width: Number(result.visW.toFixed(3)), height: Number(result.visH.toFixed(3)) },
     boundsMm: Number.isFinite(minX)

@@ -1,7 +1,7 @@
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import type { ErrorObject } from "ajv";
-import type { StructuredIssue } from "@funkonext/contracts";
+import { OUTLINE_SHAPES, type StructuredIssue } from "@funkonext/contracts";
 import type { LabelParameters } from "./types.js";
 
 const ajv = new Ajv2020({ strict: true, allErrors: true, allowUnionTypes: true });
@@ -45,6 +45,12 @@ export const labelsParametersSchema = {
           additionalProperties: false,
           required: ["kind", "assetId"],
           properties: { kind: { const: "custom_svg" }, assetId: { type: "string", minLength: 1, maxLength: 120 } },
+        },
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["kind", "shapeId"],
+          properties: { kind: { const: "shape" }, shapeId: { enum: OUTLINE_SHAPES.map((s) => s.id) } },
         },
       ],
     },
@@ -112,6 +118,34 @@ export const labelsParametersSchema = {
         },
       ],
     },
+    shapeBlocks: {
+      type: "array",
+      maxItems: 60,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "name", "loops", "smooth", "knockout", "frame"],
+        properties: {
+          id: { type: "string", minLength: 1, maxLength: 64 },
+          name: { type: "string", maxLength: 60 },
+          loops: {
+            type: "array",
+            minItems: 1,
+            maxItems: 120,
+            items: {
+              type: "array",
+              minItems: 3,
+              maxItems: 400,
+              items: { type: "array", minItems: 2, maxItems: 2, items: { type: "number", minimum: -1, maximum: 101 } },
+            },
+          },
+          smooth: { type: "boolean" },
+          knockout: { type: "boolean" },
+          group: { type: "integer" },
+          frame: frameSchema,
+        },
+      },
+    },
     textBlocks: {
       type: "array",
       maxItems: 20,
@@ -148,6 +182,8 @@ export const labelsParametersSchema = {
           minFontSizeMm: { type: ["number", "null"] },
           languageTag: { type: "string", minLength: 2, maxLength: 35 },
           direction: { enum: ["auto", "ltr", "rtl"] },
+          knockout: { type: "boolean" },
+          group: { type: "integer" },
           frame: frameSchema,
         },
       },
@@ -162,6 +198,7 @@ export const labelsParametersSchema = {
         properties: {
           id: { type: "string", minLength: 1, maxLength: 64 },
           assetId: { type: "string", minLength: 1, maxLength: 120 },
+          group: { type: "integer" },
           frame: frameSchema,
         },
       },
@@ -178,6 +215,7 @@ export const labelsParametersSchema = {
           payloadKind: { enum: ["text", "https_url"] },
           payload: { type: "string", maxLength: 800 },
           errorCorrection: { enum: ["L", "M", "Q", "H"] },
+          group: { type: "integer" },
           frame: frameSchema,
         },
       },
@@ -438,6 +476,17 @@ export function validateLabelsParameters(raw: unknown): { valid: boolean; data?:
         messageKey: "errors.label.stencilConfigForbidden",
       });
     }
+  }
+
+  const shapePoints = (p.shapeBlocks ?? []).reduce((n, b) => n + b.loops.reduce((m, l) => m + l.length, 0), 0);
+  if (shapePoints > 20000) {
+    issues.push({
+      code: "LABEL.TOO_MANY_POINTS",
+      severity: "blocker",
+      fieldPaths: ["/parameters/shapeBlocks"],
+      messageKey: "Die Formen auf dem Schild haben zusammen zu viele Punkte.",
+      suggestedAction: "Lösche einige Formen oder verwende einfachere.",
+    });
   }
 
   // 2. Outline rules (Section 7)

@@ -2,6 +2,7 @@ import React from "react";
 import { mmText, partLabel, partRoleLabel } from "@funkonext/contracts";
 import type { ExportFormat, GeometryPart, GeometryResult, LocaleCode } from "@funkonext/contracts";
 import { Badge, Button, Card, Dialog, ExportBlockNotice, MeasurementDiagram, SaveStatus, ValidationPanel } from "./primitives.js";
+import { PrintHelp } from "./PrintHelp.js";
 import { Viewport3D } from "./Viewport3D.js";
 
 /**
@@ -198,6 +199,7 @@ export function EditorShell({
         <aside aria-label="Prüfung und Bauteile" style={{ display: "grid", gap: 12 }}>
           {viewportPinned && measurements}
           <ValidationPanel issues={geometry?.issues ?? []} />
+          {geometry && <PrintHelp parts={geometry.parts} />}
           {geometry && <PartList parts={geometry.parts} />}
         </aside>
       </div>

@@ -432,6 +432,11 @@ function chooseCameraDirection(size: Vec3, moduleId?: string): Vec3 {
     if (flatness < 0.22) return norm3(0.26, -0.62, 0.80);   // Coins, chips & flat gyro rings
     return norm3(0.56, -0.74, 0.56);                        // D6 dice, whistles, pocket stands + snap cages
   }
+  if (moduleId === "tabletop-games") {
+    if (flatness > 0.58) return norm3(0.46, -0.78, 0.42); // Dice, standing figures, dice tower
+    if (flatness > 0.2 && sz > 30) return norm3(0.40, -0.72, 0.62); // Card box, deep sorting inserts
+    return norm3(0.16, -0.56, 0.82); // Chips, sets and figures that lie on their back
+  }
   if (moduleId === "stamp-craft") {
     if (yTall && flatness < 0.16) {
       // Plant markers: diagonal hero angle makes sign head, icon & text much larger!

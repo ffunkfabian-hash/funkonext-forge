@@ -1,11 +1,14 @@
 import React from "react";
 import { moduleLabel, issueUserText, type ExportFormat, type GeometryResult, type LocaleCode, type ReferenceCouponParameters } from "@funkonext/contracts";
 import { Badge, Button, Card, DimensionInput, EditorShell, ExportDialog, ParameterField } from "@funkonext/ui";
-import { apiRequest } from "./api.js";
+import { apiRequest, duplicateProject } from "./api.js";
+import { HistoryButtons, HistoryProvider, useHistory, useHistoryShortcuts } from "./history.js";
+import { TextFontField } from "./FontPicker.js";
 import { LabelsCsvBatchPanel, LabelsParameterPanel } from "./LabelsStudioView.js";
 import { SparePartsFitTestPanel, SparePartsParameterPanel } from "./SparePartsStudioView.js";
 import { SwapTagsParameterPanel } from "./SwapTagsStudioView.js";
 import { GadgetsParameterPanel } from "./GadgetsStudioView.js";
+import { GamesParameterPanel } from "./GamesStudioView.js";
 import { DinSignsParameterPanel, ModuleCsvBatchPanel, OrganizerParameterPanel } from "./DinAndOrganizerStudioViews.js";
 import {
   BrickBuilderParameterPanel,
@@ -19,12 +22,14 @@ export function StudioProjectView({
   userId,
   locale,
   onBack,
+  onOpenProject,
   shareCode = null,
 }: {
   projectId: string;
   userId: string;
   locale: LocaleCode;
   onBack: () => void;
+  onOpenProject: (projectId: string) => void;
   /** Freigabe-Code aus dem Link: Empfänger sehen genau die freigegebene Version, nur lesend. */
   shareCode?: string | null;
 }) {
@@ -104,25 +109,19 @@ export function StudioProjectView({
     };
   }, [params, projectId, readOnly, shareCode]);
 
-  const updateParam = <K extends keyof ReferenceCouponParameters>(key: K, value: ReferenceCouponParameters[K]) => {
-    setParams((prev: any) => {
-      if (!prev) return prev;
-      const next = { ...prev, [key]: value };
-      try {
-        localStorage.setItem(draftKey, JSON.stringify({ parameters: next, revisionCounter }));
-      } catch {}
-      return next;
-    });
-    setSaveStatus("dirty");
-  };
-
-  const replaceParams = (next: any) => {
+  const applyParams = (next: any) => {
     setParams(next);
     try {
       localStorage.setItem(draftKey, JSON.stringify({ parameters: next, revisionCounter }));
     } catch {}
     setSaveStatus("dirty");
   };
+  const { record, ...history } = useHistory(params, applyParams, projectId);
+  const replaceParams = (next: any) => {
+    record();
+    applyParams(next);
+  };
+  const updateParam = <K extends keyof ReferenceCouponParameters>(key: K, value: ReferenceCouponParameters[K]) => replaceParams({ ...params, [key]: value });
 
   const saveRevision = async (milestoneLabel?: string) => {
     if (!params) return;
@@ -178,6 +177,7 @@ export function StudioProjectView({
 
   const handleRestore = async (revId: string) => {
     try {
+      record();
       await apiRequest(`/projects/${encodeURIComponent(projectId)}/restore/${encodeURIComponent(revId)}`, { method: "POST" });
       await loadProject();
       setSaveStatus("saved");
@@ -217,6 +217,16 @@ export function StudioProjectView({
     }
   };
 
+  const duplicate = async () => {
+    setMessage("");
+    try {
+      onOpenProject(await duplicateProject({ title: project.title, moduleId: project.moduleId, parameters: params }));
+    } catch (err: any) {
+      setMessage(err.message);
+    }
+  };
+  useHistoryShortcuts(history, () => { if (params && !readOnly && saveStatus !== "saving") void saveRevision(); });
+
   if (loadError) {
     return (
       <Card role="alert" style={{ display: "grid", gap: 10 }}>
@@ -233,11 +243,13 @@ export function StudioProjectView({
   }
 
   return (
+    <HistoryProvider value={history}>
     <div style={{ display: "grid", gap: 16 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
         <Button size="sm" title="Zurück zu Mein Studio" onClick={onBack}>← Zurück</Button>
         {!readOnly && (
           <div style={{ display: "flex", gap: 8 }}>
+            <Button size="sm" onClick={duplicate} title="Legt eine Kopie mit den aktuellen Werten an">Duplizieren</Button>
             <Button size="sm" onClick={() => setSubmitOpen((v) => !v)}>Zur Community einreichen</Button>
           </div>
         )}
@@ -293,6 +305,7 @@ export function StudioProjectView({
         onSaveRevision={() => saveRevision()}
         onOpenExport={() => setExportOpen(true)}
         readOnly={readOnly}
+        extraActions={readOnly ? null : <HistoryButtons history={history} />}
         conflictNotice={
           conflictState && (
             <div className="fnx-card" role="alert" style={{ marginBottom: 16, borderColor: "var(--fnx-error)" }}>
@@ -326,10 +339,12 @@ export function StudioProjectView({
             <BrickBuilderParameterPanel params={params} geometry={geometry} onChange={replaceParams} />
           ) : project.moduleId === "gadgets-3d" ? (
             <GadgetsParameterPanel params={params} onChange={replaceParams} />
+          ) : project.moduleId === "tabletop-games" ? (
+            <GamesParameterPanel params={params} geometry={geometry} onChange={replaceParams} />
           ) : project.moduleId === "din-signs" ? (
             <DinSignsParameterPanel params={params} geometry={geometry} onChange={replaceParams} />
           ) : project.moduleId === "organizer-systems" ? (
-            <OrganizerParameterPanel params={params} onChange={replaceParams} />
+            <OrganizerParameterPanel params={params} geometry={geometry} onChange={replaceParams} />
           ) : project.moduleId === "spare-parts" ? (
             <SparePartsParameterPanel
               params={params}
@@ -348,6 +363,7 @@ export function StudioProjectView({
               <ParameterField id="p-text" label="Beschriftung">
                 <input id="p-text" className="fnx-input" maxLength={24} value={params.labelText} onChange={(e) => updateParam("labelText", e.target.value)} />
               </ParameterField>
+              <TextFontField id="p-font" params={params} show={Boolean(params.labelText)} onChange={replaceParams} />
               {advancedMode && (
                 <>
                   <DimensionInput id="p-depth" label="Prägehöhe" fieldPath="/parameters/labelDepthMm" valueMm={params.labelDepthMm} locale={locale} min={0.2} max={3} step={0.1} onChangeMm={(v) => updateParam("labelDepthMm", v)} />
@@ -370,7 +386,7 @@ export function StudioProjectView({
         <LabelsCsvBatchPanel projectId={projectId} textBlockId={params.textBlocks?.[0]?.id || "text-main"} />
       )}
 
-      {!readOnly && (project.moduleId === "organizer-systems" || project.moduleId === "din-signs") && (
+      {!readOnly && (project.moduleId === "din-signs" || (project.moduleId === "organizer-systems" && !String(params.organizerFamily).startsWith("pill_"))) && (
         <ModuleCsvBatchPanel projectId={projectId} moduleId={project.moduleId} params={params} />
       )}
 
@@ -401,5 +417,6 @@ export function StudioProjectView({
 
       <ExportDialog open={exportOpen && !readOnly} onClose={() => setExportOpen(false)} onExport={handleExport} busy={exportBusy} />
     </div>
+    </HistoryProvider>
   );
 }

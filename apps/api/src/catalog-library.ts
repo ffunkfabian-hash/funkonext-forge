@@ -9,6 +9,7 @@ import {
   CURATED_DIN_SIGN_TEMPLATES,
   CURATED_GADGET_TEMPLATES,
   CURATED_HINGE_BOX_TEMPLATES,
+  CURATED_BUSINESS_CARD_TEMPLATES,
   CURATED_LABEL_TEMPLATES,
   CURATED_ORGANIZER_TEMPLATES,
   CURATED_SWAP_TAG_TEMPLATES,
@@ -22,6 +23,8 @@ import {
   ORGANIZER_MODULE_ID,
   STAMP_CRAFT_MODULE_ID,
   SWAP_TAGS_MODULE_ID,
+  TABLETOP_GAMES_MODULE_ID,
+  defaultPillTimes,
   type BrickPlacement,
   type CableMountStyle,
   type ChessPieceRole,
@@ -29,8 +32,10 @@ import {
   type DinPictogramId,
   type DinSignMounting,
   type GadgetCarryMode,
+  type OrganizerParameters,
   type SkadisHookStyle,
 } from "@funkonext/module-labels";
+import { buildGamesCatalog } from "./games-catalog.js";
 import { CURATED_SPARE_PART_TEMPLATES } from "@funkonext/module-spare-parts";
 
 /**
@@ -144,6 +149,8 @@ function ensureLegibleColors(entry: VirtualCatalogEntry): void {
     } else {
       swapIfTooClose("markingHex", "baseHex", "holderHex");
     }
+  } else if (entry.moduleId === TABLETOP_GAMES_MODULE_ID) {
+    swapIfTooClose("accentHex", "bodyHex", "accentHex");
   } else if (entry.moduleId === SWAP_TAGS_MODULE_ID) {
     swapIfTooClose("textHex", "plateHex", "carrierHex");
   } else if (entry.moduleId === HINGE_BOX_MODULE_ID) {
@@ -356,6 +363,23 @@ function buildLabelsCatalog(): VirtualCatalogEntry[] {
         license: "CC-BY-4.0",
         parameters: p as unknown as Record<string, unknown>,
         publishedAt: PUBLISHED_AT,
+      });
+    }
+  }
+
+  // 5. Business cards: 5 layouts × 5 further colour pairs, always dark on light so that phones read the code
+  const cardColors = [
+    ["Weiß und Petrol", "#F8FAFC", "#0F766E"], ["Sand und Espresso", "#F1E7D3", "#3F2A1D"], ["Hellblau und Marine", "#DBEAFE", "#1E3A8A"],
+    ["Rosé und Beere", "#FCE7F3", "#831843"], ["Mint und Tanne", "#DCFCE7", "#14532D"],
+  ] as const;
+  for (const tpl of CURATED_BUSINESS_CARD_TEMPLATES) {
+    for (const [name, baseHex, markingHex] of cardColors) {
+      const p = clone(tpl.parameters);
+      p.materials = { baseHex, markingHex, holderHex: "#475569" };
+      entries.push({
+        slug: `${tpl.slug}-${slugify(name)}`, templateId: `cat-lbl-${tpl.slug}-${slugify(name)}`, moduleId: "labels", moduleVersion: LIBRARY_MODULE_VERSION,
+        title: `${tpl.title} · ${name}`, summary: tpl.summary, useCase: tpl.useCase, category: cat, subcategory: "Visitenkarten",
+        approximateDimensionsMm: "85 × 55 × 1,2 mm", license: "CC-BY-4.0", parameters: p as unknown as Record<string, unknown>, publishedAt: "2026-12-18T00:00:00.000Z",
       });
     }
   }
@@ -2429,16 +2453,46 @@ function buildOrganizerCatalog(): VirtualCatalogEntry[] {
     }
   }
 
+  // Pill boxes: 1–4 times of day × 3 compartment sizes × 5 colours, day boxes, tablet splitter
+  const pillColors = [["Petrol", "#0F766E"], ["Blau", "#1D4ED8"], ["Schiefer", "#334155"], ["Beere", "#BE123C"], ["Creme", "#F1ECE1"]] as const;
+  const pillRowNames = ["einmal täglich", "morgens und abends", "morgens, mittags, abends", "morgens, mittags, abends, nachts"];
+  const addPill = (id: string, title: string, summary: string, useCase: string, overrides: Partial<OrganizerParameters>, bodyHex: string) => {
+    const p: OrganizerParameters = {
+      ...clone(base), organizerFamily: "pill_box", materialId: "PETG", labelText: "", pillTimes: defaultPillTimes(overrides.pillRows ?? 1),
+      ...overrides, materials: { bodyHex, labelHex: bodyHex === "#F1ECE1" ? "#1E293B" : "#F8FAFC" },
+    };
+    entries.push({
+      slug: slugify(id), templateId: `cat-org-${slugify(id)}`, moduleId: ORGANIZER_MODULE_ID, moduleVersion: LIBRARY_MODULE_VERSION,
+      title, summary, useCase, category: cat, subcategory: "Pillendosen & Teiler", approximateDimensionsMm: "140 × 90 × 18 mm",
+      license: "CC-BY-4.0", parameters: p as unknown as Record<string, unknown>, publishedAt: "2026-12-18T00:00:00.000Z",
+    });
+  };
+  for (const [color, hex] of pillColors) {
+    for (let pillRows = 1; pillRows <= 4; pillRows++) {
+      for (const [size, pillCellMm, pillDepthMm] of [["klein", 15, 12], ["mittel", 18, 14], ["groß", 21, 20]] as const) {
+        addPill(`pillendose-${pillRows}x7-${size}-${color}`, `Pillendose ${pillRows} × 7 Tage ${size} ${color}`,
+          `Mo bis So, ${pillRowNames[pillRows - 1]}. Jeder Tag hat einen Schiebedeckel, die Fächer sind ${pillCellMm} mm breit.`,
+          "Tabletten und Vitamine für die Woche", { pillRows, pillCellMm, pillDepthMm }, hex);
+      }
+      addPill(`tagesboxen-${pillRows}-fach-${color}`, `Tagesboxen Mo–So mit ${pillRows === 1 ? "einem Fach" : `je ${pillRows} Fächern`} ${color}`,
+        "Sieben einzelne Pillendosen. Unterwegs nimmst du nur den heutigen Tag mit.", "Unterwegs, Reise, Arbeit", { pillRows, pillLayout: "single" }, hex);
+    }
+    addPill(`pillenteiler-${color}`, `Pillenteiler für Trapezklingen ${color}`,
+      "Teilt Tabletten mit einer gewöhnlichen Klinge aus dem Teppichmesser. Die Schneide sitzt tief im Oberteil.", "Tabletten halbieren, laut Beipackzettel teilbar",
+      { organizerFamily: "pill_cutter", labelText: "TEILER" }, hex);
+  }
+
   return entries;
 }
 
 /**
- * Builds and caches the complete 6,100+ real printable collection catalog (>= 500 per category across 10 categories).
+ * Builds and caches the complete 6,600+ real printable collection catalog (>= 500 per category across 11 categories).
  */
 export function getParametricCatalogLibrary(): VirtualCatalogEntry[] {
   if (cachedLibrary) return cachedLibrary;
   cachedLibrary = [
     ...buildGadgets3dCatalog(),
+    ...buildGamesCatalog(LIBRARY_MODULE_VERSION),
     ...buildDinSignsCatalog(),
     ...buildLabelsCatalog(),
     ...buildOrganizerCatalog(),

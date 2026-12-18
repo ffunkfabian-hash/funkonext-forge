@@ -18,6 +18,7 @@ const MODULE_LABELS: Record<string, string> = {
   "gadgets-3d": "3D-Gadget",
   "din-signs": "Hinweisschild",
   "organizer-systems": "Ordnungssystem",
+  "tabletop-games": "Spiele",
   "core-reference-coupon": "Prüfkörper",
 };
 
@@ -34,6 +35,15 @@ export function moduleLabel(moduleId: string | null | undefined): string {
 export function modelNotice(moduleId: string | null | undefined, text = ""): string {
   if (moduleId === "organizer-systems" && /sk[åa]dis/i.test(text)) {
     return "IKEA ist eine Marke von Inter IKEA Systems B.V., SKÅDIS eine Produktbezeichnung von IKEA. Die Namen stehen hier nur, damit du weißt, wozu das Teil passt. Es ist kein IKEA-Produkt, und es besteht keine Verbindung zu IKEA.";
+  }
+  if (moduleId === "organizer-systems" && /pillenteiler/i.test(text)) {
+    return "Kein Medizinprodukt. Die Klinge ist scharf: außer Reichweite von Kindern aufbewahren. Nicht jede Tablette darf geteilt werden, viele Retardtabletten nicht. Maßgeblich ist der Beipackzettel, im Zweifel fragst du in der Apotheke.";
+  }
+  if (moduleId === "organizer-systems" && /pillen|tagesbox/i.test(text)) {
+    return "Kein Medizinprodukt und nicht kindersicher: außer Reichweite von Kindern aufbewahren. Manche Medikamente müssen in der Originalverpackung bleiben, frag im Zweifel in der Apotheke.";
+  }
+  if (moduleId === "tabletop-games") {
+    return "Kein geprüftes Spielzeug. Kleine Teile können verschluckt werden, deshalb nicht für Kinder unter 3 Jahren.";
   }
   if (moduleId === "din-signs" && /^(?:Warn|Verbot|Gebot|Rettung|Brandschutz)/.test(text)) {
     return "Eigene Zeichnung, kein normgeprüftes Schild. Vorgeschriebene Sicherheitskennzeichnung, zum Beispiel im Betrieb, ersetzt es nicht.";

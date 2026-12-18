@@ -224,7 +224,7 @@ try {
   ]) {
     await cdp("Emulation.setDeviceMetricsOverride", { width: bp.width, height: bp.height, deviceScaleFactor: 2, mobile: bp.mobile }, sessionId);
     await cdp("Page.navigate", { url: `${baseUrl}/collections` }, sessionId);
-    await waitFor(`document.querySelectorAll(".fnx-collection-card").length === 10`, 8000);
+    await waitFor(`document.querySelectorAll(".fnx-collection-card").length === 11`, 8000);
     const colLayout = await evalJs(`({
       overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
       bottomNavDisplay: getComputedStyle(document.querySelector(".fnx-mobile-bottom-nav")).display,
@@ -366,10 +366,10 @@ try {
   const labelsTemplatesLoaded = await waitFor(`(() => {
     const h1 = document.querySelector("h1")?.textContent || "";
     const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Vorlage anpassen"));
-    return h1.includes("Schilder") && btns.length === 7 ? btns.length : null;
+    return h1.includes("Schilder") && btns.length === 12 ? btns.length : null;
   })()`, 10000);
   console.log("6b. LABELS CREATE ROUTE (/app/create/labels) TEMPLATES:", labelsTemplatesLoaded);
-  if (labelsTemplatesLoaded !== 7) throw new Error("Erwartete 7 kuratierte Labels-Vorlagen auf /app/create/labels, erhalten: " + labelsTemplatesLoaded);
+  if (labelsTemplatesLoaded !== 12) throw new Error("Erwartete 12 kuratierte Labels-Vorlagen auf /app/create/labels, erhalten: " + labelsTemplatesLoaded);
 
   await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Vorlage anpassen")).click()`);
   const labelsEditorLoaded = await waitFor(`(() => {
@@ -412,15 +412,15 @@ try {
   console.log("6f. SPARE-PARTS EDITOR SHELL + DERIVED DIMS + FIT-TEST PANEL:", JSON.stringify(spareEditorLoaded));
   if (!spareEditorLoaded) throw new Error("Spare-Parts-EditorShell wurde nicht korrekt geladen");
 
-  // 6g. Vertical Collection Category Tiles (10 Collections) -> Click Tile -> Subcategory Chips + Share Modal!
+  // 6g. Vertical Collection Category Tiles (11 Collections) -> Click Tile -> Subcategory Chips + Share Modal!
   await cdp("Page.navigate", { url: `${baseUrl}/collections` }, sessionId);
   const colOverviewCount = await waitFor(`(() => {
     const cards = document.querySelectorAll(".fnx-collection-card");
     const imgs = document.querySelectorAll(".fnx-collection-card img").length;
-    return cards.length === 10 && imgs === 10 ? cards.length : null;
+    return cards.length === 11 && imgs === 11 ? cards.length : null;
   })()`, 8000);
-  console.log("6g-1. VERTICAL COLLECTION CATEGORY TILES (10 COLLECTIONS WITH 3D SAMPLE IMAGES):", colOverviewCount);
-  if (!colOverviewCount) throw new Error("Vertikale 10 Kollektions-Kacheln fehlen");
+  console.log("6g-1. VERTICAL COLLECTION CATEGORY TILES (11 COLLECTIONS WITH 3D SAMPLE IMAGES):", colOverviewCount);
+  if (!colOverviewCount) throw new Error("Vertikale 11 Kollektions-Kacheln fehlen");
 
   // Click "Beschriftungen & Schilder" -> verify Subcategory Chips incl. "Warnschilder" & filter works!
   await evalJs(`[...document.querySelectorAll(".fnx-collection-card")].find(c => c.innerText.includes("Beschriftungen & Schilder")).click()`);
@@ -579,6 +579,28 @@ try {
   })()`, 12000);
   console.log("6m-2b. DIN WIFI-QR STUDIO + DIGITAL READBACK + CSV BATCH:", JSON.stringify(dinWifiStudio));
   if (!dinWifiStudio) throw new Error("DIN WiFi-QR Studio oder CSV-Batch fehlt");
+
+  // Spielobjekt-Editor: eine Form einfügen muss ein neues, druckbares Modell ergeben
+  await cdp("Page.navigate", { url: `${baseUrl}/app/create/games` }, sessionId);
+  const gameStarts = await waitFor(`(() => {
+    const n = [...document.querySelectorAll("button")].filter(b => /Loslegen|Vorlage anpassen/.test(b.textContent)).length;
+    return n >= 23 ? n : null;
+  })()`, 10000);
+  if (!gameStarts) throw new Error("Vorlagen für Spiele & Figuren fehlen");
+  await evalJs(`[...document.querySelectorAll("h3")].find(h => h.textContent === "Eigene Figur zeichnen").parentElement.querySelector("button").click()`);
+  const drawingOk = await waitFor(`location.pathname.startsWith("/app/projects/") && !!document.querySelector(".fnx-design-open")`, 12000);
+  if (!drawingOk) throw new Error("Zeichnung für eigene Figuren fehlt");
+  await evalJs(`document.querySelector(".fnx-design-open").click()`);
+  const layerCount = `document.querySelectorAll(".fnx-design-list button").length`;
+  const areasBefore = await waitFor(layerCount, 5000);
+  if (!areasBefore) throw new Error("Zeichenfenster öffnet nicht");
+  await evalJs(`document.querySelector(".fnx-design-shape").click()`);
+  const areasAfter = await waitFor(`${layerCount} > ${areasBefore} && ${layerCount}`, 5000);
+  if (!areasAfter) throw new Error("Form einfügen ändert die Zeichnung nicht");
+  await evalJs(`document.querySelector('.fnx-design [aria-label="Rückgängig"]').click()`);
+  if (!(await waitFor(`${layerCount} === ${areasBefore}`, 5000))) throw new Error("Rückgängig nimmt die Form nicht zurück");
+  await evalJs(`document.querySelector(".fnx-design-done").click()`);
+  console.log("6m-2b. SPIELOBJEKT-EDITOR:", gameStarts, "Vorlagen, Flächen", areasBefore, "→", areasAfter);
 
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/organizer` }, sessionId);
   const orgCards = await waitFor(`(() => {

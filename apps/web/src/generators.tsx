@@ -29,6 +29,9 @@ const BrickIcon = (p: IconProps) => (
 const DiceIcon = (p: IconProps) => (
   <Svg {...p}><rect x="4" y="4" width="16" height="16" rx="3" /><path d="M8.5 8.5h.01M15.5 8.5h.01M12 12h.01M8.5 15.5h.01M15.5 15.5h.01" /></Svg>
 );
+const ChipIcon = (p: IconProps) => (
+  <Svg {...p}><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="4.5" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3" /></Svg>
+);
 const DrawerIcon = (p: IconProps) => (
   <Svg {...p}><rect x="4" y="3" width="16" height="18" rx="1.5" /><path d="M4 9h16M4 15h16M11 6h2M11 12h2M11 18h2" /></Svg>
 );
@@ -42,13 +45,14 @@ export interface GeneratorEntry {
 
 /** Alle Generatoren, die Mitglieder nutzen können. Menü und „Mein Studio“ zeigen dieselbe Liste. */
 export const GENERATORS: readonly GeneratorEntry[] = [
-  { path: "/app/create/labels", label: "Schilder", description: "Türschilder, Beschriftungen, QR-Schilder und Schablonen", Icon: TagIcon },
+  { path: "/app/create/labels", label: "Schilder & Visitenkarten", description: "Türschilder, QR-Schilder, Visitenkarten und Schablonen", Icon: TagIcon },
   { path: "/app/create/din-signs", label: "Warn- und Hinweisschilder", description: "Warn-, Verbots- und Rettungsschilder, angelehnt an ISO 7010", Icon: WarningSignIcon },
   { path: "/app/create/spare-parts", label: "Ersatzteile", description: "Kappen, Stopfen, Füße, Knöpfe und Griffe nach Maß", Icon: WrenchIcon },
   { path: "/app/create/hinge-box", label: "Klappboxen", description: "Boxen mit Scharnier, in einem Stück gedruckt", Icon: HingeBoxIcon },
-  { path: "/app/create/organizer", label: "Gridfinity & Skådis", description: "Boxen, Haken und Kabelhalter zum Aufräumen", Icon: DrawerIcon },
+  { path: "/app/create/organizer", label: "Ordnung & Pillendosen", description: "Gridfinity, Skådis, Kabelhalter und Pillendosen für die Woche", Icon: DrawerIcon },
   { path: "/app/create/swap-tags", label: "Wechselschilder", description: "Ein Träger, beliebig viele Motive zum Tauschen", Icon: SwapIcon },
   { path: "/app/create/stamp-craft", label: "Stempel & Craft", description: "Stempel, Musterwalzen, Ausstecher und Pflanzenschilder", Icon: StampIcon },
   { path: "/app/create/brick-builder", label: "Klemmbausteine", description: "Einzelne Steine und ganze Sets im 8-mm-Raster", Icon: BrickIcon },
   { path: "/app/create/gadgets-3d", label: "3D-Gadgets", description: "Würfel, Schachfiguren, Pfeifen und Handyständer", Icon: DiceIcon },
+  { path: "/app/create/games", label: "Spiele & Figuren", description: "Eigene Figuren und Chips bauen, dazu Spielsteine, Würfel und Zubehör", Icon: ChipIcon },
 ];
