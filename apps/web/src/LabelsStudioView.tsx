@@ -1,5 +1,7 @@
 import React from "react";
-import type { GeometryResult, LocaleCode } from "@funkonext/contracts";
+import { resolveThumbnailUrl } from "@funkonext/ui/primitives";
+import { mmText } from "@funkonext/contracts";
+import { issueUserText, type GeometryResult, type LocaleCode } from "@funkonext/contracts";
 import { Badge, Button, Card, DataTable, DimensionInput, ParameterField } from "@funkonext/ui/primitives";
 import { apiRequest } from "./api.js";
 
@@ -33,7 +35,6 @@ export function LabelsCreateView({
         body: JSON.stringify({
           title: tpl.title,
           moduleId: "labels",
-          moduleVersion: "1.0.0",
           parameters: tpl.parameters,
         }),
       });
@@ -49,10 +50,10 @@ export function LabelsCreateView({
     <div style={{ display: "grid", gap: 16 }}>
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
         <div>
-          <Button size="sm" onClick={onBack}>← Zurück zu Projekten</Button>
-          <h1 style={{ margin: "8px 0 4px" }}>Beschriftungen &amp; Schilder erstellen</h1>
+          <Button size="sm" title="Zurück zu Mein Studio" onClick={onBack}>← Zurück</Button>
+          <h1 style={{ margin: "8px 0 4px" }}>Schilder</h1>
           <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
-            Wähle eine der 7 kuratierten Startvorlagen (flach, Einsteckschild, Tischschild, Anhängeschild, QR oder Schablone). Alle Maße in mm.
+            Wähle eine Startvorlage. Text, Größe, Farben und Befestigung passt du danach an.
           </p>
         </div>
       </div>
@@ -65,7 +66,7 @@ export function LabelsCreateView({
             <div style={{ display: "grid", gap: 10 }}>
               <div className="fnx-preview-box">
                 <img
-                  src={`/api/v1/studio/templates/${encodeURIComponent(tpl.slug)}/thumbnail.png?v=v5`}
+                  src={resolveThumbnailUrl(tpl, "studio")}
                   alt={`3D-Vorschau: ${tpl.title}`}
                   loading="lazy"
                   decoding="async"
@@ -74,7 +75,7 @@ export function LabelsCreateView({
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                 <Badge>{tpl.category}</Badge>
                 <span className="fnx-tabular" style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>
-                  {tpl.parameters.size.widthMm} × {tpl.parameters.size.heightMm} × {tpl.parameters.size.thicknessMm} mm
+                  {mmText(tpl.parameters.size.widthMm)} × {mmText(tpl.parameters.size.heightMm)} × {mmText(tpl.parameters.size.thicknessMm)} mm
                 </span>
               </div>
               <h3 style={{ margin: 0 }}>{tpl.title}</h3>
@@ -86,7 +87,7 @@ export function LabelsCreateView({
                   disabled={busyId === tpl.templateId}
                   onClick={() => startFromTemplate(tpl)}
                 >
-                  {busyId === tpl.templateId ? "Wird angelegt …" : "Mit dieser Vorlage starten →"}
+                  {busyId === tpl.templateId ? "Wird angelegt …" : "Vorlage anpassen →"}
                 </Button>
               </div>
             </div>
@@ -214,7 +215,7 @@ export function LabelsParameterPanel({
         });
         const noticeText =
           Array.isArray(uploaded.safetyNotices) && uploaded.safetyNotices.length > 0
-            ? ` · Hinweis: ${uploaded.safetyNotices.map((n: any) => n.messageKey || n.message || "").join(" ")}`
+            ? ` · Hinweis: ${uploaded.safetyNotices.map((n: any) => issueUserText({ code: String(n.code || ""), messageKey: n.messageKey || n.message, suggestedAction: n.suggestedAction })).join(" ")}`
             : "";
         setUploadStatus(`SVG übernommen (${uploaded.originalFilename}).${noticeText}`);
       } else {
@@ -367,7 +368,7 @@ export function LabelsParameterPanel({
             onChangeMm={(v) => patch((d) => { d.marking.clearanceNormalMm = v; })}
           />
           <div style={{ fontSize: 12, color: "var(--fnx-text-muted)", marginTop: 4 }} className="fnx-tabular">
-            Gesamtspiel über die Breite: {(params.marking.clearanceNormalMm * 2).toFixed(2)} mm
+            Gesamtspiel über die Breite: {mmText(params.marking.clearanceNormalMm * 2)} mm
           </div>
         </div>
       )}
@@ -573,7 +574,7 @@ export function LabelsParameterPanel({
                       Digitaler Rücklesetest: {chk.digitalDecodePassed ? "Bestanden" : "Fehlgeschlagen"}
                     </Badge>{" "}
                     <span className="fnx-tabular">
-                      ({chk.moduleCountN}×{chk.moduleCountN} Module · {chk.moduleWidthMm} mm/Modul · 4-Modul-Ruhezone · Physischer Druckscan: nicht ausgeführt)
+                      ({chk.moduleCountN}×{chk.moduleCountN} Module · {mmText(chk.moduleWidthMm)} mm/Modul · 4-Modul-Ruhezone · Physischer Druckscan: nicht ausgeführt)
                     </span>
                   </div>
                 )}
@@ -712,7 +713,7 @@ export function LabelsParameterPanel({
 /**
  * CSV Batch panel using the shared Core BatchService via `/api/v1/labels/batches/*` (Section 17, Abnahme #15 & #16).
  */
-export function LabelsCsvBatchPanel({ projectId, textBlockId }: { projectId: string; textBlockId: string }) {
+export function LabelsCsvBatchPanel({ projectId, textBlockId, onBeforeRun }: { projectId: string; textBlockId: string; onBeforeRun: () => Promise<boolean> }) {
   const [csvText, setCsvText] = React.useState("Nummer;Beschriftung;Menge\n01;SCHRAUBEN M4;2\n02;DÜBEL 6MM;1\n03;WERKZEUG;1");
   const [preview, setPreview] = React.useState<any>(null);
   const [batchResult, setBatchResult] = React.useState<any>(null);
@@ -747,6 +748,7 @@ export function LabelsCsvBatchPanel({ projectId, textBlockId }: { projectId: str
     setBusy(true);
     setErr("");
     try {
+      if (!(await onBeforeRun())) throw new Error("Bitte speichere zuerst deine Änderungen am Projekt.");
       const res = await apiRequest("/labels/batches/csv-run", {
         method: "POST",
         body: JSON.stringify({ projectId, title: "CSV-Schilderserie", format: "stl", csvText, mapping, rowKeyColumn: "Nummer" }),
@@ -786,7 +788,7 @@ export function LabelsCsvBatchPanel({ projectId, textBlockId }: { projectId: str
               { key: "row", header: "Zeile", render: (r: any) => `#${r.rowIndex}` },
               { key: "file", header: "Dateiname", render: (r: any) => <code>{r.filename}</code> },
               { key: "qty", header: "Menge", render: (r: any) => r.quantity },
-              { key: "status", header: "Status", render: (r: any) => <Badge tone={r.status === "valid" ? "ok" : "error"}>{r.status}</Badge> },
+              { key: "status", header: "Status", render: (r: any) => <Badge tone={r.status === "valid" ? "ok" : "error"}>{r.status === "valid" ? "In Ordnung" : "Fehler"}</Badge> },
             ]}
           />
         )}

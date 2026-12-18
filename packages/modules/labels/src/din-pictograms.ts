@@ -113,7 +113,10 @@ export type DinPictogramId =
 
 export interface DinPictogramSpec {
   id: DinPictogramId;
+  /** Norm code (ISO 7010, or DIN 4844-2 as "D-…"); empty for own symbols without a verified code (G10). */
   code: string;
+  /** Codes this symbol carried in earlier versions, so saved CSV batches keep resolving. */
+  legacyCodes?: string[];
   label: string;
   caption: string;
   sub: string;
@@ -160,10 +163,10 @@ export const DIN_PICTOGRAM_SPECS: DinPictogramSpec[] = [
   { id: "no_flame", code: "P003", label: "P003 · Feuer & offenes Licht verboten", caption: "KEIN OFFENES FEUER", sub: "BRANDGEFAHR", group: "prohibition", useCase: "Lager, Garage & Holzwerkstatt" },
   { id: "no_pedestrians", code: "P004", label: "P004 · Für Fußgänger verboten", caption: "KEIN DURCHGANG", sub: "FÜR FUSSGÄNGER VERBOTEN", group: "prohibition", useCase: "Einfahrt, Lager & Privatweg" },
   { id: "no_drinking_water", code: "P005", label: "P005 · Kein Trinkwasser", caption: "KEIN TRINKWASSER", sub: "BRAUCHWASSER", group: "prohibition", useCase: "Gartenhahn, Zisterne & Garage" },
-  { id: "no_entry", code: "P006", label: "P006 · Zutritt für Unbefugte verboten", caption: "ZUTRITT VERBOTEN", sub: "NUR FÜR BEFUGTE", group: "prohibition", useCase: "Technikraum, Werkstatt & Privatbereich" },
+  { id: "no_entry", code: "D-P006", legacyCodes: ["P006"], label: "D-P006 · Zutritt für Unbefugte verboten (DIN 4844-2 / ASR A1.3)", caption: "ZUTRITT VERBOTEN", sub: "NUR FÜR BEFUGTE", group: "prohibition", useCase: "Technikraum, Werkstatt & Privatbereich" },
   { id: "no_pacemaker", code: "P007", label: "P007 · Verboten bei Herzschrittmacher", caption: "HERZSCHRITTMACHER", sub: "ZUTRITT VERBOTEN", group: "prohibition", useCase: "Starke Magnete, Induktion & Technik" },
   { id: "no_metal", code: "P008", label: "P008 · Metallteile & Uhren verboten", caption: "KEIN METALL", sub: "UHREN ABLEGEN", group: "prohibition", useCase: "Magnetfeld, Elektronik & Werkstatt" },
-  { id: "no_climbing", code: "P009", label: "P009 · Besteigen verboten", caption: "BESTEIGEN VERBOTEN", sub: "NICHT KLETTERN", group: "prohibition", useCase: "Regal, Dach & Gerüst" },
+  { id: "no_climbing", code: "P009", label: "P009 · Aufsteigen verboten", caption: "BESTEIGEN VERBOTEN", sub: "NICHT KLETTERN", group: "prohibition", useCase: "Regal, Dach & Gerüst" },
   { id: "no_touch", code: "P010", label: "P010 · Berühren verboten", caption: "NICHT BERÜHREN", sub: "DRUCK / MASCHINE LÄUFT", group: "prohibition", useCase: "3D-Druckbett, Ausstellung & Lackierung" },
   { id: "no_water_extinguish", code: "P011", label: "P011 · Mit Wasser löschen verboten", caption: "NICHT MIT WASSER", sub: "LÖSCHEN VERBOTEN", group: "prohibition", useCase: "Elektroverteilung, Fett & LiPo-Akku" },
   { id: "no_heavy_load", code: "P012", label: "P012 · Keine schwere Last", caption: "NICHT BELASTEN", sub: "TRAGLAST BEACHTEN", group: "prohibition", useCase: "Abdeckung, Regal & Lichtkuppel" },
@@ -178,7 +181,7 @@ export const DIN_PICTOGRAM_SPECS: DinPictogramSpec[] = [
   { id: "no_storage", code: "P023", label: "P023 · Abstellen / Lagern verboten", caption: "NICHT ABSTELLEN", sub: "FLÄCHE FREIHALTEN", group: "prohibition", useCase: "Fluchtweg, Schaltschrank & Garage" },
   { id: "no_photo", code: "P029", label: "P029 · Fotografieren verboten", caption: "KEINE FOTOS", sub: "PRIVATBEREICH", group: "prohibition", useCase: "Werkstatt, Prototypen & Privatbereich" },
   { id: "no_switching", code: "P031", label: "P031 · Schalten verboten", caption: "NICHT SCHALTEN", sub: "ES WIRD GEARBEITET", group: "prohibition", useCase: "Sicherungskasten & Hauptschalter" },
-  { id: "no_bicycles", code: "P-BIKE", label: "P-BIKE · Fahrräder abstellen verboten", caption: "KEINE FAHRRÄDER", sub: "BITTE FREIHALTEN", group: "prohibition", useCase: "Hauseingang, Hof & Zaun" },
+  { id: "no_bicycles", code: "", legacyCodes: ["P-BIKE"], label: "Fahrräder abstellen verboten (eigenes Symbol, kein Normcode)", caption: "KEINE FAHRRÄDER", sub: "BITTE FREIHALTEN", group: "prohibition", useCase: "Hauseingang, Hof & Zaun" },
 
   // === GEBOTSZEICHEN (M · 20) ===
   { id: "mandatory_general", code: "M001", label: "M001 · Allgemeines Gebotszeichen (!)", caption: "BITTE BEACHTEN", sub: "SICHERHEITSHINWEIS", group: "mandatory", useCase: "Allgemeine Vorgaben in Werkstatt & Verein" },
@@ -194,24 +197,24 @@ export const DIN_PICTOGRAM_SPECS: DinPictogramSpec[] = [
   { id: "use_handrail", code: "M012", label: "M012 · Handlauf benutzen", caption: "HANDLAUF", sub: "BITTE BENUTZEN", group: "mandatory", useCase: "Kellertreppe & Dachboden" },
   { id: "face_shield", code: "M013", label: "M013 · Gesichtsschutz benutzen", caption: "GESICHTSSCHUTZ", sub: "BEIM SCHLEIFEN", group: "mandatory", useCase: "Flex, Drechselbank & Resin" },
   { id: "helmet", code: "M014", label: "M014 · Kopfschutz benutzen", caption: "KOPFSCHUTZ", sub: "HELM TRAGEN", group: "mandatory", useCase: "Baustelle, Rohbau & Kranbereich" },
-  { id: "high_vis", code: "M015", label: "M015 · Warnweste benutzen", caption: "WARNWESTE", sub: "TRAGEN", group: "mandatory", useCase: "Hof, Lager & Fahrzeugbereich" },
+  { id: "high_vis", code: "M015", label: "M015 · Warnkleidung benutzen", caption: "WARNWESTE", sub: "TRAGEN", group: "mandatory", useCase: "Hof, Lager & Fahrzeugbereich" },
   { id: "mask", code: "M017", label: "M017 · Atemschutz / Maske benutzen", caption: "ATEMSCHUTZ", sub: "BEIM SCHLEIFEN & RESIN", group: "mandatory", useCase: "Schleifplatz, Lackierkabine & Resin" },
   { id: "harness", code: "M018", label: "M018 · Auffanggurt benutzen", caption: "AUFFANGGURT", sub: "ANLEGEN", group: "mandatory", useCase: "Dacharbeit & Bühne" },
   { id: "disconnect_lock", code: "M021", label: "M021 · Vor Wartung freischalten", caption: "FREISCHALTEN", sub: "GEGEN START SICHERN", group: "mandatory", useCase: "Schaltschrank & Maschinenwartung" },
-  { id: "keep_locked", code: "M022", label: "M022 · Abgeschlossen halten", caption: "ABSCHLIESSEN", sub: "TÜR VERSCHLIESSEN", group: "mandatory", useCase: "Chemieschrank, Keller & Geräteschuppen" },
+  { id: "keep_locked", code: "M028", legacyCodes: ["M022"], label: "M028 · Verschlossen halten", caption: "ABSCHLIESSEN", sub: "TÜR VERSCHLIESSEN", group: "mandatory", useCase: "Chemieschrank, Keller & Geräteschuppen" },
   { id: "pedestrian_path", code: "M024", label: "M024 · Fußgängerweg benutzen", caption: "FUSSWEG", sub: "BITTE BENUTZEN", group: "mandatory", useCase: "Hof, Garage & Vereinsgelände" },
-  { id: "trash_bin", code: "M025", label: "M025 · Abfallbehälter benutzen", caption: "ABFALL HIER", sub: "SAUBER HALTEN", group: "mandatory", useCase: "Werkstatt, Filament-Reste & Vereinsheim" },
+  { id: "trash_bin", code: "M030", legacyCodes: ["M025"], label: "M030 · Abfallbehälter benutzen", caption: "ABFALL HIER", sub: "SAUBER HALTEN", group: "mandatory", useCase: "Werkstatt, Filament-Reste & Vereinsheim" },
 
   // === RETTUNGS- & BRANDSCHUTZZEICHEN (E/F · 20) ===
-  { id: "exit_arrow", code: "E001", label: "E001 · Notausgang / Fluchtweg rechts →", caption: "NOTAUSGANG", sub: "FLUCHTWEG RECHTS", group: "rescue", useCase: "Flur, Keller & Vereinsheim", rescueColorHex: "#15803D" },
-  { id: "exit_arrow_left", code: "E002", label: "E002 · Notausgang / Fluchtweg links ←", caption: "NOTAUSGANG", sub: "FLUCHTWEG LINKS", group: "rescue", useCase: "Flur, Keller & Vereinsheim", rescueColorHex: "#15803D" },
+  { id: "exit_arrow", code: "E002", legacyCodes: ["E001"], label: "E002 · Notausgang (rechts) mit Richtungspfeil →", caption: "NOTAUSGANG", sub: "FLUCHTWEG RECHTS", group: "rescue", useCase: "Flur, Keller & Vereinsheim", rescueColorHex: "#15803D" },
+  { id: "exit_arrow_left", code: "E001", legacyCodes: ["E002"], label: "E001 · Notausgang (links) mit Richtungspfeil ←", caption: "NOTAUSGANG", sub: "FLUCHTWEG LINKS", group: "rescue", useCase: "Flur, Keller & Vereinsheim", rescueColorHex: "#15803D" },
   { id: "first_aid", code: "E003", label: "E003 · Erste Hilfe (Kreuz)", caption: "ERSTE HILFE", sub: "VERBANDSKASTEN", group: "rescue", useCase: "Verbandskasten, Büro & Werkstatt", rescueColorHex: "#15803D" },
   { id: "emergency_phone", code: "E004", label: "E004 · Notruftelefon", caption: "NOTRUF 112", sub: "NOTRUFTELEFON", group: "rescue", useCase: "Werkstatt, Flur & Vereinsheim", rescueColorHex: "#15803D" },
-  { id: "arrow_up", code: "E005", label: "E005 · Fluchtweg geradeaus / hoch ↑", caption: "FLUCHTWEG", sub: "GERADEAUS", group: "rescue", useCase: "Treppenhaus & Flur", rescueColorHex: "#15803D" },
-  { id: "arrow_down", code: "E006", label: "E006 · Fluchtweg abwärts ↓", caption: "NOTAUSGANG", sub: "TREPPE ABWÄRTS", group: "rescue", useCase: "Treppenhaus & Ausgang", rescueColorHex: "#15803D" },
+  { id: "arrow_up", code: "", legacyCodes: ["E005"], label: "Richtungspfeil Fluchtweg geradeaus / hoch ↑ (Zusatzzeichen, kein eigener Code)", caption: "FLUCHTWEG", sub: "GERADEAUS", group: "rescue", useCase: "Treppenhaus & Flur", rescueColorHex: "#15803D" },
+  { id: "arrow_down", code: "", legacyCodes: ["E006"], label: "Richtungspfeil Fluchtweg abwärts ↓ (Zusatzzeichen, kein eigener Code)", caption: "NOTAUSGANG", sub: "TREPPE ABWÄRTS", group: "rescue", useCase: "Treppenhaus & Ausgang", rescueColorHex: "#15803D" },
   { id: "assembly_point", code: "E007", label: "E007 · Sammelstelle", caption: "SAMMELSTELLE", sub: "IM NOTFALL", group: "rescue", useCase: "Hof, Parkplatz & Verein", rescueColorHex: "#15803D" },
-  { id: "break_glass", code: "E008", label: "E008 · Scheibe einschlagen / Notschlüssel", caption: "NOTSCHLÜSSEL", sub: "IM NOTFALL ÖFFNEN", group: "rescue", useCase: "Schlüsselkasten & Notausgang", rescueColorHex: "#15803D" },
-  { id: "doctor", code: "E009", label: "E009 · Sanitätsraum / Hausapotheke", caption: "HAUSAPOTHEKE", sub: "ERSTE HILFE", group: "rescue", useCase: "Haushalt, Werkstatt & Verein", rescueColorHex: "#15803D" },
+  { id: "break_glass", code: "E008", label: "E008 · Scheibe einschlagen (Zugang im Notfall)", caption: "NOTSCHLÜSSEL", sub: "IM NOTFALL ÖFFNEN", group: "rescue", useCase: "Schlüsselkasten & Notausgang", rescueColorHex: "#15803D" },
+  { id: "doctor", code: "E009", label: "E009 · Arzt", caption: "HAUSAPOTHEKE", sub: "ERSTE HILFE", group: "rescue", useCase: "Haushalt, Werkstatt & Verein", rescueColorHex: "#15803D" },
   { id: "aed_heart", code: "E010", label: "E010 · Defibrillator (AED)", caption: "DEFIBRILLATOR", sub: "AED STANDORT", group: "rescue", useCase: "Vereinsheim, Sporthalle & Eingang", rescueColorHex: "#15803D" },
   { id: "eyewash", code: "E011", label: "E011 · Augenspüleinrichtung", caption: "AUGENDUSCHE", sub: "SPÜLFLASCHE", group: "rescue", useCase: "Resin-Werkstatt, Chemie & Labor", rescueColorHex: "#15803D" },
   { id: "safety_shower", code: "E012", label: "E012 · Notdusche", caption: "NOTDUSCHE", sub: "SOFORT SPÜLEN", group: "rescue", useCase: "Werkstatt & Labor", rescueColorHex: "#15803D" },
@@ -221,10 +224,11 @@ export const DIN_PICTOGRAM_SPECS: DinPictogramSpec[] = [
   { id: "fire_equipment", code: "F004", label: "F004 · Mittel zur Brandbekämpfung", caption: "BRANDSCHUTZ", sub: "LÖSCHDECKE / MITTEL", group: "rescue", useCase: "Küche, Werkstatt & Garage", rescueColorHex: "#DC2626" },
   { id: "fire_alarm", code: "F005", label: "F005 · Brandmelder / Feueralarm", caption: "BRANDMELDER", sub: "ALARM AUSLÖSEN", group: "rescue", useCase: "Flur, Werkstatt & Vereinsheim", rescueColorHex: "#DC2626" },
   { id: "fire_phone", code: "F006", label: "F006 · Brandmeldetelefon", caption: "FEUERWEHR 112", sub: "NOTRUF", group: "rescue", useCase: "Werkstatt & Vereinsheim", rescueColorHex: "#DC2626" },
-  { id: "fire_door", code: "F007", label: "F007 · Brandschutztür geschlossen halten", caption: "BRANDSCHUTZTÜR", sub: "GESCHLOSSEN HALTEN", group: "rescue", useCase: "Keller, Garage & Heizungsraum", rescueColorHex: "#DC2626" },
-  { id: "emergency_stop", code: "F-NOT", label: "F-NOT · Not-Aus / Hauptschalter", caption: "NOT-AUS", sub: "HAUPTSCHALTER", group: "rescue", useCase: "Werkbank, CNC & 3D-Drucker-Leiste", rescueColorHex: "#DC2626" },
+  { id: "fire_door", code: "F007", label: "F007 · Brandschutztür", caption: "BRANDSCHUTZTÜR", sub: "GESCHLOSSEN HALTEN", group: "rescue", useCase: "Keller, Garage & Heizungsraum", rescueColorHex: "#DC2626" },
+  { id: "emergency_stop", code: "", legacyCodes: ["F-NOT"], label: "Not-Aus / Hauptschalter (eigenes Symbol, kein Normcode)", caption: "NOT-AUS", sub: "HAUPTSCHALTER", group: "rescue", useCase: "Werkbank, CNC & 3D-Drucker-Leiste", rescueColorHex: "#DC2626" },
 
   // === HINWEISSCHILDER & ALLTAG (11) ===
+  // H001–H011 are FORGE's own short IDs for everyday signs (no ISO 7010 series exists with "H"); kept for CSV batches.
   { id: "camera", code: "H001", label: "H001 · Videoüberwachung / Kamera", caption: "VIDEOÜBERWACHUNG", sub: "PRIVATGRUNDSTÜCK", group: "info", useCase: "Hofeinfahrt, Haustür & Lager" },
   { id: "printer_3d", code: "H002", label: "H002 · 3D-Drucker in Betrieb", caption: "3D-DRUCKER LÄUFT", sub: "BITTE TÜR GESCHLOSSEN", group: "info", useCase: "Maker-Werkstatt & Hobbyraum" },
   { id: "moon", code: "H003", label: "H003 · Bitte nicht stören / Ruhe", caption: "BITTE NICHT STÖREN", sub: "MEETING / RUHEZEIT", group: "info", useCase: "Homeoffice, Büro & Kinderzimmer" },
@@ -629,9 +633,15 @@ export function buildDinPictogramPolygons(
       cutRaw.push(ensureCCW([[-0.35, -0.22], [0.05, -0.22], [-0.02, -0.54], [-0.28, -0.54]])); // hollow glass interior
       break;
     case "no_entry":
-      R(0, -0.24, 0.64, 0.62, 0.16);
-      for (const fx of [-0.24, -0.08, 0.08, 0.24]) R(fx, 0.34, 0.12, 0.64, 0.06);
-      addRaw.push(rotRect(-0.38, -0.10, 0.14, 0.42, 30));
+      // Own simplified figure (no copy of the DIN drawing): standing person holding one hand up in a stop gesture
+      C(-0.06, 0.58, 0.15); // head
+      L(-0.08, 0.38, -0.10, -0.10, 0.26); // torso
+      L(-0.12, -0.10, -0.24, -0.70, 0.15); // rear leg
+      L(-0.06, -0.10, 0.06, -0.70, 0.15); // front leg
+      L(-0.16, 0.30, -0.30, -0.08, 0.11); // hanging arm
+      L(0.00, 0.30, 0.34, 0.30, 0.11); // stretched arm
+      L(0.34, 0.30, 0.38, 0.58, 0.11); // forearm up
+      R(0.40, 0.66, 0.15, 0.17, 0.05); // open palm
       break;
     case "no_pacemaker":
       // Solid heart with bold cutout ECG pulse + pacemaker signal arcs on right
@@ -1053,4 +1063,13 @@ export function buildDinPictogramPolygons(
     cut: cutRaw.map((p) => ensureCCW(transform(p))),
     overlay: overlayRaw.map((p) => ensureCCW(transform(p))),
   };
+}
+
+/** Finds a pictogram by id or code. Codes used before the correction still work unless another sign owns them now. */
+export function findDinPictogram(idOrCode: string): DinPictogramSpec | undefined {
+  const key = idOrCode.trim().toLowerCase();
+  return (
+    DIN_PICTOGRAM_SPECS.find((s) => s.id.toLowerCase() === key || (s.code !== "" && s.code.toLowerCase() === key)) ??
+    DIN_PICTOGRAM_SPECS.find((s) => s.legacyCodes?.some((code) => code.toLowerCase() === key))
+  );
 }

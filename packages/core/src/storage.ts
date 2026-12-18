@@ -91,7 +91,7 @@ export function validateSvgContent(raw: string): { ok: boolean; issues: Structur
     [/<foreignObject[\s>]/i, "Eingebettete foreignObject-Elemente sind nicht erlaubt."],
     [/<iframe[\s>]|<object[\s>]|<embed[\s>]/i, "Eingebettete aktive Objekte sind nicht erlaubt."],
     [/(?:xlink:)?href\s*=\s*["']\s*https?:\/\//i, "Externe Ressourcen-Verweise (http/https) in SVGs sind nicht erlaubt."],
-    [/url\(\s*["']?\s*https?:\/\//i, "Externe CSS-Ressourcen in SVGs sind nicht erlaubt."],
+    [/url\(\s*(?:["']\s*)?https?:\/\//i, "Externe CSS-Ressourcen in SVGs sind nicht erlaubt."],
     [/<!ENTITY/i, "XML-Entity-Deklarationen (XXE) sind nicht erlaubt."],
   ];
 

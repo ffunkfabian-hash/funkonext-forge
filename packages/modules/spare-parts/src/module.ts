@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ModuleManifest, ModuleRelease } from "@funkonext/contracts";
 import { CORE_CONTRACT_VERSION } from "@funkonext/contracts";
+import { REFRESH_BUILTIN_CATALOG_ENTRY_SQL } from "@funkonext/core";
 import type { ForgePlatform, RegisteredModuleImplementation } from "@funkonext/core";
 import { GEOMETRY_ENGINE_VERSION } from "@funkonext/geometry";
 import { buildSparePartsGeometry, type ReferenceObjectResolver } from "./geometry.js";
@@ -9,7 +10,7 @@ import { CURATED_SPARE_PART_TEMPLATES } from "./templates.js";
 import type { SparePartsParameters } from "./types.js";
 
 export const SPARE_PARTS_MODULE_ID = "spare-parts" as const;
-export const SPARE_PARTS_MODULE_VERSION = "1.0.0" as const;
+export const SPARE_PARTS_MODULE_VERSION = "1.1.0" as const;
 
 export const SPARE_PARTS_MANIFEST: ModuleManifest = {
   moduleId: SPARE_PARTS_MODULE_ID,
@@ -27,12 +28,12 @@ export const SPARE_PARTS_MANIFEST: ModuleManifest = {
 };
 
 export const SPARE_PARTS_RELEASE: ModuleRelease = {
-  releaseId: "spare-parts-1.0.0-r1",
+  releaseId: "spare-parts-1.1.0-r1",
   moduleId: SPARE_PARTS_MODULE_ID,
   moduleVersion: SPARE_PARTS_MODULE_VERSION,
   coreContractVersion: CORE_CONTRACT_VERSION,
   schemaVersion: "1.0.0",
-  buildHash: createHash("sha256").update("funkonext-spare-parts-1.0.0-manifold4").digest("hex"),
+  buildHash: createHash("sha256").update("funkonext-spare-parts-1.1.0-manifold4").digest("hex"),
   engineVersion: GEOMETRY_ENGINE_VERSION,
   libraryVersions: {
     "manifold-3d": "4.0.0",
@@ -43,7 +44,7 @@ export const SPARE_PARTS_RELEASE: ModuleRelease = {
     export: { circularSegments: 96, curveToleranceMm: 0.015 },
   },
   enabled: true,
-  publishedAt: "2026-01-01T00:00:00.000Z",
+  publishedAt: "2026-12-17T00:00:00.000Z",
 };
 
 /**
@@ -107,6 +108,7 @@ export function createSparePartsModuleImplementation(platform: ForgePlatform): R
   return {
     manifest: SPARE_PARTS_MANIFEST,
     release: SPARE_PARTS_RELEASE,
+    supersedes: ["1.0.0"],
     defaultParameters: DEFAULT_SPARE_PARTS_PARAMETERS as unknown as Record<string, unknown>,
     validateParameters(parameters) {
       return validateSparePartsParameters(parameters).issues;
@@ -125,7 +127,7 @@ function renderSafeCatalogThumbSvg(title: string, colorHex: string, family: stri
 }
 
 /**
- * Registers spare-parts@1.0.0 once in the central ModuleRegistry and seeds the 6 curated starter templates
+ * Registers spare-parts@1.1.0 once in the central ModuleRegistry and seeds the 6 curated starter templates
  * into `public_catalog_entries` with strictly guest-safe metadata (no parameters/meshes for guests — Abnahme #1 & #2).
  */
 export function registerSparePartsModule(platform: ForgePlatform): void {
@@ -134,15 +136,11 @@ export function registerSparePartsModule(platform: ForgePlatform): void {
   const now = new Date().toISOString();
   for (let i = 0; i < CURATED_SPARE_PART_TEMPLATES.length; i++) {
     const tpl = CURATED_SPARE_PART_TEMPLATES[i]!;
-    const existing = platform.db.db
-      .prepare("SELECT slug FROM public_catalog_entries WHERE slug = ?")
-      .get(tpl.slug) as { slug: string } | undefined;
-    if (existing) continue;
-
     platform.db.db
       .prepare(
         `INSERT INTO public_catalog_entries (slug, template_id, template_revision_id, module_id, module_version, title, summary, use_case, category, approximate_dimensions_mm, preview_svg, recipe_snapshot_json, license, status, sort_order, published_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?, ?, ?)
+         ${REFRESH_BUILTIN_CATALOG_ENTRY_SQL}`
       )
       .run(
         tpl.slug,

@@ -1,17 +1,19 @@
 import React from "react";
+import { SWAP_TAG_PARAMETER_BOUNDS } from "@funkonext/contracts";
+import { NumberField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import { Badge, Button, Card, ParameterField } from "@funkonext/ui/primitives";
 import { apiRequest } from "./api.js";
 
 const CONNECTOR_LABELS: Record<string, string> = {
-  mushroom_lock: "Pilzkopfverschluss (Dual-Lock)",
-  dovetail_slide: "Schwalbenschwanz (45°-Einschub)",
-  snap_pin: "Schlüsselloch-Bajonett (T-Zapfen)",
-  magnet_swap: "Magnet-Wechselsystem (Neodym)",
+  mushroom_lock: "Pilzkopf-Klett",
+  dovetail_slide: "Schiebeführung (Schwalbenschwanz)",
+  snap_pin: "Schlüsselloch",
+  magnet_swap: "Magnet",
 };
 
 const CONNECTOR_TIPS: Record<string, string> = {
   mushroom_lock:
-    "FDM-Tipp (Pilzkopf): PETG oder TPU 95A empfohlen, 0,12–0,16 mm Schichthöhe, 0 % Support! Das Namensschild druckt Face-Down mit perfekter PEI-Front.",
+    "FDM-Tipp (Pilzkopf): PETG oder TPU 95A empfohlen, 0,12–0,16 mm Schichthöhe, keine Stützen. Das Namensschild druckt mit der Vorderseite nach unten und wird dadurch besonders glatt.",
   dovetail_slide:
     "FDM-Tipp (Schwalbenschwanz): Ideal auch für normales PLA (0,2 mm Schichthöhe). Schiebespiel 0,20–0,30 mm je nach Drucker-Toleranz.",
   snap_pin:
@@ -46,7 +48,6 @@ export function SwapTagsCreateView({
         body: JSON.stringify({
           title: tpl.title,
           moduleId: "swap-tags",
-          moduleVersion: "1.0.0",
           parameters: tpl.parameters,
         }),
       });
@@ -62,10 +63,10 @@ export function SwapTagsCreateView({
     <div style={{ display: "grid", gap: 18 }}>
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
         <div>
-          <Button size="sm" onClick={onBack}>← Zurück zum Studio</Button>
+          <Button size="sm" title="Zurück zu Mein Studio" onClick={onBack}>← Zurück</Button>
           <h1 style={{ margin: "10px 0 4px" }}>Steck- &amp; Wechselsysteme</h1>
           <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
-            Ein Träger, beliebig viele austauschbare Motive &amp; Namensschilder: Pilzkopfverschluss (Dual-Lock), Schwalbenschwanz, Bajonett oder Magnet — 100 % supportfrei in mm.
+            Ein Träger, beliebig viele Schilder zum Tauschen: mit Pilzkopf-Klett, Schiebeführung, Schlüsselloch oder Magnet.
           </p>
         </div>
       </div>
@@ -78,7 +79,7 @@ export function SwapTagsCreateView({
             <div style={{ display: "grid", gap: 10 }}>
               <div className="fnx-preview-box">
                 <img
-                  src={`/api/v1/studio/templates/${encodeURIComponent(tpl.slug)}/thumbnail.png?v=v5`}
+                  src={resolveThumbnailUrl(tpl, "studio")}
                   alt={`3D-Vorschau: ${tpl.title}`}
                   loading="lazy"
                   decoding="async"
@@ -91,7 +92,7 @@ export function SwapTagsCreateView({
               <h3 style={{ margin: "2px 0 0" }}>{tpl.title}</h3>
               <p style={{ margin: 0, fontSize: 13.5, color: "var(--fnx-text-muted)" }}>{tpl.summary}</p>
               <Button variant="primary" disabled={busyId === tpl.templateId} onClick={() => startTemplate(tpl)}>
-                {busyId === tpl.templateId ? "Erstelle Projekt …" : "Mit diesem Stecksystem starten →"}
+                {busyId === tpl.templateId ? "Wird angelegt …" : "Vorlage anpassen →"}
               </Button>
             </div>
           </Card>
@@ -114,10 +115,6 @@ export function SwapTagsParameterPanel({
   const setMat = (key: string, val: string) => {
     onChange({ ...params, materials: { ...(params.materials || {}), [key]: val } });
   };
-  const num = (raw: string, fallback: number) => {
-    const n = Number(raw.replace(",", "."));
-    return Number.isFinite(n) ? n : fallback;
-  };
 
   const kind = String(params.connectorKind || "mushroom_lock");
 
@@ -125,7 +122,7 @@ export function SwapTagsParameterPanel({
     <div style={{ display: "grid", gap: 12 }}>
       <ParameterField id="sw-kind" label="Stecksystem-Prinzip">
         <select id="sw-kind" className="fnx-select" value={kind} onChange={(e) => setField("connectorKind", e.target.value)}>
-          <option value="mushroom_lock">Pilzkopfverschluss (Dual-Lock · Klick-Raster)</option>
+          <option value="mushroom_lock">Pilzkopf-Klett (rastet ein)</option>
           <option value="dovetail_slide">Schwalbenschwanz-Einschub (45° · PLA-ideal)</option>
           <option value="snap_pin">Schlüsselloch-Bajonett (2 T-Zapfen)</option>
           <option value="magnet_swap">Magnet-Wechselsystem (Neodym + Zentrierpins)</option>
@@ -158,7 +155,7 @@ export function SwapTagsParameterPanel({
 
       <div className="fnx-grid fnx-grid-2">
         <ParameterField id="sw-fsize" label="Schriftgröße (mm)">
-          <input id="sw-fsize" type="number" step="0.5" min="4" max="32" className="fnx-input fnx-tabular" value={params.fontSizeMm ?? 12} onChange={(e) => setField("fontSizeMm", num(e.target.value, 12))} />
+          <NumberField id="sw-fsize" {...SWAP_TAG_PARAMETER_BOUNDS.fontSizeMm} unit="mm" value={params.fontSizeMm ?? 12} onValue={(v) => setField("fontSizeMm", v)} />
         </ParameterField>
         <ParameterField id="sw-hole" label="Aufhängung / Löcher">
           <select id="sw-hole" className="fnx-select" value={params.holeKind || "slot"} onChange={(e) => setField("holeKind", e.target.value)}>
@@ -177,19 +174,19 @@ export function SwapTagsParameterPanel({
 
       <div className="fnx-grid fnx-grid-2">
         <ParameterField id="sw-w" label="Breite (mm)">
-          <input id="sw-w" type="number" step="1" min="14" max="120" className="fnx-input fnx-tabular" value={params.widthMm ?? 24} onChange={(e) => setField("widthMm", num(e.target.value, 24))} />
+          <NumberField id="sw-w" {...SWAP_TAG_PARAMETER_BOUNDS.widthMm} unit="mm" value={params.widthMm ?? 24} onValue={(v) => setField("widthMm", v)} />
         </ParameterField>
         <ParameterField id="sw-l" label="Gesamtlänge (mm)">
-          <input id="sw-l" type="number" step="1" min="16" max="180" className="fnx-input fnx-tabular" value={params.lengthMm ?? 82} onChange={(e) => setField("lengthMm", num(e.target.value, 82))} />
+          <NumberField id="sw-l" {...SWAP_TAG_PARAMETER_BOUNDS.lengthMm} unit="mm" value={params.lengthMm ?? 82} onValue={(v) => setField("lengthMm", v)} />
         </ParameterField>
       </div>
 
       <div className="fnx-grid fnx-grid-2">
         <ParameterField id="sw-ct" label="Trägerstärke (mm)">
-          <input id="sw-ct" type="number" step="0.1" min="0.7" max="8" className="fnx-input fnx-tabular" value={params.carrierThicknessMm ?? 1.0} onChange={(e) => setField("carrierThicknessMm", num(e.target.value, 1.0))} />
+          <NumberField id="sw-ct" {...SWAP_TAG_PARAMETER_BOUNDS.carrierThicknessMm} unit="mm" value={params.carrierThicknessMm ?? 1.0} onValue={(v) => setField("carrierThicknessMm", v)} />
         </ParameterField>
         <ParameterField id="sw-pt" label="Schildstärke (mm)">
-          <input id="sw-pt" type="number" step="0.1" min="0.8" max="8" className="fnx-input fnx-tabular" value={params.plateThicknessMm ?? 1.6} onChange={(e) => setField("plateThicknessMm", num(e.target.value, 1.6))} />
+          <NumberField id="sw-pt" {...SWAP_TAG_PARAMETER_BOUNDS.plateThicknessMm} unit="mm" value={params.plateThicknessMm ?? 1.6} onValue={(v) => setField("plateThicknessMm", v)} />
         </ParameterField>
       </div>
 
@@ -203,17 +200,17 @@ export function SwapTagsParameterPanel({
         </ParameterField>
       ) : (
         <ParameterField id="sw-clr" label="Steck- / Schiebespiel (mm)">
-          <input id="sw-clr" type="number" step="0.05" min="0.05" max="0.8" className="fnx-input fnx-tabular" value={params.clearanceMm ?? 0.25} onChange={(e) => setField("clearanceMm", num(e.target.value, 0.25))} />
+          <NumberField id="sw-clr" {...SWAP_TAG_PARAMETER_BOUNDS.clearanceMm} unit="mm" value={params.clearanceMm ?? 0.25} onValue={(v) => setField("clearanceMm", v)} />
         </ParameterField>
       )}
 
       {kind === "magnet_swap" && (
         <div className="fnx-grid fnx-grid-2">
           <ParameterField id="sw-md" label="Magnet Ø (mm)">
-            <input id="sw-md" type="number" step="0.5" min="3" max="20" className="fnx-input fnx-tabular" value={params.magnetDiameterMm ?? 6} onChange={(e) => setField("magnetDiameterMm", num(e.target.value, 6))} />
+            <NumberField id="sw-md" {...SWAP_TAG_PARAMETER_BOUNDS.magnetDiameterMm} unit="mm" value={params.magnetDiameterMm ?? 6} onValue={(v) => setField("magnetDiameterMm", v)} />
           </ParameterField>
           <ParameterField id="sw-mh" label="Magnettiefe (mm)">
-            <input id="sw-mh" type="number" step="0.1" min="1" max="5" className="fnx-input fnx-tabular" value={params.magnetDepthMm ?? 2.1} onChange={(e) => setField("magnetDepthMm", num(e.target.value, 2.1))} />
+            <NumberField id="sw-mh" {...SWAP_TAG_PARAMETER_BOUNDS.magnetDepthMm} unit="mm" value={params.magnetDepthMm ?? 2.1} onValue={(v) => setField("magnetDepthMm", v)} />
           </ParameterField>
         </div>
       )}

@@ -8,7 +8,9 @@ import {
 } from "node:crypto";
 import type { AccountState, LocaleCode, StoredRole, ThemeMode } from "@funkonext/contracts";
 import type { ForgeDatabase } from "./db.js";
+import { evaluateContentSafety, type SafetyService } from "./content-guard.js";
 import type { AuthActor } from "./policy.js";
+import { RateLimiter } from "./rate-limit.js";
 
 const SCRYPT_N = 16384;
 const SCRYPT_R = 8;
@@ -16,7 +18,23 @@ const SCRYPT_P = 1;
 const SCRYPT_KEYLEN = 64;
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
+/** RFC 5321 allows no longer address. */
+const MAX_EMAIL_LENGTH = 254;
+const MAX_PASSWORD_LENGTH = 256;
+
+/** Everything typed into the sign-in forms is checked here before it is stored, hashed or counted. */
+function readEmail(raw: unknown): string {
+  if (typeof raw !== "string" || raw.length > MAX_EMAIL_LENGTH) throw new Error("CORE.EMAIL_INVALID: Ungültige E-Mail-Adresse.");
+  return raw.trim().toLowerCase();
+}
+function assertPassword(raw: unknown): asserts raw is string {
+  if (typeof raw !== "string" || raw.length > MAX_PASSWORD_LENGTH) {
+    throw new Error(`CORE.PASSWORD_INVALID: Das Passwort darf höchstens ${MAX_PASSWORD_LENGTH} Zeichen lang sein.`);
+  }
+}
+
 export function hashPassword(password: string): string {
+  assertPassword(password);
   if (password.length < 10) {
     throw new Error("CORE.PASSWORD_TOO_SHORT: Das Passwort muss mindestens 10 Zeichen lang sein (OWASP-Richtlinie).");
   }
@@ -24,6 +42,11 @@ export function hashPassword(password: string): string {
   const derived = scryptSync(password, salt, SCRYPT_KEYLEN, { N: SCRYPT_N, r: SCRYPT_R, p: SCRYPT_P }).toString("hex");
   return `scrypt$${SCRYPT_N}$${SCRYPT_R}$${SCRYPT_P}$${salt}$${derived}`;
 }
+
+/** Time a member has to withdraw a deletion request before the account is purged for good. */
+export const ACCOUNT_DELETION_GRACE_DAYS = 30;
+
+const UNKNOWN_USER_HASH = hashPassword(randomBytes(24).toString("hex"));
 
 export function verifyPassword(password: string, storedHash: string): boolean {
   const parts = storedHash.split("$");
@@ -166,8 +189,15 @@ export class HttpApiMailTransport implements MailTransport {
     if (template === "verify_email") {
       const link = `${base}/auth/verify?token=${encodeURIComponent(token)}`;
       return {
-        text: `Willkommen bei Funkonext Forge!\n\nBitte bestätige deine E-Mail-Adresse über folgenden Link:\n${link}\n\nFalls der Link nicht klickbar ist, kopiere ihn in deinen Browser.`,
-        html: `<p>Willkommen bei <strong>Funkonext Forge</strong>!</p><p>Bitte bestätige deine E-Mail-Adresse mit einem Klick:</p><p><a href="${link}">${link}</a></p>`,
+        text: `Willkommen bei Funkonext Forge!\n\nBitte bestätige deine E-Mail-Adresse über folgenden Link:\n${link}\n\nFalls der Link nicht klickbar ist, kopiere ihn in deinen Browser.\n\nFalls du dich nicht registriert hast, klicke den Link bitte nicht an. Du kannst diese E-Mail ignorieren.`,
+        html: `<p>Willkommen bei <strong>Funkonext Forge</strong>!</p><p>Bitte bestätige deine E-Mail-Adresse mit einem Klick:</p><p><a href="${link}">${link}</a></p><p>Falls du dich nicht registriert hast, klicke den Link bitte nicht an. Du kannst diese E-Mail ignorieren.</p>`,
+      };
+    }
+    if (template === "account_exists") {
+      const link = `${base}/auth/login`;
+      return {
+        text: `Für diese E-Mail-Adresse gibt es bei Funkonext Forge bereits ein Konto.\n\nMelde dich hier an oder setze dort dein Passwort zurück:\n${link}\n\nFalls du dich nicht registrieren wolltest, kannst du diese E-Mail ignorieren.`,
+        html: `<p>Für diese E-Mail-Adresse gibt es bei <strong>Funkonext Forge</strong> bereits ein Konto.</p><p>Melde dich hier an oder setze dort dein Passwort zurück:</p><p><a href="${link}">${link}</a></p><p>Falls du dich nicht registrieren wolltest, kannst du diese E-Mail ignorieren.</p>`,
       };
     }
     if (template === "reset_password") {
@@ -254,31 +284,39 @@ export class UnavailableMailTransport implements MailTransport {
   }
 }
 
+function isNeverVerified(user: { account_state: AccountState; state_before_deletion: AccountState | null }): boolean {
+  return (user.account_state === "deletion_pending" ? user.state_before_deletion : user.account_state) === "pending_verification";
+}
+
 export class IdentityService {
-  private readonly loginAttempts = new Map<string, number[]>();
-  private readonly verifyResendAttempts = new Map<string, number[]>();
+  // Each account has a tight limit per source address and a wider one overall against distributed guessing.
+  // The wide one could be used to lock the owner out, so it does not apply to addresses from which the
+  // owner has fully signed in since the last restart (kept in memory only).
+  private readonly ownerSources = new Set<string>();
+  private readonly loginPerSource = new RateLimiter(10, 5 * 60_000, "CORE.RATE_LIMIT_LOGIN");
+  private readonly loginPerAccount = new RateLimiter(50, 5 * 60_000, "CORE.RATE_LIMIT_LOGIN");
+  private readonly mfaPerSource = new RateLimiter(5, 15 * 60_000, "CORE.RATE_LIMIT_MFA");
+  private readonly mfaPerAccount = new RateLimiter(20, 15 * 60_000, "CORE.RATE_LIMIT_MFA");
+  private readonly verifyResend = new RateLimiter(3, 15 * 60_000, "CORE.RATE_LIMIT_RESEND");
+  private readonly resetRequest = new RateLimiter(5, 15 * 60_000, "CORE.RATE_LIMIT_RESET");
+  /** Both kinds together, so that nobody can flood a mailbox slowly either */
+  private readonly linkMailsPerDay = new RateLimiter(12, 24 * 3600_000, "CORE.RATE_LIMIT_MAIL");
+  private readonly existsNotice = new RateLimiter(3, 24 * 3600_000, "CORE.RATE_LIMIT_NOTICE");
 
   constructor(
     private readonly db: ForgeDatabase,
-    public mailTransport: MailTransport = new DevCapturedMailTransport()
+    public mailTransport: MailTransport = new DevCapturedMailTransport(),
+    private readonly safety?: SafetyService
   ) {}
 
-  private checkRateLimit(bucket: Map<string, number[]>, key: string, maxAttempts: number, windowMs: number, code: string) {
-    const now = Date.now();
-    const recent = (bucket.get(key) ?? []).filter((ts) => now - ts < windowMs);
-    if (recent.length >= maxAttempts) {
-      const err = new Error(`${code}: Zu viele Versuche. Bitte warte kurz und versuche es erneut.`);
-      (err as Error & { statusCode?: number }).statusCode = 429;
-      throw err;
-    }
-    recent.push(now);
-    bucket.set(key, recent);
-  }
-
-  private recordOutboxMail(to: string, template: string, subject: string, payload: Record<string, unknown>) {
+  /**
+   * `token` goes to the mail provider only. It is never written to the outbox table, because whoever
+   * reads that table could otherwise take over accounts.
+   */
+  private recordOutboxMail(to: string, template: string, subject: string, payload: Record<string, unknown>, token?: string) {
     const now = new Date().toISOString();
     const id = randomUUID();
-    const delivery = this.mailTransport.send({ to, template, subject, payload }, (settled) => {
+    const delivery = this.mailTransport.send({ to, template, subject, payload: { ...payload, token } }, (settled) => {
       try {
         this.db.db
           .prepare("UPDATE email_outbox SET status = ?, error_message = ?, updated_at = ? WHERE id = ?")
@@ -307,7 +345,7 @@ export class IdentityService {
     if (existingAdmin) {
       throw new Error("CORE.BOOTSTRAP_ALREADY_COMPLETED: Ein initialer Admin existiert bereits.");
     }
-    const email = input.email.trim().toLowerCase();
+    const email = readEmail(input.email);
     const id = randomUUID();
     const now = new Date().toISOString();
     const secret = encodeBase32(randomBytes(20));
@@ -326,10 +364,11 @@ export class IdentityService {
 
   public register(input: { email: string; password: string; displayName: string; locale?: LocaleCode; role?: unknown }) {
     // Public registration strictly creates 'user' in 'pending_verification'; any client role field is ignored (F05, Section 14)
-    const email = input.email.trim().toLowerCase();
+    const email = readEmail(input.email);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       throw new Error("CORE.EMAIL_INVALID: Ungültige E-Mail-Adresse.");
     }
+    this.safety?.checkAndLog(null, "profile", [input.displayName]);
     const existing = this.db.db.prepare("SELECT id FROM users WHERE email = ?").get(email);
     if (existing) {
       throw new Error("CORE.EMAIL_EXISTS: Für diese E-Mail existiert bereits ein Konto.");
@@ -355,10 +394,13 @@ export class IdentityService {
         .run(randomUUID(), userId, hashOpaqueToken(rawToken), email, now, expiresAt);
     });
 
-    const mail = this.recordOutboxMail(email, "verify_email", "E-Mail bestätigen · Funkonext Forge", {
-      verifyToken: this.mailTransport.mode === "dev_captured" ? rawToken : undefined,
-      expiresAt,
-    });
+    const mail = this.recordOutboxMail(
+      email,
+      "verify_email",
+      "E-Mail bestätigen · Funkonext Forge",
+      { verifyToken: this.mailTransport.mode === "dev_captured" ? rawToken : undefined, expiresAt },
+      rawToken
+    );
 
     return {
       userId,
@@ -370,14 +412,69 @@ export class IdentityService {
     };
   }
 
+  /**
+   * Registration as seen from outside: answers the same whether or not the address is already taken,
+   * and tells only the owner of the mailbox that an account exists.
+   */
+  public registerPublic(input: Parameters<IdentityService["register"]>[0]) {
+    try {
+      const { userId: _userId, ...visible } = this.register(input);
+      return visible;
+    } catch (err) {
+      if (!(err instanceof Error) || !err.message.startsWith("CORE.EMAIL_EXISTS")) throw err;
+    }
+    hashPassword(input.password);
+    const email = readEmail(input.email);
+    let mailDeliveryStatus: string = this.silentMailStatus();
+    let mailError: string | undefined;
+    try {
+      this.existsNotice.hit(email);
+      const mail = this.recordOutboxMail(email, "account_exists", "Du hast bereits ein Konto · Funkonext Forge", {});
+      mailDeliveryStatus = mail.deliveryStatus;
+      mailError = mail.error;
+    } catch {
+      // Enough notices for today; the caller must not be able to tell
+    }
+    return {
+      email,
+      accountState: "pending_verification" as AccountState,
+      mailDeliveryStatus,
+      mailError,
+      devVerificationToken: undefined as string | undefined,
+    };
+  }
+
+  /**
+   * Counts a requested link, or returns false if this address has had enough of them. Strangers can use up the limit,
+   * so it never applies while no earlier link of this kind is valid: the owner always has one that works.
+   */
+  private mayMail(limit: RateLimiter, email: string, purpose: "verify_email" | "reset_password"): boolean {
+    const hasValidLink = () =>
+      this.db.db
+        .prepare("SELECT 1 FROM auth_tokens WHERE target_email = ? AND purpose = ? AND used_at IS NULL AND expires_at > ?")
+        .get(email, purpose, new Date().toISOString()) !== undefined;
+    if (!limit.isBelow(email) || !this.linkMailsPerDay.isBelow(email)) return !hasValidLink();
+    limit.hit(email);
+    this.linkMailsPerDay.hit(email);
+    return true;
+  }
+
+  /** The status a real mail would have had, so that "no such account" looks the same as "mail sent". */
+  private silentMailStatus() {
+    const mode = this.mailTransport.mode;
+    return mode === "unavailable" ? "failed" : mode === "dev_captured" ? "dev_captured" : "queued";
+  }
+
   public resendVerification(emailRaw: string) {
-    const email = emailRaw.trim().toLowerCase();
-    this.checkRateLimit(this.verifyResendAttempts, email, 3, 15 * 60_000, "CORE.RATE_LIMIT_RESEND");
+    const email = readEmail(emailRaw);
+    const tooOften = !this.mayMail(this.verifyResend, email, "verify_email");
     const user = this.db.db
       .prepare("SELECT id, account_state FROM users WHERE email = ?")
       .get(email) as { id: string; account_state: AccountState } | undefined;
-    if (!user || user.account_state !== "pending_verification") {
-      return { ok: true, mailDeliveryStatus: this.mailTransport.mode === "unavailable" ? "failed" : "queued" };
+    // Beyond the limit the last link stays valid. An error would let strangers lock the owner out of this form.
+    if (tooOften || !user || user.account_state !== "pending_verification") {
+      const mailDeliveryStatus = this.silentMailStatus();
+      return { ok: mailDeliveryStatus !== "failed", mailDeliveryStatus };
     }
     const rawToken = randomBytes(24).toString("hex");
     const now = new Date().toISOString();
@@ -389,14 +486,16 @@ export class IdentityService {
       )
       .run(randomUUID(), user.id, hashOpaqueToken(rawToken), email, now, expiresAt);
 
-    const mail = this.recordOutboxMail(email, "verify_email", "E-Mail erneut bestätigen · Funkonext Forge", {
-      verifyToken: this.mailTransport.mode === "dev_captured" ? rawToken : undefined,
-      expiresAt,
-    });
+    const mail = this.recordOutboxMail(
+      email,
+      "verify_email",
+      "E-Mail erneut bestätigen · Funkonext Forge",
+      { verifyToken: this.mailTransport.mode === "dev_captured" ? rawToken : undefined, expiresAt },
+      rawToken
+    );
     return {
       ok: mail.deliveryStatus !== "failed",
       mailDeliveryStatus: mail.deliveryStatus,
-      mailError: mail.error,
       devVerificationToken: this.mailTransport.mode === "dev_captured" ? rawToken : undefined,
     };
   }
@@ -415,15 +514,27 @@ export class IdentityService {
     this.db.transaction(() => {
       this.db.db.prepare("UPDATE auth_tokens SET used_at = ? WHERE id = ?").run(nowIso, row.id);
       this.db.db
-        .prepare("UPDATE users SET account_state = 'active', updated_at = ? WHERE id = ? AND account_state = 'pending_verification'")
+        .prepare(
+          `UPDATE users SET account_state = 'active', mfa_enabled = 0, mfa_secret = NULL, mfa_recovery_hashes_json = '[]',
+                            mfa_pending_secret = NULL, mfa_pending_recovery_json = '[]', updated_at = ?
+           WHERE id = ? AND account_state = 'pending_verification'`
+        )
+        .run(nowIso, row.user_id);
+      this.db.db
+        .prepare(
+          "UPDATE users SET state_before_deletion = 'active', updated_at = ? WHERE id = ? AND account_state = 'deletion_pending' AND state_before_deletion = 'pending_verification'"
+        )
         .run(nowIso, row.user_id);
     });
     return { verified: true, userId: row.user_id };
   }
 
-  public login(input: { email: string; password: string; totpCode?: string; recoveryCode?: string; userAgent?: string }) {
-    const email = input.email.trim().toLowerCase();
-    this.checkRateLimit(this.loginAttempts, email, 10, 5 * 60_000, "CORE.RATE_LIMIT_LOGIN");
+  public login(input: { email: string; password: string; totpCode?: string; recoveryCode?: string; userAgent?: string; ip?: string }) {
+    const email = readEmail(input.email);
+    assertPassword(input.password);
+    const source = `${email}|${input.ip ?? ""}`;
+    this.loginPerSource.assertBelow(source);
+    if (!this.ownerSources.has(source)) this.loginPerAccount.assertBelow(email);
 
     const user = this.db.db
       .prepare(
@@ -444,7 +555,10 @@ export class IdentityService {
         }
       | undefined;
 
-    if (!user || !verifyPassword(input.password, user.password_hash)) {
+    // Unknown addresses cost the same time as known ones
+    if (!verifyPassword(input.password, user?.password_hash ?? UNKNOWN_USER_HASH) || !user) {
+      this.loginPerSource.hit(source);
+      if (!this.ownerSources.has(source)) this.loginPerAccount.hit(email);
       const err = new Error("CORE.INVALID_CREDENTIALS: E-Mail oder Passwort ungültig.");
       (err as Error & { statusCode?: number }).statusCode = 401;
       throw err;
@@ -452,6 +566,7 @@ export class IdentityService {
 
     let mfaVerified = false;
     if (user.mfa_enabled && user.mfa_secret) {
+      if (input.totpCode || input.recoveryCode) this.countMfaAttempt(user.id, email, input.ip);
       if (input.totpCode && verifyTotpCode(user.mfa_secret, input.totpCode)) {
         mfaVerified = true;
       } else if (input.recoveryCode) {
@@ -470,8 +585,12 @@ export class IdentityService {
       } else if (input.totpCode !== undefined) {
         throw new Error("CORE.MFA_INVALID_CODE: Ungültiger Bestätigungscode.");
       }
+      if (mfaVerified) this.clearMfaAttempts(user.id, input.ip);
       // Note per Section 14: If MFA not yet verified during login, normal user features remain usable; privileged team actions remain blocked until MFA verified!
     }
+
+    // The password alone does not prove the owner if there is a second factor
+    if (input.ip && (!user.mfa_enabled || mfaVerified)) this.rememberOwnerSource(source);
 
     const sessionId = randomUUID();
     const sessionToken = randomBytes(32).toString("hex");
@@ -513,15 +632,16 @@ export class IdentityService {
     googleSub: string;
     userAgent?: string;
   }) {
-    const email = input.email.trim().toLowerCase();
+    const email = readEmail(input.email);
     if (!email || !email.includes("@")) {
       throw new Error("CORE.INVALID_CREDENTIALS: Google lieferte keine gültige E-Mail-Adresse.");
     }
+    if (evaluateContentSafety([input.displayName]).blocked) input = { ...input, displayName: "Mitglied" };
 
     const now = new Date().toISOString();
     let user = this.db.db
       .prepare(
-        `SELECT id, email, display_name, role, account_state, mfa_enabled
+        `SELECT id, email, display_name, role, account_state, mfa_enabled, state_before_deletion
          FROM users WHERE email = ?`
       )
       .get(email) as
@@ -532,6 +652,7 @@ export class IdentityService {
           role: StoredRole;
           account_state: AccountState;
           mfa_enabled: number;
+          state_before_deletion: AccountState | null;
         }
       | undefined;
 
@@ -541,11 +662,10 @@ export class IdentityService {
         (err as Error & { statusCode?: number }).statusCode = 403;
         throw err;
       }
-      if (user.account_state === "pending_verification") {
-        this.db.db
-          .prepare("UPDATE users SET account_state = 'active', updated_at = ? WHERE id = ?")
-          .run(now, user.id);
-        user = { ...user, account_state: "active" };
+      if (isNeverVerified(user)) {
+        const ownName = (input.displayName || email.split("@")[0] || "Mitglied").trim().slice(0, 60);
+        this.claimUnverifiedAccount(user.id, hashPassword(randomBytes(24).toString("hex")), ownName, now);
+        user = { ...user, display_name: ownName, account_state: "active", mfa_enabled: 0 };
       }
     } else {
       const userId = randomUUID();
@@ -554,7 +674,7 @@ export class IdentityService {
       this.db.db
         .prepare(
           `INSERT INTO users (id, email, display_name, password_hash, role, account_state, locale, theme, created_at, updated_at)
-           VALUES (?, ?, ?, ?, 'user', 'active', 'de', 'dark', ?, ?)`
+           VALUES (?, ?, ?, ?, 'user', 'active', 'de', 'system', ?, ?)`
         )
         .run(userId, email, safeName, randomPassHash, now, now);
       user = {
@@ -564,6 +684,7 @@ export class IdentityService {
         role: "user",
         account_state: "active",
         mfa_enabled: 0,
+        state_before_deletion: null,
       };
     }
 
@@ -667,9 +788,13 @@ export class IdentityService {
   }
 
   public requestPasswordReset(emailRaw: string) {
-    const email = emailRaw.trim().toLowerCase();
+    const email = readEmail(emailRaw);
+    const tooOften = !this.mayMail(this.resetRequest, email, "reset_password");
     const user = this.db.db.prepare("SELECT id FROM users WHERE email = ?").get(email) as { id: string } | undefined;
-    if (!user) return { ok: true };
+    if (tooOften || !user) {
+      const mailDeliveryStatus = this.silentMailStatus();
+      return { ok: mailDeliveryStatus !== "failed", mailDeliveryStatus };
+    }
     const rawToken = randomBytes(24).toString("hex");
     const now = new Date().toISOString();
     const expiresAt = new Date(Date.now() + 60 * 60_000).toISOString();
@@ -680,10 +805,13 @@ export class IdentityService {
       )
       .run(randomUUID(), user.id, hashOpaqueToken(rawToken), email, now, expiresAt);
 
-    const mail = this.recordOutboxMail(email, "reset_password", "Passwort zurücksetzen · Funkonext Forge", {
-      resetToken: this.mailTransport.mode === "dev_captured" ? rawToken : undefined,
-      expiresAt,
-    });
+    const mail = this.recordOutboxMail(
+      email,
+      "reset_password",
+      "Passwort zurücksetzen · Funkonext Forge",
+      { resetToken: this.mailTransport.mode === "dev_captured" ? rawToken : undefined, expiresAt },
+      rawToken
+    );
     return {
       ok: mail.deliveryStatus !== "failed",
       mailDeliveryStatus: mail.deliveryStatus,
@@ -697,8 +825,21 @@ export class IdentityService {
   public confirmPasswordReset(rawToken: string, newPassword: string, now = new Date()) {
     const tokenHash = hashOpaqueToken(rawToken);
     const row = this.db.db
-      .prepare("SELECT id, user_id, expires_at, used_at FROM auth_tokens WHERE token_hash = ? AND purpose = 'reset_password'")
-      .get(tokenHash) as { id: string; user_id: string; expires_at: string; used_at: string | null } | undefined;
+      .prepare(
+        `SELECT t.id, t.user_id, t.expires_at, t.used_at, u.display_name, u.account_state, u.state_before_deletion
+         FROM auth_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = ? AND t.purpose = 'reset_password'`
+      )
+      .get(tokenHash) as
+      | {
+          id: string;
+          user_id: string;
+          expires_at: string;
+          used_at: string | null;
+          display_name: string;
+          account_state: AccountState;
+          state_before_deletion: AccountState | null;
+        }
+      | undefined;
 
     if (!row) throw new Error("CORE.TOKEN_INVALID: Reset-Link ungültig.");
     if (row.used_at) throw new Error("CORE.TOKEN_USED: Reset-Link wurde bereits verwendet.");
@@ -706,8 +847,15 @@ export class IdentityService {
 
     const nowIso = now.toISOString();
     const newHash = hashPassword(newPassword);
+    if (isNeverVerified(row)) {
+      this.claimUnverifiedAccount(row.user_id, newHash, row.display_name, nowIso);
+      return { ok: true, userId: row.user_id };
+    }
     this.db.transaction(() => {
-      this.db.db.prepare("UPDATE auth_tokens SET used_at = ? WHERE id = ?").run(nowIso, row.id);
+      // Older links must not work any more either: someone else may have read them
+      this.db.db
+        .prepare("UPDATE auth_tokens SET used_at = ? WHERE user_id = ? AND purpose = 'reset_password' AND used_at IS NULL")
+        .run(nowIso, row.user_id);
       // Explicitly keeps mfa_enabled & mfa_secret untouched!
       this.db.db.prepare("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?").run(newHash, nowIso, row.user_id);
       this.db.db.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(nowIso, row.user_id);
@@ -715,26 +863,96 @@ export class IdentityService {
     return { ok: true, userId: row.user_id };
   }
 
-  public enrollMfa(userId: string) {
-    const user = this.db.db.prepare("SELECT email FROM users WHERE id = ?").get(userId) as { email: string } | undefined;
+  /**
+   * Someone has just proven to own the address of an account that was never verified. Whoever registered it
+   * may be a stranger, so every credential set before this point stops working.
+   */
+  private claimUnverifiedAccount(userId: string, passwordHash: string, displayName: string, now: string) {
+    this.db.transaction(() => {
+      this.db.db
+        .prepare(
+          `UPDATE users SET account_state = 'active', state_before_deletion = NULL, deletion_requested_at = NULL,
+                            password_hash = ?, mfa_enabled = 0, mfa_secret = NULL, mfa_recovery_hashes_json = '[]',
+                            mfa_pending_secret = NULL, mfa_pending_recovery_json = '[]',
+                            display_name = ?, profile_bio = '', avatar_url = '', updated_at = ? WHERE id = ?`
+        )
+        .run(passwordHash, displayName, now, userId);
+      this.db.db.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").run(now, userId);
+      this.db.db.prepare("UPDATE auth_tokens SET used_at = ? WHERE user_id = ? AND used_at IS NULL").run(now, userId);
+      this.db.db.prepare("UPDATE project_shares SET revoked_at = ? WHERE owner_id = ? AND revoked_at IS NULL").run(now, userId);
+    });
+  }
+
+  /**
+   * Issues a new TOTP secret, which takes effect with its first valid code. Once MFA is active, only a session
+   * that already passed MFA may replace it; otherwise the password alone would be enough to swap the second factor.
+   */
+  public enrollMfa(userId: string, sessionId?: string) {
+    const user = this.db.db.prepare("SELECT email, mfa_enabled, account_state FROM users WHERE id = ?").get(userId) as
+      | { email: string; mfa_enabled: number; account_state: AccountState }
+      | undefined;
     if (!user) throw new Error("CORE.ACCOUNT_NOT_FOUND");
+    if (user.account_state !== "active") {
+      const err = new Error("CORE.FORBIDDEN: MFA lässt sich erst einrichten, wenn deine E-Mail-Adresse bestätigt und dein Konto aktiv ist.");
+      (err as Error & { statusCode?: number }).statusCode = 403;
+      throw err;
+    }
+    if (user.mfa_enabled && !this.isMfaVerifiedSession(userId, sessionId)) {
+      const err = new Error(
+        "CORE.MFA_REQUIRED: MFA ist bereits aktiv. Bestätige diese Sitzung zuerst mit einem App- oder Wiederherstellungscode."
+      );
+      (err as Error & { statusCode?: number }).statusCode = 403;
+      throw err;
+    }
     const secret = encodeBase32(randomBytes(20));
     const recoveryCodes = Array.from({ length: 8 }, () => randomBytes(4).toString("hex").toUpperCase());
     const hashes = recoveryCodes.map(hashOpaqueToken);
     this.db.db
-      .prepare("UPDATE users SET mfa_secret = ?, mfa_recovery_hashes_json = ?, updated_at = ? WHERE id = ?")
+      .prepare("UPDATE users SET mfa_pending_secret = ?, mfa_pending_recovery_json = ?, updated_at = ? WHERE id = ?")
       .run(secret, JSON.stringify(hashes), new Date().toISOString(), userId);
     const otpauthUrl = `otpauth://totp/Funkonext%20Forge:${encodeURIComponent(user.email)}?secret=${secret}&issuer=Funkonext%20Forge`;
     return { secret, otpauthUrl, recoveryCodes };
   }
 
-  public verifyAndActivateMfa(userId: string, sessionId: string, code: string) {
-    const row = this.db.db
-      .prepare("SELECT mfa_secret, mfa_recovery_hashes_json FROM users WHERE id = ?")
-      .get(userId) as { mfa_secret: string | null; mfa_recovery_hashes_json: string } | undefined;
-    if (!row?.mfa_secret) throw new Error("CORE.MFA_NOT_ENROLLED: MFA wurde noch nicht eingerichtet.");
+  /** Without a limit, a 6-digit code can be guessed by anyone who knows the password. Login and session share it. */
+  private countMfaAttempt(userId: string, email: string, ip = "") {
+    this.mfaPerSource.hit(`${userId}|${ip}`);
+    if (!this.ownerSources.has(`${email}|${ip}`)) this.mfaPerAccount.hit(userId);
+  }
 
-    let matched = verifyTotpCode(row.mfa_secret, code);
+  private rememberOwnerSource(source: string) {
+    this.ownerSources.delete(source);
+    this.ownerSources.add(source);
+    // A Set keeps insertion order, so this drops the source that has not signed in for the longest time
+    if (this.ownerSources.size > 10_000) this.ownerSources.delete(this.ownerSources.values().next().value!);
+  }
+
+  private clearMfaAttempts(userId: string, ip = "") {
+    this.mfaPerSource.reset(`${userId}|${ip}`);
+    this.mfaPerAccount.reset(userId);
+  }
+
+  private isMfaVerifiedSession(userId: string, sessionId?: string): boolean {
+    if (!sessionId) return false;
+    const row = this.db.db
+      .prepare("SELECT mfa_verified FROM sessions WHERE id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > ?")
+      .get(sessionId, userId, new Date().toISOString()) as { mfa_verified: number } | undefined;
+    return Boolean(row?.mfa_verified);
+  }
+
+  public verifyAndActivateMfa(userId: string, sessionId: string, code: string, ip?: string) {
+    const row = this.db.db
+      .prepare("SELECT email, mfa_secret, mfa_recovery_hashes_json, mfa_pending_secret FROM users WHERE id = ?")
+      .get(userId) as
+      | { email: string; mfa_secret: string | null; mfa_recovery_hashes_json: string; mfa_pending_secret: string | null }
+      | undefined;
+    if (!row?.mfa_secret && !row?.mfa_pending_secret) {
+      throw new Error("CORE.MFA_NOT_ENROLLED: MFA wurde noch nicht eingerichtet.");
+    }
+    this.countMfaAttempt(userId, row.email, ip);
+
+    const activatesPending = row.mfa_pending_secret !== null && verifyTotpCode(row.mfa_pending_secret, code);
+    let matched = activatesPending || (row.mfa_secret !== null && verifyTotpCode(row.mfa_secret, code));
     if (!matched) {
       const hash = hashOpaqueToken(code.trim().toUpperCase());
       const hashes = JSON.parse(row.mfa_recovery_hashes_json) as string[];
@@ -748,9 +966,18 @@ export class IdentityService {
       }
     }
     if (!matched) throw new Error("CORE.MFA_INVALID_CODE: Ungültiger MFA-Code.");
+    this.clearMfaAttempts(userId, ip);
 
     const now = new Date().toISOString();
     this.db.transaction(() => {
+      if (activatesPending) {
+        this.db.db
+          .prepare(
+            `UPDATE users SET mfa_secret = mfa_pending_secret, mfa_recovery_hashes_json = mfa_pending_recovery_json,
+                              mfa_pending_secret = NULL, mfa_pending_recovery_json = '[]' WHERE id = ?`
+          )
+          .run(userId);
+      }
       this.db.db.prepare("UPDATE users SET mfa_enabled = 1, updated_at = ? WHERE id = ?").run(now, userId);
       this.db.db.prepare("UPDATE sessions SET mfa_verified = 1 WHERE id = ? AND user_id = ?").run(sessionId, userId);
     });
@@ -763,6 +990,7 @@ export class IdentityService {
       .prepare("SELECT display_name, locale, theme, profile_bio FROM users WHERE id = ?")
       .get(userId) as { display_name: string; locale: string; theme: string; profile_bio: string } | undefined;
     if (!cur) throw new Error("CORE.ACCOUNT_NOT_FOUND");
+    this.safety?.checkAndLog({ userId } as AuthActor, "profile", [prefs.displayName, prefs.bio]);
     this.db.db
       .prepare("UPDATE users SET display_name = ?, locale = ?, theme = ?, profile_bio = ?, updated_at = ? WHERE id = ?")
       .run(
@@ -780,17 +1008,39 @@ export class IdentityService {
     this.assertNotLastUsableAdmin(userId);
     const now = new Date().toISOString();
     this.db.db
-      .prepare("UPDATE users SET account_state = 'deletion_pending', deletion_requested_at = ?, updated_at = ? WHERE id = ?")
+      .prepare(
+        `UPDATE users SET state_before_deletion = account_state, account_state = 'deletion_pending', deletion_requested_at = ?, updated_at = ?
+         WHERE id = ? AND account_state != 'deletion_pending'`
+      )
       .run(now, now, userId);
-    return { accountState: "deletion_pending" as AccountState, deletionRequestedAt: now };
+    return { accountState: "deletion_pending" as AccountState, ...this.getDeletionSchedule(userId) };
   }
 
+  public getDeletionSchedule(userId: string) {
+    const row = this.db.db
+      .prepare("SELECT deletion_requested_at FROM users WHERE id = ? AND account_state = 'deletion_pending'")
+      .get(userId) as { deletion_requested_at: string | null } | undefined;
+    const deletionRequestedAt = row?.deletion_requested_at ?? null;
+    return {
+      deletionRequestedAt,
+      deletionScheduledFor: deletionRequestedAt
+        ? new Date(Date.parse(deletionRequestedAt) + ACCOUNT_DELETION_GRACE_DAYS * 24 * 3600_000).toISOString()
+        : null,
+    };
+  }
+
+  /** Returns the account to the state it had before, so this cannot lift a suspension or skip email verification. */
   public cancelAccountDeletion(userId: string) {
     const now = new Date().toISOString();
     this.db.db
-      .prepare("UPDATE users SET account_state = 'active', deletion_requested_at = NULL, updated_at = ? WHERE id = ? AND account_state = 'deletion_pending'")
+      .prepare(
+        `UPDATE users SET account_state = COALESCE(state_before_deletion, 'active'), state_before_deletion = NULL,
+                          deletion_requested_at = NULL, updated_at = ?
+         WHERE id = ? AND account_state = 'deletion_pending'`
+      )
       .run(now, userId);
-    return { accountState: "active" as AccountState };
+    const row = this.db.db.prepare("SELECT account_state FROM users WHERE id = ?").get(userId) as { account_state: AccountState };
+    return { accountState: row.account_state };
   }
 
   public assertNotLastUsableAdmin(targetUserId: string) {

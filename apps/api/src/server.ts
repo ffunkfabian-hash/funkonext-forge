@@ -9,7 +9,8 @@ import {
   type MailTransport,
 } from "@funkonext/core";
 import { createApiApp } from "./app.js";
-import { injectSeoIntoHtml, parseValidHttpOrigin, resolvePublicBaseUrl, resolveRouteSeo } from "./seo.js";
+import { compressBytes, pickEncoding } from "./compression.js";
+import { buildContentSecurityPolicy, injectSeoIntoHtml, parseValidHttpOrigin, resolvePublicBaseUrl, resolveRouteSeo } from "./seo.js";
 
 const port = Number(process.env.PORT || 3081);
 const host = process.env.HOST || "0.0.0.0";
@@ -48,7 +49,7 @@ if (supabaseUrl && supabaseServiceKey) {
     bucket: supabaseBucket,
   });
   cloudSync = new SupabaseSqliteSync(dbPath, cloudStore);
-  const hydrated = await cloudSync.hydrateBeforeOpen();
+  const hydrated = await cloudSync.hydrateBeforeOpen({ allowFreshDatabase: process.env.FORGE_ALLOW_FRESH_DB === "1" });
   console.log(
     `[cloud-sync] Supabase-Bucket '${supabaseBucket}' verbunden (DB wiederhergestellt=${hydrated.restoredDb}, Dateien=${hydrated.restoredObjects})`
   );
@@ -96,32 +97,59 @@ const { app, platform } = createApiApp({
 if (cloudSync) {
   const syncRef = cloudSync;
   app.addHook("onResponse", async (req, reply) => {
-    if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method) && reply.statusCode < 500) {
+    // Signing in with Google creates accounts and sessions, although the browser returns with a GET
+    const writes = ["POST", "PUT", "PATCH", "DELETE"].includes(req.method) || req.url.startsWith("/api/v1/auth/google/callback");
+    if (writes && reply.statusCode < 500) {
       syncRef.scheduleSnapshot(platform.db, 1500);
     }
   });
+}
 
-  const shutdown = async (signal: string) => {
+// Always registered: as the first process in a container, Node ignores SIGTERM without a handler and gets killed
+const shutdown = async (signal: string) => {
+  // First let running requests finish and accept no new ones: what they write belongs into the last snapshot
+  await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 8000))]);
+  if (cloudSync) {
     console.log(`[api] ${signal} empfangen — sichere letzten Stand nach Supabase …`);
     try {
-      await syncRef.pushSnapshotNow(platform.db);
+      await cloudSync.pushSnapshotNow(platform.db);
       console.log("[cloud-sync] Abschluss-Snapshot erfolgreich gesichert.");
     } catch (err) {
       console.error("[cloud-sync] Abschluss-Snapshot fehlgeschlagen:", err);
     }
-    await app.close();
-    platform.close();
-    process.exit(0);
-  };
-  process.on("SIGTERM", () => { void shutdown("SIGTERM"); });
-  process.on("SIGINT", () => { void shutdown("SIGINT"); });
-}
+  }
+  platform.close();
+  process.exit(0);
+};
+process.once("SIGTERM", () => { void shutdown("SIGTERM"); });
+process.once("SIGINT", () => { void shutdown("SIGINT"); });
+
+// Purges accounts whose withdrawal period is over, expired technical records and old backups, also when nobody changes anything.
+// Runs at startup too, because free instances rarely stay up for long.
+const runMaintenance = async () => {
+  try {
+    const { purged } = await platform.accounts.purgeDueAccounts();
+    if (purged > 0) console.log(`[privacy] ${purged} Konto/Konten nach Ablauf der Widerrufsfrist endgültig gelöscht.`);
+    const { deleted } = platform.accounts.purgeExpiredRecords();
+    if (deleted > 0) console.log(`[privacy] ${deleted} technische Einträge nach Ablauf der Aufbewahrungsfrist gelöscht.`);
+    await platform.accounts.purgeUnusedImages();
+    await cloudSync?.pushSnapshotNow(platform.db);
+    const tidied = await cloudStore?.removeUnreferenced(platform.accounts.storedFiles());
+    if (tidied?.removed) console.log(`[cloud-sync] ${tidied.removed} nicht mehr benutzte Dateien entfernt.`);
+  } catch (err) {
+    console.error("[maintenance] Wartungslauf fehlgeschlagen:", err);
+  }
+};
+void runMaintenance();
+setInterval(() => void runMaintenance(), 6 * 3600_000).unref();
 
 // 3. Single-origin production hosting: serve built Vite SPA + server-side SEO meta/JSON-LD injection
 const indexHtmlPath = path.join(webDistDir, "index.html");
 if (existsSync(indexHtmlPath)) {
   const indexHtmlTemplate = readFileSync(indexHtmlPath, "utf8");
-  app.setNotFoundHandler((req, reply) => {
+  const contentSecurityPolicy = buildContentSecurityPolicy(indexHtmlTemplate, process.env.CLOUDINARY_CLOUD_NAME?.trim());
+  const compressedAssets = new Map<string, Buffer>();
+  app.setNotFoundHandler(async (req, reply) => {
     if (req.url.startsWith("/api/")) {
       return reply.code(404).send({ code: "CORE.NOT_FOUND", message: "API-Endpunkt nicht gefunden." });
     }
@@ -132,7 +160,7 @@ if (existsSync(indexHtmlPath)) {
       // Ignore malformed percent-encoding from bots/scanners
     }
     const candidate = path.resolve(webDistDir, cleanPath);
-    const safeInsideDist = candidate.startsWith(webDistDir);
+    const safeInsideDist = candidate.startsWith(webDistDir + path.sep);
 
     reply.header("X-Content-Type-Options", "nosniff");
     reply.header("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -141,7 +169,20 @@ if (existsSync(indexHtmlPath)) {
       const isImmutableAsset = cleanPath.startsWith("assets/");
       reply.header("Cache-Control", isImmutableAsset ? "public, max-age=31536000, immutable" : "public, max-age=3600");
       reply.type(MIME_TYPES[path.extname(candidate)] || "application/octet-stream");
+      const encoding = pickEncoding(req.headers["accept-encoding"]);
+      if (isImmutableAsset && encoding && /\.(?:js|css|svg|json)$/.test(candidate)) {
+        const key = `${encoding}:${candidate}`;
+        const body = compressedAssets.get(key) ?? (await compressBytes(readFileSync(candidate), encoding, 9));
+        compressedAssets.set(key, body);
+        reply.header("Vary", "Accept-Encoding").header("Content-Encoding", encoding);
+        return reply.send(body);
+      }
       return reply.send(createReadStream(candidate));
+    }
+
+    // A missing bundle must fail as such. HTML in its place would leave the page blank after a deployment.
+    if (/^assets\/|\.(?:js|css|map|png|svg|ico|woff2|json|webmanifest)$/.test(cleanPath)) {
+      return reply.code(404).header("Cache-Control", "no-store").type("text/plain; charset=utf-8").send("Datei nicht gefunden.");
     }
 
     // Dynamic server-side SEO tags (title, description, canonical, OG, Twitter Card, JSON-LD & real 404 status)
@@ -150,6 +191,7 @@ if (existsSync(indexHtmlPath)) {
     const html = injectSeoIntoHtml(indexHtmlTemplate, seo);
     reply.code(seo.statusCode);
     reply.header("Cache-Control", seo.robots.startsWith("noindex") ? "private, no-store" : "public, max-age=300");
+    reply.header("Content-Security-Policy", contentSecurityPolicy);
     reply.type("text/html; charset=utf-8");
     return reply.send(html);
   });

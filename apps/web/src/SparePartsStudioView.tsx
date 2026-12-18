@@ -1,4 +1,6 @@
 import React from "react";
+import { resolveThumbnailUrl } from "@funkonext/ui/primitives";
+import { mmText } from "@funkonext/contracts";
 import type { GeometryResult, LocaleCode } from "@funkonext/contracts";
 import { Badge, Button, Card, DimensionInput, ParameterField } from "@funkonext/ui/primitives";
 import { apiRequest } from "./api.js";
@@ -32,7 +34,6 @@ export function SparePartsCreateView({
         body: JSON.stringify({
           title: tpl.title,
           moduleId: "spare-parts",
-          moduleVersion: "1.0.0",
           parameters: tpl.parameters,
         }),
       });
@@ -47,10 +48,10 @@ export function SparePartsCreateView({
   return (
     <div style={{ display: "grid", gap: 18 }}>
       <div>
-        <Button size="sm" onClick={onBack}>← Zurück zu Projekten</Button>
-        <h1 style={{ margin: "10px 0 4px" }}>Kleine Ersatzteile erstellen</h1>
+        <Button size="sm" title="Zurück zu Mein Studio" onClick={onBack}>← Zurück</Button>
+        <h1 style={{ margin: "10px 0 4px" }}>Ersatzteile</h1>
         <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
-          Wähle dein Vorhaben — jede Familie bietet klare Messgrafiken, eindeutige Passungsregeln (mm) und versionsgebundene Passproben. Keine unbelegten Traglast- oder Normteilversprechen.
+          Was möchtest du herstellen? Miss dein Gegenstück, trage die Werte ein und teste die Passung mit einem kleinen Probestück.
         </p>
       </div>
 
@@ -62,7 +63,7 @@ export function SparePartsCreateView({
             <div style={{ display: "grid", gap: 10 }}>
               <div className="fnx-preview-box">
                 <img
-                  src={`/api/v1/studio/templates/${encodeURIComponent(tpl.slug)}/thumbnail.png?v=v5`}
+                  src={resolveThumbnailUrl(tpl, "studio")}
                   alt={`3D-Vorschau: ${tpl.title}`}
                   loading="lazy"
                   decoding="async"
@@ -77,7 +78,7 @@ export function SparePartsCreateView({
               <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>{tpl.useCase}</div>
               <div>
                 <Button variant="primary" disabled={busyId === tpl.templateId} onClick={() => startFromTemplate(tpl)}>
-                  {busyId === tpl.templateId ? "Wird angelegt …" : "Mit diesem Vorhaben starten →"}
+                  {busyId === tpl.templateId ? "Wird angelegt …" : "Vorlage anpassen →"}
                 </Button>
               </div>
             </div>
@@ -444,23 +445,23 @@ export function SparePartsParameterPanel({
         <div style={{ padding: 10, borderRadius: 10, border: "1px solid var(--fnx-border)", fontSize: 13, display: "grid", gap: 4 }}>
           <strong>Abgeleitete Funktionsmaße</strong>
           <div className="fnx-tabular" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
-            {derived.innerDiameterMm !== undefined && <span>Innen-Ø: {derived.innerDiameterMm} mm</span>}
-            {derived.plugOuterDiameterMm !== undefined && <span>Stopfen-Ø: {derived.plugOuterDiameterMm} mm</span>}
-            {derived.outerDiameterMm !== undefined && <span>Außen-Ø: {derived.outerDiameterMm} mm</span>}
-            {derived.wallThicknessMm !== undefined && <span>Wand/Seite: {derived.wallThicknessMm} mm</span>}
-            {derived.cavityDepthMm !== undefined && <span>Kavitätstiefe: {derived.cavityDepthMm} mm</span>}
-            {derived.straightFitZoneLengthMm !== undefined && <span>Gerade Passzone: {derived.straightFitZoneLengthMm} mm</span>}
-            {derived.totalHeightMm !== undefined && <span>Gesamthöhe: {derived.totalHeightMm} mm</span>}
-            {derived.holeCenterDistanceMm !== undefined && <span>Lochabstand: {derived.holeCenterDistanceMm} mm</span>}
+            {derived.innerDiameterMm !== undefined && <span>Innen-Ø: {mmText(derived.innerDiameterMm)} mm</span>}
+            {derived.plugOuterDiameterMm !== undefined && <span>Stopfen-Ø: {mmText(derived.plugOuterDiameterMm)} mm</span>}
+            {derived.outerDiameterMm !== undefined && <span>Außen-Ø: {mmText(derived.outerDiameterMm)} mm</span>}
+            {derived.wallThicknessMm !== undefined && <span>Wand/Seite: {mmText(derived.wallThicknessMm)} mm</span>}
+            {derived.cavityDepthMm !== undefined && <span>Kavitätstiefe: {mmText(derived.cavityDepthMm)} mm</span>}
+            {derived.straightFitZoneLengthMm !== undefined && <span>Gerade Passzone: {mmText(derived.straightFitZoneLengthMm)} mm</span>}
+            {derived.totalHeightMm !== undefined && <span>Gesamthöhe: {mmText(derived.totalHeightMm)} mm</span>}
+            {derived.holeCenterDistanceMm !== undefined && <span>Lochabstand: {mmText(derived.holeCenterDistanceMm)} mm</span>}
           </div>
           {derived.uncertaintyClearanceRangeMm && (
             <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>
-              Messunsicherheit-Spielbereich: {derived.uncertaintyClearanceRangeMm.minClearanceMm} … {derived.uncertaintyClearanceRangeMm.maxClearanceMm} mm ({derived.uncertaintyClearanceRangeMm.note})
+              Messunsicherheit-Spielbereich: {mmText(derived.uncertaintyClearanceRangeMm.minClearanceMm)} … {mmText(derived.uncertaintyClearanceRangeMm.maxClearanceMm)} mm ({derived.uncertaintyClearanceRangeMm.note})
             </div>
           )}
-          {derived.tessellationBudget && (
+          {advancedMode && derived.tessellationBudget && (
             <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>
-              Tessellierung ({derived.tessellationBudget.circularSegments} Segmente): Sehnenabweichung {derived.tessellationBudget.chordalErrorMm} mm · min. freie Öffnung {derived.tessellationBudget.minClearInscribedDiameterMm} mm
+              Tessellierung ({derived.tessellationBudget.circularSegments} Segmente): Sehnenabweichung {mmText(derived.tessellationBudget.chordalErrorMm, 4)} mm · min. freie Öffnung {mmText(derived.tessellationBudget.minClearInscribedDiameterMm)} mm
             </div>
           )}
         </div>
@@ -472,11 +473,14 @@ export function SparePartsParameterPanel({
 export function SparePartsFitTestPanel({
   projectId,
   params,
+  onBeforeRun,
   onRevisionApplied,
 }: {
   projectId: string;
   params: any;
-  onRevisionApplied: () => Promise<void>;
+  /** The server works with the saved version, so the one on screen has to be saved first. */
+  onBeforeRun: () => Promise<boolean>;
+  onRevisionApplied: () => Promise<unknown>;
 }) {
   const [fitTest, setFitTest] = React.useState<any>(null);
   const [profiles, setProfiles] = React.useState<any[]>([]);
@@ -502,6 +506,7 @@ export function SparePartsFitTestPanel({
     setBusy(true);
     setMsg("");
     try {
+      if (!(await onBeforeRun())) throw new Error("Bitte speichere zuerst deine Änderungen am Projekt.");
       const res = await apiRequest("/fit-tests", {
         method: "POST",
         body: JSON.stringify({
@@ -531,11 +536,12 @@ export function SparePartsFitTestPanel({
     if (!fitTest) return;
     setBusy(true);
     try {
+      if (!(await onBeforeRun())) throw new Error("Bitte speichere zuerst deine Änderungen am Projekt.");
       const applied = await apiRequest(`/fit-tests/${encodeURIComponent(fitTest.fitTestId)}/apply`, {
         method: "POST",
         body: JSON.stringify({ variantId }),
       });
-      setMsg(`Variante als neue Revision übernommen (effektives Spiel: ${applied.effectiveValueMm} mm).`);
+      setMsg(`Variante übernommen und als neue Version gespeichert (Spiel: ${mmText(applied.effectiveValueMm)} mm).`);
       await onRevisionApplied();
     } catch (e: any) {
       setMsg(e.message);
@@ -550,7 +556,7 @@ export function SparePartsFitTestPanel({
         <div>
           <h2 style={{ margin: 0, fontSize: 17 }}>Passung prüfen (versionsgebundene Passprobe)</h2>
           <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--fnx-text-muted)" }}>
-            Erzeugt kleine Passproben mit typisierten Deltas (−0,10 / 0,00 / +0,10 mm) zur aktuellen Revision — keine globale Druckerkalibrierung.
+            Erzeugt drei kleine Probestücke: 0,10 mm enger, wie eingestellt und 0,10 mm weiter. So findest du das passende Spiel für deinen Drucker.
           </p>
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>

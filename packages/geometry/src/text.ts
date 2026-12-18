@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import opentype, { type Font } from "opentype.js";
 import type { StructuredIssue } from "@funkonext/contracts";
-import { getManifoldWasm } from "./kernel.js";
+import type { ManifoldWasm } from "./kernel.js";
 
 const require = createRequire(import.meta.url);
 
@@ -82,6 +82,37 @@ export interface TextContoursResult {
   contourCount: number;
 }
 
+/** Characters of a text the bundled font has no glyph for; they would come out as empty boxes. */
+function findMissingCharacters(text: string): string[] {
+  const { font } = getBundledDefaultFont();
+  const missing = new Set<string>();
+  for (const ch of text.normalize("NFC")) {
+    if (/\s/.test(ch)) continue;
+    const glyph = font.charToGlyph(ch);
+    if (!glyph || glyph.index === 0) missing.add(ch);
+  }
+  return [...missing];
+}
+
+function missingGlyphsIssue(missing: string[], fieldPath: string): StructuredIssue {
+  const chars = missing.join(", ");
+  return {
+    code: "CORE.FONT_MISSING_GLYPHS",
+    severity: "blocker",
+    fieldPaths: [fieldPath],
+    messageKey: "errors.font.missingGlyphs",
+    messageParams: { chars },
+    suggestedAction: `Diese Zeichen gibt es in der Schrift nicht: ${chars}. Entferne sie oder schreibe den Text anders.`,
+  };
+}
+
+/** Reports characters without a glyph once per input field, however often the text is laid out. */
+export function reportMissingGlyphs(issues: StructuredIssue[], text: string, fieldPath: string): void {
+  if (issues.some((i) => i.code === "CORE.FONT_MISSING_GLYPHS" && i.fieldPaths.includes(fieldPath))) return;
+  const missing = findMissingCharacters(text);
+  if (missing.length > 0) issues.push(missingGlyphsIssue(missing, fieldPath));
+}
+
 /**
  * Converts text into closed 2D millimeter contours preserving inner holes (A, B, O, Ö, Ü, etc.)
  * using opentype.js glyph outlines. Flips Y from font screen-down coords into RH_Z_UP (+Y up).
@@ -96,26 +127,8 @@ export function buildTextContoursMm(
   const fieldPath = options.fieldPath ?? "/parameters/labelText";
   const normalized = text.normalize("NFC");
 
-  const missingSet = new Set<string>();
-  for (const ch of normalized) {
-    if (/\s/.test(ch)) continue;
-    const glyph = font.charToGlyph(ch);
-    if (!glyph || glyph.index === 0) {
-      missingSet.add(ch);
-    }
-  }
-  const missingCharacters = [...missingSet];
-  const issues: StructuredIssue[] = [];
-  if (missingCharacters.length > 0) {
-    issues.push({
-      code: "CORE.FONT_MISSING_GLYPHS",
-      severity: "blocker",
-      fieldPaths: [fieldPath],
-      messageKey: "errors.font.missingGlyphs",
-      messageParams: { chars: missingCharacters.join(", ") },
-      suggestedAction: "Entferne nicht unterstützte Sonderzeichen oder wähle eine passende Schrift.",
-    });
-  }
+  const missingCharacters = findMissingCharacters(normalized);
+  const issues: StructuredIssue[] = missingCharacters.length > 0 ? [missingGlyphsIssue(missingCharacters, fieldPath)] : [];
 
   const path = font.getPath(normalized, 0, 0, fontSizeMm);
   const rawPolys: Array<Array<[number, number]>> = [];
@@ -211,17 +224,17 @@ export function buildTextContoursMm(
   };
 }
 
-export async function extrudeTextManifold(
+export function extrudeTextManifold(
+  wasm: ManifoldWasm,
   text: string,
   fontSizeMm: number,
   depthMm: number,
   options: { curveSteps?: number; maxWidthMm?: number; fieldPath?: string } = {}
-): Promise<{ manifold: any | null; contours: TextContoursResult }> {
+): { manifold: any | null; contours: TextContoursResult } {
   const contours = buildTextContoursMm(text, fontSizeMm, options);
   if (contours.polygons.length === 0 || contours.issues.some((i) => i.severity === "blocker")) {
     return { manifold: null, contours };
   }
-  const wasm = await getManifoldWasm();
   // CrossSection.evenOdd is winding-independent and accurately preserves inner holes (A, B, O, Ö, Ü).
   let section = wasm.CrossSection.evenOdd(contours.polygons);
   if (options.maxWidthMm && contours.boundsMm.width > options.maxWidthMm) {
@@ -233,4 +246,155 @@ export async function extrudeTextManifold(
   const solid = wasm.Manifold.extrude(section, depthMm, 1, 0, [1, 1], false);
   section.delete();
   return { manifold: solid, contours };
+}
+
+/** A circular keep-out area (drill hole incl. countersink, QR field …) that fitted text must stay clear of. */
+export interface TextKeepOutCircle {
+  xMm: number;
+  yMm: number;
+  radiusMm: number;
+}
+
+export interface FittedTextLineRequest {
+  text: string;
+  /** Preferred font size; the line is never set larger than this. */
+  targetSizeMm: number;
+  /** Vertical centre of the line's slot. */
+  centerYMm: number;
+  /** Height of the slot; a wrapped line has to fit both rows inside it. */
+  slotHeightMm: number;
+}
+
+export interface FittedTextLineResult {
+  text: string;
+  rows: string[];
+  sizeMm: number;
+  /** Width the text needs at the minimum size vs. the width that is free at its height. */
+  neededWidthMm: number;
+  availableWidthMm: number;
+  fits: boolean;
+}
+
+/**
+ * Sets one or more centred text lines into a box (G2/G3): each line is shrunk until it fits the free width at its
+ * height – the box width minus every keep-out circle that reaches into that band – but never below `minSizeMm`.
+ * Below that the line is wrapped into two rows when its slot is tall enough; otherwise it is reported as not
+ * fitting (and set at the size that does fit, so the preview shows the problem without leaving the plate).
+ * Never lets text run over the box edge, a hole or a countersink.
+ */
+export function fitTextLinesInBox(input: {
+  lines: FittedTextLineRequest[];
+  centerXMm: number;
+  maxWidthMm: number;
+  minSizeMm: number;
+  keepOuts?: TextKeepOutCircle[];
+  clearanceMm?: number;
+}): { polygons: Array<Array<[number, number]>>; lines: FittedTextLineResult[] } {
+  const clearance = input.clearanceMm ?? 1.0;
+  const keepOuts = input.keepOuts ?? [];
+  const cx = input.centerXMm;
+
+  // Free half width for a horizontal band [y0, y1] centred on cx.
+  const freeHalfWidth = (y0: number, y1: number): number => {
+    let half = Math.max(0, input.maxWidthMm / 2);
+    for (const k of keepOuts) {
+      const r = k.radiusMm + clearance;
+      const dy = k.yMm < y0 ? y0 - k.yMm : k.yMm > y1 ? k.yMm - y1 : 0;
+      if (dy >= r) continue;
+      // Horizontal reach of the circle at the closest band height.
+      const reach = Math.sqrt(Math.max(0, r * r - dy * dy));
+      const dx = Math.abs(k.xMm - cx);
+      half = Math.min(half, dx - reach);
+    }
+    return Math.max(0, half);
+  };
+
+  type Placed = { polys: Array<Array<[number, number]>>; sizeMm: number; widthAtSize: number; widthPerMm: number; freeW: number };
+  // Places one row centred at (cx, y) at the largest size <= maxSize that fits its band.
+  const placeRow = (text: string, y: number, maxSize: number): Placed | null => {
+    const probe = buildTextContoursMm(text, maxSize);
+    if (!probe.polygons.length) return null;
+    const w0 = Math.max(1e-3, probe.boundsMm.width);
+    const h0 = Math.max(1e-3, probe.boundsMm.height);
+    let size = maxSize;
+    for (let iter = 0; iter < 6; iter++) {
+      const halfH = (h0 * size) / maxSize / 2;
+      const freeW = 2 * freeHalfWidth(y - halfH, y + halfH);
+      const next = Math.min(maxSize, (maxSize * freeW) / w0);
+      if (Math.abs(next - size) < 1e-3) {
+        size = next;
+        break;
+      }
+      size = next;
+    }
+    const halfH = (h0 * size) / maxSize / 2;
+    const freeW = 2 * freeHalfWidth(y - halfH, y + halfH);
+    // Glyph outlines scale linearly with the font size, so the probe is scaled instead of laid out again
+    const k = size / maxSize;
+    const polys =
+      size > 0.5 ? probe.polygons.map((poly) => poly.map(([x, yy]): [number, number] => [x * k + cx, yy * k + y])) : [];
+    return { polys, sizeMm: size, widthAtSize: (w0 * size) / maxSize, widthPerMm: w0 / maxSize, freeW };
+  };
+
+  const polygons: Array<Array<[number, number]>> = [];
+  const results: FittedTextLineResult[] = [];
+  for (const line of input.lines) {
+    const text = line.text.trim();
+    if (!text) continue;
+    const single = placeRow(text, line.centerYMm, line.targetSizeMm);
+    if (!single) continue;
+    const probeAtMin = single.widthPerMm * input.minSizeMm;
+    if (single.sizeMm >= input.minSizeMm - 1e-6) {
+      polygons.push(...single.polys);
+      results.push({ text, rows: [text], sizeMm: single.sizeMm, neededWidthMm: probeAtMin, availableWidthMm: single.freeW, fits: true });
+      continue;
+    }
+
+    // Try two rows: split at the word gap that balances both halves best.
+    const words = text.split(/\s+/);
+    let wrapped: { rows: string[]; placed: Placed[] } | null = null;
+    if (words.length > 1) {
+      let best: [string, string] | null = null;
+      let bestW = Infinity;
+      for (let i = 1; i < words.length; i++) {
+        const a = words.slice(0, i).join(" ");
+        const b = words.slice(i).join(" ");
+        const w = Math.max(buildTextContoursMm(a, 10).boundsMm.width, buildTextContoursMm(b, 10).boundsMm.width);
+        if (w < bestW) {
+          bestW = w;
+          best = [a, b];
+        }
+      }
+      if (best) {
+        const rowSize = Math.min(line.targetSizeMm, line.slotHeightMm / 2.45);
+        const step = rowSize * 1.22;
+        const top = placeRow(best[0], line.centerYMm + step / 2, rowSize);
+        const bottom = placeRow(best[1], line.centerYMm - step / 2, rowSize);
+        if (top && bottom) {
+          const size = Math.min(top.sizeMm, bottom.sizeMm);
+          if (size >= input.minSizeMm - 1e-6) {
+            // Both rows at the same size for an even look.
+            const t2 = size < top.sizeMm - 1e-3 ? placeRow(best[0], line.centerYMm + step / 2, size)! : top;
+            const b2 = size < bottom.sizeMm - 1e-3 ? placeRow(best[1], line.centerYMm - step / 2, size)! : bottom;
+            wrapped = { rows: best, placed: [t2, b2] };
+          }
+        }
+      }
+    }
+    if (wrapped) {
+      for (const pl of wrapped.placed) polygons.push(...pl.polys);
+      results.push({
+        text,
+        rows: wrapped.rows,
+        sizeMm: Math.min(...wrapped.placed.map((pl) => pl.sizeMm)),
+        neededWidthMm: probeAtMin,
+        availableWidthMm: Math.min(...wrapped.placed.map((pl) => pl.freeW)),
+        fits: true,
+      });
+      continue;
+    }
+    polygons.push(...single.polys);
+    results.push({ text, rows: [text], sizeMm: single.sizeMm, neededWidthMm: probeAtMin, availableWidthMm: single.freeW, fits: false });
+  }
+  return { polygons, lines: results };
 }

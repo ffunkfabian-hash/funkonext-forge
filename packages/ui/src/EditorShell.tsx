@@ -1,7 +1,16 @@
 import React from "react";
+import { mmText, partLabel, partRoleLabel } from "@funkonext/contracts";
 import type { ExportFormat, GeometryPart, GeometryResult, LocaleCode } from "@funkonext/contracts";
-import { Badge, Button, Card, MeasurementDiagram, SaveStatus, ValidationPanel } from "./primitives.js";
+import { Badge, Button, Card, Dialog, ExportBlockNotice, MeasurementDiagram, SaveStatus, ValidationPanel } from "./primitives.js";
 import { Viewport3D } from "./Viewport3D.js";
+
+/**
+ * Auf schmalen Bildschirmen bleibt die Vorschau ab Werk oben stehen, damit Änderungen an den Feldern darunter sichtbar sind.
+ * Bei sehr wenig Höhe (Handy quer) würde sie die Felder verdecken und scrollt deshalb mit.
+ */
+export function startsWithPinnedViewport(): boolean {
+  return typeof window !== "undefined" && Boolean(window.matchMedia?.("(max-width: 900px) and (min-height: 600px)").matches);
+}
 
 export function PartList({ parts }: { parts: GeometryPart[] }) {
   return (
@@ -23,9 +32,9 @@ export function PartList({ parts }: { parts: GeometryPart[] }) {
             }}
           >
             <div>
-              <strong>{part.partId}</strong>
+              <strong>{partLabel(part)}</strong>
               <div style={{ color: "var(--fnx-text-muted)", fontSize: 12 }}>
-                Rolle: {part.role} · {part.volumeMm3.toFixed(1)} mm³
+                {partRoleLabel(part.role)} · {part.volumeMm3 < 50 ? "unter 0,1" : mmText(part.volumeMm3 / 1000, 1)} cm³
               </div>
             </div>
             <Badge tone={part.role === "hardware_reference" ? "warn" : part.manifold ? "ok" : "error"}>
@@ -54,16 +63,15 @@ export function ExportDialog({
   const [format, setFormat] = React.useState<ExportFormat>("3mf");
   if (!open) return null;
   const labels: Record<ExportFormat, { title: string; desc: string }> = {
-    stl: { title: "STL (Millimeter)", desc: "Geschlossener Vollkörper ohne Referenzhardware." },
-    "3mf": { title: "3MF (Core Spec 1.2.3)", desc: "Millimeter, getrennte Bauteile & Materialfarben." },
-    "stl-zip": { title: "Einzel-STLs + Manifest (ZIP)", desc: "Jedes druckbare Bauteil als separate STL-Datei." },
-    "forge-project-json": { title: "Portables Projektpaket (JSON)", desc: "Revision, Abhängigkeiten & Assets zum Wiederimport." },
-    "forge-project-zip": { title: "Portables Projektpaket (ZIP)", desc: "Komprimiertes Austauschpaket." },
+    stl: { title: "STL (Millimeter)", desc: "Ein einfarbiger Körper. Funktioniert mit jedem Slicer." },
+    "3mf": { title: "3MF (empfohlen)", desc: "Alle Bauteile mit ihren Farben, in Millimetern." },
+    "stl-zip": { title: "Einzelne STL-Dateien (ZIP)", desc: "Jedes Bauteil als eigene Datei." },
+    "forge-project-json": { title: "Projektdatei zur Sicherung (JSON)", desc: "Alle Einstellungen, um das Projekt später wieder zu importieren." },
+    "forge-project-zip": { title: "Projektdatei zur Sicherung (ZIP)", desc: "Alle Einstellungen, komprimiert." },
   };
 
   return (
-    <div className="fnx-dialog-backdrop" role="dialog" aria-modal="true" aria-labelledby="fnx-export-title">
-      <div className="fnx-dialog">
+    <Dialog onClose={() => { if (!busy) onClose(); }} labelledBy="fnx-export-title">
         <h2 id="fnx-export-title" style={{ marginTop: 0 }}>Druck- oder Projektdatei exportieren</h2>
         <div style={{ display: "grid", gap: 8, marginBottom: 16 }}>
           {supportedFormats.map((fmt) => (
@@ -93,29 +101,7 @@ export function ExportDialog({
             {busy ? "Erzeuge Datei …" : "Jetzt exportieren"}
           </Button>
         </div>
-      </div>
-    </div>
-  );
-}
-
-export function TemplatePicker({
-  templates,
-  onSelect,
-}: {
-  templates: Array<{ slug: string; title: string; summary: string; previewSvg: string }>;
-  onSelect: (slug: string) => void;
-}) {
-  return (
-    <div className="fnx-grid fnx-grid-3">
-      {templates.map((t) => (
-        <Card key={t.slug}>
-          <div className="fnx-preview-box" dangerouslySetInnerHTML={{ __html: t.previewSvg }} />
-          <h3 style={{ margin: "12px 0 6px" }}>{t.title}</h3>
-          <p style={{ margin: "0 0 12px", fontSize: 14, color: "var(--fnx-text-muted)" }}>{t.summary}</p>
-          <Button variant="primary" onClick={() => onSelect(t.slug)}>Als Projekt kopieren</Button>
-        </Card>
-      ))}
-    </div>
+    </Dialog>
   );
 }
 
@@ -136,6 +122,7 @@ export function EditorShell({
   parameterSlot,
   extraActions,
   conflictNotice,
+  readOnly = false,
 }: {
   title: string;
   moduleLabel: string;
@@ -149,9 +136,14 @@ export function EditorShell({
   parameterSlot: React.ReactNode;
   extraActions?: React.ReactNode;
   conflictNotice?: React.ReactNode;
+  /** Nur ansehen (z. B. freigegebene Version eines anderen Mitglieds): kein Speichern, kein Export. */
+  readOnly?: boolean;
 }) {
-  const [viewportPinned, setViewportPinned] = React.useState(false);
-  const hasBlockers = Boolean(geometry?.issues.some((i) => i.severity === "blocker"));
+  const [viewportPinned, setViewportPinned] = React.useState(startsWithPinnedViewport);
+  const blockers = geometry?.issues.filter((i) => i.severity === "blocker") ?? [];
+  const measurements = geometry && (
+    <MeasurementDiagram title="Tatsächliche Außenmaße (druckbare Teile)" dimensionsMm={geometry.dimensionsMm} locale={locale} />
+  );
   return (
     <div>
       <div className="fnx-editor-bar">
@@ -160,29 +152,38 @@ export function EditorShell({
           <h1 style={{ margin: "2px 0 0", fontSize: "clamp(20px, 2.4vw, 28px)" }}>{title}</h1>
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-          <SaveStatus status={saveStatus} />
+          {readOnly ? <Badge tone="warn">Nur ansehen</Badge> : <SaveStatus status={saveStatus} />}
           <Button size="sm" onClick={onToggleAdvanced} aria-pressed={advancedMode}>
             {advancedMode ? "Einfache Ansicht" : "Erweiterte Ansicht"}
           </Button>
           {extraActions}
-          <Button onClick={onSaveRevision}>Revision speichern</Button>
-          <Button variant="primary" onClick={onOpenExport} disabled={!geometry || hasBlockers}>
-            Exportieren (STL / 3MF)
-          </Button>
+          {!readOnly && <Button onClick={onSaveRevision}>Speichern</Button>}
+          {!readOnly && (
+            <Button variant="primary" onClick={onOpenExport} disabled={!geometry || blockers.length > 0} aria-describedby={blockers.length > 0 ? "fnx-export-block" : undefined}>
+              Exportieren (STL / 3MF)
+            </Button>
+          )}
         </div>
       </div>
 
+      {!readOnly && <ExportBlockNotice id="fnx-export-block" issues={blockers} action="Export" />}
       {conflictNotice}
 
       <div className="fnx-editor-shell">
         <aside aria-label="Parameter" className="fnx-card" style={{ display: "grid", gap: 14 }}>
-          {parameterSlot}
+          {readOnly ? (
+            <fieldset disabled style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: "grid", gap: 14 }}>
+              {parameterSlot}
+            </fieldset>
+          ) : (
+            parameterSlot
+          )}
         </aside>
 
         <section
           aria-label="Vorschau und Maße"
           className={viewportPinned ? "is-pinned-mobile" : undefined}
-          style={{ display: "grid", gap: 12 }}
+          style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12 }}
         >
           <Viewport3D
             parts={geometry?.parts ?? []}
@@ -191,12 +192,11 @@ export function EditorShell({
             pinned={viewportPinned}
             onTogglePin={() => setViewportPinned((v) => !v)}
           />
-          {geometry && !viewportPinned && (
-            <MeasurementDiagram title="Tatsächliche Außenmaße (druckbare Teile)" dimensionsMm={geometry.dimensionsMm} locale={locale} />
-          )}
+          {!viewportPinned && measurements}
         </section>
 
         <aside aria-label="Prüfung und Bauteile" style={{ display: "grid", gap: 12 }}>
+          {viewportPinned && measurements}
           <ValidationPanel issues={geometry?.issues ?? []} />
           {geometry && <PartList parts={geometry.parts} />}
         </aside>

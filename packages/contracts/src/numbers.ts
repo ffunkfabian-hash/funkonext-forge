@@ -277,3 +277,96 @@ export function applyFitDeltaToFitDefinition(
         };
   return { updatedFit, convertedDeltaMm, baseValueMm, effectiveValueMm };
 }
+
+/**
+ * Lenient numeric read for generator parameters: accepts JSON numbers and strings with a decimal comma or point
+ * ("2,4" → 2.4). Returns null for empty, non-numeric or non-finite input so the caller can fall back to its default.
+ */
+export function readNum(raw: unknown): number | null {
+  if (raw === null || raw === undefined || typeof raw === "boolean") return null;
+  let n: number;
+  if (typeof raw === "number") {
+    n = raw;
+  } else if (typeof raw === "string") {
+    const s = raw.trim().replace(/\s+/g, "");
+    if (s === "" || (s.match(/[.,]/g) ?? []).length > 1) return null;
+    const normalized = s.replace(",", ".");
+    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(normalized)) return null;
+    n = Number(normalized);
+  } else {
+    return null;
+  }
+  return Number.isFinite(n) ? (Object.is(n, -0) ? 0 : n) : null;
+}
+
+/**
+ * Shared parameter clamp for all generators (G11): reads like `readNum`, falls back to `fallback` when the input is
+ * empty or invalid and limits the value to [min, max]. Callers that must not clamp silently compare
+ * `readNum(raw)` with the result and report the difference.
+ */
+export function clampNum(raw: unknown, fallback: number, min: number, max: number): number {
+  const n = readNum(raw);
+  if (n === null) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+/** `clampNum` for bounds objects such as `SWAP_TAG_PARAMETER_BOUNDS.widthMm`. */
+export function clampToBounds(raw: unknown, fallback: number, bounds: { min: number; max: number }): number {
+  return clampNum(raw, fallback, bounds.min, bounds.max);
+}
+
+/** Reports every bounded parameter whose text cannot be read as a number ("abc", "1.000,5"); the default is built instead. */
+export function reportUnreadableParameters(
+  raw: Record<string, unknown>,
+  params: object,
+  bounds: Record<string, { min: number; max: number }>,
+  code: StructuredIssue["code"]
+): StructuredIssue[] {
+  const issues: StructuredIssue[] = [];
+  const fmt = (n: number) => String(Number(n.toFixed(2))).replace(".", ",");
+  for (const [key, b] of Object.entries(bounds)) {
+    const text = raw[key];
+    const used = (params as Record<string, unknown>)[key];
+    if (typeof text !== "string" || text.trim() === "" || readNum(text) !== null || typeof used !== "number") continue;
+    issues.push({
+      code,
+      severity: "warning",
+      fieldPaths: [`/parameters/${key}`],
+      messageKey: `Eingabe „${text.trim().slice(0, 20)}“ ist keine lesbare Zahl; verwendet wird ${fmt(used)}.`,
+      messageParams: { field: key, used, min: b.min, max: b.max },
+      suggestedAction: `Zahl zwischen ${fmt(b.min)} und ${fmt(b.max)} eintragen, ohne Tausenderpunkt.`,
+    });
+  }
+  return issues;
+}
+
+/**
+ * Reports every bounded parameter whose entered value was limited by `clampToBounds`, so the build never deviates
+ * from the input without telling the user. Unreadable text is reported for every parameter, also those in `skip`.
+ */
+export function reportClampedParameters(
+  raw: Record<string, unknown>,
+  params: object,
+  bounds: Record<string, { min: number; max: number }>,
+  code: StructuredIssue["code"],
+  skip: string[] = []
+): StructuredIssue[] {
+  const issues = reportUnreadableParameters(raw, params, bounds, code);
+  const values = params as Record<string, unknown>;
+  for (const [key, b] of Object.entries(bounds)) {
+    if (skip.includes(key)) continue;
+    const entered = readNum(raw[key]);
+    const used = values[key];
+    const fmt = (n: number) => String(Number(n.toFixed(2))).replace(".", ",");
+    if (entered === null || typeof used !== "number" || Math.abs(entered - used) < 1e-9) continue;
+    issues.push({
+      code,
+      severity: "warning",
+      fieldPaths: [`/parameters/${key}`],
+      messageKey: `Eingabe ${fmt(entered)} liegt außerhalb ${fmt(b.min)}–${fmt(b.max)}; verwendet wird ${fmt(used)}.`,
+      messageParams: { field: key, entered, used, min: b.min, max: b.max },
+      suggestedAction: `Wert zwischen ${fmt(b.min)} und ${fmt(b.max)} eintragen.`,
+    });
+  }
+  return issues;
+}

@@ -300,7 +300,7 @@ export class PolicyService {
     // Strict ownership enforcement — admin/moderator have NO blanket access to foreign private projects (Section 13, F05, F06)
     if (ctx.ownerId && ctx.ownerId !== actor.userId) {
       if (capability === "project.read.own" && ctx.resourceId) {
-        if (this.hasValidProjectShareAccess(actor, ctx.resourceId, ctx.revisionId, ctx.shareCode, ctx.now)) {
+        if (this.listSharedRevisionIds(actor, ctx.resourceId, ctx.revisionId, ctx.shareCode, ctx.now).length > 0) {
           return { allowed: true };
         }
       }
@@ -325,19 +325,24 @@ export class PolicyService {
     }
   }
 
-  private hasValidProjectShareAccess(
+  /**
+   * Revisions of a foreign project this actor may read through valid shares: the one behind `shareCode` first,
+   * then the most recently shared. A share covers exactly its own revision, never the project's current one.
+   */
+  public listSharedRevisionIds(
     actor: AuthActor,
     projectId: string,
     revisionId?: string,
     shareCode?: string,
     now = new Date()
-  ): boolean {
-    if (!actor.userId) return false;
+  ): string[] {
+    if (!actor.userId) return [];
     const nowIso = now.toISOString();
     const rows = this.db.db
       .prepare(
         `SELECT * FROM project_shares
-         WHERE project_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)`
+         WHERE project_id = ? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)
+         ORDER BY created_at DESC, rowid DESC`
       )
       .all(projectId, nowIso) as Array<{
       id: string;
@@ -348,18 +353,24 @@ export class PolicyService {
       support_ticket_id: string | null;
     }>;
 
+    const byCode: string[] = [];
+    const byGrant: string[] = [];
     for (const share of rows) {
       if (revisionId && share.revision_id !== revisionId) continue;
+      if (shareCode && share.share_code === shareCode) {
+        byCode.push(share.revision_id);
+        continue;
+      }
       if (share.purpose === "support_access" && (actor.role === "admin" || actor.role === "moderator")) {
         // Only if actor has verified MFA and share is bound to a ticket
         if (actor.mfaEnabled && actor.mfaVerified && share.support_ticket_id) {
-          return true;
+          byGrant.push(share.revision_id);
+          continue;
         }
       }
       const allowedRecipients = JSON.parse(share.allowed_recipient_ids_json) as string[];
-      if (allowedRecipients.includes(actor.userId)) return true;
-      if (shareCode && share.share_code === shareCode) return true;
+      if (allowedRecipients.includes(actor.userId)) byGrant.push(share.revision_id);
     }
-    return false;
+    return [...new Set([...byCode, ...byGrant])];
   }
 }

@@ -4,7 +4,8 @@ import {
   buildAndVerifyQrGeometry,
   buildGeometryPart,
   extractSolidFromManifold,
-  getManifoldWasm,
+  withManifoldScope,
+  type ManifoldWasm,
   parseSafeSvgGeometry,
   shapeTextBlockToPolygons,
   validateGeometryParts,
@@ -169,6 +170,14 @@ export async function buildLabelsGeometry(
   req: GeometryRequest,
   resolveSvgAsset?: SvgAssetResolver
 ): Promise<GeometryResult> {
+  return withManifoldScope((wasm) => buildLabelsGeometrySync(req, resolveSvgAsset, wasm));
+}
+
+function buildLabelsGeometrySync(
+  req: GeometryRequest,
+  resolveSvgAsset: SvgAssetResolver | undefined,
+  wasm: ManifoldWasm
+): GeometryResult {
   const start = performance.now();
   const validation = validateLabelsParameters(req.parameters);
   const issues: StructuredIssue[] = [...validation.issues];
@@ -210,7 +219,6 @@ export async function buildLabelsGeometry(
   }
 
   const p = validation.data;
-  const wasm = await getManifoldWasm();
   const segs = req.qualityProfile === "preview" ? 32 : req.qualityProfile === "standard" ? 48 : 64;
   const curveSteps = req.qualityProfile === "preview" ? 6 : 10;
   const mats = p.materials ?? DEFAULT_LABEL_MATERIALS;
@@ -378,10 +386,16 @@ export async function buildLabelsGeometry(
   for (let i = 0; i < p.qrBlocks.length; i++) {
     const qb = p.qrBlocks[i]!;
     qrRects.push({ id: qb.id, frame: qb.frame, path: `/parameters/qrBlocks/${i}/frame` });
+    // Raised and inlaid codes show the marking colour on the base colour; engraved and cut codes read by depth/shadow
+    const qrColors =
+      p.marking.mode === "raised" || p.marking.mode === "flush_inlay"
+        ? { moduleHex: mats.markingHex, backgroundHex: mats.baseHex }
+        : undefined;
     const qrRes = buildAndVerifyQrGeometry({
       ...qb,
       nozzleMm: 0.4,
       fieldPathPrefix: `/parameters/qrBlocks/${i}`,
+      ...(qrColors ? { colors: qrColors } : {}),
     });
     issues.push(...qrRes.issues);
     qrChecks.push({
@@ -471,7 +485,7 @@ export async function buildLabelsGeometry(
         fieldPaths: ["/parameters/size", "/parameters/textBlocks"],
         messageKey: "errors.label.contentOutsideOutline",
         messageParams: { spillAreaMm2: Number(spillArea.toFixed(2)) },
-        suggestedAction: "Inhalt ragt über die Schildkontur hinaus. Position oder Außenmaße anpassen.",
+        suggestedAction: "Der Inhalt ragt über den Rand des Schilds hinaus. Vergrößere das Schild oder verkleinere den Inhalt.",
       });
     }
   }
@@ -800,7 +814,7 @@ export async function buildLabelsGeometry(
   }
 
   // 5. Final manifold & bounds verification
-  issues.push(...validateGeometryParts(parts));
+  issues.push(...validateGeometryParts(parts, {}, req));
 
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;

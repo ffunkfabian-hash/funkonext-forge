@@ -49,13 +49,10 @@ describe("Masterprompt 03 — Kleine Ersatzteile (Abnahme S01–S35)", () => {
       bootstrapToken: "spare-bootstrap-secret-2026",
       expectedBootstrapToken: "spare-bootstrap-secret-2026",
     });
-    const aL1 = platform.identity.login({ email: "admin-sp@funkonext.test", password: "AdminStrongPassword!2026" });
-    const aMfa = platform.identity.enrollMfa(boot.userId);
-    platform.identity.verifyAndActivateMfa(boot.userId, aL1.sessionId, generateTotpCode(aMfa.secret));
     const aL2 = platform.identity.login({
       email: "admin-sp@funkonext.test",
       password: "AdminStrongPassword!2026",
-      totpCode: generateTotpCode(aMfa.secret),
+      totpCode: generateTotpCode(boot.totpSecret),
     });
     adminActor = platform.identity.authenticateSession(aL2.sessionToken)!.actor;
 
@@ -473,7 +470,7 @@ describe("Masterprompt 03 — Kleine Ersatzteile (Abnahme S01–S35)", () => {
       measurementMethod: "Nachmessung",
       uncertaintyMm: 0.05,
     });
-    const pinnedRev = platform.projects.getRevisionRow(proj.revisionId);
+    const pinnedRev = platform.projects.getRevisionRow(proj.projectId, proj.revisionId);
     const rPinned = await platform.geometry.execute({
       actorUserId: aliceActor.userId,
       purpose: "export",

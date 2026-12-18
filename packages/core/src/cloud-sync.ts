@@ -1,8 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ForgeDatabase } from "./db.js";
 import { LocalPrivateObjectStore, type ObjectStore, type StorageNamespace } from "./storage.js";
+
+const LIST_PAGE_SIZE = 1000;
+const OBJECT_NAMESPACES = ["assets", "exports", "batches", "public-media"] as const;
+const RETRY_DELAYS_MS = [500, 3000];
 
 export interface SupabaseStorageConfig {
   supabaseUrl: string;
@@ -21,7 +25,8 @@ export class SupabaseBackedObjectStore implements ObjectStore {
   private readonly rootDir: string;
   private readonly baseUrl: string;
   private readonly fetchFn: typeof fetch;
-  private readonly pendingUploads = new Set<Promise<void>>();
+  /** The last operation per file. Uploading and deleting the same file must never overtake each other. */
+  private readonly pending = new Map<string, Promise<void>>();
 
   constructor(
     localDir: string,
@@ -83,9 +88,12 @@ export class SupabaseBackedObjectStore implements ObjectStore {
       method: "GET",
       headers: this.authHeaders(),
     });
-    if (res.status === 404 || res.status === 400) return null;
+    if (res.status === 404) return null;
     if (!res.ok) {
       const txt = await res.text().catch(() => "");
+      // Supabase reports a missing object as HTTP 400 with "statusCode":"404" in the body. Every other
+      // 400 is a real error and must not pass for "there is no database yet".
+      if (res.status === 400 && /"statusCode"\s*:\s*"?404"?/.test(txt)) return null;
       throw new Error(`CORE.CLOUD_DOWNLOAD_FAILED: Download von '${clean}' fehlgeschlagen (${res.status} ${txt}).`);
     }
     return new Uint8Array(await res.arrayBuffer());
@@ -93,22 +101,34 @@ export class SupabaseBackedObjectStore implements ObjectStore {
 
   public async deleteObject(objectPath: string): Promise<void> {
     const clean = objectPath.replace(/^\/+/, "");
-    await this.fetchFn(`${this.baseUrl}/storage/v1/object/${encodeURIComponent(this.cfg.bucket)}`, {
+    const res = await this.fetchFn(`${this.baseUrl}/storage/v1/object/${encodeURIComponent(this.cfg.bucket)}`, {
       method: "DELETE",
       headers: this.authHeaders("application/json"),
       body: JSON.stringify({ prefixes: [clean] }),
-    }).catch(() => {});
+    });
+    if (!res.ok) throw new Error(`CORE.CLOUD_DELETE_FAILED: '${clean}' konnte nicht gelöscht werden (HTTP ${res.status}).`);
   }
 
   public async listPrefix(prefix: string): Promise<string[]> {
-    const res = await this.fetchFn(`${this.baseUrl}/storage/v1/object/list/${encodeURIComponent(this.cfg.bucket)}`, {
-      method: "POST",
-      headers: this.authHeaders("application/json"),
-      body: JSON.stringify({ prefix, limit: 1000, offset: 0 }),
-    });
-    if (!res.ok) return [];
-    const items = (await res.json().catch(() => [])) as Array<{ name?: string; id?: string | null }>;
-    return items.filter((it) => it.name && it.id !== null).map((it) => `${prefix}/${it.name}`);
+    return (await this.listObjects(prefix)).map((o) => o.key);
+  }
+
+  private async listObjects(prefix: string): Promise<Array<{ key: string; createdAt: string }>> {
+    const keys: Array<{ key: string; createdAt: string }> = [];
+    for (let offset = 0; ; offset += LIST_PAGE_SIZE) {
+      const res = await this.fetchFn(`${this.baseUrl}/storage/v1/object/list/${encodeURIComponent(this.cfg.bucket)}`, {
+        method: "POST",
+        headers: this.authHeaders("application/json"),
+        body: JSON.stringify({ prefix, limit: LIST_PAGE_SIZE, offset, sortBy: { column: "name", order: "asc" } }),
+      });
+      if (!res.ok) {
+        const txt = await res.text().catch(() => "");
+        throw new Error(`CORE.CLOUD_LIST_FAILED: Dateiliste '${prefix}' nicht lesbar (${res.status} ${txt}).`);
+      }
+      const items = (await res.json()) as Array<{ name?: string; id?: string | null; created_at?: string }>;
+      for (const it of items) if (it.name && it.id !== null) keys.push({ key: `${prefix}/${it.name}`, createdAt: it.created_at ?? "" });
+      if (items.length < LIST_PAGE_SIZE) return keys;
+    }
   }
 
   /**
@@ -116,7 +136,7 @@ export class SupabaseBackedObjectStore implements ObjectStore {
    */
   public async hydrateAllObjects(): Promise<{ restoredCount: number }> {
     let restoredCount = 0;
-    for (const ns of ["assets", "exports", "batches", "public-media"] as const) {
+    for (const ns of OBJECT_NAMESPACES) {
       const keys = await this.listPrefix(ns);
       for (const key of keys) {
         const localPath = path.resolve(this.rootDir, key);
@@ -132,12 +152,59 @@ export class SupabaseBackedObjectStore implements ObjectStore {
     return { restoredCount };
   }
 
+  public async hasAnyObject(): Promise<boolean> {
+    for (const ns of OBJECT_NAMESPACES) {
+      if ((await this.listPrefix(ns)).length > 0) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Removes files that no record mentions any more, for example because deleting them failed while the storage was
+   * unreachable. Files younger than the daily backups stay, so that going back to one of those loses nothing. Files
+   * older than the database itself stay too: it may have been started afresh and knows nothing about them.
+   */
+  public async removeUnreferenced(
+    { keys: known, since }: { keys: ReadonlySet<string>; since: string },
+    now = new Date()
+  ): Promise<{ removed: number }> {
+    const before = new Date(now.getTime() - (BACKUP_DAYS + 1) * 24 * 3600_000).toISOString();
+    let removed = 0;
+    for (const ns of OBJECT_NAMESPACES) {
+      for (const { key, createdAt } of await this.listObjects(ns)) {
+        const created = createdAt ? new Date(createdAt).toISOString() : "";
+        if (known.has(key) || created <= since || created >= before) continue;
+        this.delete(key);
+        removed++;
+      }
+    }
+    await this.flushPending();
+    return { removed };
+  }
+
+  /** Runs after whatever is still going on with the same file, and tries again if the storage does not answer. */
+  private enqueue(key: string, label: string, work: () => Promise<void>): void {
+    const task = (this.pending.get(key) ?? Promise.resolve())
+      .then(async () => {
+        for (const delay of RETRY_DELAYS_MS) {
+          try {
+            return await work();
+          } catch {
+            await new Promise((resolve) => setTimeout(resolve, delay));
+          }
+        }
+        return work();
+      })
+      .catch((err) => console.error(`[cloud-sync] ${label} fehlgeschlagen:`, err))
+      .finally(() => {
+        if (this.pending.get(key) === task) this.pending.delete(key);
+      });
+    this.pending.set(key, task);
+  }
+
   public put(namespace: StorageNamespace, bytes: Uint8Array) {
     const res = this.local.put(namespace, bytes);
-    const task = this.uploadObject(res.storageKey, bytes)
-      .catch((err) => console.error("[cloud-sync] Blob-Upload fehlgeschlagen:", err))
-      .finally(() => this.pendingUploads.delete(task));
-    this.pendingUploads.add(task);
+    this.enqueue(res.storageKey, "Blob-Upload", () => this.uploadObject(res.storageKey, bytes));
     return res;
   }
 
@@ -147,13 +214,20 @@ export class SupabaseBackedObjectStore implements ObjectStore {
 
   public delete(storageKey: string): void {
     this.local.delete(storageKey);
-    const task = this.deleteObject(storageKey).finally(() => this.pendingUploads.delete(task));
-    this.pendingUploads.add(task);
+    this.enqueue(storageKey, "Löschen in der Cloud", () => this.deleteObject(storageKey));
   }
 
   public async flushPending(): Promise<void> {
-    await Promise.all([...this.pendingUploads]);
+    await Promise.all(this.pending.values());
   }
+}
+
+const MAX_SNAPSHOT_WAIT_MS = 15_000;
+const SNAPSHOT_RETRY_MS = 10_000;
+const BACKUP_DAYS = 7;
+
+function isSqliteFile(bytes: Uint8Array): boolean {
+  return bytes.byteLength >= 512 && new TextDecoder().decode(bytes.subarray(0, 15)) === "SQLite format 3";
 }
 
 /**
@@ -162,46 +236,115 @@ export class SupabaseBackedObjectStore implements ObjectStore {
  */
 export class SupabaseSqliteSync {
   private timer: ReturnType<typeof setTimeout> | null = null;
-  private syncing = false;
-  private dirtyAgain = false;
+  private dirtySince = 0;
+  private running: Promise<void> | null = null;
+  private next: Promise<void> | null = null;
+  private lastBackupDay = "";
+  private foundDamagedDatabase = false;
   private readonly dbRemoteKey = "db/funkonext-forge.sqlite";
+  private readonly backupPrefix = "db-history";
 
   constructor(
     private readonly dbPath: string,
     private readonly cloudStore: SupabaseBackedObjectStore
   ) {}
 
-  public async hydrateBeforeOpen(): Promise<{ restoredDb: boolean; restoredObjects: number }> {
+  /**
+   * Restores the database before it is opened. If it is missing or damaged, the newest daily backup is used.
+   * Uploaded files without any database mean that something went wrong: starting empty would overwrite the
+   * last good state, so the start is refused unless `allowFreshDatabase` says otherwise.
+   */
+  public async hydrateBeforeOpen(opts: { allowFreshDatabase?: boolean } = {}): Promise<{ restoredDb: boolean; restoredObjects: number }> {
     await this.cloudStore.ensureBucketExists();
     mkdirSync(path.dirname(path.resolve(this.dbPath)), { recursive: true });
-    let restoredDb = false;
-    const remoteDb = await this.cloudStore.downloadObject(this.dbRemoteKey);
-    if (remoteDb && remoteDb.byteLength > 0) {
+    const remoteDb = await this.loadNewestDatabase();
+    if (remoteDb) {
       writeFileSync(this.dbPath, remoteDb);
-      restoredDb = true;
+      // Leftover WAL files belong to another database file and would corrupt this one
+      for (const suffix of ["-wal", "-shm"]) rmSync(`${this.dbPath}${suffix}`, { force: true });
+    } else if (!opts.allowFreshDatabase && (this.foundDamagedDatabase || (await this.cloudStore.hasAnyObject()))) {
+      throw new Error(
+        "CORE.CLOUD_DB_MISSING: Im Cloud-Speicher liegen Daten, aber keine lesbare Datenbank. Start abgebrochen, damit nichts überschrieben wird. " +
+          "Bitte die Datenbank im Bucket wiederherstellen oder für einen bewussten Neuanfang FORGE_ALLOW_FRESH_DB=1 setzen."
+      );
     }
+    const restoredDb = remoteDb !== null;
     const { restoredCount } = await this.cloudStore.hydrateAllObjects();
     return { restoredDb, restoredObjects: restoredCount };
   }
 
-  public scheduleSnapshot(db: ForgeDatabase, delayMs = 1500): void {
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      this.pushSnapshotNow(db).catch((err) => console.error("[cloud-sync] DB-Snapshot-Upload fehlgeschlagen:", err));
-    }, delayMs);
+  private async loadNewestDatabase(): Promise<Uint8Array | null> {
+    const current = await this.cloudStore.downloadObject(this.dbRemoteKey);
+    if (current && isSqliteFile(current)) return current;
+    this.foundDamagedDatabase = current !== null;
+    const backups = (await this.cloudStore.listPrefix(this.backupPrefix)).sort().reverse();
+    for (const key of backups) {
+      const bytes = await this.cloudStore.downloadObject(key);
+      if (bytes && isSqliteFile(bytes)) {
+        console.warn(`[cloud-sync] Aktuelle Datenbank fehlt oder ist beschädigt, Sicherung '${key}' wird verwendet.`);
+        return bytes;
+      }
+    }
+    return null;
   }
 
-  public async pushSnapshotNow(db: ForgeDatabase): Promise<void> {
+  /** Waits for a quiet moment, but never longer than `MAX_SNAPSHOT_WAIT_MS` while requests keep coming in. */
+  public scheduleSnapshot(db: ForgeDatabase, delayMs = 1500): void {
+    const now = Date.now();
+    if (this.timer) clearTimeout(this.timer);
+    else this.dirtySince = now;
+    const wait = Math.max(0, Math.min(delayMs, this.dirtySince + MAX_SNAPSHOT_WAIT_MS - now));
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.pushSnapshotNow(db).catch((err) => {
+        console.error("[cloud-sync] DB-Snapshot-Upload fehlgeschlagen, neuer Versuch folgt:", err);
+        if (!this.timer) this.scheduleSnapshot(db, SNAPSHOT_RETRY_MS);
+      });
+    }, wait);
+    this.timer.unref?.();
+  }
+
+  /** Keeps one copy per day for a week, so a bad state can be rolled back and deleted data still disappears. */
+  private async keepDailyBackup(bytes: Uint8Array): Promise<void> {
+    const day = new Date().toISOString().slice(0, 10);
+    if (this.lastBackupDay === day) return;
+    await this.cloudStore.uploadObject(`${this.backupPrefix}/${day}.sqlite`, bytes, "application/x-sqlite3");
+    this.lastBackupDay = day;
+    const oldest = new Date(Date.now() - (BACKUP_DAYS - 1) * 24 * 3600_000).toISOString().slice(0, 10);
+    for (const key of await this.cloudStore.listPrefix(this.backupPrefix)) {
+      if (key < `${this.backupPrefix}/${oldest}`) await this.cloudStore.deleteObject(key);
+    }
+  }
+
+  /**
+   * Resolves once a snapshot with everything written so far has arrived. While one is being uploaded, all further
+   * callers share the one that follows it.
+   */
+  public pushSnapshotNow(db: ForgeDatabase): Promise<void> {
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    if (this.syncing) {
-      this.dirtyAgain = true;
-      return;
-    }
-    this.syncing = true;
+    if (this.next) return this.next;
+    if (!this.running) return this.startSnapshot(db);
+    this.next = this.running
+      .catch(() => {})
+      .then(() => {
+        this.next = null;
+        return this.startSnapshot(db);
+      });
+    return this.next;
+  }
+
+  private startSnapshot(db: ForgeDatabase): Promise<void> {
+    const run = this.writeSnapshot(db).finally(() => {
+      this.running = null;
+    });
+    this.running = run;
+    return run;
+  }
+
+  private async writeSnapshot(db: ForgeDatabase): Promise<void> {
     const tmpSnap = `${path.resolve(this.dbPath)}.snap.sqlite`;
     try {
       if (existsSync(tmpSnap)) unlinkSync(tmpSnap);
@@ -209,25 +352,11 @@ export class SupabaseSqliteSync {
       db.db.exec(`VACUUM INTO '${tmpSnap.replace(/'/g, "''")}'`);
       const bytes = new Uint8Array(readFileSync(tmpSnap));
       await this.cloudStore.uploadObject(this.dbRemoteKey, bytes, "application/x-sqlite3");
+      await this.keepDailyBackup(bytes).catch((err) => console.error("[cloud-sync] Tagessicherung fehlgeschlagen:", err));
       await this.cloudStore.flushPending();
-    } catch (err) {
-      // Fallback copy if VACUUM INTO unavailable
-      if (existsSync(this.dbPath)) {
-        copyFileSync(this.dbPath, tmpSnap);
-        const bytes = new Uint8Array(readFileSync(tmpSnap));
-        await this.cloudStore.uploadObject(this.dbRemoteKey, bytes, "application/x-sqlite3");
-        await this.cloudStore.flushPending();
-      } else {
-        throw err;
-      }
     } finally {
       if (existsSync(tmpSnap)) {
         try { unlinkSync(tmpSnap); } catch {}
-      }
-      this.syncing = false;
-      if (this.dirtyAgain) {
-        this.dirtyAgain = false;
-        await this.pushSnapshotNow(db);
       }
     }
   }
@@ -299,6 +428,20 @@ export interface CloudinaryConfig {
   apiSecret: string;
   endpointOverride?: string;
   fetchImpl?: typeof fetch;
+}
+
+/** Deletes an image uploaded through `uploadExternalImage` from Cloudinary. Other URLs are left alone. */
+export async function deleteCloudinaryImage(url: string, cfg: CloudinaryConfig): Promise<void> {
+  const prefix = `https://res.cloudinary.com/${cfg.cloudName}/image/upload/`;
+  const publicId = url.startsWith(prefix) ? /^(?:v\d+\/)?(funkonext-forge\/.+)\.[a-z]+$/.exec(url.slice(prefix.length))?.[1] : undefined;
+  if (!publicId) return;
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const signature = createHash("sha1").update(`public_id=${publicId}&timestamp=${timestamp}${cfg.apiSecret}`, "utf8").digest("hex");
+  const res = await (cfg.fetchImpl ?? fetch)(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/image/destroy`, {
+    method: "POST",
+    body: new URLSearchParams({ public_id: publicId, timestamp, api_key: cfg.apiKey, signature }),
+  });
+  if (!res.ok) throw new Error(`CORE.MEDIA_DELETE_FAILED: Cloudinary antwortete mit HTTP ${res.status}.`);
 }
 
 /**

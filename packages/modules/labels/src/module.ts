@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ModuleManifest, ModuleRelease } from "@funkonext/contracts";
-import { CORE_CONTRACT_VERSION } from "@funkonext/contracts";
+import { CORE_CONTRACT_VERSION, mmText } from "@funkonext/contracts";
+import { REFRESH_BUILTIN_CATALOG_ENTRY_SQL } from "@funkonext/core";
 import type { AuthActor, ForgePlatform, RegisteredModuleImplementation } from "@funkonext/core";
 import { GEOMETRY_ENGINE_VERSION } from "@funkonext/geometry";
 import { buildLabelsGeometry, type SvgAssetResolver } from "./geometry.js";
@@ -9,7 +10,7 @@ import { CURATED_LABEL_TEMPLATES } from "./templates.js";
 import type { LabelParameters } from "./types.js";
 
 export const LABELS_MODULE_ID = "labels" as const;
-export const LABELS_MODULE_VERSION = "1.0.0" as const;
+export const LABELS_MODULE_VERSION = "1.1.0" as const;
 
 export const LABELS_MANIFEST: ModuleManifest = {
   moduleId: LABELS_MODULE_ID,
@@ -27,12 +28,12 @@ export const LABELS_MANIFEST: ModuleManifest = {
 };
 
 export const LABELS_RELEASE: ModuleRelease = {
-  releaseId: "labels-1.0.0-r1",
+  releaseId: "labels-1.1.0-r1",
   moduleId: LABELS_MODULE_ID,
   moduleVersion: LABELS_MODULE_VERSION,
   coreContractVersion: CORE_CONTRACT_VERSION,
   schemaVersion: "1.0.0",
-  buildHash: createHash("sha256").update("funkonext-labels-1.0.0-manifold4-opentype1-qr1.5.4").digest("hex"),
+  buildHash: createHash("sha256").update("funkonext-labels-1.1.0-manifold4-opentype1-qr1.5.4").digest("hex"),
   engineVersion: GEOMETRY_ENGINE_VERSION,
   libraryVersions: {
     "manifold-3d": "4.0.0",
@@ -47,7 +48,7 @@ export const LABELS_RELEASE: ModuleRelease = {
     export: { circularSegments: 64, curveToleranceMm: 0.05 },
   },
   enabled: true,
-  publishedAt: "2026-01-01T00:00:00.000Z",
+  publishedAt: "2026-12-17T00:00:00.000Z",
 };
 
 /**
@@ -104,6 +105,7 @@ export function createLabelsModuleImplementation(platform: ForgePlatform): Regis
   return {
     manifest: LABELS_MANIFEST,
     release: LABELS_RELEASE,
+    supersedes: ["1.0.0"],
     defaultParameters: DEFAULT_LABELS_PARAMETERS as unknown as Record<string, unknown>,
     validateParameters(parameters) {
       return validateLabelsParameters(parameters).issues;
@@ -116,7 +118,7 @@ export function createLabelsModuleImplementation(platform: ForgePlatform): Regis
 }
 
 /**
- * Registers labels@1.0.0 once in the central ModuleRegistry and seeds the 7 curated starter templates
+ * Registers labels@1.1.0 once in the central ModuleRegistry and seeds the 7 curated starter templates
  * into the public catalog with strictly guest-safe metadata (no parameters or meshes exposed to guests — Abnahme #21).
  */
 export function registerLabelsModule(platform: ForgePlatform): void {
@@ -125,16 +127,12 @@ export function registerLabelsModule(platform: ForgePlatform): void {
   const now = new Date().toISOString();
   for (let i = 0; i < CURATED_LABEL_TEMPLATES.length; i++) {
     const tpl = CURATED_LABEL_TEMPLATES[i]!;
-    const existing = platform.db.db
-      .prepare("SELECT slug FROM public_catalog_entries WHERE slug = ?")
-      .get(tpl.slug) as { slug: string } | undefined;
-    if (existing) continue;
-
-    const dims = `${tpl.parameters.size.widthMm} × ${tpl.parameters.size.heightMm} × ${tpl.parameters.size.thicknessMm} mm`;
+    const dims = `${mmText(tpl.parameters.size.widthMm)} × ${mmText(tpl.parameters.size.heightMm)} × ${mmText(tpl.parameters.size.thicknessMm)} mm`;
     platform.db.db
       .prepare(
         `INSERT INTO public_catalog_entries (slug, template_id, template_revision_id, module_id, module_version, title, summary, use_case, category, approximate_dimensions_mm, preview_svg, recipe_snapshot_json, license, status, sort_order, published_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?, ?, ?)
+         ${REFRESH_BUILTIN_CATALOG_ENTRY_SQL}`
       )
       .run(
         tpl.slug,

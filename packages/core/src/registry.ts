@@ -15,6 +15,8 @@ import type { ForgeDatabase } from "./db.js";
 export interface RegisteredModuleImplementation {
   manifest: ModuleManifest;
   release: ModuleRelease;
+  /** Earlier versions whose projects this generator opens. Their parameters still fit; details of the shape may differ. */
+  supersedes?: readonly string[];
   defaultParameters: Record<string, unknown>;
   validateParameters(parameters: Record<string, unknown>): StructuredIssue[];
   buildGeometry(request: GeometryRequest): Promise<GeometryResult>;
@@ -52,6 +54,8 @@ export class ModuleRegistry {
     }
 
     if (!existingRow) {
+      // A module an administrator switched off stays off after the update
+      const switchedOff = (impl.supersedes ?? []).some((version) => this.storedEnabled(impl.manifest.moduleId, version) === false);
       this.db.db
         .prepare(
           `INSERT INTO module_releases (release_id, module_id, module_version, core_contract_version, schema_version, build_hash, engine_version, library_versions_json, quality_profiles_json, manifest_json, enabled, published_at)
@@ -68,7 +72,7 @@ export class ModuleRegistry {
           JSON.stringify(impl.release.libraryVersions),
           JSON.stringify(impl.release.qualityProfiles),
           JSON.stringify(impl.manifest),
-          impl.release.enabled ? 1 : 0,
+          impl.release.enabled && !switchedOff ? 1 : 0,
           impl.release.publishedAt
         );
     }
@@ -78,7 +82,7 @@ export class ModuleRegistry {
 
   public get(moduleId: string, moduleVersion?: string): RegisteredModuleImplementation | undefined {
     if (moduleVersion) {
-      return this.modules.get(`${moduleId}@${moduleVersion}`);
+      return this.modules.get(`${moduleId}@${this.effectiveVersion(moduleId, moduleVersion)}`);
     }
     // Latest enabled release for moduleId
     for (const impl of this.modules.values()) {
@@ -89,24 +93,42 @@ export class ModuleRegistry {
     return undefined;
   }
 
-  public isReleaseEnabled(moduleId: string, moduleVersion: string): boolean {
+  /** The version that runs for a stored one: itself, or the installed release that supersedes it. */
+  private effectiveVersion(moduleId: string, moduleVersion: string): string {
+    if (this.modules.has(`${moduleId}@${moduleVersion}`)) return moduleVersion;
+    for (const impl of this.modules.values()) {
+      if (impl.manifest.moduleId === moduleId && impl.supersedes?.includes(moduleVersion)) return impl.manifest.moduleVersion;
+    }
+    return moduleVersion;
+  }
+
+  private storedEnabled(moduleId: string, moduleVersion: string): boolean | undefined {
     const row = this.db.db
       .prepare("SELECT enabled FROM module_releases WHERE module_id = ? AND module_version = ?")
       .get(moduleId, moduleVersion) as { enabled: number } | undefined;
-    return Boolean(row?.enabled);
+    return row && Boolean(row.enabled);
+  }
+
+  public isReleaseEnabled(moduleId: string, moduleVersion: string): boolean {
+    return this.storedEnabled(moduleId, this.effectiveVersion(moduleId, moduleVersion)) ?? false;
   }
 
   public setReleaseEnabled(moduleId: string, moduleVersion: string, enabled: boolean): void {
     this.db.db
       .prepare("UPDATE module_releases SET enabled = ? WHERE module_id = ? AND module_version = ?")
-      .run(enabled ? 1 : 0, moduleId, moduleVersion);
+      .run(enabled ? 1 : 0, moduleId, this.effectiveVersion(moduleId, moduleVersion));
   }
 
+  /** Every release except those an installed one supersedes: switching these on or off would have no effect. */
   public listAllReleases(): Array<ModuleRelease & { manifest: ModuleManifest; runtimeAvailable: boolean }> {
     const rows = this.db.db
       .prepare("SELECT * FROM module_releases ORDER BY module_id, published_at DESC")
       .all() as Array<Record<string, unknown>>;
-    return rows.map((row) => ({
+    const current = rows.filter((row) => {
+      const version = String(row.module_version);
+      return this.effectiveVersion(String(row.module_id), version) === version;
+    });
+    return current.map((row) => ({
       releaseId: String(row.release_id),
       moduleId: String(row.module_id),
       moduleVersion: String(row.module_version),

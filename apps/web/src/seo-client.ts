@@ -1,3 +1,4 @@
+import { resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import type { LocaleCode } from "@funkonext/contracts";
 
 /**
@@ -47,7 +48,7 @@ export function applyClientSeo(opts: ClientSeoUpdate): void {
     ? opts.ogImagePath.startsWith("http")
       ? opts.ogImagePath
       : `${origin}${opts.ogImagePath}`
-    : `${origin}/api/v1/public/collections/hinge-box-klassisch/thumbnail.png?v=v5&size=lg`;
+    : `${origin}${resolveThumbnailUrl({ slug: "hinge-box-klassisch" }, "collection", "lg")}`;
 
   document.documentElement.lang = opts.locale;
   document.title = opts.title;

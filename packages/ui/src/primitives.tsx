@@ -1,6 +1,17 @@
 import React from "react";
+import { createPortal } from "react-dom";
 import type { LocaleCode, StructuredIssue } from "@funkonext/contracts";
-import { formatLocalizedNumber, parseLocalizedLengthMm } from "@funkonext/contracts";
+import { formatLocalizedNumber, issueUserText } from "@funkonext/contracts";
+import {
+  clampNumber,
+  describeNumberRange,
+  evaluateNumberInput,
+  formatNumberInput,
+  describeNumberCorrection,
+  resolveNumberBlur,
+} from "./helpers.js";
+
+export * from "./helpers.js";
 
 export function Button({
   variant = "default",
@@ -96,9 +107,7 @@ export function ParameterField({
 export function DimensionInput({
   id,
   label,
-  fieldPath,
   valueMm,
-  locale,
   min,
   max,
   step = 0.5,
@@ -114,41 +123,241 @@ export function DimensionInput({
   step?: number;
   onChangeMm: (nextMm: number) => void;
 }) {
-  const [text, setText] = React.useState(() => formatLocalizedNumber(valueMm, locale));
-  const [error, setError] = React.useState<string | undefined>();
+  return (
+    <ParameterField id={id} label={label}>
+      <NumberField id={id} value={valueMm} min={min} max={max} step={step} unit="mm" onValue={onChangeMm} showStep />
+    </ParameterField>
+  );
+}
 
+/**
+ * Gemeinsames Zahlenfeld: hält den Text beim Tippen (Komma und Punkt), übernimmt leere oder ungültige Eingaben nicht
+ * (nie 0 / Minimum), übernimmt gültige Werte im Bereich sofort und begrenzt erst beim Verlassen des Felds.
+ * Zeigt Grenzen und Einheit.
+ */
+export function NumberField({
+  id,
+  value,
+  onValue,
+  min,
+  max,
+  step,
+  unit,
+  className = "",
+  showRange = true,
+  showStep = false,
+  integer = false,
+  disabled,
+  ariaLabel,
+}: {
+  id?: string;
+  value: number;
+  onValue: (next: number) => void;
+  min?: number;
+  max?: number;
+  step?: number;
+  unit?: string;
+  className?: string;
+  showRange?: boolean;
+  showStep?: boolean;
+  /** Nur ganze Zahlen weitergeben; der getippte Text wird erst beim Verlassen des Felds angeglichen. */
+  integer?: boolean;
+  disabled?: boolean;
+  ariaLabel?: string;
+}) {
+  const [text, setText] = React.useState(() => formatNumberInput(value));
+  const [correction, setCorrection] = React.useState<string | null>(null);
+  const lastEmitted = React.useRef<number>(value);
+  const textRef = React.useRef(text);
+  textRef.current = text;
+
+  // Von außen geänderter Wert (z. B. Zurücksetzen, Vorlagenwechsel) überschreibt den Text; eigene Eingaben nicht.
   React.useEffect(() => {
-    setText(formatLocalizedNumber(valueMm, locale));
-    setError(undefined);
-  }, [valueMm, locale]);
+    if (lastEmitted.current === value) return;
+    lastEmitted.current = value;
+    setText(formatNumberInput(value));
+    setCorrection(null);
+  }, [value]);
 
-  const commit = (raw: string) => {
-    setText(raw);
-    const parsed = parseLocalizedLengthMm(raw, fieldPath, { required: true, min, max });
-    if (parsed.ok && parsed.value !== null) {
-      setError(undefined);
-      onChangeMm(parsed.value);
-    } else {
-      setError(parsed.issue?.suggestedAction || parsed.issue?.code || "Ungültiges Maß");
-    }
+  const state = evaluateNumberInput(text, min, max);
+  const invalid = state.kind !== "ok";
+  const range = showRange ? describeNumberRange(min, max, unit) : null;
+  const stepText = showStep && step !== undefined ? ` (Schritt ${formatNumberInput(step)}${unit ? ` ${unit}` : ""})` : "";
+  const hintId = id ? `${id}-range` : undefined;
+
+  const emit = (entered: number) => {
+    const n = integer ? Math.round(entered) : entered;
+    lastEmitted.current = n;
+    onValue(n);
+  };
+
+  const nudge = (dir: 1 | -1) => {
+    const base = state.kind === "ok" ? state.value : value;
+    const inc = step && step > 0 ? step : 1;
+    const next = clampNumber(Number((base + dir * inc).toFixed(6)), min, max);
+    setText(formatNumberInput(next));
+    setCorrection(null);
+    emit(next);
   };
 
   return (
-    <ParameterField id={id} label={label} hint={`Bereich: ${formatLocalizedNumber(min, locale)}–${formatLocalizedNumber(max, locale)} mm (Schritt ${formatLocalizedNumber(step, locale)} mm)`} error={error}>
+    <div className="fnx-numfield">
       <div className="fnx-input-row">
         <input
           id={id}
           type="text"
           inputMode="decimal"
-          className="fnx-input fnx-tabular"
+          autoComplete="off"
+          className={`fnx-input fnx-tabular ${className}`.trim()}
           value={text}
-          aria-invalid={Boolean(error)}
-          onChange={(e) => commit(e.target.value)}
+          disabled={disabled}
+          aria-label={ariaLabel}
+          aria-invalid={invalid}
+          aria-describedby={hintId}
+          onChange={(e) => {
+            const raw = e.target.value;
+            setText(raw);
+            setCorrection(null);
+            const st = evaluateNumberInput(raw, min, max);
+            if (st.kind === "ok") emit(st.value);
+          }}
+          onBlur={() => {
+            const res = resolveNumberBlur(textRef.current, value, min, max);
+            const note = describeNumberCorrection(textRef.current, value, min, max, unit);
+            if (note) setCorrection(note);
+            setText(integer ? formatNumberInput(Math.round(res.value)) : res.text);
+            if (res.changed) emit(res.value);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowUp") {
+              e.preventDefault();
+              nudge(1);
+            } else if (e.key === "ArrowDown") {
+              e.preventDefault();
+              nudge(-1);
+            }
+          }}
         />
-        <span className="fnx-unit-badge" aria-hidden="true">mm</span>
+        {unit && (
+          <span className="fnx-unit-badge" aria-hidden="true">
+            {unit}
+          </span>
+        )}
       </div>
-    </ParameterField>
+      {range && (
+        <small id={hintId} className={`fnx-numfield-range${invalid ? " is-invalid" : ""}`}>
+          Bereich: {range}
+          {stepText}
+        </small>
+      )}
+      {correction && (
+        <small role="status" className="fnx-numfield-note">
+          {correction}
+        </small>
+      )}
+    </div>
   );
+}
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+
+const dialogStack: symbol[] = [];
+
+/**
+ * Gemeinsamer Dialog: role="dialog", aria-modal, aria-labelledby, Anfangsfokus, Fokusfalle (Tab/Umschalt+Tab),
+ * Escape schließt, Fokus kehrt zum auslösenden Element zurück. Das Hintergrund-Overlay schließt per Klick.
+ * Nur rendern, solange der Dialog offen ist.
+ */
+export function Dialog({
+  onClose,
+  labelledBy,
+  className = "",
+  children,
+  dismissOnBackdrop = true,
+}: {
+  onClose: () => void;
+  labelledBy: string;
+  className?: string;
+  children: React.ReactNode;
+  dismissOnBackdrop?: boolean;
+}) {
+  const panelRef = React.useRef<HTMLDivElement | null>(null);
+  const onCloseRef = React.useRef(onClose);
+  onCloseRef.current = onClose;
+
+  React.useEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const token = Symbol("dialog");
+    dialogStack.push(token);
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+    const focusables = () =>
+      Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+        (el) => !el.hasAttribute("inert") && el.getClientRects().length > 0
+      );
+    const preferred = panel.querySelector<HTMLElement>("[data-autofocus]");
+    (preferred ?? focusables()[0] ?? panel).focus({ preventScroll: true });
+
+    const onKey = (e: KeyboardEvent) => {
+      if (dialogStack[dialogStack.length - 1] !== token) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const items = focusables();
+      if (items.length === 0) {
+        e.preventDefault();
+        panel.focus();
+        return;
+      }
+      const first = items[0]!;
+      const last = items[items.length - 1]!;
+      const active = document.activeElement;
+      if (!panel.contains(active)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      } else if (e.shiftKey && (active === first || active === panel)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      const at = dialogStack.indexOf(token);
+      if (at >= 0) dialogStack.splice(at, 1);
+      if (previous && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, []);
+
+  const node = (
+    <div
+      className="fnx-dialog-backdrop"
+      onMouseDown={(e) => {
+        if (dismissOnBackdrop && e.target === e.currentTarget) onCloseRef.current();
+      }}
+    >
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={labelledBy}
+        tabIndex={-1}
+        className={`fnx-dialog ${className}`.trim()}
+      >
+        {children}
+      </div>
+    </div>
+  );
+  return typeof document === "undefined" ? node : createPortal(node, document.body);
 }
 
 export function MeasurementDiagram({
@@ -181,11 +390,23 @@ export function MeasurementDiagram({
   );
 }
 
+/** Nennt direkt unter der Leiste den Grund, warum Download oder Export gesperrt ist. */
+export function ExportBlockNotice({ id, issues, action = "Download" }: { id: string; issues: StructuredIssue[]; action?: string }) {
+  const texts = [...new Set(issues.map((issue) => issueUserText(issue)))];
+  if (texts.length === 0) return null;
+  return (
+    <div id={id} role="status" className="fnx-block-notice">
+      <strong>{action} noch nicht möglich</strong>
+      {texts.length === 1 ? <span>{texts[0]}</span> : <ul>{texts.map((text) => <li key={text}>{text}</li>)}</ul>}
+    </div>
+  );
+}
+
 export function ValidationPanel({ issues }: { issues: StructuredIssue[] }) {
   if (issues.length === 0) {
     return (
       <div className="fnx-card" style={{ padding: 14 }}>
-        <Badge tone="ok">Geometrie &amp; Schema geprüft · keine Probleme</Badge>
+        <Badge tone="ok">Modell geprüft · keine Probleme</Badge>
       </div>
     );
   }
@@ -195,10 +416,10 @@ export function ValidationPanel({ issues }: { issues: StructuredIssue[] }) {
       {issues.map((issue, idx) => (
         <div key={`${issue.code}-${idx}`} style={{ borderLeft: "3px solid var(--fnx-error)", paddingLeft: 10, fontSize: 13 }}>
           <Badge tone={issue.severity === "blocker" ? "error" : issue.severity === "warning" ? "warn" : "neutral"}>
-            {issue.code}
+            {issue.severity === "blocker" ? "Muss behoben werden" : issue.severity === "warning" ? "Hinweis" : "Information"}
           </Badge>
-          <div style={{ marginTop: 4 }}>{issue.suggestedAction || issue.messageKey}</div>
-          <small style={{ color: "var(--fnx-text-muted)" }}>Feld: {issue.fieldPaths.join(", ")}</small>
+          <div style={{ marginTop: 4 }}>{issueUserText(issue)}</div>
+          <small style={{ color: "var(--fnx-text-muted)", fontSize: 11 }}>Code für den Support: {issue.code}</small>
         </div>
       ))}
     </div>
@@ -210,7 +431,8 @@ export function DataTable<T>({
   rows,
   emptyText = "Keine Einträge vorhanden.",
 }: {
-  columns: Array<{ key: string; header: string; render: (row: T) => React.ReactNode }>;
+  /** `wideOnly`: Nebensache, die auf dem Handy entfällt, damit die Knöpfe ohne Schieben erreichbar sind. */
+  columns: Array<{ key: string; header: string; wideOnly?: boolean; render: (row: T) => React.ReactNode }>;
   rows: T[];
   emptyText?: string;
 }) {
@@ -227,7 +449,7 @@ export function DataTable<T>({
         <thead>
           <tr>
             {columns.map((c) => (
-              <th key={c.key} scope="col">{c.header}</th>
+              <th key={c.key} scope="col" className={c.wideOnly ? "fnx-col-wide" : undefined}>{c.header}</th>
             ))}
           </tr>
         </thead>
@@ -235,7 +457,7 @@ export function DataTable<T>({
           {rows.map((row, idx) => (
             <tr key={idx}>
               {columns.map((c) => (
-                <td key={c.key}>{c.render(row)}</td>
+                <td key={c.key} className={c.wideOnly ? "fnx-col-wide" : undefined}>{c.render(row)}</td>
               ))}
             </tr>
           ))}

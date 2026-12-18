@@ -2,11 +2,14 @@ import type { StructuredIssue } from "@funkonext/contracts";
 import {
   makeCollisionFreeFilename,
   neutralizeSpreadsheetFormulaCell,
-  parseCsvTable,
+  assertBatchSize,
+  evaluateContentSafety,
+  extractUserTextFromParameters,
+  parseBatchCsv,
   type AuthActor,
   type ForgePlatform,
 } from "@funkonext/core";
-import { DIN_PICTOGRAM_SPECS, type DinSignKind } from "./din-pictograms.js";
+import { DIN_PICTOGRAM_SPECS, findDinPictogram, type DinSignKind } from "./din-pictograms.js";
 import { normalizeDinSignParams, validateDinSignParameters } from "./din-signs.js";
 import { normalizeOrganizerParams, validateOrganizerParameters } from "./organizer-systems.js";
 
@@ -110,7 +113,7 @@ export function previewGenericCsvBatch(input: {
   format?: "stl" | "3mf";
   mapping?: Record<string, string>;
 }): GenericCsvPreviewResult {
-  const parsed = parseCsvTable(input.csvText);
+  const parsed = parseBatchCsv(input.csvText);
   const ext = input.format === "3mf" ? "3mf" : "stl";
   const detectedMapping =
     input.mapping && Object.keys(input.mapping).length > 0
@@ -176,9 +179,7 @@ export function previewGenericCsvBatch(input: {
         } else if (target === "subText") {
           nextParams.subText = cell.slice(0, 36);
         } else if (target === "pictogram" && cell) {
-          const found = DIN_PICTOGRAM_SPECS.find(
-            (s) => s.id.toLowerCase() === cell.toLowerCase() || s.code.toLowerCase() === cell.toLowerCase()
-          );
+          const found = findDinPictogram(cell);
           if (!found) {
             issues.push({
               code: "SIGN.CSV_UNKNOWN_PICTOGRAM",
@@ -188,10 +189,32 @@ export function previewGenericCsvBatch(input: {
             });
           } else {
             nextParams.pictogram = found.id;
+            const formerOwner = DIN_PICTOGRAM_SPECS.find(
+              (s) => s.id !== found.id && s.legacyCodes?.some((code) => code.toLowerCase() === cell.toLowerCase())
+            );
+            if (formerOwner) {
+              issues.push({
+                code: "SIGN.CSV_CODE_REASSIGNED",
+                severity: "warning",
+                fieldPaths: ["/parameters/pictogram"],
+                messageKey: `Code ${cell.toUpperCase()} bedeutet nach ISO 7010 „${found.label}“. Frühere Versionen druckten damit „${formerOwner.label}“: bitte die Richtung prüfen.`,
+                messageParams: { code: cell.toUpperCase(), now: found.id, before: formerOwner.id },
+                suggestedAction: `Für das frühere Zeichen „${formerOwner.id}“ in die Spalte schreiben.`,
+              });
+            }
             nextParams.signKind = found.group;
             const mat = { ...(DIN_COLOR_DEFAULTS[found.group] || DIN_COLOR_DEFAULTS.warning) };
             if (found.rescueColorHex) mat.plateHex = found.rescueColorHex;
             nextParams.materials = mat;
+            // Portrait DIN combi-signs have aspect ~1:1.32; cap inherited landscape width when no width column is mapped
+            const hasExplicitWidthCol = Object.values(detectedMapping).includes("widthMm");
+            if (
+              !hasExplicitWidthCol &&
+              (found.group === "warning" || found.group === "prohibition" || found.group === "mandatory") &&
+              Number(nextParams.widthMm ?? 92) > 112
+            ) {
+              nextParams.widthMm = 100;
+            }
           }
         } else if (target === "wifiSsid" && cell) {
           nextParams.wifiQrEnabled = true;
@@ -234,6 +257,8 @@ export function previewGenericCsvBatch(input: {
       issues.push(...validateDinSignParameters(normalized as unknown as Record<string, unknown>));
       if (!labelPreview) labelPreview = normalized.captionText || normalized.pictogram;
     }
+
+    issues.push(...evaluateContentSafety(extractUserTextFromParameters(nextParams)).issues);
 
     const filename = makeCollisionFreeFilename(labelHint, ext, usedNames);
     const hasBlocker = issues.some((i) => i.severity === "blocker");
@@ -295,8 +320,8 @@ export async function runGenericCsvBatch(
   }
 ) {
   const proj = platform.projects.getProject(actor, input.projectId);
-  const baseRevId = input.baseRevisionId || proj.currentRevisionId;
-  const rev = platform.projects.getRevisionRow(baseRevId);
+  const rev = platform.projects.getAccessibleRevision(proj, input.baseRevisionId);
+  const baseRevId = rev.revisionId;
   if (rev.moduleId !== "organizer-systems" && rev.moduleId !== "din-signs") {
     const err = new Error("CORE.BATCH_MODULE_UNSUPPORTED");
     (err as Error & { statusCode?: number }).statusCode = 400;
@@ -312,6 +337,7 @@ export async function runGenericCsvBatch(
   });
 
   const validRows = preview.rows.filter((r) => r.status === "valid");
+  assertBatchSize(validRows.reduce((sum, row) => sum + row.quantity, 0));
   const variants: Array<{ itemId: string; filename: string; parameterOverrides: Record<string, unknown> }> = [];
   for (const row of validRows) {
     for (let copy = 1; copy <= row.quantity; copy++) {

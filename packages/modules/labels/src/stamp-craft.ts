@@ -11,11 +11,22 @@ import type {
   StructuredIssue,
 } from "@funkonext/contracts";
 import {
+  normalizeHex,
   CORE_CONTRACT_VERSION,
   RISK_CLASS_NOTICES,
+  STAMP_CRAFT_KIND_PARAMETER_BOUNDS,
+  STAMP_CRAFT_PARAMETER_BOUNDS,
+  clampToBounds,
   computeInputDigest,
+  DEFAULT_PRINTER_PROFILE_ID,
+  resolvePrinterProfileId,
   evaluatePrintabilityG2,
+  mmText,
+  readNum,
+  reportClampedParameters,
+  reportUnreadableParameters,
 } from "@funkonext/contracts";
+import { REFRESH_BUILTIN_CATALOG_ENTRY_SQL } from "@funkonext/core";
 import type { ForgePlatform, RegisteredModuleImplementation } from "@funkonext/core";
 import {
   GEOMETRY_ENGINE_VERSION,
@@ -25,16 +36,18 @@ import {
   buildPlotterDxfMm,
   buildPlotterSvgMm,
   buildTextContoursMm,
+  reportMissingGlyphs,
   extractSolidFromManifold,
+  withManifoldScope,
+  type ManifoldWasm,
   getCuratedVectorIcon,
-  getManifoldWasm,
   scaleIconPolygonsMm,
   scaleSafeSvgPolygonsMm,
   validateGeometryParts,
 } from "@funkonext/geometry";
 
 export const STAMP_CRAFT_MODULE_ID = "stamp-craft" as const;
-export const STAMP_CRAFT_MODULE_VERSION = "1.0.0" as const;
+export const STAMP_CRAFT_MODULE_VERSION = "1.1.0" as const;
 
 export type CraftKind =
   | "makers_mark"
@@ -103,12 +116,12 @@ export interface CuratedCraftTemplate {
 
 const BASE_PARAMS: StampCraftParameters = {
   craftKind: "makers_mark",
-  printerProfileId: "bambu-a1-mini",
+  printerProfileId: DEFAULT_PRINTER_PROFILE_ID,
   materialId: "PLA",
   shape: "circle",
   diameterOrWidthMm: 42,
   lengthOrHeightMm: 42,
-  depthOrThicknessMm: 4.5,
+  depthOrThicknessMm: 6.2,
   reliefDepthMm: 2.0,
   clearanceMm: 0.25,
   outputMode: "complete",
@@ -138,7 +151,7 @@ export const CURATED_CRAFT_TEMPLATES: CuratedCraftTemplate[] = [
       "Ergonomischer Griff mit Funkonext-D-Zapfen-Wechselkupplung + spiegelverkehrter Rundstempel mit Bogen-Text oben/unten, Zentral-Symbol & Abdruck-Vorschau.",
     useCase: "Ton, Keramik, Seife, Leder, Wachs & DIY-Herstellerzeichen (1 Griff für alle Köpfe)",
     category: "Stempel & Maker's Mark",
-    approximateDimensionsMm: "Ø 42 × 62 mm (2 Teile)",
+    approximateDimensionsMm: "91 × 42 × 56,4 mm (2 Teile)",
     riskClass: "general",
     publishToPublicCatalog: true,
     parameters: { ...BASE_PARAMS },
@@ -148,10 +161,10 @@ export const CURATED_CRAFT_TEMPLATES: CuratedCraftTemplate[] = [
     slug: "makers-mark-stempel-hexagon",
     title: "Maker's Mark – Hexagon-Stempelkopf (Wechselkopf)",
     summary:
-      "Sechseckiger Stempelkopf mit derselben Wechselkupplung (fnx.conn.stamp-bayonet@1.0) – einfach auf deinen vorhandenen Griff aufstecken.",
+      "Sechseckiger Stempelkopf mit derselben Wechselkupplung – einfach auf deinen vorhandenen Griff aufstecken.",
     useCase: "Werkstatt-Signatur, Keramik-Bodenstempel & DIY-Label",
     category: "Stempel & Maker's Mark",
-    approximateDimensionsMm: "44 × 38 × 14 mm",
+    approximateDimensionsMm: "44 × 38,1 × 8,2 mm",
     riskClass: "general",
     publishToPublicCatalog: true,
     parameters: {
@@ -173,7 +186,7 @@ export const CURATED_CRAFT_TEMPLATES: CuratedCraftTemplate[] = [
       "Stabiler Erdspieß mit V-Verstärkungsrippe, Erdbeer-Piktogramm vorne, Sortenname & Aussaatdatum – mehrfarbig als 3MF druckbar.",
     useCase: "Hochbeet, Kräutertopf, Balkon & Anzucht (PETG für draußen empfohlen)",
     category: "Pflanzen- & Hochbeet-Schilder",
-    approximateDimensionsMm: "58 × 112 × 3,2 mm",
+    approximateDimensionsMm: "58 × 95 × 3,8 mm",
     riskClass: "general",
     publishToPublicCatalog: true,
     parameters: {
@@ -200,7 +213,7 @@ export const CURATED_CRAFT_TEMPLATES: CuratedCraftTemplate[] = [
       "Kompakter Kräuterstecker mit Blatt-Symbol & klarer Zweizeilen-Beschriftung für Fensterbank & Hochbeet.",
     useCase: "Kräutertöpfe (Basilikum, Minze, Rosmarin, Petersilie, Schnittlauch)",
     category: "Pflanzen- & Hochbeet-Schilder",
-    approximateDimensionsMm: "54 × 100 × 3,0 mm",
+    approximateDimensionsMm: "54 × 85 × 3,5 mm",
     riskClass: "general",
     publishToPublicCatalog: true,
     parameters: {
@@ -227,7 +240,7 @@ export const CURATED_CRAFT_TEMPLATES: CuratedCraftTemplate[] = [
       "Wetterfestes Hochbeet-Schild mit Tomaten-Symbol und extra langem Erdspieß für tiefes Substrat.",
     useCase: "Tomaten, Chili, Paprika & Gewächshaus",
     category: "Pflanzen- & Hochbeet-Schilder",
-    approximateDimensionsMm: "60 × 125 × 3,2 mm",
+    approximateDimensionsMm: "60 × 107 × 3,8 mm",
     riskClass: "general",
     publishToPublicCatalog: false,
     parameters: {
@@ -254,7 +267,7 @@ export const CURATED_CRAFT_TEMPLATES: CuratedCraftTemplate[] = [
       "Passend nach Tassen-Durchmesser (95 mm Cappuccino), mit Grifflasche, Zentrierstegen & geschlossenen Schablonenbrücken.",
     useCase: "Cappuccino, Latte Macchiato, Kakao & Deko-Streuschablone",
     category: "Barista & Schablonen",
-    approximateDimensionsMm: "Ø 95 × 1,2 mm + Griff",
+    approximateDimensionsMm: "116 × 95 × 1,2 mm + Griff",
     riskClass: "food_contact_notice",
     publishToPublicCatalog: true,
     parameters: {
@@ -278,7 +291,7 @@ export const CURATED_CRAFT_TEMPLATES: CuratedCraftTemplate[] = [
       "Ausstecher mit ergonomischem Druckflansch & konischer Schneidkante plus passender Innen-Prägestempel mit Wunschtext & Symbol.",
     useCase: "Plätzchen, Fondant, Bastelteig & Salzteig (inkl. Lebensmittelkontakt-Hinweis)",
     category: "Plätzchen- & Knetformen",
-    approximateDimensionsMm: "68 × 68 × 14 mm (2 Teile)",
+    approximateDimensionsMm: "141 × 63,1 × 14 mm (2 Teile)",
     riskClass: "food_contact_notice",
     publishToPublicCatalog: true,
     parameters: {
@@ -305,7 +318,7 @@ export const CURATED_CRAFT_TEMPLATES: CuratedCraftTemplate[] = [
       "Passgenaue 2-Halbschalen-Pressform mit 4 konischen Zentrierpins, angefasten Buchsen, umlaufender Austriebsrille & Greiflaschen für saubere 3D-Knetfiguren.",
     useCase: "Knete, Modelliermasse, Salzteig & Kreativ-Basteln",
     category: "Plätzchen- & Knetformen",
-    approximateDimensionsMm: "130 × 52 × 15 mm (2 Halbschalen)",
+    approximateDimensionsMm: "130 × 52 × 15,1 mm (2 Halbschalen)",
     riskClass: "child_small_parts_notice",
     publishToPublicCatalog: true,
     parameters: {
@@ -329,10 +342,10 @@ export const CURATED_CRAFT_TEMPLATES: CuratedCraftTemplate[] = [
     slug: "musterwalze-wabe-mit-wechselgriff",
     title: "Muster- & Strukturwalze „Wabe“ + Wechselgriff (+ Plotter-SVG/DXF)",
     summary:
-      "Modulare Wechselwalze (Ø 34 mm) mit nahtlosem Wabenrelief + Klick-Handgriff (fnx.conn.roller-hub@1.0) + passender 2D-Visitenkarten-Schnittbogen.",
+      "Modulare Wechselwalze (Ø 34 mm) mit nahtlosem Wabenrelief + Klick-Handgriff + passender 2D-Visitenkarten-Schnittbogen.",
     useCase: "Knete, Ton, Keksteig, Modellbau-Texturen & Papierprägung (mit Plotter-Workflow)",
     category: "Muster- & Strukturwalzen",
-    approximateDimensionsMm: "Ø 34 × 70 mm + Griff",
+    approximateDimensionsMm: "123,4 × 36,8 × 78 mm + Griff",
     riskClass: "general",
     publishToPublicCatalog: true,
     parameters: {
@@ -361,9 +374,9 @@ export const CURATED_CRAFT_TEMPLATES: CuratedCraftTemplate[] = [
     title: "Papier-Prägeform (Visitenkarte + Plotter SVG/DXF)",
     summary:
       "2-teilige Trockenprägeform (85 × 55 mm) mit 2 Eck-Zentrierpins + exakt passendem 2D-Plotter-Schnittbogen (SVG & DXF) – erst plotten, dann blindprägen!",
-    useCase: "Visitenkarten, Einladungen & Geschenkanhänger (Bambu-Plotter / Cricut / Silhouette)",
+    useCase: "Visitenkarten, Einladungen & Geschenkanhänger (Schneideplotter wie Cricut oder Silhouette)",
     category: "Muster- & Strukturwalzen",
-    approximateDimensionsMm: "95 × 132 × 4,8 mm (2 Platten)",
+    approximateDimensionsMm: "95 × 134 × 4,1 mm (2 Platten)",
     riskClass: "general",
     publishToPublicCatalog: true,
     parameters: {
@@ -394,7 +407,7 @@ export const CURATED_CRAFT_TEMPLATES: CuratedCraftTemplate[] = [
       "Zweiteiliges Alltagsschild mit Schwalbenschwanz-Schiebeblende & klarer Zweizustands-Beschriftung – ideal für Homeoffice, Meeting oder Spülmaschine.",
     useCase: "Büro, Homeoffice („Bitte nicht stören“), WC & Haushalt („Sauber / Schmutzig“)",
     category: "Schilder & Alltag",
-    approximateDimensionsMm: "136 × 42 × 6,4 mm (2 Teile)",
+    approximateDimensionsMm: "136 × 90,4 × 7,2 mm (2 Teile)",
     riskClass: "signage_non_certified",
     publishToPublicCatalog: true,
     parameters: {
@@ -432,12 +445,12 @@ export const STAMP_CRAFT_MANIFEST: ModuleManifest = {
 };
 
 export const STAMP_CRAFT_RELEASE: ModuleRelease = {
-  releaseId: "stamp-craft-1.0.0-r1",
+  releaseId: "stamp-craft-1.1.0-r1",
   moduleId: STAMP_CRAFT_MODULE_ID,
   moduleVersion: STAMP_CRAFT_MODULE_VERSION,
   coreContractVersion: CORE_CONTRACT_VERSION,
   schemaVersion: "1.0.0",
-  buildHash: createHash("sha256").update("funkonext-stamp-craft-1.0.0-cc0icons-arctext-plotter").digest("hex"),
+  buildHash: createHash("sha256").update("funkonext-stamp-craft-1.1.0-cc0icons-arctext-plotter").digest("hex"),
   engineVersion: GEOMETRY_ENGINE_VERSION,
   libraryVersions: { "manifold-3d": "4.0.0", "opentype.js": "2.0.2", "dejavu-fonts-ttf": "2.37.3" },
   qualityProfiles: {
@@ -446,18 +459,86 @@ export const STAMP_CRAFT_RELEASE: ModuleRelease = {
     export: { circularSegments: 48, curveToleranceMm: 0.06 },
   },
   enabled: true,
-  publishedAt: "2026-12-15T00:00:00.000Z",
+  publishedAt: "2026-12-17T00:00:00.000Z",
 };
 
 export const STAMP_CRAFT_MODERATION_CHECKLIST = [
   { id: "craft-risk-notice", label: "Risikohinweis (Lebensmittel / Kleinteile / Nicht-Norm) ist korrekt zugeordnet", required: true },
   { id: "craft-ip-clean", label: "Keine geschützten Fremdmarken oder ungeprüften Norm-Symbole im Motiv", required: true },
-  { id: "craft-g1-g2", label: "G1-Geometrie und G2-Bauraumprüfung gegen Ziel-Druckerprofil sind nachvollziehbar", required: true },
+  { id: "craft-g1-g2", label: "Geometrie und Bauraum wurden für den gewählten Drucker geprüft", required: true },
 ];
 
-function safeNum(v: unknown, fallback: number): number {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fallback;
+type CraftSizeBounds = Partial<Record<keyof typeof STAMP_CRAFT_PARAMETER_BOUNDS, { min: number; max: number }>>;
+
+/** Bounds of the sizes this product actually uses; unused fields are left out, so they are never reported. */
+function craftKindBounds(p: StampCraftParameters): CraftSizeBounds {
+  if (p.craftKind === "makers_mark" && (p.outputMode === "coupling_test" || p.outputMode === "handle_only")) return {};
+  const variant = p.craftKind === "pattern_roller" && p.outputMode === "embossing_folder" ? "embossing_folder" : p.craftKind;
+  const bounds: CraftSizeBounds = { ...STAMP_CRAFT_KIND_PARAMETER_BOUNDS[variant] };
+  if (p.craftKind === "cookie_cutter" && p.shape !== "rounded_rect") delete bounds.lengthOrHeightMm;
+  if (p.craftKind === "clay_mold") {
+    const { depthOrThicknessMm: depth, reliefDepthMm: relief } = STAMP_CRAFT_KIND_PARAMETER_BOUNDS.clay_mold;
+    const half = clampToBounds(p.depthOrThicknessMm, depth.min, depth);
+    bounds.reliefDepthMm = { min: relief.min, max: Math.min(relief.max, half - 2.6) }; // the floor below the motif
+  }
+  return bounds;
+}
+
+const STAMP_SHAPE_LABELS: Record<CraftShape, string> = { circle: "Kreis", rounded_rect: "Rechteck", hexagon: "Sechseck", heart: "Herz" };
+/** The handle's D-shaped spigot and the wall that has to remain around its socket in the stamp head. */
+const STAMP_SPIGOT_DIAMETER_MM = 14;
+const STAMP_SPIGOT_FLAT_MM = 5.5;
+const STAMP_SOCKET_WALL_MM = 1.2;
+
+function dShapePoly(diameterMm: number, flatOffsetMm: number): Array<[number, number]> {
+  const r = diameterMm / 2;
+  return Array.from({ length: 28 }, (_, i): [number, number] => {
+    const a = (i / 28) * Math.PI * 2;
+    return [Math.cos(a) * r, Math.min(flatOffsetMm, Math.sin(a) * r)];
+  });
+}
+
+/** True when the socket for the handle keeps its wall everywhere inside the outline of the stamp head. */
+function stampSocketFits(shape: CraftShape, w: number, h: number, clearanceMm: number): boolean {
+  const outline = shapeOutlinePoly(shape, w, h);
+  return dShapePoly(STAMP_SPIGOT_DIAMETER_MM + clearanceMm, STAMP_SPIGOT_FLAT_MM + clearanceMm / 2).every(([x, y]) => {
+    let inside = false;
+    let distance = Infinity;
+    for (let i = 0; i < outline.length; i++) {
+      const [ax, ay] = outline[i]!;
+      const [bx, by] = outline[(i + 1) % outline.length]!;
+      if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+      const len2 = (bx - ax) ** 2 + (by - ay) ** 2;
+      const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / len2)) : 0;
+      distance = Math.min(distance, Math.hypot(ax + t * (bx - ax) - x, ay + t * (by - ay) - y));
+    }
+    return inside && distance >= STAMP_SOCKET_WALL_MM;
+  });
+}
+
+/** Smallest size in whole millimetres that still holds the handle socket. */
+function minimumStampSizeMm(shape: CraftShape, clearanceMm: number): number {
+  let size = STAMP_CRAFT_PARAMETER_BOUNDS.diameterOrWidthMm.min;
+  while (size < 80 && !stampSocketFits(shape, size, size, clearanceMm)) size++;
+  return size;
+}
+
+/** The text fields that end up on this product. */
+function printedTextFields(p: StampCraftParameters): Array<"primaryText" | "secondaryText"> {
+  switch (p.craftKind) {
+    case "makers_mark":
+      return p.outputMode === "coupling_test" || p.outputMode === "handle_only" ? [] : ["primaryText", "secondaryText"];
+    case "cookie_cutter":
+      return p.includeInnerStamp ? ["primaryText"] : [];
+    case "pattern_roller":
+      return p.outputMode === "embossing_folder" ? ["primaryText"] : [];
+    case "barista_stencil":
+      return ["primaryText"];
+    case "clay_mold":
+      return [];
+    default:
+      return ["primaryText", "secondaryText"];
+  }
 }
 
 export function normalizeStampCraftParameters(raw: Record<string, unknown>): StampCraftParameters {
@@ -466,19 +547,18 @@ export function normalizeStampCraftParameters(raw: Record<string, unknown>): Sta
   const kinds: CraftKind[] = ["makers_mark", "plant_marker", "barista_stencil", "cookie_cutter", "clay_mold", "pattern_roller", "slide_door_sign"];
   const shapes: CraftShape[] = ["circle", "rounded_rect", "hexagon", "heart"];
   const patterns: RollerPattern[] = ["honeycomb", "brick_wall", "waves", "stars", "ribs", "text_repeat"];
-  const printers: PrinterProfileId[] = ["bambu-a1-mini", "bambu-p1s", "prusa-mk4", "generic-220"];
   const mats: MaterialId[] = ["PLA", "PETG", "TPU_95A", "ASA"];
 
-  return {
+  const p: StampCraftParameters = {
     craftKind: (kinds.includes(String(raw.craftKind) as CraftKind) ? String(raw.craftKind) : d.craftKind) as CraftKind,
-    printerProfileId: (printers.includes(String(raw.printerProfileId) as PrinterProfileId) ? String(raw.printerProfileId) : d.printerProfileId) as PrinterProfileId,
+    printerProfileId: resolvePrinterProfileId(raw.printerProfileId),
     materialId: (mats.includes(String(raw.materialId) as MaterialId) ? String(raw.materialId) : d.materialId) as MaterialId,
     shape: (shapes.includes(String(raw.shape) as CraftShape) ? String(raw.shape) : d.shape) as CraftShape,
-    diameterOrWidthMm: safeNum(raw.diameterOrWidthMm, d.diameterOrWidthMm),
-    lengthOrHeightMm: safeNum(raw.lengthOrHeightMm, d.lengthOrHeightMm),
-    depthOrThicknessMm: safeNum(raw.depthOrThicknessMm, d.depthOrThicknessMm),
-    reliefDepthMm: safeNum(raw.reliefDepthMm, d.reliefDepthMm),
-    clearanceMm: safeNum(raw.clearanceMm, d.clearanceMm),
+    diameterOrWidthMm: clampToBounds(raw.diameterOrWidthMm, d.diameterOrWidthMm, STAMP_CRAFT_PARAMETER_BOUNDS.diameterOrWidthMm),
+    lengthOrHeightMm: clampToBounds(raw.lengthOrHeightMm, d.lengthOrHeightMm, STAMP_CRAFT_PARAMETER_BOUNDS.lengthOrHeightMm),
+    depthOrThicknessMm: clampToBounds(raw.depthOrThicknessMm, d.depthOrThicknessMm, STAMP_CRAFT_PARAMETER_BOUNDS.depthOrThicknessMm),
+    reliefDepthMm: clampToBounds(raw.reliefDepthMm, d.reliefDepthMm, STAMP_CRAFT_PARAMETER_BOUNDS.reliefDepthMm),
+    clearanceMm: clampToBounds(raw.clearanceMm, d.clearanceMm, STAMP_CRAFT_PARAMETER_BOUNDS.clearanceMm),
     outputMode: typeof raw.outputMode === "string" && raw.outputMode.trim() ? raw.outputMode.trim() : d.outputMode,
     previewImpression: Boolean(raw.previewImpression),
     primaryText: typeof raw.primaryText === "string" ? raw.primaryText.slice(0, 32) : d.primaryText,
@@ -494,17 +574,21 @@ export function normalizeStampCraftParameters(raw: Record<string, unknown>): Sta
         }
       : {}),
     rollerPattern: (patterns.includes(String(raw.rollerPattern) as RollerPattern) ? String(raw.rollerPattern) : d.rollerPattern) as RollerPattern,
-    stakeLengthMm: safeNum(raw.stakeLengthMm, d.stakeLengthMm),
+    stakeLengthMm: clampToBounds(raw.stakeLengthMm, d.stakeLengthMm, STAMP_CRAFT_PARAMETER_BOUNDS.stakeLengthMm),
     includeInnerStamp: typeof raw.includeInnerStamp === "boolean" ? raw.includeInnerStamp : d.includeInnerStamp,
-    plotterCardWidthMm: safeNum(raw.plotterCardWidthMm, d.plotterCardWidthMm),
-    plotterCardHeightMm: safeNum(raw.plotterCardHeightMm, d.plotterCardHeightMm),
+    plotterCardWidthMm: clampToBounds(raw.plotterCardWidthMm, d.plotterCardWidthMm, STAMP_CRAFT_PARAMETER_BOUNDS.plotterCardWidthMm),
+    plotterCardHeightMm: clampToBounds(raw.plotterCardHeightMm, d.plotterCardHeightMm, STAMP_CRAFT_PARAMETER_BOUNDS.plotterCardHeightMm),
     plotterFoldable: Boolean(raw.plotterFoldable),
     materials: {
-      primaryHex: typeof mat.primaryHex === "string" ? mat.primaryHex : d.materials.primaryHex,
-      secondaryHex: typeof mat.secondaryHex === "string" ? mat.secondaryHex : d.materials.secondaryHex,
-      accentHex: typeof mat.accentHex === "string" ? mat.accentHex : d.materials.accentHex,
+      primaryHex: normalizeHex(mat.primaryHex, d.materials.primaryHex),
+      secondaryHex: normalizeHex(mat.secondaryHex, d.materials.secondaryHex),
+      accentHex: normalizeHex(mat.accentHex, d.materials.accentHex),
     },
   };
+  for (const [key, bounds] of Object.entries(craftKindBounds(p)) as Array<[keyof CraftSizeBounds, { min: number; max: number }]>) {
+    p[key] = clampToBounds(p[key], bounds.min, bounds);
+  }
+  return p;
 }
 
 export function riskClassForCraftKind(kind: CraftKind): RiskClass {
@@ -521,8 +605,14 @@ export function validateStampCraftParameters(raw: Record<string, unknown>): {
 } {
   const p = normalizeStampCraftParameters(raw);
   const issues: StructuredIssue[] = [];
+  // Range checks look at the entered value: the geometry is built from the clamped one, so nothing passes silently.
+  const entered = { ...p };
+  for (const key of Object.keys(STAMP_CRAFT_PARAMETER_BOUNDS) as Array<keyof typeof STAMP_CRAFT_PARAMETER_BOUNDS>) {
+    entered[key] = readNum(raw[key]) ?? p[key];
+  }
+  issues.push(...reportUnreadableParameters(raw, p, STAMP_CRAFT_PARAMETER_BOUNDS, "CRAFT.PARAMETER_UNREADABLE"));
 
-  if (p.diameterOrWidthMm < 16 || p.diameterOrWidthMm > 280) {
+  if (entered.diameterOrWidthMm < 16 || entered.diameterOrWidthMm > 280) {
     issues.push({
       code: "CRAFT.SIZE_OUT_OF_RANGE",
       severity: "blocker",
@@ -530,7 +620,7 @@ export function validateStampCraftParameters(raw: Record<string, unknown>): {
       messageKey: "Durchmesser / Breite muss zwischen 16 mm und 280 mm liegen.",
     });
   }
-  if (p.lengthOrHeightMm < 16 || p.lengthOrHeightMm > 260) {
+  if (entered.lengthOrHeightMm < 16 || entered.lengthOrHeightMm > 260) {
     issues.push({
       code: "CRAFT.HEIGHT_OUT_OF_RANGE",
       severity: "blocker",
@@ -538,7 +628,7 @@ export function validateStampCraftParameters(raw: Record<string, unknown>): {
       messageKey: "Höhe / Länge muss zwischen 16 mm und 260 mm liegen.",
     });
   }
-  if (p.depthOrThicknessMm < 0.8 || p.depthOrThicknessMm > 35) {
+  if (entered.depthOrThicknessMm < 0.8 || entered.depthOrThicknessMm > 35) {
     issues.push({
       code: "CRAFT.THICKNESS_OUT_OF_RANGE",
       severity: "blocker",
@@ -546,7 +636,7 @@ export function validateStampCraftParameters(raw: Record<string, unknown>): {
       messageKey: "Stärke / Tiefe muss zwischen 0,8 mm und 35 mm liegen.",
     });
   }
-  if (p.reliefDepthMm < 0.4 || p.reliefDepthMm > 10) {
+  if (entered.reliefDepthMm < 0.4 || entered.reliefDepthMm > 10) {
     issues.push({
       code: "CRAFT.RELIEF_OUT_OF_RANGE",
       severity: "blocker",
@@ -554,7 +644,7 @@ export function validateStampCraftParameters(raw: Record<string, unknown>): {
       messageKey: "Relieftiefe muss zwischen 0,4 mm und 10 mm liegen.",
     });
   }
-  if (p.clearanceMm < 0.1 || p.clearanceMm > 0.9) {
+  if (entered.clearanceMm < 0.1 || entered.clearanceMm > 0.9) {
     issues.push({
       code: "CRAFT.CLEARANCE_OUT_OF_RANGE",
       severity: "blocker",
@@ -563,7 +653,30 @@ export function validateStampCraftParameters(raw: Record<string, unknown>): {
     });
   }
 
-  return { valid: !issues.some((i) => i.severity === "blocker"), params: p, issues };
+  // Inside the general range each product has its own limits; what was limited is reported
+  const limited: Record<string, unknown> = {};
+  const kindBounds = craftKindBounds(p) as Record<string, { min: number; max: number }>;
+  for (const key of Object.keys(kindBounds) as Array<keyof typeof STAMP_CRAFT_PARAMETER_BOUNDS>) {
+    const general = STAMP_CRAFT_PARAMETER_BOUNDS[key];
+    if (entered[key] >= general.min && entered[key] <= general.max && readNum(raw[key]) !== null) limited[key] = entered[key];
+  }
+  issues.push(...reportClampedParameters(limited, p, kindBounds, "CRAFT.PARAMETER_CLAMPED"));
+
+  const hasSocket = p.craftKind === "makers_mark" && !p.previewImpression && (p.outputMode === "complete" || p.outputMode === "head_only");
+  const headH = p.shape === "rounded_rect" ? p.lengthOrHeightMm : p.diameterOrWidthMm;
+  if (hasSocket && !stampSocketFits(p.shape, p.diameterOrWidthMm, headH, p.clearanceMm)) {
+    const min = minimumStampSizeMm(p.shape, p.clearanceMm);
+    issues.push({
+      code: "CRAFT.STAMP_TOO_SMALL",
+      severity: "blocker",
+      fieldPaths: p.shape === "rounded_rect" ? ["/parameters/diameterOrWidthMm", "/parameters/lengthOrHeightMm"] : ["/parameters/diameterOrWidthMm"],
+      messageKey: `Der Stempel ist zu klein für die Griffaufnahme. Die Form „${STAMP_SHAPE_LABELS[p.shape]}“ braucht mindestens ${min} mm${p.shape === "rounded_rect" ? " in Breite und Höhe" : ""}.`,
+      messageParams: { minMm: min },
+    });
+  }
+  for (const field of printedTextFields(p)) reportMissingGlyphs(issues, p[field], `/parameters/${field}`);
+
+  return { valid: !issues.some((i) => i.severity === "blocker" && i.code !== "CORE.FONT_MISSING_GLYPHS"), params: p, issues };
 }
 
 function shapeOutlinePoly(shape: CraftShape, w: number, h: number, segs = 36): Array<[number, number]> {
@@ -611,17 +724,119 @@ function shapeOutlinePoly(shape: CraftShape, w: number, h: number, segs = 36): A
   return pts;
 }
 
-function buildDShapedSpigot(Manifold: any, CrossSection: any, diameterMm: number, lengthMm: number, flatOffsetMm: number): any {
-  const r = diameterMm / 2;
-  const segs = 28;
-  const pts: Array<[number, number]> = [];
-  for (let i = 0; i < segs; i++) {
-    const a = (i / segs) * Math.PI * 2;
-    const x = Math.cos(a) * r;
-    const y = Math.min(flatOffsetMm, Math.sin(a) * r);
-    pts.push([x, y]);
+/**
+ * Shrinks a relief towards the centre in 5 % steps until it stays inside `allowed`, then clips it as a last guarantee.
+ * Adds a hint when the size changed.
+ */
+function fitReliefInside(relief: any, allowed: any, issues: StructuredIssue[]): any {
+  const reliefVolume = relief.volume();
+  let scale = 1;
+  for (let k = 0; k < 24; k++) {
+    if (relief.subtract(allowed).volume() <= reliefVolume * 1e-4) break;
+    relief = relief.scale([0.95, 0.95, 1]);
+    scale *= 0.95;
   }
-  const cs = CrossSection.evenOdd([pts]);
+  if (scale < 0.999) {
+    issues.push({
+      code: "CRAFT.MOTIF_SCALED_TO_FIT",
+      severity: "info",
+      fieldPaths: ["/parameters/iconId", "/parameters/primaryText"],
+      messageKey: `Motiv und Text wurden auf ${Math.round(scale * 100)} % verkleinert, damit sie auf die Stempelfläche passen.`,
+      messageParams: { scalePercent: Math.round(scale * 100) },
+      suggestedAction: "Für ein größeres Motiv eine breitere Form oder einen kürzeren Text wählen.",
+    });
+  }
+  return relief.intersect(allowed);
+}
+
+/** Width of the bars that hold inner islands of a stencil, e.g. the eyes of a face or the inside of an "O". */
+const STENCIL_BRIDGE_MM = 1.4;
+
+/** Above this, a stencil would consist of bars instead of a motif. */
+const STENCIL_MAX_ISLANDS = 150;
+
+/**
+ * Connects every loose island of a stencil to the sheet with a short straight bar, so nothing falls out.
+ * Blocks the export when islands remain.
+ */
+function bridgeStencilIslands(CrossSection: any, sheet: any, issues: StructuredIssue[]): any {
+  const reach = sheet.bounds();
+  const limit = Math.max(reach.max[0] - reach.min[0], reach.max[1] - reach.min[1]);
+  const half = STENCIL_BRIDGE_MM / 2;
+  let loose = 0;
+  for (let round = 0; round < 4; round++) {
+    const pieces = (sheet.decompose() as any[]).sort((a, b) => b.area() - a.area());
+    const main = pieces[0]!;
+    // Crumbs smaller than the bar itself are dropped instead of being held
+    const islands = pieces.slice(1).filter((piece) => piece.area() >= STENCIL_BRIDGE_MM ** 2);
+    if (islands.length < pieces.length - 1) {
+      sheet = CrossSection.union([main, ...islands]);
+      if (round === 0) {
+        const count = pieces.length - 1 - islands.length;
+        issues.push({
+          code: "CRAFT.STENCIL_DETAILS_DROPPED",
+          severity: "info",
+          fieldPaths: ["/parameters/iconId", "/parameters/customSvg", "/parameters/primaryText"],
+          messageKey: `${count} sehr kleine Innenflächen (unter 2 mm²) lassen sich nicht halten und wurden weggelassen.`,
+          messageParams: { count },
+          suggestedAction: "Schablone größer oder Motiv einfacher wählen.",
+        });
+      }
+    }
+    loose = islands.length;
+    if (loose === 0) return sheet;
+    if (loose > STENCIL_MAX_ISLANDS) break;
+
+    const bars: any[] = [];
+    for (const island of islands) {
+      const box = island.bounds();
+      const cx = (box.min[0] + box.max[0]) / 2;
+      const cy = (box.min[1] + box.max[1]) / 2;
+      const directions: Array<(length: number) => [number, number, number, number]> = [
+        (length) => [cx - half, cy, cx + half, cy + length],
+        (length) => [cx - half, cy - length, cx + half, cy],
+        (length) => [cx, cy - half, cx + length, cy + half],
+        (length) => [cx - length, cy - half, cx, cy + half],
+      ];
+      let best = null as { length: number; bar: any } | null;
+      for (const direction of directions) {
+        const barOf = (length: number) => {
+          const [x0, y0, x1, y1] = direction(length);
+          return CrossSection.evenOdd([[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]]);
+        };
+        const holds = (bar: any) => bar.intersect(main).area() >= STENCIL_BRIDGE_MM * 0.5 && bar.intersect(island).area() > 0.05;
+        // A longer bar always covers the shorter one, so the shortest that holds can be found by halving
+        let hi: number = best ? best.length : limit;
+        if (!holds(barOf(hi))) continue;
+        let lo = 0;
+        while (hi - lo > 0.25) {
+          const mid = (lo + hi) / 2;
+          if (holds(barOf(mid))) hi = mid;
+          else lo = mid;
+        }
+        if (!best || hi < best.length) best = { length: hi, bar: barOf(hi) };
+      }
+      if (best) bars.push(best.bar);
+    }
+    if (bars.length === 0) break;
+    sheet = CrossSection.union([sheet, ...bars]);
+  }
+  loose = (sheet.decompose() as any[]).length - 1;
+  if (loose > 0) {
+    issues.push({
+      code: "CRAFT.STENCIL_LOOSE_ISLANDS",
+      severity: "blocker",
+      fieldPaths: ["/parameters/iconId", "/parameters/customSvg", "/parameters/primaryText"],
+      messageKey: `Aus der Schablone würden ${loose} Innenteile herausfallen, weil sie sich nicht mit Stegen halten lassen.`,
+      messageParams: { count: loose },
+      suggestedAction: "Ein einfacheres Motiv mit weniger geschlossenen Innenflächen wählen.",
+    });
+  }
+  return sheet;
+}
+
+function buildDShapedSpigot(Manifold: any, CrossSection: any, diameterMm: number, lengthMm: number, flatOffsetMm: number): any {
+  const cs = CrossSection.evenOdd([dShapePoly(diameterMm, flatOffsetMm)]);
   const solid = Manifold.extrude(cs, lengthMm, 1);
   cs.delete?.();
   return solid;
@@ -656,6 +871,10 @@ function extrudeTextCentered(
 }
 
 export async function buildStampCraftGeometry(request: GeometryRequest): Promise<GeometryResult> {
+  return withManifoldScope((wasm) => buildStampCraftGeometrySync(request, wasm));
+}
+
+function buildStampCraftGeometrySync(request: GeometryRequest, mod: ManifoldWasm): GeometryResult {
   const started = Date.now();
   const validation = validateStampCraftParameters(request.parameters);
   const p = validation.params;
@@ -682,7 +901,6 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
     };
   }
 
-  const mod = await getManifoldWasm();
   const { Manifold, CrossSection } = mod;
   const parts: GeometryPart[] = [];
   let minWallObserved = p.depthOrThicknessMm;
@@ -745,13 +963,13 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
 
   if (p.craftKind === "makers_mark") {
     const d = p.diameterOrWidthMm;
-    const baseH = Math.max(6.2, p.depthOrThicknessMm);
-    const reliefH = Math.min(3.5, p.reliefDepthMm);
+    const baseH = p.depthOrThicknessMm;
+    const reliefH = p.reliefDepthMm;
     const mirror = !p.previewImpression; // Physical stamp is mirrored; impression preview is readable!
 
     if (p.outputMode === "coupling_test") {
       // Quick 2-piece coupling fit test matching the EXACT 4.6 mm handle D-spigot + 45°-roofed head socket
-      const pinMain = buildDShapedSpigot(Manifold, CrossSection, 14, 4.1, 5.5);
+      const pinMain = buildDShapedSpigot(Manifold, CrossSection, STAMP_SPIGOT_DIAMETER_MM, 4.1, STAMP_SPIGOT_FLAT_MM);
       const pinTip = Manifold.cylinder(0.6, 6.9, 6.2, 28).translate([0, 0, 4.0]);
       const pinBase = Manifold.cylinder(3, 11, 11, 28);
       const male = Manifold.union([pinBase, pinMain.translate([0, 0, 2.8]), pinTip.translate([0, 0, 2.8])]).translate([-16, 0, 0]);
@@ -760,7 +978,7 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
       pinBase.delete?.();
 
       const sockOuter = Manifold.cylinder(7.0, 11, 11, 28);
-      const sockCut = buildDShapedSpigot(Manifold, CrossSection, 14 + p.clearanceMm, 5.2, 5.5 + p.clearanceMm / 2).translate([0, 0, 2.0]);
+      const sockCut = buildDShapedSpigot(Manifold, CrossSection, STAMP_SPIGOT_DIAMETER_MM + p.clearanceMm, 5.2, STAMP_SPIGOT_FLAT_MM + p.clearanceMm / 2).translate([0, 0, 2.0]);
       const female = sockOuter.subtract(sockCut).translate([16, 0, 0]);
       sockOuter.delete?.();
       sockCut.delete?.();
@@ -785,6 +1003,7 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
         // Raised outer border ring
         const outerRingCs = plateCs.offset(-0.6, "Round", 2, 16);
         const innerRingCs = plateCs.offset(-2.1, "Round", 2, 16);
+        const insideRing = Manifold.extrude(innerRingCs, baseH + reliefH + 2, 1);
         const ringBand = outerRingCs.subtract(innerRingCs);
         const ringSolid = Manifold.extrude(ringBand, reliefH + 0.1, 1).translate([0, 0, baseH - 0.1]);
         plateCs.delete?.();
@@ -792,7 +1011,7 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
         innerRingCs.delete?.();
         ringBand.delete?.();
 
-        const reliefPieces: any[] = [ringSolid];
+        const reliefPieces: any[] = [];
 
         // Curved circular arc text top & bottom (or straight for rect)
         const arcR = d * 0.34;
@@ -833,7 +1052,9 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
           motif.cs.delete?.();
         }
 
-        const reliefUnion = Manifold.union(reliefPieces);
+        const reliefUnion = Manifold.union(
+          reliefPieces.length > 0 ? [ringSolid, fitReliefInside(Manifold.union(reliefPieces), insideRing, issues)] : [ringSolid]
+        );
         for (const r of reliefPieces) r.delete?.();
 
         let finalHead: any;
@@ -854,7 +1075,7 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
           reliefUnion.delete?.();
           // Recessed 4.6 mm D-socket with 45° self-supporting conical ceiling (zero 14 mm flat bridging!)
           const sockDepth = Math.min(4.6, Math.max(3.2, baseH - 1.8));
-          const sock = buildDShapedSpigot(Manifold, CrossSection, 14 + p.clearanceMm, sockDepth + 0.1, 5.5 + p.clearanceMm / 2).translate([0, 0, -0.1]);
+          const sock = buildDShapedSpigot(Manifold, CrossSection, STAMP_SPIGOT_DIAMETER_MM + p.clearanceMm, sockDepth + 0.1, STAMP_SPIGOT_FLAT_MM + p.clearanceMm / 2).translate([0, 0, -0.1]);
           const coneH = Math.min(1.6, Math.max(0.6, baseH - sockDepth - 0.5));
           const sockCone = Manifold.cylinder(coneH, (14 + p.clearanceMm) / 2, Math.max(2.2, (14 + p.clearanceMm) / 2 - coneH * 1.15), 28).translate([0, 0, sockDepth - 0.05]);
           const sockUnion = Manifold.union([sock, sockCone]);
@@ -895,7 +1116,7 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
           [0, 52],
         ];
         const handleBody = Manifold.revolve(handleProfile, 36);
-        const spigotBody = buildDShapedSpigot(Manifold, CrossSection, 14, 4.1, 5.5).translate([0, 0, 51.8]);
+        const spigotBody = buildDShapedSpigot(Manifold, CrossSection, STAMP_SPIGOT_DIAMETER_MM, 4.1, STAMP_SPIGOT_FLAT_MM).translate([0, 0, 51.8]);
         const spigotTip = Manifold.cylinder(0.55, 6.85, 6.2, 28).translate([0, 0, 55.85]);
         const handle = Manifold.union([handleBody, spigotBody, spigotTip]).translate([handleX, 0, 0]);
         handleBody.delete?.();
@@ -904,16 +1125,16 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
         const extracted = extractSolidFromManifold(handle);
         handle.delete?.();
         parts.push(
-          buildGeometryPart("makers_mark_handle", "Ergonomischer Wechselgriff (fnx.conn.stamp-bayonet)", "body", extracted, p.materials.primaryHex, ["makers_mark_handle"])
+          buildGeometryPart("makers_mark_handle", "Ergonomischer Wechselgriff", "body", extracted, p.materials.primaryHex, ["makers_mark_handle"])
         );
       }
     }
   } else if (p.craftKind === "plant_marker") {
     // Mini Plant Marker with V-rib reinforced soil stake + front CC0 icon + 2-line multi-color text!
-    const headW = Math.max(32, p.diameterOrWidthMm);
-    const headH = Math.max(22, p.lengthOrHeightMm);
-    const thick = Math.max(1.8, p.depthOrThicknessMm);
-    const stakeL = Math.max(35, Math.min(150, p.stakeLengthMm));
+    const headW = p.diameterOrWidthMm;
+    const headH = p.lengthOrHeightMm;
+    const thick = p.depthOrThicknessMm;
+    const stakeL = p.stakeLengthMm;
     const stakeW = Math.max(9, Math.min(15, headW * 0.24));
 
     const headPoly = shapeOutlinePoly("rounded_rect", headW, headH);
@@ -930,24 +1151,21 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
     const stakeSolid = Manifold.extrude(CrossSection.evenOdd([stakePoly]), thick, 1);
     // Spine strengthening rib on stake
     const ribSolid = Manifold.cube([2.6, Math.max(15, stakeL - 18), 1.4], true).translate([0, -6, thick + 0.65]);
-    const body = Manifold.union([headSolid, stakeSolid, ribSolid]);
+    let body = Manifold.union([headSolid, stakeSolid, ribSolid]);
     headSolid.delete?.();
     stakeSolid.delete?.();
     ribSolid.delete?.();
-    parts.push(buildGeometryPart("plant_marker_body", "Pflanzenschild-Körper mit Erdspieß", "body", extractSolidFromManifold(body), p.materials.primaryHex, ["plant_marker_body"]));
-    body.delete?.();
 
     const iconRadius = Math.min(headH * 0.34, headW * 0.19);
     const iconX = -headW / 2 + iconRadius + 4.5;
     const motif = buildMotifCrossSection(iconRadius, iconX, stakeL / 2, false);
     const hasIcon = Boolean(motif);
+    let iconSolid: any | null = null;
+    let iconLabel = "";
     if (motif) {
-      const iconSolid = Manifold.extrude(motif.cs, p.reliefDepthMm + 0.1, 1).translate([0, 0, thick - 0.08]);
+      iconSolid = Manifold.extrude(motif.cs, p.reliefDepthMm + 0.1, 1).translate([0, 0, thick - 0.08]);
+      iconLabel = motif.label;
       motif.cs.delete?.();
-      parts.push(
-        buildGeometryPart("plant_marker_icon", `Pflanzensymbol (${motif.label})`, "insert", extractSolidFromManifold(iconSolid), p.materials.secondaryHex, ["plant_marker_icon"])
-      );
-      iconSolid.delete?.();
     }
 
     const textAreaX = hasIcon ? iconRadius + 2 : 0;
@@ -961,59 +1179,51 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
       const t2 = extrudeTextCentered(Manifold, CrossSection, p.secondaryText, textMaxW, Math.min(6.2, headH * 0.19), p.reliefDepthMm + 0.1);
       if (t2) textPieces.push(t2.translate([textAreaX, stakeL / 2 - headH * 0.2, thick - 0.08]));
     }
-    if (textPieces.length > 0) {
-      const tUnion = textPieces.length === 1 ? textPieces[0]! : Manifold.union(textPieces);
-      if (textPieces.length > 1) for (const tp of textPieces) tp.delete?.();
-      parts.push(buildGeometryPart("plant_marker_text", `Beschriftung (${p.primaryText})`, "insert", extractSolidFromManifold(tUnion), p.materials.accentHex, ["plant_marker_text"]));
-      tUnion.delete?.();
+    let textSolid: any | null = textPieces.length === 0 ? null : textPieces.length === 1 ? textPieces[0]! : Manifold.union(textPieces);
+    if (iconSolid && textSolid) textSolid = textSolid.subtract(iconSolid);
+    // Icon and text are sunk 0.08 mm into the head for a closed contact; that volume belongs to them only (G6)
+    for (const insert of [iconSolid, textSolid]) if (insert) body = body.subtract(insert);
+    parts.push(buildGeometryPart("plant_marker_body", "Pflanzenschild-Körper mit Erdspieß", "body", extractSolidFromManifold(body), p.materials.primaryHex, ["plant_marker_body"]));
+    if (iconSolid) {
+      parts.push(
+        buildGeometryPart("plant_marker_icon", `Pflanzensymbol (${iconLabel})`, "insert", extractSolidFromManifold(iconSolid), p.materials.secondaryHex, ["plant_marker_icon"])
+      );
+    }
+    if (textSolid) {
+      parts.push(buildGeometryPart("plant_marker_text", `Beschriftung (${p.primaryText})`, "insert", extractSolidFromManifold(textSolid), p.materials.accentHex, ["plant_marker_text"]));
     }
   } else if (p.craftKind === "barista_stencil") {
     // Barista / Cocoa Stencil with measured cup rim diameter, handle tab & true stencil bridges!
     const d = p.diameterOrWidthMm;
-    const thick = Math.max(0.8, Math.min(2.6, p.depthOrThicknessMm));
+    const thick = p.depthOrThicknessMm;
     minWallObserved = thick;
 
-    const disc = Manifold.cylinder(thick, d / 2, d / 2, 56);
-    const tabPoly = shapeOutlinePoly("rounded_rect", 26, 18);
-    const tab = Manifold.extrude(CrossSection.evenOdd([tabPoly]), thick, 1).translate([d / 2 + 8, 0, 0]);
-    const hangHole = Manifold.cylinder(thick + 2, 2.8, 2.8, 18).translate([d / 2 + 15, 0, -1]);
-    let body = Manifold.union([disc, tab]).subtract(hangHole);
-    disc.delete?.();
-    tab.delete?.();
-    hangHole.delete?.();
+    const tab = CrossSection.evenOdd([shapeOutlinePoly("rounded_rect", 26, 18)]).translate([d / 2 + 8, 0]);
+    const hangHole = CrossSection.circle(2.8, 18).translate([d / 2 + 15, 0]);
+    let sheet = CrossSection.circle(d / 2, 56).add(tab).subtract(hangHole);
 
-    // Cutout motif (custom SVG or CC0 icon) + automatic bridge bars so inner islands stay attached!
-    const cutPieces: any[] = [];
+    // Cutout motif (custom SVG or CC0 icon) and text
+    const cutouts: any[] = [];
     const motif = buildMotifCrossSection(d * 0.28, 0, 0, false);
-    if (motif) {
-      cutPieces.push(Manifold.extrude(motif.cs, thick + 2, 1).translate([0, 0, -1]));
-      motif.cs.delete?.();
-    }
+    if (motif) cutouts.push(motif.cs);
     if (p.primaryText.trim()) {
-      const ts = extrudeTextCentered(Manifold, CrossSection, p.primaryText, d * 0.65, d * 0.14, thick + 2);
-      if (ts) cutPieces.push(ts.translate([0, motif ? -d * 0.34 : 0, -1]));
+      const ts = extrudeTextCentered(Manifold, CrossSection, p.primaryText, d * 0.65, d * 0.14, 1);
+      if (ts) cutouts.push(ts.slice(0.5).translate([0, motif ? -d * 0.34 : 0]));
     }
-    if (cutPieces.length > 0) {
-      const cutAll = cutPieces.length === 1 ? cutPieces[0]! : Manifold.union(cutPieces);
-      if (cutPieces.length > 1) for (const c of cutPieces) c.delete?.();
-      // Preserve 2 horizontal/vertical 1.8 mm stencil bridges across the motif
-      const bridgeH = Manifold.cube([d * 0.72, 1.8, thick + 3], true).translate([0, 0, thick / 2]);
-      const safeCut = cutAll.subtract(bridgeH);
-      bridgeH.delete?.();
-      cutAll.delete?.();
-      const stenciled = body.subtract(safeCut);
-      safeCut.delete?.();
-      body.delete?.();
-      body = stenciled;
+    if (cutouts.length > 0) {
+      // One 1.8 mm bar across the motif stiffens the sheet; islands it does not reach get their own bar
+      const middleBar = CrossSection.square([d * 0.72, 1.8], true);
+      sheet = bridgeStencilIslands(CrossSection, sheet.subtract(CrossSection.union(cutouts).subtract(middleBar)), issues);
     }
+    const body = Manifold.extrude(sheet, thick, 1);
 
-    parts.push(buildGeometryPart("barista_stencil", `Schablone Ø ${d} mm`, "body", extractSolidFromManifold(body), p.materials.primaryHex, ["barista_stencil"]));
+    parts.push(buildGeometryPart("barista_stencil", `Schablone Ø ${mmText(d)} mm`, "body", extractSolidFromManifold(body), p.materials.primaryHex, ["barista_stencil"]));
     body.delete?.();
   } else if (p.craftKind === "cookie_cutter") {
     // 2-part Cookie Cutter (flange + tapered cutting wall) + optional inner emboss stamp!
-    const w = Math.max(30, p.diameterOrWidthMm);
-    const h = p.shape === "rounded_rect" ? Math.max(30, p.lengthOrHeightMm) : w;
-    const cutterH = Math.max(10, Math.min(24, p.depthOrThicknessMm));
+    const w = p.diameterOrWidthMm;
+    const h = p.shape === "rounded_rect" ? p.lengthOrHeightMm : w;
+    const cutterH = p.depthOrThicknessMm;
     const wall = 1.4; // Safe 3-perimeter wall (> 2x nozzle line width)
     minWallObserved = wall;
 
@@ -1060,7 +1270,15 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
         if (ts) reliefParts.push(ts.translate([0, motif ? -h * 0.22 : 0, 2.9]));
       }
       if (reliefParts.length > 0) {
-        const merged = Manifold.union([stamp, ...reliefParts]);
+        // Motif and text must stay on the stamp face with a 1 mm margin (G7: the heart and wide SVGs ran over the
+        // edge): shrink them together towards the centre until they fit, then clip as a last guarantee.
+        const marginMm = 1.0;
+        const allowedCs = CrossSection.evenOdd([outerPoly]).offset(-(wall + 1.2 + marginMm), "Round", 2, 16);
+        const allowed = Manifold.extrude(allowedCs, p.reliefDepthMm + 10, 1).translate([0, 0, -1]);
+        allowedCs.delete?.();
+        let relief = reliefParts.length === 1 ? reliefParts[0]! : Manifold.union(reliefParts);
+        relief = fitReliefInside(relief, allowed, issues);
+        const merged = Manifold.union([stamp, relief]);
         stamp.delete?.();
         for (const r of reliefParts) r.delete?.();
         stamp = merged;
@@ -1072,9 +1290,9 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
     }
   } else if (p.craftKind === "clay_mold") {
     // 2-part Precision Self-Aligning Press Mold (flat on Z=0, 4 symmetric corner pins/sockets, flash relief groove & finger tabs — ZERO floating hinge!)
-    const sz = Math.max(36, Math.min(90, p.diameterOrWidthMm));
-    const halfH = Math.max(8, Math.min(18, p.depthOrThicknessMm));
-    const cavityDepth = Math.min(halfH - 2.6, Math.max(3.0, p.reliefDepthMm));
+    const sz = p.diameterOrWidthMm;
+    const halfH = p.depthOrThicknessMm;
+    const cavityDepth = p.reliefDepthMm;
     const sepGap = 8.0;
     const leftX = -(sz / 2 + sepGap / 2);
     const rightX = sz / 2 + sepGap / 2;
@@ -1143,7 +1361,7 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
     moldA.delete?.();
     moldB.delete?.();
   } else if (p.craftKind === "pattern_roller") {
-    // Generate matching 2D Plotter SVG + DXF card sheet for Bambu Plotter / Cricut / Silhouette!
+    // Generate matching 2D Plotter SVG + DXF card sheet for cutting plotters (Cricut, Silhouette, …)
     const sheet = buildCardPlotterSheetMm({
       title: `Funkonext Forge Plotter-Schnittbogen (${p.plotterCardWidthMm}x${p.plotterCardHeightMm} mm)`,
       cardWidthMm: p.plotterCardWidthMm,
@@ -1156,12 +1374,12 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
 
     if (p.outputMode === "embossing_folder") {
       // 2-part hinged Paper Embossing Folder (Visitenkarte / Einladung) flat on Z=0
-      const cw = Math.max(40, Math.min(130, p.plotterCardWidthMm));
-      const ch = Math.max(30, Math.min(100, p.plotterCardHeightMm));
+      const cw = p.plotterCardWidthMm;
+      const ch = p.plotterCardHeightMm;
       const fw = cw + 10;
       const fh = ch + 10;
-      const thick = Math.max(1.8, Math.min(4, p.depthOrThicknessMm));
-      const relief = Math.min(1.0, Math.max(0.5, p.reliefDepthMm));
+      const thick = p.depthOrThicknessMm;
+      const relief = p.reliefDepthMm;
       const gapY = 4;
 
       const basePoly = shapeOutlinePoly("rounded_rect", fw, fh);
@@ -1221,10 +1439,10 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
       folderB.delete?.();
     } else {
       // Cylindrical Pattern Roller Sleeve (vertical on Z=0 for crisp radial texture!) + optional click fork handle!
-      const outerR = Math.max(12, Math.min(34, p.diameterOrWidthMm / 2));
-      const rollerLen = Math.max(20, Math.min(130, p.lengthOrHeightMm));
+      const outerR = p.diameterOrWidthMm / 2;
+      const rollerLen = p.lengthOrHeightMm;
       const hubInnerR = (12 + p.clearanceMm) / 2;
-      const relief = Math.min(2.4, Math.max(0.6, p.reliefDepthMm));
+      const relief = p.reliefDepthMm;
 
       const cylOuter = Manifold.cylinder(rollerLen, outerR, outerR, 40);
       const cylHole = Manifold.cylinder(rollerLen + 2, hubInnerR, hubInnerR, 28).translate([0, 0, -1]);
@@ -1238,6 +1456,11 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
       const cols = Math.max(8, Math.min(18, Math.round((2 * Math.PI * outerR) / 8)));
       const rowStep = (rollerLen - 8) / Math.max(1, rows - 1);
 
+      // Each boss reaches exactly `relief` beyond the nominal radius and is sunk `embed` into the sleeve, which also
+      // covers the flats of the 40-gon (G8: before, the bosses were 2·relief tall and only touched the facet corners).
+      const embed = 0.6;
+      const bossLen = relief + embed;
+      const bossX = outerR - embed;
       for (let rIdx = 0; rIdx < rows; rIdx++) {
         const z = 4 + rIdx * rowStep;
         const stagger = p.rollerPattern === "honeycomb" || p.rollerPattern === "brick_wall" ? (rIdx % 2) * (Math.PI / cols) : 0;
@@ -1246,18 +1469,19 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
           const deg = (a * 180) / Math.PI;
           let bump: any;
           if (p.rollerPattern === "brick_wall") {
-            bump = Manifold.cube([relief * 2, (2 * Math.PI * outerR) / cols - 1.4, rowStep - 1.4], true);
+            bump = Manifold.cube([bossLen, (2 * Math.PI * outerR) / cols - 1.4, rowStep - 1.4], true).translate([bossLen / 2, 0, 0]);
           } else if (p.rollerPattern === "ribs" || p.rollerPattern === "waves") {
             const zOff = p.rollerPattern === "waves" ? Math.sin(a * 3) * 1.6 : 0;
-            bump = Manifold.cube([relief * 2, (2 * Math.PI * outerR) / cols * 0.72, 2.2], true).translate([0, 0, zOff]);
+            bump = Manifold.cube([bossLen, (2 * Math.PI * outerR) / cols * 0.72, 2.2], true).translate([bossLen / 2, 0, zOff]);
           } else {
-            // honeycomb / stars / text_repeat: 6-sided tapered embossing bosses
-            bump = Manifold.cylinder(relief * 2, 2.4, 1.5, 6).rotate([0, 90, 0]);
+            // honeycomb / stars / text_repeat: 6-sided tapered embossing bosses (axis along +X after the rotation)
+            bump = Manifold.cylinder(bossLen, 2.4, 1.5, 6).rotate([0, 90, 0]);
           }
-          radialPieces.push(bump.translate([outerR, 0, z]).rotate([0, 0, deg]));
+          radialPieces.push(bump.translate([bossX, 0, z]).rotate([0, 0, deg]));
         }
       }
-      const bumps = Manifold.union(radialPieces);
+      // High bricks of long rollers reach past the ends: cut them flush with the sleeve
+      const bumps = Manifold.union(radialPieces).trimByPlane([0, 0, 1], 0).trimByPlane([0, 0, -1], -rollerLen);
       for (const rp of radialPieces) rp.delete?.();
       const texturedSleeve = Manifold.union([sleeve, bumps]).translate([p.outputMode === "roller_with_handle" ? -(outerR + 12) : 0, 0, 0]);
       sleeve.delete?.();
@@ -1283,7 +1507,7 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
         grip.delete?.();
         bridge.delete?.();
         parts.push(
-          buildGeometryPart("pattern_roller_handle", "Wechsel-Handgriff mit Ø 12 mm Achse (fnx.conn.roller-hub)", "body", extractSolidFromManifold(handle), p.materials.secondaryHex, ["pattern_roller_handle"])
+          buildGeometryPart("pattern_roller_handle", "Wechsel-Handgriff mit Ø 12 mm Achse", "body", extractSolidFromManifold(handle), p.materials.secondaryHex, ["pattern_roller_handle"])
         );
         handle.delete?.();
       }
@@ -1291,9 +1515,9 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
   } else {
     // slide_door_sign: 2-part sliding status sign with REAL 45° support-free dovetail retaining rails!
     // Open at +X for side insertion, closed at -X end-stop -> slider CANNOT fall out when mounted on a door!
-    const w = Math.max(90, Math.min(220, p.diameterOrWidthMm));
-    const h = Math.max(28, Math.min(70, p.lengthOrHeightMm));
-    const thick = Math.max(2.4, p.depthOrThicknessMm);
+    const w = p.diameterOrWidthMm;
+    const h = p.lengthOrHeightMm;
+    const thick = p.depthOrThicknessMm;
     const slotH = 2.8;
     const railBevel = 1.3; // ~45° support-free overhanging dovetail rails!
     const lipH = 1.2;
@@ -1325,23 +1549,26 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
 
     const partsFrameX = 0;
     const sliderY = h + 12;
-    parts.push(buildGeometryPart("slide_sign_frame", "Schiebeschild-Rahmen (45°-Schwalbenschwanz-Führung)", "body", extractSolidFromManifold(frame), p.materials.primaryHex, ["slide_sign_frame"]));
-    frame.delete?.();
 
-    // Left text (State A) & Right text (State B) recessed cleanly inside the rail floor (0.5 mm raised)
+    // Left text (State A) & Right text (State B) sit 0.05 mm deep in the rail floor; that volume is cut from the
+    // frame so both colours never share material (G6)
+    const stateTexts: Array<{ solid: any; id: string; name: string; hex: string }> = [];
     const leftT = extrudeTextCentered(Manifold, CrossSection, p.primaryText || "FREI", w * 0.38, Math.min(h * 0.25, innerTopH * 0.45), 0.55);
     if (leftT) {
-      const placed = leftT.translate([partsFrameX - w * 0.23, 0, thick - 0.05]);
+      stateTexts.push({ solid: leftT.translate([partsFrameX - w * 0.23, 0, thick - 0.05]), id: "slide_sign_state_a", name: `Status A (${p.primaryText})`, hex: p.materials.secondaryHex });
       leftT.delete?.();
-      parts.push(buildGeometryPart("slide_sign_state_a", `Status A (${p.primaryText})`, "insert", extractSolidFromManifold(placed), p.materials.secondaryHex, ["slide_sign_state_a"]));
-      placed.delete?.();
     }
     const rightT = extrudeTextCentered(Manifold, CrossSection, p.secondaryText || "BESETZT", w * 0.38, Math.min(h * 0.25, innerTopH * 0.45), 0.55);
     if (rightT) {
-      const placed = rightT.translate([partsFrameX + w * 0.23, 0, thick - 0.05]);
+      stateTexts.push({ solid: rightT.translate([partsFrameX + w * 0.23, 0, thick - 0.05]), id: "slide_sign_state_b", name: `Status B (${p.secondaryText})`, hex: p.materials.accentHex });
       rightT.delete?.();
-      parts.push(buildGeometryPart("slide_sign_state_b", `Status B (${p.secondaryText})`, "insert", extractSolidFromManifold(placed), p.materials.accentHex, ["slide_sign_state_b"]));
-      placed.delete?.();
+    }
+    const cleanFrame = stateTexts.reduce((acc: any, t) => acc.subtract(t.solid), frame);
+    parts.push(buildGeometryPart("slide_sign_frame", "Schiebeschild-Rahmen (45°-Schwalbenschwanz-Führung)", "body", extractSolidFromManifold(cleanFrame), p.materials.primaryHex, ["slide_sign_frame"]));
+    frame.delete?.();
+    for (const t of stateTexts) {
+      parts.push(buildGeometryPart(t.id, t.name, "insert", extractSolidFromManifold(t.solid), t.hex, [t.id]));
+      t.solid.delete?.();
     }
 
     // Matching 45°-beveled sliding cover with exact perpendicular clearanceMm + central thumb grip!
@@ -1367,7 +1594,7 @@ export async function buildStampCraftGeometry(request: GeometryRequest): Promise
     slider.delete?.();
   }
 
-  const geomIssues = validateGeometryParts(parts);
+  const geomIssues = validateGeometryParts(parts, {}, request);
   issues.push(...geomIssues);
 
   let minX = Infinity, minY = Infinity, minZ = Infinity;
@@ -1466,6 +1693,7 @@ export function createStampCraftModuleImplementation(): RegisteredModuleImplemen
   return {
     manifest: STAMP_CRAFT_MANIFEST,
     release: STAMP_CRAFT_RELEASE,
+    supersedes: ["1.0.0"],
     defaultParameters: DEFAULT_STAMP_CRAFT_PARAMETERS as unknown as Record<string, unknown>,
     validateParameters(parameters) {
       return validateStampCraftParameters(parameters).issues;
@@ -1483,12 +1711,11 @@ export function registerStampCraftModule(platform: ForgePlatform): void {
   let sort = 50;
   for (const tpl of CURATED_CRAFT_TEMPLATES) {
     if (!tpl.publishToPublicCatalog) continue;
-    const exists = platform.db.db.prepare("SELECT 1 FROM public_catalog_entries WHERE slug = ?").get(tpl.slug);
-    if (exists) continue;
     platform.db.db
       .prepare(
         `INSERT INTO public_catalog_entries (slug, template_id, template_revision_id, module_id, module_version, title, summary, use_case, category, approximate_dimensions_mm, preview_svg, recipe_snapshot_json, license, status, sort_order, published_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CC-BY-4.0', 'published', ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CC-BY-4.0', 'published', ?, ?, ?, ?)
+         ${REFRESH_BUILTIN_CATALOG_ENTRY_SQL}`
       )
       .run(
         tpl.slug,

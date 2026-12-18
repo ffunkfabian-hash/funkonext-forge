@@ -1,10 +1,11 @@
 import type { GeometryPart, GeometryRequest, GeometryResult, StructuredIssue } from "@funkonext/contracts";
-import { computeCylindricalTargetDiameterMm, computePrismaticSignedOffsetMm } from "@funkonext/contracts";
+import { computeCylindricalTargetDiameterMm, computePrismaticSignedOffsetMm, mmText } from "@funkonext/contracts";
 import {
   GEOMETRY_ENGINE_VERSION,
   buildGeometryPart,
   extractSolidFromManifold,
-  getManifoldWasm,
+  withManifoldScope,
+  type ManifoldWasm,
   validateGeometryParts,
 } from "@funkonext/geometry";
 import { validateSparePartsParameters } from "./schema.js";
@@ -197,10 +198,10 @@ function buildSpareSvgDiagram(
   const pad = Math.max(6, maxR * 0.45);
   const span = (maxR + pad) * 2;
   const captionParts: string[] = [];
-  if (typeof derived.innerDiameterMm === "number") captionParts.push(`Innen-Ø ${derived.innerDiameterMm} mm`);
-  if (typeof derived.outerDiameterMm === "number") captionParts.push(`Außen-Ø ${derived.outerDiameterMm} mm`);
-  if (typeof derived.totalHeightMm === "number") captionParts.push(`Höhe ${derived.totalHeightMm} mm`);
-  if (typeof derived.straightFitZoneLengthMm === "number") captionParts.push(`Passzone ${derived.straightFitZoneLengthMm} mm`);
+  if (typeof derived.innerDiameterMm === "number") captionParts.push(`Innen-Ø ${mmText(derived.innerDiameterMm)} mm`);
+  if (typeof derived.outerDiameterMm === "number") captionParts.push(`Außen-Ø ${mmText(derived.outerDiameterMm)} mm`);
+  if (typeof derived.totalHeightMm === "number") captionParts.push(`Höhe ${mmText(derived.totalHeightMm)} mm`);
+  if (typeof derived.straightFitZoneLengthMm === "number") captionParts.push(`Passzone ${mmText(derived.straightFitZoneLengthMm)} mm`);
   const caption = escapeXml(captionParts.join(" · ") || title);
 
   return [
@@ -292,6 +293,14 @@ export async function buildSparePartsGeometry(
   req: GeometryRequest,
   resolveRef?: ReferenceObjectResolver
 ): Promise<GeometryResult> {
+  return withManifoldScope((wasm) => buildSparePartsGeometrySync(req, resolveRef, wasm));
+}
+
+function buildSparePartsGeometrySync(
+  req: GeometryRequest,
+  resolveRef: ReferenceObjectResolver | undefined,
+  wasm: ManifoldWasm
+): GeometryResult {
   const start = performance.now();
   const validation = validateSparePartsParameters(req.parameters);
   const issues: StructuredIssue[] = [...validation.issues];
@@ -331,7 +340,6 @@ export async function buildSparePartsGeometry(
   if (!validation.valid || !validation.data) return makeFailure();
 
   const p = validation.data;
-  const wasm = await getManifoldWasm();
   // Section 14, Abnahme #25: Tight chordal error budget on export (96 segments for cylindrical fits)
   const segs = req.qualityProfile === "export" ? 96 : req.qualityProfile === "standard" ? 72 : 48;
   const isFitCoupon = req.purpose === "fit_test";
@@ -1293,7 +1301,7 @@ export async function buildSparePartsGeometry(
     }
   }
 
-  issues.push(...validateGeometryParts(parts));
+  issues.push(...validateGeometryParts(parts, {}, req));
 
   // Compute overall bounds over printable parts (excluding hardware_reference so bounding dimensions reflect the real part!)
   const printableParts = parts.filter((pt) => pt.role !== "hardware_reference");

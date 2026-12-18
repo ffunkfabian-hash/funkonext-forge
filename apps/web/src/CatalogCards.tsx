@@ -1,4 +1,6 @@
 import React from "react";
+import { categoryLabel } from "@funkonext/contracts";
+import { resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import { Button } from "@funkonext/ui/primitives";
 
 export interface CategoryMeta {
@@ -14,42 +16,42 @@ export const CATEGORY_META: Record<string, CategoryMeta> = {
     color: "#ef4444",
     shortTag: "Gadgets & 3D",
     description:
-      "Spielwürfel D6, alle 6 Staunton-Schachfiguren, Einkaufs-Chips, Signalpfeifen, Print-in-Place Gyro-Fidgets & Handyständer — optional mit herausnehmbarem Halter.",
+      "Spielwürfel, alle 6 Schachfiguren, Einkaufschips, Signalpfeifen, Gyro-Fidgets und Handyständer, auf Wunsch mit herausnehmbarem Halter.",
   },
   "Beschriftungen & Schilder": {
     icon: "🏷️",
     color: "#3b82f6",
-    shortTag: "Schilder & DIN",
+    shortTag: "Schilder",
     description:
-      "DIN-/ISO-7010 Gefahren-, Warn-, Verbots-, Gebots-, Rettungs- & Hinweisschilder sowie Tür-, Werkstatt-, QR-, Tisch- & Frei/Besetzt-Schilder.",
+      "Warn-, Verbots-, Gebots-, Rettungs- und Hinweisschilder (angelehnt an ISO 7010) sowie Tür-, Werkstatt-, QR-, Tisch- & Frei/Besetzt-Schilder.",
   },
   "Ordnung, Gridfinity, Skådis & Kabel": {
     icon: "📐",
     color: "#0ea5e9",
     shortTag: "Gridfinity & Skådis",
     description:
-      "42-mm-Gridfinity-Boxen & Grundplatten, IKEA-Skådis-Haken & Ablagen, Snap-In-Kabelkämme, Kabel-Markierer & Eurobox-/Schubladen-Labelclips.",
+      "42-mm-Gridfinity-Boxen & Grundplatten, Haken & Ablagen passend für IKEA Skådis, Snap-In-Kabelkämme, Kabel-Markierer & Eurobox-/Schubladen-Labelclips.",
   },
   "Kleine Ersatzteile": {
     icon: "⚙️",
     color: "#64748b",
     shortTag: "Ersatzteile",
     description:
-      "Maßhaltige Kappen, Hülsen, Stopfen, Möbelfüße, Distanzstücke, D-Wellen-Drehknöpfe & Bügelgriffe mit Passproben-System.",
+      "Kappen, Hülsen, Stopfen, Möbelfüße, Abstandshalter, Drehknöpfe und Griffe nach deinen Maßen.",
   },
   "Steck- & Wechselsysteme": {
     icon: "🧩",
     color: "#f97316",
     shortTag: "Wechselsystem",
     description:
-      "Pilzkopfverschluss (Dual-Lock), 45°-Schwalbenschwanz, Schlüsselloch-Bajonett & Neodym-Magnet — ein Träger, unzählige Wechselmotive.",
+      "Ein Träger, viele Motive zum Wechseln: mit Pilzkopf-Klett, Schiebeführung, Schlüsselloch oder Magnet.",
   },
   "Stempel, Walzen & Craft": {
     icon: "🎨",
     color: "#a855f7",
     shortTag: "Stempel & Craft",
     description:
-      "Maker's Mark Handstempel, Struktur- & Musterwalzen, Prägeordner inkl. 2D-Plotter-SVG/DXF, Plätzchen- & Knet-Klappformen sowie Frei/Besetzt-Schiebeschilder.",
+      "Handstempel, Musterwalzen, Prägeformen, Plätzchen-Ausstecher und Knetformen sowie Frei/Besetzt-Schiebeschilder.",
   },
   "Garten, Pflanzen & Barista": {
     icon: "🌱",
@@ -63,14 +65,14 @@ export const CATEGORY_META: Record<string, CategoryMeta> = {
     color: "#6366f1",
     shortTag: "Klappboxen",
     description:
-      "Supportfreie Print-in-Place Klappboxen in 6 Formen (Klassik, Herz, Rund, Sechseck, Puzzle, Bonbon) mit Fächern, SD-Einsatz & 7-Tage-Box.",
+      "Klappboxen mit fertigem Scharnier, in einem Stück ohne Stützen gedruckt: klassisch, rund, Sechseck, Herz, Puzzle und Bonbon, auch mit Fächern.",
   },
   "Klemmbausteine & Sets": {
     icon: "🧱",
     color: "#eab308",
     shortTag: "Klemmbausteine",
     description:
-      "Parametrisches 8-mm-Noppenstein-System: Basissteine, Platten, Fliesen, Dachschrägen, Technic-Steine, 2×2-Kalibrierpaar & komplette Bausets.",
+      "Steine im 8-mm-Raster: Basissteine, Platten, Fliesen, Dachschrägen, Lochsteine und komplette Bausets.",
   },
   "Sport, Verein & Fan-Wappen": {
     icon: "🏆",
@@ -87,7 +89,7 @@ export function getCategoryMeta(categoryName: string): CategoryMeta {
       icon: "📦",
       color: "#ea580c",
       shortTag: "3D-Vorlage",
-      description: "Parametrische 3D-Druck-Vorlagen direkt im Browser anpassbar.",
+      description: "3D-Druck-Vorlagen, die du direkt im Browser anpasst.",
     }
   );
 }
@@ -241,7 +243,7 @@ export function DiscoveryToolbar({
               <option value="all">{allCategoryLabel || `Alle ${categories.length || 9} Kategorien`}</option>
               {categories.map((cat) => (
                 <option key={cat.name} value={cat.name}>
-                  {getCategoryMeta(cat.name).icon} {cat.name} ({cat.count})
+                  {getCategoryMeta(cat.name).icon} {categoryLabel(cat.name)} ({cat.count.toLocaleString("de-DE")})
                 </option>
               ))}
             </select>
@@ -274,7 +276,7 @@ export function DiscoveryToolbar({
           <option value="all">{allCategoryLabel || `Alle ${categories.length || 9} Kategorien`}</option>
           {categories.map((cat) => (
             <option key={cat.name} value={cat.name}>
-              {getCategoryMeta(cat.name).icon} {cat.name} ({cat.count})
+              {getCategoryMeta(cat.name).icon} {categoryLabel(cat.name)} ({cat.count.toLocaleString("de-DE")})
             </option>
           ))}
         </select>
@@ -306,7 +308,7 @@ export function SubcategoryRail({
     <div
       className="fnx-subcat-rail"
       role="group"
-      aria-label={`Unterkategorien von ${categoryName}`}
+      aria-label={`Unterkategorien von ${categoryLabel(categoryName)}`}
       style={{ ["--fnx-cat-color" as string]: meta.color }}
     >
       <button
@@ -348,7 +350,7 @@ export function CollectionCategoryView({
       <div className="fnx-model-list" aria-label="Kollektionen als Liste">
         {categories.map((cat) => {
           const meta = getCategoryMeta(cat.name);
-          const thumb = cat.sampleThumbnailUrl || "/api/v1/public/collections/hinge-box-klassisch/thumbnail.png?v=v5";
+          const thumb = resolveThumbnailUrl({ slug: cat.sampleSlug || "hinge-box-klassisch", thumbnailUrl: cat.sampleThumbnailUrl }, "collection");
           return (
             <article
               key={cat.name}
@@ -365,7 +367,7 @@ export function CollectionCategoryView({
               }}
             >
               <div className="fnx-model-row-thumb">
-                <img src={thumb} alt={`Beispielbild ${cat.name}`} loading="lazy" decoding="async" />
+                <img src={thumb} alt={`Beispielbild ${categoryLabel(cat.name)}`} loading="lazy" decoding="async" />
               </div>
               <div className="fnx-model-row-body">
                 <div className="fnx-tile-eyebrow">
@@ -378,7 +380,7 @@ export function CollectionCategoryView({
                     {cat.subcategories?.length ? `${cat.subcategories.length} Unterkategorien · ` : ""}STL · 3MF
                   </span>
                 </div>
-                <h2 className="fnx-tile-title" style={{ fontSize: 18 }}>{cat.name}</h2>
+                <h2 className="fnx-tile-title" style={{ fontSize: 18 }}>{categoryLabel(cat.name)}</h2>
                 <p className="fnx-tile-desc">{meta.description}</p>
               </div>
               <div className="fnx-model-row-actions">
@@ -405,7 +407,7 @@ export function CollectionCategoryView({
     <div className="fnx-tile-grid" aria-label="Kollektionen als Kacheln">
       {categories.map((cat) => {
         const meta = getCategoryMeta(cat.name);
-        const thumb = cat.sampleThumbnailUrl || "/api/v1/public/collections/hinge-box-klassisch/thumbnail.png?v=v5";
+        const thumb = resolveThumbnailUrl({ slug: cat.sampleSlug || "hinge-box-klassisch", thumbnailUrl: cat.sampleThumbnailUrl }, "collection");
         return (
           <article
             key={cat.name}
@@ -422,7 +424,7 @@ export function CollectionCategoryView({
             }}
           >
             <div className="fnx-tile-media">
-              <img src={thumb} alt={`Beispielbild ${cat.name}`} loading="lazy" decoding="async" />
+              <img src={thumb} alt={`Beispielbild ${categoryLabel(cat.name)}`} loading="lazy" decoding="async" />
               <div className="fnx-media-overlay">
                 <span className="fnx-glass-pill">
                   <span className="fnx-cat-dot" aria-hidden="true" />
@@ -434,7 +436,7 @@ export function CollectionCategoryView({
               </div>
             </div>
             <div className="fnx-tile-body">
-              <h2 className="fnx-tile-title">{cat.name}</h2>
+              <h2 className="fnx-tile-title">{categoryLabel(cat.name)}</h2>
               <p className="fnx-tile-desc">{meta.description}</p>
               <div className="fnx-tile-footer">
                 <span className="fnx-tile-meta-tag">
@@ -446,6 +448,41 @@ export function CollectionCategoryView({
           </article>
         );
       })}
+    </div>
+  );
+}
+
+const showLikes = (item: CatalogModelItem) => (item.likesCount ?? 0) > 0;
+const likeLabel = (item: CatalogModelItem) => (showLikes(item) ? `Gefällt mir (${item.likesCount})` : "Gefällt mir");
+
+/** Suche oder Filter ohne Ergebnis: sagt es klar und bietet den nächsten Schritt an. */
+export function CatalogEmptyState({
+  search,
+  categoryName,
+  onResetSearch,
+  onSearchEverywhere,
+}: {
+  search: string;
+  categoryName: string | null;
+  onResetSearch: () => void;
+  onSearchEverywhere: () => void;
+}) {
+  const term = search.trim();
+  return (
+    <div className="fnx-card fnx-empty-state" role="status">
+      <strong>
+        {term ? `Nichts gefunden für „${term}“` : "Hier gibt es noch keine Modelle"}
+        {categoryName ? ` in „${categoryName}“` : ""}
+      </strong>
+      {term && <span>Prüfe die Schreibweise oder versuche einen kürzeren Begriff.</span>}
+      <div>
+        {categoryName && (
+          <Button size="sm" variant="primary" onClick={onSearchEverywhere}>
+            {term ? "In allen Kollektionen suchen" : "Alle Modelle zeigen"}
+          </Button>
+        )}
+        {term && <Button size="sm" onClick={onResetSearch}>Suche zurücksetzen</Button>}
+      </div>
     </div>
   );
 }
@@ -478,7 +515,7 @@ export function CatalogModelsView({
       <div className="fnx-model-list">
         {items.map((c) => {
           const meta = getCategoryMeta(c.category);
-          const thumb = c.thumbnailUrl || `/api/v1/public/collections/${encodeURIComponent(c.slug)}/thumbnail.png?v=v5`;
+          const thumb = resolveThumbnailUrl(c, "collection");
           return (
             <article
               key={c.slug}
@@ -492,7 +529,7 @@ export function CatalogModelsView({
                 <div className="fnx-tile-eyebrow">
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     <span className="fnx-cat-dot" aria-hidden="true" />
-                    <span>{c.subcategory || c.category}</span>
+                    <span>{c.subcategory || categoryLabel(c.category)}</span>
                   </span>
                   <span className="fnx-tile-dims fnx-tabular">{c.approximateDimensionsMm}</span>
                 </div>
@@ -510,16 +547,18 @@ export function CatalogModelsView({
                   3D &amp; Anpassen
                 </Button>
                 <div className="fnx-model-row-subactions">
-                  <button
-                    type="button"
-                    className={`fnx-icon-action${c.likedByMe ? " is-active" : ""}`}
-                    title="Gefällt mir"
-                    aria-label={`Gefällt mir (${c.likesCount || 0})`}
-                    aria-pressed={Boolean(c.likedByMe)}
-                    onClick={() => onToggleLike(c.slug)}
-                  >
-                    ♥ <span className="fnx-tabular">{c.likesCount || 0}</span>
-                  </button>
+                  {(isMember || showLikes(c)) && (
+                    <button
+                      type="button"
+                      className={`fnx-icon-action${c.likedByMe ? " is-active" : ""}`}
+                      title="Gefällt mir"
+                      aria-label={likeLabel(c)}
+                      aria-pressed={Boolean(c.likedByMe)}
+                      onClick={() => onToggleLike(c.slug)}
+                    >
+                      ♥{showLikes(c) && <span className="fnx-tabular"> {c.likesCount}</span>}
+                    </button>
+                  )}
                   {onShare && (
                     <button
                       type="button"
@@ -578,7 +617,7 @@ export function CatalogModelsView({
     <div className="fnx-tile-grid">
       {items.map((c) => {
         const meta = getCategoryMeta(c.category);
-        const thumb = c.thumbnailUrl || `/api/v1/public/collections/${encodeURIComponent(c.slug)}/thumbnail.png?v=v5`;
+        const thumb = resolveThumbnailUrl(c, "collection");
         return (
           <article
             key={c.slug}
@@ -592,19 +631,21 @@ export function CatalogModelsView({
                   <span className="fnx-cat-dot" aria-hidden="true" />
                   {c.subcategory || meta.shortTag}
                 </span>
-                <button
-                  type="button"
-                  className={`fnx-glass-like${c.likedByMe ? " is-liked" : ""}`}
-                  title="Gefällt mir"
-                  aria-label={`Gefällt mir (${c.likesCount || 0})`}
-                  aria-pressed={Boolean(c.likedByMe)}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onToggleLike(c.slug);
-                  }}
-                >
-                  ♥ <span className="fnx-tabular">{c.likesCount || 0}</span>
-                </button>
+                {(isMember || showLikes(c)) && (
+                  <button
+                    type="button"
+                    className={`fnx-glass-like${c.likedByMe ? " is-liked" : ""}`}
+                    title="Gefällt mir"
+                    aria-label={likeLabel(c)}
+                    aria-pressed={Boolean(c.likedByMe)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleLike(c.slug);
+                    }}
+                  >
+                    ♥{showLikes(c) && <span className="fnx-tabular"> {c.likesCount}</span>}
+                  </button>
+                )}
               </div>
             </div>
             <div className="fnx-tile-body">

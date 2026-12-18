@@ -1,22 +1,11 @@
 import React from "react";
+import { boxShapeLabel, BRICK_BUILDER_PARAMETER_BOUNDS, HINGE_BOX_PARAMETER_BOUNDS, STAMP_CRAFT_KIND_PARAMETER_BOUNDS, STAMP_CRAFT_PARAMETER_BOUNDS, printerBedText } from "@funkonext/contracts";
+import { NumberField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import type { GeometryResult } from "@funkonext/contracts";
 import { Badge, Button, Card, ParameterField } from "@funkonext/ui/primitives";
 import { apiRequest } from "./api.js";
+import { PrinterMaterialPicker } from "./PrinterMaterialPicker.js";
 import { SvgUploadControl } from "./SvgUploadControl.js";
-
-const PRINTER_OPTIONS = [
-  { id: "bambu-a1-mini", label: "Bambu Lab A1 mini (180×180 mm · offen)" },
-  { id: "bambu-p1s", label: "Bambu Lab P1S / X1C (256×256 mm · eingehaust)" },
-  { id: "prusa-mk4", label: "Prusa MK4 (250×210 mm · offen)" },
-  { id: "generic-220", label: "Standard-FDM (220×220 mm · offen)" },
-];
-
-const MATERIAL_OPTIONS = [
-  { id: "PLA", label: "PLA (Standard · einfach & steif)" },
-  { id: "PETG", label: "PETG (zäh, outdoor- & klickgeeignet)" },
-  { id: "TPU_95A", label: "TPU 95A (flexibel · Stempel/Polster)" },
-  { id: "ASA", label: "ASA (UV- & wetterfest · Bauraum nötig)" },
-];
 
 const ICON_OPTIONS: Array<{ id: string; label: string; group: string }> = [
   { id: "", label: "— Kein Symbol —", group: "Ohne" },
@@ -73,10 +62,6 @@ const BRICK_SWATCHES = [
   "#7C3AED",
 ];
 
-function parseNum(raw: string, fallback: number): number {
-  const n = Number(raw.replace(",", "."));
-  return Number.isFinite(n) ? n : fallback;
-}
 
 function downloadTextBlob(content: string, filename: string, mime: string) {
   const blob = new Blob([content], { type: mime });
@@ -88,53 +73,8 @@ function downloadTextBlob(content: string, filename: string, mime: string) {
   setTimeout(() => URL.revokeObjectURL(url), 2500);
 }
 
-export function PrinterMaterialPicker({
-  printerProfileId,
-  materialId,
-  onPrinterChange,
-  onMaterialChange,
-}: {
-  printerProfileId?: string;
-  materialId?: string;
-  onPrinterChange: (v: string) => void;
-  onMaterialChange: (v: string) => void;
-}) {
-  return (
-    <div className="fnx-grid fnx-grid-2">
-      <ParameterField id="fnx-printer" label="Ziel-Drucker (G2-Prüfung)">
-        <select
-          id="fnx-printer"
-          className="fnx-select"
-          value={printerProfileId || "bambu-a1-mini"}
-          onChange={(e) => onPrinterChange(e.target.value)}
-        >
-          {PRINTER_OPTIONS.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.label}
-            </option>
-          ))}
-        </select>
-      </ParameterField>
-      <ParameterField id="fnx-material" label="Filament / Material">
-        <select
-          id="fnx-material"
-          className="fnx-select"
-          value={materialId || "PLA"}
-          onChange={(e) => onMaterialChange(e.target.value)}
-        >
-          {MATERIAL_OPTIONS.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.label}
-            </option>
-          ))}
-        </select>
-      </ParameterField>
-    </div>
-  );
-}
-
 /**
- * Shared Honest Quality-Gate (G1/G2/G3/G4), Risk-Class Notice & 2D Plotter Download bar.
+ * Zeigt, ob das Modell geprüft ist und auf den Drucker passt, dazu Risikohinweise und Plotter-Dateien.
  */
 export function QualityGateBanner({
   geometry,
@@ -168,27 +108,23 @@ export function QualityGateBanner({
     return "neutral";
   };
 
+  const bed = printerBedText(gate?.printerProfileId);
+  const modelText = gate?.g1Geometry === "passed" ? "3D-Modell geprüft ✓" : "3D-Modell fehlerhaft";
+  const fitText =
+    gate?.g2Printability === "failed"
+      ? `Passt so nicht aufs Druckbett (${bed})`
+      : `Passt aufs Druckbett (${bed})${gate?.g2Printability === "warning" ? ", Hinweise beachten" : " ✓"}`;
+
   const gateBadges = gate && (
-    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+    <div style={{ display: "grid", gap: 6 }}>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-        <strong style={{ fontSize: 13 }}>Qualitätsstufen:</strong>
-        <Badge tone={toneFor(gate.g1Geometry)}>
-          G1 Geometrie: {gate.g1Geometry === "passed" ? "Geprüft ✓" : "Fehler"}
-        </Badge>
-        <Badge tone={toneFor(gate.g2Printability)}>
-          G2 Druckbarkeit ({gate.printerProfileId || "Drucker"}):{" "}
-          {gate.g2Printability === "passed"
-            ? "Passt ✓"
-            : gate.g2Printability === "warning"
-              ? "Hinweise beachten"
-              : "Blockiert"}
-        </Badge>
-        <Badge tone="neutral">G3 Slicer: Offen (lokal slicen)</Badge>
-        <Badge tone="neutral">G4 Praxisdruck: Offen (Testdruck empfohlen)</Badge>
+        <Badge tone={toneFor(gate.g1Geometry)}>{modelText}</Badge>
+        <Badge tone={toneFor(gate.g2Printability)}>{fitText}</Badge>
+        {gate.calibrationFixtureAvailable && <Badge tone="neutral">Passprobe verfügbar</Badge>}
       </div>
-      {gate.calibrationFixtureAvailable && (
-        <Badge tone="ok">Passprobe / Teststück im Modul verfügbar</Badge>
-      )}
+      <small style={{ color: "var(--fnx-text-muted)" }}>
+        Prüfe die Datei vor dem Druck in deinem Slicer. Bei Passungen hilft ein kleiner Testdruck.
+      </small>
     </div>
   );
 
@@ -230,8 +166,7 @@ export function QualityGateBanner({
           }}
         >
           <div style={{ fontSize: 13 }}>
-            <strong>2D-Plotter-Schnittbogen bereit (1:1 in mm):</strong> Enthält Ebenen für{" "}
-            <code>CUT</code>, <code>SCORE_FOLD</code>, <code>EMBOSS_REF</code> &amp; <code>ALIGNMENT_MARKS</code>.
+            <strong>Schnittbogen für Schneideplotter (1:1 in mm):</strong> getrennte Ebenen für Schneiden, Falzen, Prägen und Passmarken.
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
             <Button
@@ -262,15 +197,8 @@ export function QualityGateBanner({
         <details className="fnx-gate-mobile">
           <summary>
             <span style={{ display: "inline-flex", flexWrap: "wrap", alignItems: "center", gap: 6 }}>
-              {gate && (
-                <>
-                  <Badge tone={toneFor(gate.g1Geometry)}>G1 {gate.g1Geometry === "passed" ? "✓" : "!"}</Badge>
-                  <Badge tone={toneFor(gate.g2Printability)}>
-                    G2 {gate.g2Printability === "passed" ? "✓" : gate.g2Printability === "warning" ? "!" : "✕"}
-                  </Badge>
-                </>
-              )}
-              <span style={{ color: "var(--fnx-text-muted)", fontWeight: 600 }}>G3/G4 &amp; Hinweise</span>
+              {gate && <Badge tone={toneFor(gate.g1Geometry === "passed" ? gate.g2Printability : "failed")}>{gate.g1Geometry === "passed" ? fitText : modelText}</Badge>}
+              {!gate && <span style={{ color: "var(--fnx-text-muted)", fontWeight: 600 }}>Hinweise</span>}
             </span>
             <span style={{ color: "var(--fnx-accent)" }}>Details ▾</span>
           </summary>
@@ -325,7 +253,6 @@ export function StampCraftCreateView({
         body: JSON.stringify({
           title: tpl.title,
           moduleId: "stamp-craft",
-          moduleVersion: "1.0.0",
           parameters: tpl.parameters,
         }),
       });
@@ -342,14 +269,14 @@ export function StampCraftCreateView({
   return (
     <div style={{ display: "grid", gap: 18 }}>
       <div>
-        <Button size="sm" onClick={onBack}>← Zurück zum Studio</Button>
+        <Button size="sm" title="Zurück zu Mein Studio" onClick={onBack}>← Zurück</Button>
         <h1 style={{ margin: "10px 0 4px" }}>Stempel, Walzen, Garten &amp; Schablonen</h1>
         <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
-          7 Kreativ- &amp; Alltags-Generatoren auf einer gemeinsamen Basis: Handstempel mit Bogenschrift &amp; Abdruck-Vorschau, Pflanzenschilder mit CC0-Symbolen, Barista-Schablonen, Ausstecher, Klappformen, Musterwalzen inkl. 2D-Plotter-SVG/DXF und Schiebeschilder.
+          Wähle eine Startvorlage: Handstempel, Pflanzenschilder, Kakao-Schablonen, Ausstecher, Knetformen, Musterwalzen oder Schiebeschilder.
         </p>
       </div>
 
-      <div className="fnx-filter-bar" role="group" aria-label="Generator-Familie filtern">
+      <div className="fnx-filter-bar" role="group" aria-label="Nach Art filtern">
         <Button size="sm" variant={filter === "all" ? "primary" : "default"} onClick={() => setFilter("all")}>
           Alle ({templates.length})
         </Button>
@@ -368,7 +295,7 @@ export function StampCraftCreateView({
             <div style={{ display: "grid", gap: 10 }}>
               <div className="fnx-preview-box">
                 <img
-                  src={`/api/v1/studio/templates/${encodeURIComponent(tpl.slug)}/thumbnail.png?v=v5`}
+                  src={resolveThumbnailUrl(tpl, "studio")}
                   alt={`3D-Vorschau: ${tpl.title}`}
                   loading="lazy"
                   decoding="async"
@@ -381,7 +308,7 @@ export function StampCraftCreateView({
               <h3 style={{ margin: "2px 0 0" }}>{tpl.title}</h3>
               <p style={{ margin: 0, fontSize: 13.5, color: "var(--fnx-text-muted)" }}>{tpl.summary}</p>
               <Button variant="primary" disabled={busyId === tpl.templateId} onClick={() => startTemplate(tpl)}>
-                {busyId === tpl.templateId ? "Erstelle Projekt …" : "Vorlage im Studio öffnen →"}
+                {busyId === tpl.templateId ? "Wird angelegt …" : "Vorlage anpassen →"}
               </Button>
             </div>
           </Card>
@@ -403,6 +330,12 @@ export function StampCraftParameterPanel({
     onChange({ ...params, materials: { ...(params.materials || {}), [key]: val } });
 
   const kind = String(params.craftKind || "makers_mark");
+  // Every product has narrower limits of its own for some of its sizes
+  const variant = kind === "pattern_roller" && params.outputMode === "embossing_folder" ? "embossing_folder" : kind;
+  const bounds: Record<"diameterOrWidthMm" | "lengthOrHeightMm" | "depthOrThicknessMm" | "reliefDepthMm", { min: number; max: number; step: number }> = {
+    ...STAMP_CRAFT_PARAMETER_BOUNDS,
+    ...STAMP_CRAFT_KIND_PARAMETER_BOUNDS[variant as keyof typeof STAMP_CRAFT_KIND_PARAMETER_BOUNDS],
+  };
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
@@ -413,7 +346,7 @@ export function StampCraftParameterPanel({
         onMaterialChange={(v) => set("materialId", v)}
       />
 
-      <ParameterField id="sc-kind" label="Generator-Familie">
+      <ParameterField id="sc-kind" label="Art">
         <select id="sc-kind" className="fnx-select" value={kind} onChange={(e) => set("craftKind", e.target.value)}>
           {Object.entries(CRAFT_KIND_LABELS).map(([k, label]) => (
             <option key={k} value={k}>
@@ -473,7 +406,7 @@ export function StampCraftParameterPanel({
           <select id="sc-shape" className="fnx-select" value={params.shape || "circle"} onChange={(e) => set("shape", e.target.value)}>
             <option value="circle">Rund / Kreis</option>
             <option value="rounded_rect">Abgerundetes Rechteck</option>
-            <option value="hexagon">Sechseck (Hexagon)</option>
+            <option value="hexagon">Sechseck</option>
             <option value="heart">Herz</option>
           </select>
         </ParameterField>
@@ -530,73 +463,28 @@ export function StampCraftParameterPanel({
                 : "Breite / Ø (mm)"
           }
         >
-          <input
-            id="sc-w"
-            type="number"
-            step="1"
-            min="18"
-            max="250"
-            className="fnx-input fnx-tabular"
-            value={params.diameterOrWidthMm ?? 42}
-            onChange={(e) => set("diameterOrWidthMm", parseNum(e.target.value, 42))}
-          />
+          <NumberField id="sc-w" {...bounds.diameterOrWidthMm} unit="mm" value={params.diameterOrWidthMm ?? 42} onValue={(v) => set("diameterOrWidthMm", v)} />
         </ParameterField>
         <ParameterField
           id="sc-l"
           label={kind === "pattern_roller" ? "Walzenlänge (mm)" : "Höhe / Länge (mm)"}
         >
-          <input
-            id="sc-l"
-            type="number"
-            step="1"
-            min="18"
-            max="240"
-            className="fnx-input fnx-tabular"
-            value={params.lengthOrHeightMm ?? 42}
-            onChange={(e) => set("lengthOrHeightMm", parseNum(e.target.value, 42))}
-          />
+          <NumberField id="sc-l" {...bounds.lengthOrHeightMm} unit="mm" value={params.lengthOrHeightMm ?? 42} onValue={(v) => set("lengthOrHeightMm", v)} />
         </ParameterField>
       </div>
 
       <div className="fnx-grid fnx-grid-2">
         <ParameterField id="sc-d" label="Stärke / Wandhöhe (mm)">
-          <input
-            id="sc-d"
-            type="number"
-            step="0.2"
-            min="1.0"
-            max="40"
-            className="fnx-input fnx-tabular"
-            value={params.depthOrThicknessMm ?? 4.5}
-            onChange={(e) => set("depthOrThicknessMm", parseNum(e.target.value, 4.5))}
-          />
+          <NumberField id="sc-d" {...bounds.depthOrThicknessMm} unit="mm" value={params.depthOrThicknessMm ?? 6.2} onValue={(v) => set("depthOrThicknessMm", v)} />
         </ParameterField>
         <ParameterField id="sc-rel" label="Relieftiefe (mm)">
-          <input
-            id="sc-rel"
-            type="number"
-            step="0.2"
-            min="0.4"
-            max="6"
-            className="fnx-input fnx-tabular"
-            value={params.reliefDepthMm ?? 2.0}
-            onChange={(e) => set("reliefDepthMm", parseNum(e.target.value, 2.0))}
-          />
+          <NumberField id="sc-rel" {...bounds.reliefDepthMm} unit="mm" value={params.reliefDepthMm ?? 2.0} onValue={(v) => set("reliefDepthMm", v)} />
         </ParameterField>
       </div>
 
       {kind === "plant_marker" && (
         <ParameterField id="sc-stake" label="Erdspieß-Länge (mm)">
-          <input
-            id="sc-stake"
-            type="number"
-            step="5"
-            min="35"
-            max="150"
-            className="fnx-input fnx-tabular"
-            value={params.stakeLengthMm ?? 75}
-            onChange={(e) => set("stakeLengthMm", parseNum(e.target.value, 75))}
-          />
+          <NumberField id="sc-stake" {...STAMP_CRAFT_PARAMETER_BOUNDS.stakeLengthMm} unit="mm" value={params.stakeLengthMm ?? 75} onValue={(v) => set("stakeLengthMm", v)} />
         </ParameterField>
       )}
 
@@ -616,10 +504,10 @@ export function StampCraftParameterPanel({
           <strong style={{ fontSize: 13 }}>2D-Plotter-Kartenformat (SVG &amp; DXF in mm)</strong>
           <div className="fnx-grid fnx-grid-2">
             <ParameterField id="sc-pw" label="Kartenbreite (mm)">
-              <input id="sc-pw" type="number" step="1" min="40" max="220" className="fnx-input fnx-tabular" value={params.plotterCardWidthMm ?? 85} onChange={(e) => set("plotterCardWidthMm", parseNum(e.target.value, 85))} />
+              <NumberField id="sc-pw" {...STAMP_CRAFT_PARAMETER_BOUNDS.plotterCardWidthMm} unit="mm" value={params.plotterCardWidthMm ?? 85} onValue={(v) => set("plotterCardWidthMm", v)} />
             </ParameterField>
             <ParameterField id="sc-ph" label="Kartenhöhe (mm)">
-              <input id="sc-ph" type="number" step="1" min="35" max="220" className="fnx-input fnx-tabular" value={params.plotterCardHeightMm ?? 55} onChange={(e) => set("plotterCardHeightMm", parseNum(e.target.value, 55))} />
+              <NumberField id="sc-ph" {...STAMP_CRAFT_PARAMETER_BOUNDS.plotterCardHeightMm} unit="mm" value={params.plotterCardHeightMm ?? 55} onValue={(v) => set("plotterCardHeightMm", v)} />
             </ParameterField>
           </div>
           <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
@@ -674,7 +562,6 @@ export function HingeBoxCreateView({
         body: JSON.stringify({
           title: tpl.title,
           moduleId: "hinge-box",
-          moduleVersion: "1.0.0",
           parameters: tpl.parameters,
         }),
       });
@@ -689,10 +576,10 @@ export function HingeBoxCreateView({
   return (
     <div style={{ display: "grid", gap: 18 }}>
       <div>
-        <Button size="sm" onClick={onBack}>← Zurück zum Studio</Button>
-        <h1 style={{ margin: "10px 0 4px" }}>Hinge Box Generator (Print-in-Place Klappboxen)</h1>
+        <Button size="sm" title="Zurück zu Mein Studio" onClick={onBack}>← Zurück</Button>
+        <h1 style={{ margin: "10px 0 4px" }}>Klappboxen</h1>
         <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
-          6 Box-Formen (Klassisch, Herz, Puzzle, Bonbon, Rund, Hexagon), 180° flach auf Z=0 druckbar ohne Support, mit 45°-Scharnier (<code>fnx.conn.hinge-knuckle@1.0</code>), Innenfächern, Face-Down-Deckelmotiv &amp; 25-mm-Testscharnier.
+          Boxen mit fertigem Scharnier: aufgeklappt in einem Stück gedruckt, ohne Stützen und ohne Zusammenbau. In 6 Formen, mit Innenfächern und eigenem Deckelmotiv. Teste dein Filament zuerst mit dem kleinen Testscharnier.
         </p>
       </div>
 
@@ -704,20 +591,20 @@ export function HingeBoxCreateView({
             <div style={{ display: "grid", gap: 10 }}>
               <div className="fnx-preview-box">
                 <img
-                  src={`/api/v1/studio/templates/${encodeURIComponent(tpl.slug)}/thumbnail.png?v=v5`}
+                  src={resolveThumbnailUrl(tpl, "studio")}
                   alt={`3D-Vorschau: ${tpl.title}`}
                   loading="lazy"
                   decoding="async"
                 />
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                <Badge tone="ok">{tpl.parameters?.outputMode === "test_hinge" ? "Passprobe" : tpl.parameters?.boxShape}</Badge>
+                <Badge tone="ok">{tpl.parameters?.outputMode === "test_hinge" ? "Passprobe" : boxShapeLabel(tpl.parameters?.boxShape)}</Badge>
                 <Badge>{tpl.approximateDimensionsMm}</Badge>
               </div>
               <h3 style={{ margin: "2px 0 0" }}>{tpl.title}</h3>
               <p style={{ margin: 0, fontSize: 13.5, color: "var(--fnx-text-muted)" }}>{tpl.summary}</p>
               <Button variant="primary" disabled={busyId === tpl.templateId} onClick={() => startTemplate(tpl)}>
-                {busyId === tpl.templateId ? "Erstelle Projekt …" : "Klappbox im Studio öffnen →"}
+                {busyId === tpl.templateId ? "Wird angelegt …" : "Vorlage anpassen →"}
               </Button>
             </div>
           </Card>
@@ -750,47 +637,47 @@ export function HingeBoxParameterPanel({
       <div className="fnx-grid fnx-grid-2">
         <ParameterField id="hb-shape" label="Box-Form">
           <select id="hb-shape" className="fnx-select" value={params.boxShape || "rounded_rect"} onChange={(e) => set("boxShape", e.target.value)}>
-            <option value="rounded_rect">Abgerundetes Rechteck (Klassisch)</option>
+            <option value="rounded_rect">Klassisch (abgerundetes Rechteck)</option>
             <option value="circle">Rund / Dose</option>
-            <option value="hexagon">Sechseck (Hexagon)</option>
+            <option value="hexagon">Sechseck</option>
             <option value="heart">Herz</option>
             <option value="puzzle">Puzzleteil</option>
-            <option value="candy">Bonbon / Candy</option>
+            <option value="candy">Bonbon</option>
           </select>
         </ParameterField>
         <ParameterField id="hb-mode" label="Druck-Ausgabe">
           <select id="hb-mode" className="fnx-select" value={params.outputMode || "print_in_place"} onChange={(e) => set("outputMode", e.target.value)}>
-            <option value="print_in_place">Print-in-Place (180° offen, 1 Druck)</option>
-            <option value="separate_halves">Getrennte Hälften (Steckstift)</option>
-            <option value="test_hinge">25-mm Testscharnier (Passprobe · ~5 Min)</option>
+            <option value="print_in_place">In einem Stück, aufgeklappt (empfohlen)</option>
+            <option value="separate_halves">Zwei Hälften mit Steckstift</option>
+            <option value="test_hinge">Nur Testscharnier (25 mm, schnell gedruckt)</option>
           </select>
         </ParameterField>
       </div>
 
       <div className="fnx-grid fnx-grid-2">
         <ParameterField id="hb-w" label="Breite (mm)">
-          <input id="hb-w" type="number" step="1" min="28" max="200" className="fnx-input fnx-tabular" value={params.widthMm ?? 62} onChange={(e) => set("widthMm", parseNum(e.target.value, 62))} />
+          <NumberField id="hb-w" {...HINGE_BOX_PARAMETER_BOUNDS.widthMm} unit="mm" value={params.widthMm ?? 62} onValue={(v) => set("widthMm", v)} />
         </ParameterField>
         <ParameterField id="hb-d" label="Tiefe pro Hälfte (mm)">
-          <input id="hb-d" type="number" step="1" min="26" max="115" className="fnx-input fnx-tabular" value={params.depthMm ?? 46} onChange={(e) => set("depthMm", parseNum(e.target.value, 46))} />
+          <NumberField id="hb-d" {...HINGE_BOX_PARAMETER_BOUNDS.depthMm} unit="mm" value={params.depthMm ?? 46} onValue={(v) => set("depthMm", v)} />
         </ParameterField>
       </div>
 
       <div className="fnx-grid fnx-grid-2">
         <ParameterField id="hb-bh" label="Unterteil-Höhe (mm)">
-          <input id="hb-bh" type="number" step="1" min="8" max="70" className="fnx-input fnx-tabular" value={params.baseHeightMm ?? 18} onChange={(e) => set("baseHeightMm", parseNum(e.target.value, 18))} />
+          <NumberField id="hb-bh" {...HINGE_BOX_PARAMETER_BOUNDS.baseHeightMm} unit="mm" value={params.baseHeightMm ?? 18} onValue={(v) => set("baseHeightMm", v)} />
         </ParameterField>
         <ParameterField id="hb-lh" label="Deckel-Höhe (mm)">
-          <input id="hb-lh" type="number" step="1" min="6" max="40" className="fnx-input fnx-tabular" value={params.lidHeightMm ?? 10} onChange={(e) => set("lidHeightMm", parseNum(e.target.value, 10))} />
+          <NumberField id="hb-lh" {...HINGE_BOX_PARAMETER_BOUNDS.lidHeightMm} unit="mm" value={params.lidHeightMm ?? 10} onValue={(v) => set("lidHeightMm", v)} />
         </ParameterField>
       </div>
 
       <div className="fnx-grid fnx-grid-2">
         <ParameterField id="hb-wall" label="Wandstärke (mm)">
-          <input id="hb-wall" type="number" step="0.2" min="1.4" max="5" className="fnx-input fnx-tabular" value={params.wallThicknessMm ?? 2.0} onChange={(e) => set("wallThicknessMm", parseNum(e.target.value, 2.0))} />
+          <NumberField id="hb-wall" {...HINGE_BOX_PARAMETER_BOUNDS.wallThicknessMm} unit="mm" value={params.wallThicknessMm ?? 2.0} onValue={(v) => set("wallThicknessMm", v)} />
         </ParameterField>
         <ParameterField id="hb-clr" label="Scharnier-Spiel (mm)">
-          <input id="hb-clr" type="number" step="0.05" min="0.20" max="0.60" className="fnx-input fnx-tabular" value={params.hingeClearanceMm ?? 0.35} onChange={(e) => set("hingeClearanceMm", parseNum(e.target.value, 0.35))} />
+          <NumberField id="hb-clr" {...HINGE_BOX_PARAMETER_BOUNDS.hingeClearanceMm} unit="mm" value={params.hingeClearanceMm ?? 0.35} onValue={(v) => set("hingeClearanceMm", v)} />
         </ParameterField>
       </div>
 
@@ -815,7 +702,7 @@ export function HingeBoxParameterPanel({
       </div>
 
       <div className="fnx-grid fnx-grid-2">
-        <ParameterField id="hb-icon" label="Deckel-Symbol (Face-Down)">
+        <ParameterField id="hb-icon" label="Deckel-Symbol">
           <select id="hb-icon" className="fnx-select" value={params.lidIconId ?? ""} onChange={(e) => set("lidIconId", e.target.value)}>
             {ICON_OPTIONS.map((ic) => (
               <option key={ic.id} value={ic.id}>
@@ -854,8 +741,8 @@ const BRICK_KIND_LABELS: Record<string, string> = {
   tile: "Glatte Fliese (ohne Noppen)",
   slope: "Dachstein / 45°-Schräge",
   round: "Rundstein",
-  technic: "Technic-Balken (Ø 4,9 mm Loch)",
-  labeled_tile: "Beschriftete Fliese (Multi-Color)",
+  technic: "Lochstein (Ø 4,9 mm Loch)",
+  labeled_tile: "Beschriftete Fliese (zweifarbig)",
 };
 
 const QUICK_SET_PRESETS: Record<string, Array<any>> = {
@@ -904,7 +791,6 @@ export function BrickBuilderCreateView({
         body: JSON.stringify({
           title: tpl.title,
           moduleId: "brick-builder",
-          moduleVersion: "1.0.0",
           parameters: tpl.parameters,
         }),
       });
@@ -919,10 +805,10 @@ export function BrickBuilderCreateView({
   return (
     <div style={{ display: "grid", gap: 18 }}>
       <div>
-        <Button size="sm" onClick={onBack}>← Zurück zum Studio</Button>
-        <h1 style={{ margin: "10px 0 4px" }}>Klemmbaustein-System &amp; Interaktiver Set-Builder (8-mm-Raster)</h1>
+        <Button size="sm" title="Zurück zu Mein Studio" onClick={onBack}>← Zurück</Button>
+        <h1 style={{ margin: "10px 0 4px" }}>Klemmbausteine (8-mm-Raster)</h1>
         <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
-          Eigenes parametrisches 8-mm-Klemmbausteinsystem (<code>fnx.conn.brick-8mm@1.0</code>) mit kalibrierbarem Noppen-Ø, 2×2-Kalibrierpaar, Einzelstein-Generator und interaktivem Bauset-Builder inkl. Kollisions-/Schwebestein-Prüfung, Stückliste (BOM) und Druckplatten-Export.
+          Gestalte einzelne Steine oder baue ganze Sets mit Stückliste. Drucke zuerst das Testpaar, damit die Steine auf deinem Drucker gut halten.
         </p>
       </div>
 
@@ -934,7 +820,7 @@ export function BrickBuilderCreateView({
             <div style={{ display: "grid", gap: 10 }}>
               <div className="fnx-preview-box">
                 <img
-                  src={`/api/v1/studio/templates/${encodeURIComponent(tpl.slug)}/thumbnail.png?v=v5`}
+                  src={resolveThumbnailUrl(tpl, "studio")}
                   alt={`3D-Vorschau: ${tpl.title}`}
                   loading="lazy"
                   decoding="async"
@@ -953,7 +839,7 @@ export function BrickBuilderCreateView({
               <h3 style={{ margin: "2px 0 0" }}>{tpl.title}</h3>
               <p style={{ margin: 0, fontSize: 13.5, color: "var(--fnx-text-muted)" }}>{tpl.summary}</p>
               <Button variant="primary" disabled={busyId === tpl.templateId} onClick={() => startTemplate(tpl)}>
-                {busyId === tpl.templateId ? "Erstelle Projekt …" : "Im Klemmbaustein-Studio öffnen →"}
+                {busyId === tpl.templateId ? "Wird angelegt …" : "Vorlage anpassen →"}
               </Button>
             </div>
           </Card>
@@ -1068,42 +954,24 @@ export function BrickBuilderParameterPanel({
 
       <ParameterField id="bb-mode" label="Arbeitsmodus">
         <select id="bb-mode" className="fnx-select" value={mode} onChange={(e) => set("mode", e.target.value)}>
-          <option value="single_brick">Einzelstein (frei konfigurierbar)</option>
-          <option value="calibration_pair">2×2-Kalibrierpaar (Klemmkraft-Passprobe)</option>
-          <option value="assembly_set">Interaktiver Bauset-Builder (Mehrere Steine + BOM)</option>
+          <option value="single_brick">Einzelner Stein</option>
+          <option value="calibration_pair">Testpaar 2×2 (prüft, wie fest die Steine halten)</option>
+          <option value="assembly_set">Bauset aus mehreren Steinen</option>
         </select>
       </ParameterField>
 
       <div className="fnx-grid fnx-grid-2">
         <ParameterField id="bb-stud" label="Noppen-Ø Kalibrierung (mm)">
-          <input
-            id="bb-stud"
-            type="number"
-            step="0.02"
-            min="4.74"
-            max="4.94"
-            className="fnx-input fnx-tabular"
-            value={params.studDiameterMm ?? 4.82}
-            onChange={(e) => set("studDiameterMm", parseNum(e.target.value, 4.82))}
-          />
+          <NumberField id="bb-stud" {...BRICK_BUILDER_PARAMETER_BOUNDS.studDiameterMm} unit="mm" value={params.studDiameterMm ?? 4.82} onValue={(v) => set("studDiameterMm", v)} />
         </ParameterField>
         <ParameterField id="bb-wall" label="Wandstärke (mm)">
-          <input
-            id="bb-wall"
-            type="number"
-            step="0.1"
-            min="1.2"
-            max="2.2"
-            className="fnx-input fnx-tabular"
-            value={params.wallThicknessMm ?? 1.5}
-            onChange={(e) => set("wallThicknessMm", parseNum(e.target.value, 1.5))}
-          />
+          <NumberField id="bb-wall" {...BRICK_BUILDER_PARAMETER_BOUNDS.wallThicknessMm} unit="mm" value={params.wallThicknessMm ?? 1.5} onValue={(v) => set("wallThicknessMm", v)} />
         </ParameterField>
       </div>
 
       {mode === "calibration_pair" && (
         <div style={{ padding: "10px 12px", borderRadius: 10, background: "var(--fnx-surface-muted)", fontSize: 13 }}>
-          <strong>G4-Kalibrier-Anleitung:</strong> Drucke beide 2×2-Steine mit 0,20 mm Schichthöhe (Arachne/Classic) und teste die Steckkraft. Zu locker → Noppen-Ø +0,02 mm; zu stramm → −0,02 mm.
+          <strong>So geht’s:</strong> Drucke beide Steine mit 0,2 mm Schichthöhe und stecke sie zusammen. Zu locker: Noppen-Ø um 0,02 mm vergrößern. Zu stramm: um 0,02 mm verkleinern.
         </div>
       )}
 
@@ -1130,13 +998,13 @@ export function BrickBuilderParameterPanel({
 
           <div className="fnx-grid fnx-grid-3">
             <ParameterField id="bb-sx" label="Noppen X">
-              <input id="bb-sx" type="number" min="1" max="16" className="fnx-input fnx-tabular" value={params.singleBrick?.studsX ?? 2} onChange={(e) => setSingle("studsX", Math.round(parseNum(e.target.value, 2)))} />
+              <NumberField id="bb-sx" {...BRICK_BUILDER_PARAMETER_BOUNDS.studsX} value={params.singleBrick?.studsX ?? 2} onValue={(v) => setSingle("studsX", Math.round(v))} />
             </ParameterField>
             <ParameterField id="bb-sy" label="Noppen Y">
-              <input id="bb-sy" type="number" min="1" max="16" className="fnx-input fnx-tabular" value={params.singleBrick?.studsY ?? 4} onChange={(e) => setSingle("studsY", Math.round(parseNum(e.target.value, 4)))} />
+              <NumberField id="bb-sy" {...BRICK_BUILDER_PARAMETER_BOUNDS.studsY} value={params.singleBrick?.studsY ?? 4} onValue={(v) => setSingle("studsY", Math.round(v))} />
             </ParameterField>
             <ParameterField id="bb-ph" label="Höhe (Platten)">
-              <input id="bb-ph" type="number" min="1" max="12" className="fnx-input fnx-tabular" value={params.singleBrick?.platesH ?? 3} onChange={(e) => setSingle("platesH", Math.round(parseNum(e.target.value, 3)))} />
+              <NumberField id="bb-ph" {...BRICK_BUILDER_PARAMETER_BOUNDS.platesH} value={params.singleBrick?.platesH ?? 3} onValue={(v) => setSingle("platesH", Math.round(v))} />
             </ParameterField>
           </div>
 
@@ -1186,7 +1054,7 @@ export function BrickBuilderParameterPanel({
               variant={params.layoutMode === "print_plates" ? "primary" : "default"}
               onClick={() => set("layoutMode", "print_plates")}
             >
-              🖨️ Druckplatten (flach Z=0 nach Farbe)
+              🖨️ Zum Drucken auslegen (nach Farbe)
             </Button>
           </div>
 
@@ -1200,12 +1068,12 @@ export function BrickBuilderParameterPanel({
             </div>
             <div className="fnx-grid fnx-grid-3">
               <select className="fnx-select" aria-label="Steintyp" value={brushKind} onChange={(e) => setBrushKind(e.target.value)}>
-                <option value="brick">Stein (3P)</option>
-                <option value="plate">Platte (1P)</option>
-                <option value="tile">Fliese (1P)</option>
+                <option value="brick">Stein</option>
+                <option value="plate">Platte</option>
+                <option value="tile">Fliese</option>
                 <option value="slope">Schräge</option>
                 <option value="round">Rund</option>
-                <option value="technic">Technic</option>
+                <option value="technic">Lochstein</option>
               </select>
               <select className="fnx-select" aria-label="Größe" value={`${brushSx}x${brushSy}`} onChange={(e) => {
                 const [x, y] = e.target.value.split("x").map(Number);
@@ -1352,7 +1220,7 @@ export function BrickBuilderParameterPanel({
             </Button>
           </div>
 
-          {/* Live Connector-Graph & BOM */}
+          {/* Verbindungen und Stückliste */}
           {analysis && (
             <div style={{ padding: 10, borderRadius: 10, border: "1px solid var(--fnx-border)", display: "grid", gap: 8 }}>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
@@ -1366,13 +1234,13 @@ export function BrickBuilderParameterPanel({
               </div>
               {analysis.bom.length > 0 && (
                 <div style={{ fontSize: 12.5 }}>
-                  <strong>Stückliste (BOM · {bricks.length} Steine):</strong>
+                  <strong>Stückliste ({bricks.length} Steine):</strong>
                   <div style={{ display: "grid", gap: 4, marginTop: 4 }}>
                     {analysis.bom.map((row) => (
                       <div key={row.key} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
                         <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                           <span style={{ width: 12, height: 12, borderRadius: 3, background: row.colorHex, border: "1px solid var(--fnx-border)", display: "inline-block" }} />
-                          <span>{row.kind} {row.studsX}×{row.studsY} ({row.platesH}P)</span>
+                          <span>{BRICK_KIND_LABELS[row.kind] ?? "Stein"} {row.studsX}×{row.studsY}</span>
                         </span>
                         <strong className="fnx-tabular">{row.quantity}×</strong>
                       </div>

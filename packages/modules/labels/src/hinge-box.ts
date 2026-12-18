@@ -10,25 +10,35 @@ import type {
   StructuredIssue,
 } from "@funkonext/contracts";
 import {
+  normalizeHex,
   CORE_CONTRACT_VERSION,
   RISK_CLASS_NOTICES,
+  HINGE_BOX_PARAMETER_BOUNDS,
+  clampToBounds,
   computeInputDigest,
+  DEFAULT_PRINTER_PROFILE_ID,
+  resolvePrinterProfileId,
   evaluatePrintabilityG2,
+  readNum,
+  reportUnreadableParameters,
 } from "@funkonext/contracts";
+import { REFRESH_BUILTIN_CATALOG_ENTRY_SQL } from "@funkonext/core";
 import type { ForgePlatform, RegisteredModuleImplementation } from "@funkonext/core";
 import {
   GEOMETRY_ENGINE_VERSION,
   buildGeometryPart,
   buildTextContoursMm,
+  reportMissingGlyphs,
   extractSolidFromManifold,
+  withManifoldScope,
+  type ManifoldWasm,
   getCuratedVectorIcon,
-  getManifoldWasm,
   scaleIconPolygonsMm,
   validateGeometryParts,
 } from "@funkonext/geometry";
 
 export const HINGE_BOX_MODULE_ID = "hinge-box" as const;
-export const HINGE_BOX_MODULE_VERSION = "1.0.0" as const;
+export const HINGE_BOX_MODULE_VERSION = "1.1.0" as const;
 
 export type HingeBoxShape = "rounded_rect" | "circle" | "hexagon" | "heart" | "puzzle" | "candy";
 export type HingeLatchKind = "snap_clip" | "magnet" | "keychain_loop" | "none";
@@ -71,7 +81,7 @@ export interface CuratedHingeBoxTemplate {
 }
 
 const DEFAULT_BOX: HingeBoxParameters = {
-  printerProfileId: "bambu-a1-mini",
+  printerProfileId: DEFAULT_PRINTER_PROFILE_ID,
   materialId: "PLA",
   boxShape: "rounded_rect",
   outputMode: "print_in_place",
@@ -97,23 +107,23 @@ export const CURATED_HINGE_BOX_TEMPLATES: CuratedHingeBoxTemplate[] = [
   {
     templateId: "hbox-classic-everyday",
     slug: "hinge-box-klassisch",
-    title: "Print-in-Place Klappbox (Klassisch mit Schnappverschluss)",
+    title: "Klappbox Klassisch mit Schnappverschluss",
     summary:
-      "Aufgeklappt (180°) flach auf Z=0 druckbar, mit 5-gliedrigem 45°-Scharnier (fnx.conn.hinge-knuckle@1.0), Schnapp-Clip & Face-Down-Deckelmotiv.",
+      "Aufgeklappt (180°) flach auf dem Druckbett druckbar, mit 5-gliedrigem Scharnier, Schnappverschluss und farbigem Deckelmotiv.",
     useCase: "Kleinteile, Kopfhörer, Münzen, Nähset & Alltags-Box",
     category: "Hinge Boxes (Klappboxen)",
-    approximateDimensionsMm: "62 × 100 × 18 mm (aufgeklappt)",
+    approximateDimensionsMm: "62 × 102,4 × 18 mm (aufgeklappt)",
     publishToPublicCatalog: true,
     parameters: { ...DEFAULT_BOX, lidIconId: "football", materials: { boxHex: "#18181B", lidAccentHex: "#16A34A", motifHex: "#F8FAFC" } },
   },
   {
     templateId: "hbox-heart-jewelry",
     slug: "hinge-box-herz",
-    title: "Herz-Klappbox (Print-in-Place Schmuck- & Geschenkbox)",
-    summary: "Herzförmige Mini-Klappbox mit flacher Scharnierkante, Schnapp-Clip und Face-Down-Herzmotiv im Deckel.",
+    title: "Herz-Klappbox für Schmuck und Geschenke",
+    summary: "Herzförmige Mini-Klappbox mit flacher Scharnierkante, Schnapp-Clip und Herzmotiv im Deckel.",
     useCase: "Ringe, Ohrringe, kleine Geschenke & Souvenirs",
     category: "Hinge Boxes (Klappboxen)",
-    approximateDimensionsMm: "58 × 122 × 16 mm (aufgeklappt)",
+    approximateDimensionsMm: "56 × 118,4 × 16 mm (aufgeklappt)",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_BOX,
@@ -130,10 +140,10 @@ export const CURATED_HINGE_BOX_TEMPLATES: CuratedHingeBoxTemplate[] = [
     templateId: "hbox-round-citrus",
     slug: "hinge-box-rund-motiv",
     title: "Runde Motiv-Klappbox (Kirschblüte / Orange / Welt)",
-    summary: "Runde Mini-Dose mit seitlichem Print-in-Place-Scharnier und mehrfarbigem Deckel-Inlay (Face-Down auf PEI).",
+    summary: "Runde Mini-Dose mit fertigem Scharnier und mehrfarbigem Deckelmotiv, in einem Stück gedruckt.",
     useCase: "Ohrstöpsel, Tabletten, Kleingeld & Taschen-Box",
     category: "Hinge Boxes (Klappboxen)",
-    approximateDimensionsMm: "54 × 116 × 16 mm (aufgeklappt)",
+    approximateDimensionsMm: "54 × 118,4 × 16 mm (aufgeklappt)",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_BOX,
@@ -150,10 +160,10 @@ export const CURATED_HINGE_BOX_TEMPLATES: CuratedHingeBoxTemplate[] = [
     templateId: "hbox-puzzle-candy",
     slug: "hinge-box-puzzle",
     title: "Puzzle-Klappbox (Verspielte Form)",
-    summary: "Markante Puzzle-Kontur mit Print-in-Place-Scharnier und fröhlichem Face-Down-Deckelmotiv.",
+    summary: "Box in Puzzleform mit fertigem Scharnier und fröhlichem Deckelmotiv, in einem Stück gedruckt.",
     useCase: "Geschenkbox, Spielsteine, Würfel & Schreibtisch-Deko",
     category: "Hinge Boxes (Klappboxen)",
-    approximateDimensionsMm: "60 × 124 × 17 mm (aufgeklappt)",
+    approximateDimensionsMm: "62,6 × 118,4 × 17 mm (aufgeklappt)",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_BOX,
@@ -173,7 +183,7 @@ export const CURATED_HINGE_BOX_TEMPLATES: CuratedHingeBoxTemplate[] = [
     summary: "Kompakte Schutzbox mit integrierten Fächern für SD- & microSD-Karten sowie schnappbarem Deckel.",
     useCase: "Kamera, 3D-Drucker-SD-Karten, Drohne & Technik-Tasche",
     category: "Hinge Boxes (Klappboxen)",
-    approximateDimensionsMm: "72 × 110 × 16 mm (aufgeklappt)",
+    approximateDimensionsMm: "72 × 110,4 × 14,4 mm (aufgeklappt)",
     publishToPublicCatalog: true,
     parameters: {
       ...DEFAULT_BOX,
@@ -194,7 +204,7 @@ export const CURATED_HINGE_BOX_TEMPLATES: CuratedHingeBoxTemplate[] = [
     summary: "Flache Klappbox mit 7 getrennten Fächern, stabilem Schnapp-Clip und beschriftbarem Deckel.",
     useCase: "Wochen-Sortierbox für Schrauben, Perlen, SMD oder Tabletten",
     category: "Hinge Boxes (Klappboxen)",
-    approximateDimensionsMm: "124 × 82 × 15 mm (aufgeklappt)",
+    approximateDimensionsMm: "124 × 82,4 × 15 mm (aufgeklappt)",
     publishToPublicCatalog: false,
     parameters: {
       ...DEFAULT_BOX,
@@ -211,12 +221,12 @@ export const CURATED_HINGE_BOX_TEMPLATES: CuratedHingeBoxTemplate[] = [
   {
     templateId: "hbox-hinge-test",
     slug: "hinge-box-scharnier-teststueck",
-    title: "Scharnier-Kalibrierstück (25 mm Print-in-Place Test)",
+    title: "Testscharnier (25 mm)",
     summary:
-      "Kurzes Test-Scharnier (fnx.conn.hinge-knuckle@1.0), um das Gelenkspiel auf deinem Drucker vor großen Boxen zu prüfen.",
-    useCase: "Toleranz-Kalibrierung für Print-in-Place-Scharniere (PLA / PETG)",
+      "Kurzes Test-Scharnier, um das Gelenkspiel auf deinem Drucker vor großen Boxen zu prüfen.",
+    useCase: "Prüft, ob das Scharnier mit deinem Filament leicht läuft",
     category: "Hinge Boxes (Klappboxen)",
-    approximateDimensionsMm: "26 × 38 × 8 mm",
+    approximateDimensionsMm: "26 × 39,1 × 10,7 mm",
     publishToPublicCatalog: false,
     parameters: {
       ...DEFAULT_BOX,
@@ -246,12 +256,12 @@ export const HINGE_BOX_MANIFEST: ModuleManifest = {
 };
 
 export const HINGE_BOX_RELEASE: ModuleRelease = {
-  releaseId: "hinge-box-1.0.0-r1",
+  releaseId: "hinge-box-1.1.0-r1",
   moduleId: HINGE_BOX_MODULE_ID,
   moduleVersion: HINGE_BOX_MODULE_VERSION,
   coreContractVersion: CORE_CONTRACT_VERSION,
   schemaVersion: "1.0.0",
-  buildHash: createHash("sha256").update("funkonext-hinge-box-1.0.0-knuckle-latch-dividers").digest("hex"),
+  buildHash: createHash("sha256").update("funkonext-hinge-box-1.1.0-knuckle-latch-dividers").digest("hex"),
   engineVersion: GEOMETRY_ENGINE_VERSION,
   libraryVersions: { "manifold-3d": "4.0.0", "opentype.js": "2.0.2", "dejavu-fonts-ttf": "2.37.3" },
   qualityProfiles: {
@@ -260,18 +270,13 @@ export const HINGE_BOX_RELEASE: ModuleRelease = {
     export: { circularSegments: 48, curveToleranceMm: 0.06 },
   },
   enabled: true,
-  publishedAt: "2026-12-15T00:00:00.000Z",
+  publishedAt: "2026-12-17T00:00:00.000Z",
 };
 
 export const HINGE_BOX_MODERATION_CHECKLIST = [
   { id: "hbox-hinge-clearance", label: "Scharnierspiel ist im realistischen FDM-Bereich (0,22–0,55 mm)", required: true },
-  { id: "hbox-bed-fit", label: "Aufgeklappte 180°-Breite wurde gegen Ziel-Bauraum (G2) geprüft", required: true },
+  { id: "hbox-bed-fit", label: "Aufgeklappte 180°-Breite wurde gegen Bauraum des Druckers geprüft", required: true },
 ];
-
-function safeNum(v: unknown, fb: number): number {
-  const n = Number(v);
-  return Number.isFinite(n) ? n : fb;
-}
 
 export function normalizeHingeBoxParameters(raw: Record<string, unknown>): HingeBoxParameters {
   const d = DEFAULT_BOX;
@@ -280,29 +285,28 @@ export function normalizeHingeBoxParameters(raw: Record<string, unknown>): Hinge
   const latches: HingeLatchKind[] = ["snap_clip", "magnet", "keychain_loop", "none"];
   const divs: HingeDividerLayout[] = ["open", "grid_2x1", "grid_2x2", "pill_7day", "sd_cards"];
   const modes: HingeOutputMode[] = ["print_in_place", "separate_halves", "test_hinge"];
-  const printers: PrinterProfileId[] = ["bambu-a1-mini", "bambu-p1s", "prusa-mk4", "generic-220"];
   const mats: MaterialId[] = ["PLA", "PETG", "TPU_95A", "ASA"];
 
   return {
-    printerProfileId: (printers.includes(String(raw.printerProfileId) as PrinterProfileId) ? String(raw.printerProfileId) : d.printerProfileId) as PrinterProfileId,
+    printerProfileId: resolvePrinterProfileId(raw.printerProfileId),
     materialId: (mats.includes(String(raw.materialId) as MaterialId) ? String(raw.materialId) : d.materialId) as MaterialId,
     boxShape: (shapes.includes(String(raw.boxShape) as HingeBoxShape) ? String(raw.boxShape) : d.boxShape) as HingeBoxShape,
     outputMode: (modes.includes(String(raw.outputMode) as HingeOutputMode) ? String(raw.outputMode) : d.outputMode) as HingeOutputMode,
-    widthMm: safeNum(raw.widthMm, d.widthMm),
-    depthMm: safeNum(raw.depthMm, d.depthMm),
-    baseHeightMm: safeNum(raw.baseHeightMm, d.baseHeightMm),
-    lidHeightMm: safeNum(raw.lidHeightMm, d.lidHeightMm),
-    wallThicknessMm: safeNum(raw.wallThicknessMm, d.wallThicknessMm),
-    cornerRadiusMm: safeNum(raw.cornerRadiusMm, d.cornerRadiusMm),
-    hingeClearanceMm: safeNum(raw.hingeClearanceMm, d.hingeClearanceMm),
+    widthMm: clampToBounds(raw.widthMm, d.widthMm, HINGE_BOX_PARAMETER_BOUNDS.widthMm),
+    depthMm: clampToBounds(raw.depthMm, d.depthMm, HINGE_BOX_PARAMETER_BOUNDS.depthMm),
+    baseHeightMm: clampToBounds(raw.baseHeightMm, d.baseHeightMm, HINGE_BOX_PARAMETER_BOUNDS.baseHeightMm),
+    lidHeightMm: clampToBounds(raw.lidHeightMm, d.lidHeightMm, HINGE_BOX_PARAMETER_BOUNDS.lidHeightMm),
+    wallThicknessMm: clampToBounds(raw.wallThicknessMm, d.wallThicknessMm, HINGE_BOX_PARAMETER_BOUNDS.wallThicknessMm),
+    cornerRadiusMm: clampToBounds(raw.cornerRadiusMm, d.cornerRadiusMm, HINGE_BOX_PARAMETER_BOUNDS.cornerRadiusMm),
+    hingeClearanceMm: clampToBounds(raw.hingeClearanceMm, d.hingeClearanceMm, HINGE_BOX_PARAMETER_BOUNDS.hingeClearanceMm),
     latchKind: (latches.includes(String(raw.latchKind) as HingeLatchKind) ? String(raw.latchKind) : d.latchKind) as HingeLatchKind,
     dividerLayout: (divs.includes(String(raw.dividerLayout) as HingeDividerLayout) ? String(raw.dividerLayout) : d.dividerLayout) as HingeDividerLayout,
     lidIconId: typeof raw.lidIconId === "string" ? raw.lidIconId : d.lidIconId,
     lidText: typeof raw.lidText === "string" ? raw.lidText.slice(0, 20) : d.lidText,
     materials: {
-      boxHex: typeof mat.boxHex === "string" ? mat.boxHex : d.materials.boxHex,
-      lidAccentHex: typeof mat.lidAccentHex === "string" ? mat.lidAccentHex : d.materials.lidAccentHex,
-      motifHex: typeof mat.motifHex === "string" ? mat.motifHex : d.materials.motifHex,
+      boxHex: normalizeHex(mat.boxHex, d.materials.boxHex),
+      lidAccentHex: normalizeHex(mat.lidAccentHex, d.materials.lidAccentHex),
+      motifHex: normalizeHex(mat.motifHex, d.materials.motifHex),
     },
   };
 }
@@ -310,28 +314,70 @@ export function normalizeHingeBoxParameters(raw: Record<string, unknown>): Hinge
 export function validateHingeBoxParameters(raw: Record<string, unknown>): { valid: boolean; params: HingeBoxParameters; issues: StructuredIssue[] } {
   const p = normalizeHingeBoxParameters(raw);
   const issues: StructuredIssue[] = [];
+  // Range checks look at the entered value: the geometry is built from the clamped one, so nothing passes silently.
+  const entered = { ...p };
+  for (const key of Object.keys(HINGE_BOX_PARAMETER_BOUNDS) as Array<keyof typeof HINGE_BOX_PARAMETER_BOUNDS>) {
+    entered[key] = readNum(raw[key]) ?? p[key];
+  }
+  issues.push(...reportUnreadableParameters(raw, p, HINGE_BOX_PARAMETER_BOUNDS, "BOX.PARAMETER_UNREADABLE"));
 
-  if (p.widthMm < 24 || p.widthMm > 200) {
+  if (entered.widthMm < 24 || entered.widthMm > 200) {
     issues.push({ code: "BOX.WIDTH_RANGE", severity: "blocker", fieldPaths: ["/parameters/widthMm"], messageKey: "Breite muss zwischen 24 mm und 200 mm liegen." });
   }
-  if (p.depthMm < 16 || p.depthMm > 140) {
+  if (entered.depthMm < 16 || entered.depthMm > 140) {
     issues.push({ code: "BOX.DEPTH_RANGE", severity: "blocker", fieldPaths: ["/parameters/depthMm"], messageKey: "Tiefe muss zwischen 16 mm und 140 mm liegen." });
   }
-  if (p.baseHeightMm < 8 || p.baseHeightMm > 80 || p.lidHeightMm < 5 || p.lidHeightMm > 50) {
+  if (entered.baseHeightMm < 8 || entered.baseHeightMm > 80 || entered.lidHeightMm < 5 || entered.lidHeightMm > 50) {
     issues.push({ code: "BOX.HEIGHT_RANGE", severity: "blocker", fieldPaths: ["/parameters/baseHeightMm"], messageKey: "Boden-/Deckelhöhe außerhalb gültiger Grenzen." });
   }
-  if (p.wallThicknessMm < 1.2 || p.wallThicknessMm > 6) {
+  if (entered.wallThicknessMm < 1.2 || entered.wallThicknessMm > 6) {
     issues.push({ code: "BOX.WALL_RANGE", severity: "blocker", fieldPaths: ["/parameters/wallThicknessMm"], messageKey: "Wandstärke muss zwischen 1,2 mm und 6,0 mm liegen." });
   }
-  if (p.hingeClearanceMm < 0.22 || p.hingeClearanceMm > 0.6) {
+  if (entered.hingeClearanceMm < 0.22 || entered.hingeClearanceMm > 0.6) {
     issues.push({ code: "BOX.HINGE_CLEARANCE", severity: "blocker", fieldPaths: ["/parameters/hingeClearanceMm"], messageKey: "Scharnierspiel muss zwischen 0,22 mm und 0,60 mm liegen." });
   }
-  if (p.hingeClearanceMm < 0.28) {
+  if (entered.hingeClearanceMm < 0.28) {
     issues.push({
       code: "BOX.HINGE_TIGHT_WARN",
       severity: "warning",
       fieldPaths: ["/parameters/hingeClearanceMm"],
       messageKey: "Enges Scharnierspiel (< 0,28 mm): Bitte zuerst das 25-mm-Scharnier-Teststück drucken.",
+    });
+  }
+
+  if (p.latchKind === "snap_clip" && p.outputMode !== "test_hinge") {
+    const strain = snapFingerStrain(p.baseHeightMm, p.lidHeightMm, p.depthMm, p.hingeClearanceMm);
+    if (strain > SNAP_FINGER_MAX_STRAIN) {
+      issues.push({
+        code: "BOX.SNAP_FINGER_STRESS",
+        severity: "warning",
+        fieldPaths: ["/parameters/latchKind", "/parameters/lidHeightMm"],
+        messageKey: "Der Schnappverschluss muss sich bei diesen Maßen stark biegen und kann beim Schließen brechen.",
+        messageParams: { strainPercent: Number((strain * 100).toFixed(1)) },
+        suggestedAction: "Deckel höher oder Boden flacher wählen, oder den Magnetverschluss nehmen.",
+      });
+    }
+  }
+  if (
+    p.latchKind === "snap_clip" &&
+    p.outputMode !== "test_hinge" &&
+    snapFingerHold(p.baseHeightMm, p.lidHeightMm, p.depthMm, p.hingeClearanceMm) < 0.2
+  ) {
+    issues.push({
+      code: "BOX.SNAP_FINGER_WEAK",
+      severity: "warning",
+      fieldPaths: ["/parameters/latchKind", "/parameters/lidHeightMm"],
+      messageKey: "Der Schnappverschluss hält bei diesen Maßen kaum, weil der Deckel viel höher ist als der Boden.",
+      suggestedAction: "Deckel flacher oder Boden höher wählen, oder den Magnetverschluss nehmen.",
+    });
+  }
+  if (Math.abs(p.baseHeightMm - p.lidHeightMm) > 40 && p.outputMode !== "test_hinge") {
+    issues.push({
+      code: "BOX.HINGE_ARM_LONG",
+      severity: "warning",
+      fieldPaths: ["/parameters/baseHeightMm", "/parameters/lidHeightMm"],
+      messageKey: "Boden und Deckel sind sehr unterschiedlich hoch; dadurch werden die Scharnierarme hoch, dünn und bruchgefährdet.",
+      suggestedAction: "Höhenunterschied auf höchstens 40 mm verringern.",
     });
   }
 
@@ -348,7 +394,8 @@ function buildBoxFootprintPoly(shape: HingeBoxShape, w: number, d: number, r: nu
   if (shape === "hexagon") {
     return Array.from({ length: 6 }, (_, i): [number, number] => {
       const a = (i / 6) * Math.PI * 2;
-      return [Math.cos(a) * (w / 2), Math.sin(a) * (d / 2)];
+      // The corners sit at sin 60°; stretched to the full depth, otherwise the flat back edge misses the hinge by 7 % of d
+      return [Math.cos(a) * (w / 2), (Math.sin(a) / Math.sin(Math.PI / 3)) * (d / 2)];
     });
   }
   if (shape === "heart") {
@@ -394,19 +441,20 @@ function buildBoxFootprintPoly(shape: HingeBoxShape, w: number, d: number, r: nu
     return pts;
   }
   if (shape === "candy") {
-    // Round candy center with wrapped flared ends on left & right; exact Y span = [-d/2, +d/2]!
-    const rx = w * 0.36;
+    // Round candy in the middle, twisted wrapper ends left and right; mirrored in X and Y, so the lid matches when folded
+    const rx = w * 0.34;
     const ry = d * 0.5;
     const pts: Array<[number, number]> = [];
-    for (let i = 0; i <= 14; i++) {
-      const a = -Math.PI / 4 + (Math.PI / 2) * (i / 14);
-      pts.push([Math.cos(a) * rx, Math.sin(a) * ry]);
-    }
-    pts.push([-rx, ry], [-rx * 1.42, ry * 0.65], [-rx * 1.32, 0], [-rx * 1.42, -ry * 0.65], [-rx, -ry]);
-    for (let i = 0; i <= 14; i++) {
-      const a = (-3 * Math.PI) / 4 + (Math.PI / 2) * (i / 14);
-      pts.push([Math.cos(a) * rx, Math.sin(a) * ry]);
-    }
+    const arc = (fromDeg: number, toDeg: number) => {
+      for (let i = 0; i <= 18; i++) {
+        const a = ((fromDeg + (toDeg - fromDeg) * (i / 18)) * Math.PI) / 180;
+        pts.push([Math.cos(a) * rx, Math.sin(a) * ry]);
+      }
+    };
+    arc(-150, -30);
+    pts.push([w * 0.5, -ry * 0.68], [w * 0.45, 0], [w * 0.5, ry * 0.68]);
+    arc(30, 150);
+    pts.push([-w * 0.5, ry * 0.68], [-w * 0.45, 0], [-w * 0.5, -ry * 0.68]);
     return pts;
   }
   // rounded_rect
@@ -429,7 +477,66 @@ function buildBoxFootprintPoly(shape: HingeBoxShape, w: number, d: number, r: nu
   return pts;
 }
 
+/** Longest hinge segment: inside a lid segment the pin is printed as a free bridge and would sag onto the bore if it were longer. */
+const HINGE_SEGMENT_MAX_MM = 10;
+
+/** Odd number of segments, so both ends belong to the base and hold the pin. */
+function hingeSegmentCount(spanMm: number): number {
+  let count = spanMm >= 32 ? 5 : 3;
+  while (spanMm / count > HINGE_SEGMENT_MAX_MM) count += 2;
+  return count;
+}
+
+const SNAP_FINGER_MM = 1.2;
+/** The finger is printed upright and bends across its layers, where PLA gives way well below its usual 2 to 3 % */
+const SNAP_FINGER_MAX_STRAIN = 0.015;
+
+/**
+ * How far the bead still reaches behind the catch when the lid starts to open. A lid much higher than the base swings
+ * outwards while it lifts, so the bead slides past the catch instead of holding.
+ */
+function snapFingerHold(baseH: number, lidH: number, depth: number, clearance: number): number {
+  const engagement = 0.5, lift = 0.8, beadBelowRim = 3.7;
+  return engagement - (lift / (depth + 3.2 + clearance)) * ((lidH - baseH) / 2 + beadBelowRim);
+}
+
+function snapFingerSlot(lidH: number): number {
+  return Math.min(6, lidH - 1.2);
+}
+
+/**
+ * Highest bending strain of the snap finger while the lid closes (cantilever estimate). The lid swings on an arc: the
+ * higher the base rises above the hinge axis, the further the finger is pushed against the front wall on its way down.
+ */
+function snapFingerStrain(baseH: number, lidH: number, depth: number, clearance: number): number {
+  const line = (points: Array<[number, number]>, s: number): number => {
+    for (let i = 1; i < points.length; i++) {
+      const [s0, o0] = points[i - 1]!;
+      const [s1, o1] = points[i]!;
+      if (s >= s0 && s <= s1) return s1 === s0 ? Math.min(o0, o1) : o0 + ((o1 - o0) * (s - s0)) / (s1 - s0);
+    }
+    return 0;
+  };
+  const finger: Array<[number, number]> = [[0, 1.1], [3.4, 1.1], [4.1, 0.4], [4.7, 0.4], [5.8, 1.1], [6.4, 1.1]];
+  const bump: Array<[number, number]> = [[0, 0], [1.5, 0], [2.5, 0.9], [3.3, 0.9], [4.2, 0]];
+  const reach = depth + 3.2 + clearance;
+  let worst = 0;
+  for (let travel = 0; travel <= 6.4; travel += 0.1) {
+    for (let s = Math.max(0.5, travel); s <= 6.4; s += 0.1) {
+      const swing = (travel / reach) * ((baseH - lidH) / 2 - s);
+      const deflection = line(bump, s - travel) - line(finger, s) + swing;
+      const free = s + snapFingerSlot(lidH);
+      worst = Math.max(worst, (1.5 * SNAP_FINGER_MM * deflection) / free ** 2);
+    }
+  }
+  return worst;
+}
+
 export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<GeometryResult> {
+  return withManifoldScope((wasm) => buildHingeBoxGeometrySync(request, wasm));
+}
+
+function buildHingeBoxGeometrySync(request: GeometryRequest, mod: ManifoldWasm): GeometryResult {
   const started = Date.now();
   const validation = validateHingeBoxParameters(request.parameters);
   const p = validation.params;
@@ -455,7 +562,6 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
     };
   }
 
-  const mod = await getManifoldWasm();
   const { Manifold, CrossSection } = mod;
   const parts: GeometryPart[] = [];
 
@@ -468,10 +574,15 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
   const clr = p.hingeClearanceMm;
   const hingeOuterR = 3.2;
   const pinR = 1.5;
+  const hingeSegs = 20;
+  // A polygon bore is narrower at its flats than at its corners; widened so the gap never drops below the set clearance
+  const boreR = (pinR + clr) / Math.cos(Math.PI / hingeSegs);
   // Exact 180° fold kinematics: folding the lid around Z = (baseH + lidH) / 2 lands the lid rim (z = lidH)
   // FLUSH onto the base rim (z = baseH) with zero collision!
   const hingeAxisZ = Math.max(hingeOuterR + 0.5, (baseH + lidH) / 2);
   const hingeGapY = hingeOuterR * 2 + clr * 2;
+  // Halves printed separately stand apart on the bed; everything that belongs to the lid moves by the same distance
+  const lidShiftY = p.outputMode === "separate_halves" ? hingeOuterR * 2 + 1.6 : 0;
   const baseCenterY = -(d / 2 + hingeGapY / 2);
   const lidCenterY = d / 2 + hingeGapY / 2;
 
@@ -543,7 +654,9 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
       divs.push(cutTray);
     }
     if (divs.length > 0) {
-      const mergedDivs = Manifold.union([baseShell, ...divs]);
+      // Cut to the inner outline (0.4 mm into the wall), otherwise straight dividers pierce the wall of round shapes
+      const inside = Manifold.extrude(outerCs.offset(0.4 - wall, "Round", 2, 16), baseH, 1);
+      const mergedDivs = Manifold.union([baseShell, Manifold.union(divs).intersect(inside)]);
       baseShell.delete?.();
       for (const dv of divs) dv.delete?.();
       baseShell = mergedDivs;
@@ -574,44 +687,49 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
   lidInnerCs.delete?.();
   lidCavityWorld?.delete?.();
 
-  // Face-Down Multi-Color Motif on Lid bottom (Z = 0..0.6 mm)
+  // Face-Down Multi-Color Motif on Lid bottom (Z = 0..0.6 mm); cut out of the finished lid below
+  let lidMotif: any = null;
   if (!isTest && (p.lidIconId || p.lidText.trim())) {
     const motifPieces: any[] = [];
     const icon = getCuratedVectorIcon(p.lidIconId);
     if (icon) {
       const rIcon = Math.min(w, d) * (p.lidText.trim() ? 0.22 : 0.3);
       const yOff = p.lidText.trim() ? d * 0.12 : 0;
-      const cs = CrossSection.evenOdd(scaleIconPolygonsMm(icon, rIcon, 0, yOff, true));
-      motifPieces.push(Manifold.extrude(cs, 0.6, 1));
-      cs.delete?.();
+      motifPieces.push(CrossSection.evenOdd(scaleIconPolygonsMm(icon, rIcon, 0, yOff, true)));
     }
     if (p.lidText.trim()) {
+      reportMissingGlyphs(issues, p.lidText, "/parameters/lidText");
       const tr = buildTextContoursMm(p.lidText.trim(), Math.min(8.5, w * 0.16), { curveSteps: 6 });
       if (tr.polygons.length > 0) {
         const fit = tr.boundsMm.width > w * 0.7 ? (w * 0.7) / tr.boundsMm.width : 1;
         const mirrored = tr.polygons.map((poly) =>
           poly.map(([x, y]): [number, number] => [-x * fit, y * fit - (icon ? d * 0.24 : 0)])
         );
-        const cs = CrossSection.evenOdd(mirrored);
-        motifPieces.push(Manifold.extrude(cs, 0.6, 1));
-        cs.delete?.();
+        motifPieces.push(CrossSection.evenOdd(mirrored));
       }
     }
     if (motifPieces.length > 0) {
-      const motifUnion = motifPieces.length === 1 ? motifPieces[0]! : Manifold.union(motifPieces);
-      if (motifPieces.length > 1) for (const mp of motifPieces) mp.delete?.();
-      const cutter = motifUnion.scale([1, 1, 1.08]).translate([0, 0, -0.02]);
-      const carvedLid = lidShell.subtract(cutter);
-      cutter.delete?.();
-      lidShell.delete?.();
-      lidShell = carvedLid;
-
-      const motifPlaced = motifUnion.translate([0, lidCenterY, 0]);
-      motifUnion.delete?.();
-      parts.push(
-        buildGeometryPart("hinge_box_lid_motif", "Deckel-Motiv (Face-Down 3MF)", "insert", extractSolidFromManifold(motifPlaced), p.materials.motifHex, ["hinge_box_lid_motif"])
-      );
-      motifPlaced.delete?.();
+      // Shrink the motif until it keeps 0.8 mm distance to the outline; narrow shapes would otherwise cut through it
+      const allowed = CrossSection.evenOdd([lidFootprint]).offset(-0.8, "Round", 2, 16);
+      let motif = motifPieces.length === 1 ? motifPieces[0]! : CrossSection.union(motifPieces);
+      const motifArea = motif.area();
+      let scale = 1;
+      while (scale > 0.3 && motif.subtract(allowed).area() > motifArea * 1e-4) {
+        motif = motif.scale([0.95, 0.95]);
+        scale *= 0.95;
+      }
+      if (scale < 0.999) {
+        issues.push({
+          code: "BOX.MOTIF_SCALED_TO_FIT",
+          severity: "info",
+          fieldPaths: ["/parameters/lidIconId", "/parameters/lidText"],
+          messageKey: `Motiv und Text wurden auf ${Math.round(scale * 100)} % verkleinert, damit sie auf den Deckel passen.`,
+          messageParams: { scalePercent: Math.round(scale * 100) },
+          suggestedAction: "Für ein größeres Motiv eine breitere Box oder einen kürzeren Text wählen.",
+        });
+      }
+      const clipped = motif.intersect(allowed);
+      if (!clipped.isEmpty()) lidMotif = Manifold.extrude(clipped, 0.6, 1).translate([0, lidCenterY, 0]);
     }
   }
 
@@ -629,8 +747,10 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
     ? Math.min(w * 0.44, 24)
     : isCurvedShape
       ? Math.min(w * 0.42, 24)
+      : !isTest && p.boxShape === "hexagon"
+        ? w / 2 - 2 // The back edge of a hexagon is half as long as the box is wide
       : Math.min(w * 0.64, Math.max(18, w - Math.max(12, p.cornerRadiusMm * 2 + 4)));
-  const segCount = hingeSpan >= 32 ? 5 : 3;
+  const segCount = hingeSegmentCount(hingeSpan);
   const segW = hingeSpan / segCount;
   const baseKnuckles: any[] = [];
   const lidKnuckles: any[] = [];
@@ -638,9 +758,6 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
   // On heart, the top V-cleft sits ~0.22*d behind +d/2 so extend bracket into the heart shoulder wall (clipped cleanly by cavity!)
   const wallEmbed = isHeart ? d * 0.34 : isCurvedShape ? Math.min(d * 0.24, wall + 5.5) : wall * 1.1;
   const knuckleBotZ = hingeAxisZ - hingeOuterR;
-  const rampDrop = halfGap + 1.2; // Exact <= 45° overhang ramp from wall up to knuckle bottom!
-  const rampBaseZ = Math.max(0, knuckleBotZ - rampDrop);
-
   for (let i = 0; i < segCount; i++) {
     const xStart = -hingeSpan / 2 + i * segW;
     const kLen = segW - clr;
@@ -650,26 +767,17 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
       .rotate([0, 90, 0])
       .translate([xStart + clr / 2, 0, hingeAxisZ]);
 
-    // 45° support-free tapered mounting bracket connecting the knuckle cleanly to its box wall (zero mid-air overhang!)
-    const yWallOut = sign * halfGap;
-    const yWallIn = sign * (halfGap + wallEmbed);
-    const bracketTopZ = hingeAxisZ;
-    const bracketPoly: Array<[number, number]> =
-      sign < 0
-        ? [
-            [yWallIn, rampBaseZ],
-            [yWallOut, rampBaseZ],
-            [0, knuckleBotZ],
-            [0, bracketTopZ],
-            [yWallIn, bracketTopZ],
-          ]
-        : [
-            [0, knuckleBotZ],
-            [yWallOut, rampBaseZ],
-            [yWallIn, rampBaseZ],
-            [yWallIn, bracketTopZ],
-            [0, bracketTopZ],
-          ];
+    // 45° support-free arm from the own wall to the knuckle. Above the own rim it must stay beside the gap: when the box
+    // closes, the wall of the other half lands exactly there, and a wider arm would keep the box from closing.
+    const ownH = isBaseKnuckle ? baseH : lidH;
+    const wallY = halfGap + wallEmbed;
+    const tipZ = Math.min(knuckleBotZ, ownH - 4 + halfGap); // keeps at least 4 mm of arm on the wall
+    const under: Array<[number, number]> = tipZ >= wallY ? [[wallY, tipZ - wallY], [0, tipZ]] : [[wallY, 0], [tipZ, 0], [0, tipZ]];
+    const over: Array<[number, number]> =
+      hingeAxisZ <= ownH
+        ? [[0, hingeAxisZ], [wallY, hingeAxisZ]]
+        : [[0, hingeAxisZ], [hingeOuterR, hingeAxisZ], [hingeOuterR, ownH], [wallY, ownH]];
+    const bracketPoly = [...under, ...over].map(([y, z]): [number, number] => [sign * y, z]);
     // Extrude bracket in YZ plane along X: rotate([0, 90, 0]) maps local (x, y, z) -> (z, y, -x), so pass (-z, y)
     const yzPoly: Array<[number, number]> = bracketPoly.map(([yy, zz]): [number, number] => [-zz, yy]);
     const webRaw = Manifold.extrude(CrossSection.evenOdd([yzPoly]), kLen, 1)
@@ -686,7 +794,7 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
     if (isBaseKnuckle) {
       baseKnuckles.push(knuckle);
     } else {
-      const bore = Manifold.cylinder(kLen + 2, pinR + clr, pinR + clr, 20)
+      const bore = Manifold.cylinder(kLen + 2, boreR, boreR, hingeSegs)
         .rotate([0, 90, 0])
         .translate([xStart - 1, 0, hingeAxisZ]);
       const bored = knuckle.subtract(bore);
@@ -700,7 +808,7 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
 
   // Hinge pin spans full hingeSpan attached to base knuckles (except in separate_halves where pin is bored out for filament/axis rod)
   if (p.outputMode === "separate_halves") {
-    const boreAll = Manifold.cylinder(hingeSpan + 4, pinR + clr, pinR + clr, 20)
+    const boreAll = Manifold.cylinder(hingeSpan + 4, boreR, boreR, hingeSegs)
       .rotate([0, 90, 0])
       .translate([-(hingeSpan / 2 + 2), 0, hingeAxisZ]);
     const bMerged = Manifold.union([basePlaced, ...baseKnuckles]).subtract(boreAll);
@@ -709,10 +817,9 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
     basePlaced.delete?.();
     lidPlaced.delete?.();
     basePlaced = bMerged;
-    lidPlaced = lMerged.translate([0, 6, 0]);
-    lMerged.delete?.();
+    lidPlaced = lMerged;
   } else {
-    const fullPin = Manifold.cylinder(hingeSpan - 0.6, pinR, pinR, 20)
+    const fullPin = Manifold.cylinder(hingeSpan - 0.6, pinR, pinR, hingeSegs)
       .rotate([0, 90, 0])
       .translate([-(hingeSpan / 2 - 0.3), 0, hingeAxisZ]);
     const bMerged = Manifold.union([basePlaced, ...baseKnuckles, fullPin]);
@@ -732,35 +839,30 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
   const lidFrontYExact = lidCenterY + (isHeart ? -centerEdgeY.minY : centerEdgeY.maxY);
   if (!isTest && p.latchKind === "snap_clip") {
     const clipW = isHeart ? 6.5 : Math.min(14, w * 0.26);
-    const catchZ = Math.max(3.0, baseH - 3.4);
+    // Profile in distance below the closed rim (s) and distance from the front wall (o). The bead of the finger snaps
+    // behind the catch: 0.5 mm engagement, 0.2 mm play, every underside at 45°.
     const baseFrontY = baseFrontYExact;
-    // 45° support-free catch bump on base front wall (embedded cleanly into wall!)
-    const bumpYZ: Array<[number, number]> = [
-      [-(catchZ - 2.4), baseFrontY + 2.2],
-      [-(catchZ - 0.5), baseFrontY - 1.3],
-      [-(catchZ + 0.7), baseFrontY - 1.3],
-      [-(catchZ + 1.4), baseFrontY + 2.2],
-    ];
+    // Straight fronts need no deeper root than the wall; more would stand out inside as a ledge
+    const straightFront = p.boxShape === "rounded_rect" || p.boxShape === "hexagon" || p.boxShape === "puzzle";
+    const root = straightFront ? Math.min(2.2, wall) : 2.2;
+    const footRoot = straightFront ? Math.min(1.6, wall) : 1.6;
+    const bumpYZ = ([[1.5, 0], [2.5, 0.9], [3.3, 0.9], [4.2, 0], [4.2, -root], [1.5, -root]] as Array<[number, number]>)
+      .map(([s, o]): [number, number] => [-(baseH - s), baseFrontY - o]);
     const baseBump = Manifold.extrude(CrossSection.evenOdd([bumpYZ]), clipW, 1)
       .rotate([0, 90, 0])
       .translate([-clipW / 2, 0, 0]);
 
-    // Flexible snap-clip finger rising above lid rim so when folded 180° around hingeAxisZ,
-    // its detent bead at z = lidH + 3.4 lands DEAD-ON at z = baseH - 3.4!
+    // The finger stands free in a slot down to 1.2 mm above the bed, so it is long enough to bend without breaking
     const lidFrontY = lidFrontYExact;
-    const armTopZ = lidH + 4.8;
-    const armBaseZ = Math.max(0.4, lidH - 3.2);
-    const hookZ = lidH + 3.4;
-    const tabYZ: Array<[number, number]> = [
-      [-armBaseZ, lidFrontY - 2.2],
-      [-(lidH - 0.4), lidFrontY + 2.4],
-      [-armTopZ, lidFrontY + 2.4],
-      [-armTopZ, lidFrontY + 0.9],
-      [-(hookZ + 0.6), lidFrontY + 0.3],
-      [-(hookZ - 0.4), lidFrontY + 0.9],
-      [-lidH, lidFrontY + 0.9],
-      [-lidH, lidFrontY - 2.2],
-    ];
+    const slot = snapFingerSlot(lidH);
+    const tabYZ = ([
+      [-slot, 1.1], [3.4, 1.1], [4.1, 0.4], [4.7, 0.4], [5.8, 1.1], [6.4, 1.1], [6.4, 1.1 + SNAP_FINGER_MM],
+      // Outer foot: 45° down to the bed or into the wall, whichever comes first
+      ...(lidH - slot < 4.5
+        ? [[0.8 - lidH, 1.1 + SNAP_FINGER_MM], [-lidH, 0.3 + SNAP_FINGER_MM], [-lidH, -footRoot]]
+        : [[-slot - 0.4, 1.1 + SNAP_FINGER_MM], [-slot - 1.5 - footRoot - SNAP_FINGER_MM, -footRoot]]),
+      [-slot, -footRoot],
+    ] as Array<[number, number]>).map(([s, o]): [number, number] => [-(lidH + s), lidFrontY + o]);
     const lidTab = Manifold.extrude(CrossSection.evenOdd([tabYZ]), clipW, 1)
       .rotate([0, 90, 0])
       .translate([-clipW / 2, 0, 0]);
@@ -778,22 +880,30 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
     const bossR = 4.6;
     const pocketR = 3.15;
     const pocketDepth = 2.25;
-    const bossH = 4.4;
     const baseFrontY = baseFrontYExact;
     const lidFrontY = lidFrontYExact;
 
-    const makeMagBoss = (cy: number, rimZ: number) => {
-      const zBot = Math.max(0, rimZ - bossH);
-      const h = rimZ - zBot;
-      const body = Manifold.cylinder(h, bossR * 0.55, bossR, 24).translate([0, cy, zBot]);
+    // The boss grows out of the wall at 45° down to a small foot inside it; a free-standing cone began in mid-air.
+    // Without enough height for 45° the foot stands on the bed instead, as far out and as wide as the slope needs.
+    const makeMagBoss = (cy: number, rimZ: number, towardsWall: 1 | -1) => {
+      const diskH = pocketDepth + 0.8;
+      const disk = Manifold.cylinder(diskH, bossR, bossR, 24).translate([0, cy, rimZ - diskH]);
+      const footH = 0.2;
+      const inWall = 1.6 + wall / 2;
+      const hiddenR = Math.min(isHeart ? 0.3 : 0.8, wall / 2 - 0.1); // the tip of the heart is narrow
+      const rise = Math.min(rimZ - diskH - footH, inWall + bossR - hiddenR + 0.15);
+      const footR = Math.max(hiddenR, bossR + 0.15 - rise);
+      const footY = Math.max(0, Math.min(inWall, rise - 0.15 - (bossR - footR)));
+      const foot = Manifold.cylinder(footH, footR, footR, 24).translate([0, cy + towardsWall * footY, rimZ - diskH - footH - rise]);
+      const body = Manifold.hull([disk, foot]);
       const pocket = Manifold.cylinder(pocketDepth + 0.3, pocketR, pocketR, 24).translate([0, cy, rimZ - pocketDepth]);
       const out = body.subtract(pocket);
       body.delete?.();
       pocket.delete?.();
       return out;
     };
-    const bBoss = makeMagBoss(baseFrontY - 1.6, baseH);
-    const lBoss = makeMagBoss(lidFrontY + 1.6, lidH);
+    const bBoss = makeMagBoss(baseFrontY - 1.6, baseH, 1);
+    const lBoss = makeMagBoss(lidFrontY + 1.6, lidH, -1);
     const nb = Manifold.union([basePlaced, bBoss]);
     const nl = Manifold.union([lidPlaced, lBoss]);
     bBoss.delete?.();
@@ -814,10 +924,23 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
     basePlaced = nb;
   }
 
+  if (lidMotif) {
+    // Cut last: hinge arms and latch feet also reach under the lid floor and would otherwise overlap the motif
+    lidPlaced = lidPlaced.subtract(lidMotif.scale([1, 1, 1.08]).translate([0, 0, -0.02]));
+    parts.push(
+      buildGeometryPart("hinge_box_lid_motif", "Deckelmotiv", "insert", extractSolidFromManifold(lidMotif.translate([0, lidShiftY, 0])), p.materials.motifHex, ["hinge_box_lid_motif"])
+    );
+  }
+  if (lidShiftY > 0) {
+    const shifted = lidPlaced.translate([0, lidShiftY, 0]);
+    lidPlaced.delete?.();
+    lidPlaced = shifted;
+  }
+
   parts.push(
     buildGeometryPart(
       "hinge_box_base",
-      isTest ? "Scharnier-Testteil A (mit Achse)" : "Hinge Box Unterteil (mit Scharnierachse)",
+      isTest ? "Scharnier-Testteil A (mit Achse)" : "Unterteil mit Scharnierachse",
       isTest ? "fit_coupon" : "body",
       extractSolidFromManifold(basePlaced),
       p.materials.boxHex,
@@ -825,7 +948,7 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
     ),
     buildGeometryPart(
       "hinge_box_lid",
-      isTest ? "Scharnier-Testteil B (Lager)" : "Hinge Box Deckel (180° aufgeklappt)",
+      isTest ? "Scharnier-Testteil B (Lager)" : "Deckel (aufgeklappt)",
       isTest ? "fit_coupon" : "body",
       extractSolidFromManifold(lidPlaced),
       p.materials.lidAccentHex,
@@ -835,7 +958,7 @@ export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<G
   basePlaced.delete?.();
   lidPlaced.delete?.();
 
-  const geomIssues = validateGeometryParts(parts);
+  const geomIssues = validateGeometryParts(parts, {}, request);
   issues.push(...geomIssues);
 
   let minX = Infinity, minY = Infinity, minZ = Infinity;
@@ -916,6 +1039,7 @@ export function createHingeBoxModuleImplementation(): RegisteredModuleImplementa
   return {
     manifest: HINGE_BOX_MANIFEST,
     release: HINGE_BOX_RELEASE,
+    supersedes: ["1.0.0"],
     defaultParameters: DEFAULT_HINGE_BOX_PARAMETERS as unknown as Record<string, unknown>,
     validateParameters(parameters) {
       return validateHingeBoxParameters(parameters).issues;
@@ -933,12 +1057,11 @@ export function registerHingeBoxModule(platform: ForgePlatform): void {
   let sort = 70;
   for (const tpl of CURATED_HINGE_BOX_TEMPLATES) {
     if (!tpl.publishToPublicCatalog) continue;
-    const exists = platform.db.db.prepare("SELECT 1 FROM public_catalog_entries WHERE slug = ?").get(tpl.slug);
-    if (exists) continue;
     platform.db.db
       .prepare(
         `INSERT INTO public_catalog_entries (slug, template_id, template_revision_id, module_id, module_version, title, summary, use_case, category, approximate_dimensions_mm, preview_svg, recipe_snapshot_json, license, status, sort_order, published_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CC-BY-4.0', 'published', ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'CC-BY-4.0', 'published', ?, ?, ?, ?)
+         ${REFRESH_BUILTIN_CATALOG_ENTRY_SQL}`
       )
       .run(
         tpl.slug,

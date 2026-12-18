@@ -1,7 +1,19 @@
 import React from "react";
-import { Badge, Button, Card, DataTable, ParameterField } from "@funkonext/ui/primitives";
+import { SELECTABLE_LOCALES, accountStateLabel, issueUserText, mmText, moduleLabel, resolveSelectableLocale } from "@funkonext/contracts";
+import { Badge, Button, Card, DataTable, Dialog, NumberField, ParameterField, buildShareLinkPath, formatLongDateDe } from "@funkonext/ui/primitives";
+import { DeleteProjectDialog, OwnFilesCard } from "./DeleteContent.js";
 import { apiRequest } from "./api.js";
 import { uploadCompressedExternalImage } from "./image-upload.js";
+
+/** Nur vollständig übersetzte Sprachen werden angeboten (siehe SELECTABLE_LOCALES in den Verträgen). */
+const LOCALE_NAMES: Record<string, string> = {
+  de: "Deutsch (DE)",
+  en: "English (EN)",
+  fr: "Français (FR)",
+  es: "Español (ES)",
+  nl: "Nederlands (NL)",
+};
+const LOCALE_OPTIONS = SELECTABLE_LOCALES.map((code) => ({ code, label: LOCALE_NAMES[code] ?? code.toUpperCase() }));
 
 function getInitials(name?: string, fallback?: string): string {
   return (name || fallback || "?")
@@ -24,13 +36,29 @@ function submissionStateBadge(state: string): { tone: "ok" | "warn" | "error" | 
   if (state === "changes_requested") return { tone: "warn", label: "Änderung erbeten" };
   if (state === "rejected") return { tone: "error", label: "Abgelehnt" };
   if (state === "withdrawn") return { tone: "neutral", label: "Zurückgezogen" };
-  return { tone: "neutral", label: state };
+  return { tone: "neutral", label: "In Bearbeitung" };
+}
+
+const MEASURED_VALUE_LABELS: Record<string, string> = {
+  outerDiameterMm: "Außen-Ø",
+  innerDiameterMm: "Innen-Ø",
+  diameterMm: "Ø",
+  widthMm: "Breite",
+  heightMm: "Höhe",
+  lengthMm: "Länge",
+  depthMm: "Tiefe",
+};
+
+function measuredValuesText(values: Record<string, unknown> | null | undefined): string {
+  return Object.entries(values ?? {})
+    .map(([key, value]) => `${MEASURED_VALUE_LABELS[key] ?? "Maß"} ${mmText(value)} mm`)
+    .join(" · ");
 }
 
 export function MemberObjectsView() {
   const [items, setItems] = React.useState<any[]>([]);
   const [name, setName] = React.useState("");
-  const [diameter, setDiameter] = React.useState("12,0");
+  const [diameter, setDiameter] = React.useState(12);
   const [method, setMethod] = React.useState("Messschieber");
   const [msg, setMsg] = React.useState("");
 
@@ -44,7 +72,7 @@ export function MemberObjectsView() {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const val = Number(diameter.replace(",", "."));
+      const val = diameter;
       await apiRequest("/objects", {
         method: "POST",
         body: JSON.stringify({
@@ -56,178 +84,40 @@ export function MemberObjectsView() {
         }),
       });
       setName("");
-      setMsg("Referenzobjekt privat gespeichert.");
+      setMsg("Gegenstand gespeichert. Nur du kannst ihn sehen.");
       await load();
     } catch (err: any) { setMsg(err.message); }
   };
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
-      <h1>Meine Gegenstände (Messprofile)</h1>
+      <h1>Meine Gegenstände</h1>
       <Card>
         <form onSubmit={handleCreate} className="fnx-grid fnx-grid-3">
           <ParameterField id="obj-name" label="Bezeichnung">
             <input id="obj-name" className="fnx-input" required value={name} onChange={(e) => setName(e.target.value)} placeholder="z. B. Stuhlbein 12 mm" />
           </ParameterField>
           <ParameterField id="obj-mm" label="Gemessener Durchmesser (mm)">
-            <input id="obj-mm" className="fnx-input fnx-tabular" required value={diameter} onChange={(e) => setDiameter(e.target.value)} />
+            <NumberField id="obj-mm" min={1} max={500} step={0.05} unit="mm" value={diameter} onValue={setDiameter} />
           </ParameterField>
           <ParameterField id="obj-method" label="Messmethode">
             <input id="obj-method" className="fnx-input" required value={method} onChange={(e) => setMethod(e.target.value)} />
           </ParameterField>
           <div style={{ gridColumn: "1 / -1" }}>
-            <Button type="submit" variant="primary">Messprofil anlegen</Button>
+            <Button type="submit" variant="primary">Gegenstand speichern</Button>
             {msg && <span style={{ marginLeft: 12, fontSize: 13 }}>{msg}</span>}
           </div>
         </form>
       </Card>
       <DataTable
         rows={items}
-        emptyText="Noch keine privaten Referenzobjekte gespeichert."
+        emptyText="Noch keine Gegenstände. Miss zum Beispiel ein Stuhlbein und speichere den Durchmesser, um passende Ersatzteile zu erstellen."
         columns={[
           { key: "name", header: "Gegenstand", render: (r) => <strong>{r.name}</strong> },
-          { key: "schema", header: "Messschema", render: (r) => r.measurementSchemaId },
-          { key: "vals", header: "Messwerte (mm)", render: (r) => <span className="fnx-tabular">{JSON.stringify(r.measuredValues)}</span> },
-          { key: "ver", header: "Revision", render: (r) => <Badge>v{r.versionNumber}</Badge> },
+          { key: "vals", header: "Gemessen", render: (r) => <span className="fnx-tabular">{measuredValuesText(r.measuredValues)}</span> },
+          { key: "ver", header: "Version", render: (r) => <span className="fnx-tabular">{r.versionNumber}</span> },
         ]}
       />
-    </div>
-  );
-}
-
-export function MemberCommunityView({
-  onOpenProject,
-  onOpenMember,
-  onShareOwn,
-}: {
-  onOpenProject: (id: string) => void;
-  onOpenMember?: (userId: string) => void;
-  onShareOwn?: () => void;
-}) {
-  const [posts, setPosts] = React.useState<any[]>([]);
-  const [query, setQuery] = React.useState("");
-  const [msg, setMsg] = React.useState("");
-
-  const load = React.useCallback(async () => {
-    const res = await apiRequest("/community/posts");
-    setPosts(res.items || []);
-  }, []);
-
-  React.useEffect(() => { load().catch((e) => setMsg(e.message)); }, [load]);
-
-  const handleRemix = async (postId: string) => {
-    try {
-      const res = await apiRequest(`/community/posts/${encodeURIComponent(postId)}/remix`, { method: "POST" });
-      onOpenProject(res.projectId);
-    } catch (err: any) { setMsg(err.message); }
-  };
-
-  const filtered = posts.filter((p) => {
-    if (!query.trim()) return true;
-    const q = query.trim().toLowerCase();
-    return (
-      String(p.title).toLowerCase().includes(q) ||
-      String(p.description).toLowerCase().includes(q) ||
-      String(p.authorName).toLowerCase().includes(q) ||
-      (Array.isArray(p.tags) && p.tags.some((t: string) => t.toLowerCase().includes(q)))
-    );
-  });
-
-  return (
-    <div style={{ display: "grid", gap: 16 }}>
-      <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
-        <div>
-          <h1 style={{ margin: 0 }}>Mitglieder-Community</h1>
-          <p style={{ margin: "4px 0 0", color: "var(--fnx-text-muted)" }}>
-            Entdecke geprüfte 3D-Rezepte mit vollständigen Druckbeschreibungen, remixe sie oder teile deine eigenen Projekte.
-          </p>
-        </div>
-        {onShareOwn && (
-          <Button variant="primary" onClick={onShareOwn}>+ Eigenes Projekt teilen</Button>
-        )}
-      </div>
-
-      <div style={{ maxWidth: 420 }}>
-        <input
-          className="fnx-input"
-          type="search"
-          aria-label="Community durchsuchen"
-          placeholder="Nach Titel, Beschreibung, Tag oder Autor suchen …"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </div>
-
-      {msg && <Card role="status">{msg}</Card>}
-
-      <div className="fnx-grid fnx-grid-3">
-        {filtered.length === 0 ? (
-          <Card>
-            <div style={{ display: "grid", gap: 10 }}>
-              <strong>Noch keine passenden Community-Beiträge vorhanden.</strong>
-              <span style={{ color: "var(--fnx-text-muted)", fontSize: 14 }}>
-                Teile als Erstes eines deiner Projekte aus deinem Profil – inklusive kompletter Beschreibung, Drucktipps und Lizenz!
-              </span>
-              {onShareOwn && (
-                <div>
-                  <Button size="sm" variant="primary" onClick={onShareOwn}>Projekt jetzt teilen →</Button>
-                </div>
-              )}
-            </div>
-          </Card>
-        ) : (
-          filtered.map((p) => (
-            <Card key={p.id} className="fnx-card--interactive">
-              {p.coverImageUrl && <img className="fnx-cover-photo" src={p.coverImageUrl} alt={`Druckfoto: ${p.title}`} loading="lazy" />}
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
-                <Badge>{p.moduleId}</Badge>
-                {p.category && <Badge tone="neutral">{p.category}</Badge>}
-              </div>
-              <h3 style={{ margin: "0 0 8px" }}>{p.title}</h3>
-              <p style={{ fontSize: 14, color: "var(--fnx-text-muted)", whiteSpace: "pre-line", margin: "0 0 12px" }}>
-                {p.description}
-              </p>
-              {Array.isArray(p.tags) && p.tags.length > 0 && (
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
-                  {p.tags.map((tag: string) => (
-                    <span key={tag} style={{ fontSize: 11.5, padding: "2px 8px", borderRadius: 999, background: "var(--fnx-surface-muted)", color: "var(--fnx-text-muted)" }}>
-                      #{tag}
-                    </span>
-                  ))}
-                </div>
-              )}
-              <div style={{ fontSize: 12.5, color: "var(--fnx-text-muted)", marginBottom: 12 }}>
-                Von{" "}
-                {onOpenMember ? (
-                  <a
-                    href={`/app/members/${p.authorId}`}
-                    style={{ fontWeight: 700 }}
-                    onClick={(e) => {
-                      e.preventDefault();
-                      onOpenMember(p.authorId);
-                    }}
-                  >
-                    {p.authorName}
-                  </a>
-                ) : (
-                  <strong>{p.authorName}</strong>
-                )}{" "}
-                · {p.license} · ♥ {p.likesCount} · Remixe {p.remixesCount}
-              </div>
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                <Button size="sm" onClick={async () => { await apiRequest(`/community/posts/${p.id}/reactions`, { method: "POST" }); await load(); }}>
-                  ♥ Gefällt mir
-                </Button>
-                {p.postKind === "model_recipe" && (
-                  <Button size="sm" variant="primary" onClick={() => handleRemix(p.id)}>
-                    In mein Studio remixen
-                  </Button>
-                )}
-              </div>
-            </Card>
-          ))
-        )}
-      </div>
     </div>
   );
 }
@@ -268,7 +158,7 @@ export function MemberPublicProfileView({
     return (
       <Card>
         <p role="alert">{error}</p>
-        <Button size="sm" onClick={() => onNavigate("/app/community")}>← Zur Community</Button>
+        <Button size="sm" title="Zurück zur Community" onClick={() => onNavigate("/app/community")}>← Zurück</Button>
       </Card>
     );
   }
@@ -291,7 +181,7 @@ export function MemberPublicProfileView({
   return (
     <div style={{ display: "grid", gap: 18 }}>
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-        <Button size="sm" onClick={() => onNavigate("/app/community")}>← Zur Community</Button>
+        <Button size="sm" title="Zurück zur Community" onClick={() => onNavigate("/app/community")}>← Zurück</Button>
         {isOwn ? (
           <div style={{ display: "flex", gap: 8 }}>
             <Button size="sm" onClick={() => onNavigate("/app/profile")}>Profil bearbeiten</Button>
@@ -375,7 +265,7 @@ export function MemberPublicProfileView({
                   </div>
                 ) : null}
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
-                  <Badge>{p.moduleId}</Badge>
+                  <Badge>{moduleLabel(p.moduleId)}</Badge>
                   <Badge tone="neutral">{p.category}</Badge>
                   <Badge tone="ok">{p.license}</Badge>
                 </div>
@@ -454,7 +344,7 @@ export function MemberPublicProfileView({
                 ) : null}
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
                   <Badge tone={mk.fitRating === "perfect" ? "ok" : "warn"}>{mk.fitRating === "perfect" ? "✓ Passt perfekt" : mk.fitRating}</Badge>
-                  <Badge>{mk.materialName} · {mk.nozzleMm} mm</Badge>
+                  <Badge>{mk.materialName} · {mmText(mk.nozzleMm)} mm</Badge>
                 </div>
                 <h4 style={{ margin: "0 0 4px" }}>{mk.targetTitle}</h4>
                 <div style={{ fontSize: 12.5, color: "var(--fnx-text-muted)" }}>Drucker: {mk.printerName}</div>
@@ -488,8 +378,8 @@ export function MemberSettingsView({
   const [tab, setTab] = React.useState<ProfileTab>(initialTab);
   const [displayName, setDisplayName] = React.useState<string>(user.displayName || "");
   const [bio, setBio] = React.useState<string>(user.bio || "");
-  const [prefLocale, setPrefLocale] = React.useState<string>(user.locale || "de");
-  const [prefTheme, setPrefTheme] = React.useState<string>(user.theme || "dark");
+  const [prefLocale, setPrefLocale] = React.useState<string>(resolveSelectableLocale(user.locale));
+  const [prefTheme, setPrefTheme] = React.useState<string>(user.theme || "system");
   const [mfaData, setMfaData] = React.useState<any>(null);
   const [mfaCode, setMfaCode] = React.useState("");
   const [sessions, setSessions] = React.useState<any[]>([]);
@@ -503,6 +393,7 @@ export function MemberSettingsView({
     remixes: 0,
   });
   const [projectFilter, setProjectFilter] = React.useState("");
+  const [projectToDelete, setProjectToDelete] = React.useState<{ id: string; title: string } | null>(null);
   const [msg, setMsg] = React.useState("");
 
   // Community Share Form state (Full Description, Category, Tags, License, Kind, External Photo)
@@ -528,6 +419,8 @@ export function MemberSettingsView({
   }, []);
 
   // Direct Share-Code Form state
+  const [deleteOpen, setDeleteOpen] = React.useState(false);
+  const [deleteAck, setDeleteAck] = React.useState(false);
   const [codeProjectId, setCodeProjectId] = React.useState("");
   const [codeAllowRemix, setCodeAllowRemix] = React.useState(true);
   const [codeExpiryDays, setCodeExpiryDays] = React.useState("30");
@@ -540,8 +433,8 @@ export function MemberSettingsView({
   React.useEffect(() => {
     setDisplayName(user.displayName || "");
     setBio(user.bio || "");
-    setPrefLocale(user.locale || "de");
-    setPrefTheme(user.theme || "dark");
+    setPrefLocale(resolveSelectableLocale(user.locale));
+    setPrefTheme(user.theme || "system");
   }, [user]);
 
   const loadAll = React.useCallback(async () => {
@@ -691,10 +584,10 @@ export function MemberSettingsView({
       setShareRightsConfirmed(false);
       const notices =
         Array.isArray(res.safetyNotices) && res.safetyNotices.length > 0
-          ? ` Hinweis: ${res.safetyNotices.map((n: any) => n.messageKey || n.message || "").join(" ")}`
+          ? ` Hinweis: ${res.safetyNotices.map((n: any) => issueUserText({ code: String(n.code || ""), messageKey: n.messageKey || n.message, suggestedAction: n.suggestedAction })).join(" ")}`
           : "";
       setMsg(
-        `Projekt „${shareTitle.trim()}“ erfolgreich eingereicht (Status: ${res.submissionState}). Sobald die Moderation den Snapshot freigibt, erscheint es in der Community und auf deinem öffentlichen Profil.${notices}`
+        `Projekt „${shareTitle.trim()}“ ist eingereicht. Sobald das Team es freigibt, erscheint es in der Community und auf deinem öffentlichen Profil.${notices}`
       );
       await loadAll();
     } catch (err: any) {
@@ -724,7 +617,7 @@ export function MemberSettingsView({
         method: "POST",
         body: JSON.stringify({ allowRemix: codeAllowRemix, expiresAt }),
       });
-      const url = `${window.location.origin}/app/projects/${codeProjectId}?shareCode=${encodeURIComponent(res.shareCode)}`;
+      const url = `${window.location.origin}${buildShareLinkPath(codeProjectId, res.shareCode)}`;
       setLastShareCode({ code: res.shareCode, url });
       setMsg(`Freigabe-Code ${res.shareCode} erstellt!`);
       await loadAll();
@@ -800,8 +693,13 @@ export function MemberSettingsView({
 
   const requestDeletion = async () => {
     try {
-      await apiRequest("/privacy/delete-request", { method: "POST" });
-      setMsg("Kontolöschung vorgemerkt (Status: deletion_pending). Du kannst sie jederzeit vor Ablauf abbrechen.");
+      const res = await apiRequest("/privacy/delete-request", { method: "POST" });
+      setDeleteOpen(false);
+      setDeleteAck(false);
+      const date = formatLongDateDe(res?.deletionScheduledFor);
+      setMsg(
+        `Dein Konto ist gesperrt${date ? ` und wird am ${date} endgültig gelöscht` : ""}. Bis dahin kannst du die Löschung abbrechen und dein Konto wiederherstellen.`
+      );
       onRefresh();
     } catch (err: any) {
       setMsg(err.message);
@@ -822,7 +720,7 @@ export function MemberSettingsView({
   const filteredProjects = projects.filter((p) => {
     if (!projectFilter.trim()) return true;
     const q = projectFilter.trim().toLowerCase();
-    return String(p.title).toLowerCase().includes(q) || String(p.moduleId).toLowerCase().includes(q);
+    return String(p.title).toLowerCase().includes(q) || moduleLabel(p.moduleId).toLowerCase().includes(q);
   });
 
   return (
@@ -844,7 +742,7 @@ export function MemberSettingsView({
               <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
                 <h1 style={{ margin: 0, fontSize: 24 }}>{user.displayName}</h1>
                 <Badge tone={user.role === "admin" ? "warn" : "ok"}>{roleLabel(user.role)}</Badge>
-                <Badge tone={user.accountState === "active" ? "ok" : "warn"}>{user.accountState}</Badge>
+                <Badge tone={user.accountState === "active" ? "ok" : "warn"}>{accountStateLabel(user.accountState)}</Badge>
               </div>
               <div style={{ color: "var(--fnx-text-muted)", fontSize: 14 }}>{user.email}</div>
               {user.bio && <div style={{ fontSize: 14, maxWidth: "58ch", whiteSpace: "pre-line" }}>{user.bio}</div>}
@@ -919,17 +817,17 @@ export function MemberSettingsView({
                   maxLength={500}
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}
-                  placeholder="z. B. Bambu Lab P1S · Prusa MK4 · Drucke Werkstatt-Schilder & Ersatzteile in PLA/PETG/ASA"
+                  placeholder="z. B. Prusa MK4 und Ender-3 · Drucke Werkstatt-Schilder & Ersatzteile in PLA/PETG/ASA"
                 />
               </ParameterField>
               <div className="fnx-grid fnx-grid-2">
                 <ParameterField id="prof-locale" label="Bevorzugte Sprache">
                   <select id="prof-locale" className="fnx-select" value={prefLocale} onChange={(e) => setPrefLocale(e.target.value)}>
-                    <option value="de">Deutsch (DE)</option>
-                    <option value="en">English (EN)</option>
-                    <option value="fr">Français (FR)</option>
-                    <option value="es">Español (ES)</option>
-                    <option value="nl">Nederlands (NL)</option>
+                    {LOCALE_OPTIONS.map((o) => (
+
+                      <option key={o.code} value={o.code}>{o.label}</option>
+
+                    ))}
                   </select>
                 </ParameterField>
                 <ParameterField id="prof-theme" label="Standard-Darstellung">
@@ -1011,7 +909,7 @@ export function MemberSettingsView({
                     >
                       {projects.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.title} ({p.moduleId} · Rev #{p.revisionCounter})
+                          {p.title} ({moduleLabel(p.moduleId)}, Version {p.revisionCounter})
                         </option>
                       ))}
                     </select>
@@ -1134,7 +1032,7 @@ export function MemberSettingsView({
                     <select id="sc-proj" className="fnx-select" value={codeProjectId} onChange={(e) => setCodeProjectId(e.target.value)}>
                       {projects.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.title} ({p.moduleId})
+                          {p.title} ({moduleLabel(p.moduleId)})
                         </option>
                       ))}
                     </select>
@@ -1262,23 +1160,41 @@ export function MemberSettingsView({
             emptyText="Noch keine Projekte vorhanden."
             columns={[
               { key: "title", header: "Projekt", render: (p) => <strong>{p.title}</strong> },
-              { key: "mod", header: "Modul", render: (p) => <Badge>{p.moduleId}</Badge> },
-              { key: "rev", header: "Revision", render: (p) => <span className="fnx-tabular">#{p.revisionCounter}</span> },
+              { key: "mod", header: "Art", wideOnly: true, render: (p) => <Badge>{moduleLabel(p.moduleId)}</Badge> },
+              { key: "rev", header: "Version", wideOnly: true, render: (p) => <span className="fnx-tabular">{p.revisionCounter}</span> },
               {
                 key: "act",
                 header: "Aktionen",
                 render: (p) => (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                     {onNavigate && (
-                      <Button size="sm" onClick={() => onNavigate(`/app/projects/${p.id}`)}>Im Studio öffnen</Button>
+                      <Button size="sm" onClick={() => onNavigate(`/app/projects/${p.id}`)}>Öffnen</Button>
                     )}
                     <Button size="sm" variant="primary" onClick={() => selectProjectForSharing(p)}>Teilen →</Button>
+                    <Button size="sm" variant="danger" aria-label={`${p.title} löschen`} onClick={() => setProjectToDelete(p)}>Löschen</Button>
                   </div>
                 ),
               },
             ]}
           />
         </Card>
+      )}
+      {tab === "projects" && <OwnFilesCard refreshKey={projects} />}
+      {projectToDelete && (
+        <DeleteProjectDialog
+          project={projectToDelete}
+          userId={user.id}
+          onClose={() => setProjectToDelete(null)}
+          onDeleted={() => {
+            setMsg(`„${projectToDelete.title}“ wurde endgültig gelöscht.`);
+            // The share forms may still point to the deleted project
+            setShareProjectId((cur) => (cur === projectToDelete.id ? "" : cur));
+            setCodeProjectId((cur) => (cur === projectToDelete.id ? "" : cur));
+            setProjectToDelete(null);
+            void loadAll();
+            onRefresh();
+          }}
+        />
       )}
 
       {/* TAB 4: SICHERHEIT & MFA */}
@@ -1315,11 +1231,13 @@ export function MemberSettingsView({
             </div>
           )}
 
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-            <Button variant={user.mfaEnabled ? "default" : "primary"} onClick={enrollMfa}>
-              {user.mfaEnabled ? "Neues MFA-Secret erzeugen" : "TOTP-MFA jetzt einrichten"}
-            </Button>
-          </div>
+          {(!user.mfaEnabled || user.mfaVerified) && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+              <Button variant={user.mfaEnabled ? "default" : "primary"} onClick={enrollMfa}>
+                {user.mfaEnabled ? "Neues MFA-Secret erzeugen" : "TOTP-MFA jetzt einrichten"}
+              </Button>
+            </div>
+          )}
 
           {mfaData && (
             <div style={{ marginTop: 16, padding: 16, borderRadius: 12, background: "var(--fnx-surface-muted)", border: "1px solid var(--fnx-border-strong)", display: "grid", gap: 10 }}>
@@ -1350,15 +1268,53 @@ export function MemberSettingsView({
             <h2 style={{ marginTop: 0 }}>DSGVO-Datenexport &amp; Kontolöschung</h2>
             <p style={{ color: "var(--fnx-text-muted)", marginTop: 0 }}>
               Du kannst jederzeit eine vollständige maschinenlesbare Kopie deiner Kontodaten herunterladen oder die Löschung deines Kontos beantragen.
+              Nach dem Antrag bleibt dein Konto 30 Tage gesperrt und lässt sich in dieser Zeit wiederherstellen. Danach werden Konto, Projekte, Dateien und Community-Beiträge endgültig gelöscht.
             </p>
+            {user.accountState === "deletion_pending" && user.deletionScheduledFor && (
+              <p role="status" style={{ marginTop: 0 }}>
+                Dein Konto wird am <strong>{formatLongDateDe(user.deletionScheduledFor)}</strong> endgültig gelöscht.
+              </p>
+            )}
             <div style={{ display: "flex", flexWrap: "wrap", gap: 10 }}>
               <Button onClick={exportPrivacy}>DSGVO-Datenexport (JSON)</Button>
               {user.accountState === "deletion_pending" ? (
-                <Button variant="primary" onClick={cancelDeletion}>Kontolöschung abbrechen</Button>
+                <Button variant="primary" onClick={cancelDeletion}>Löschung abbrechen und Konto wiederherstellen</Button>
               ) : (
-                <Button variant="danger" onClick={requestDeletion}>Kontolöschung beantragen</Button>
+                <Button variant="danger" onClick={() => setDeleteOpen(true)}>Kontolöschung beantragen</Button>
               )}
             </div>
+            {deleteOpen && (
+              <Dialog
+                onClose={() => {
+                  setDeleteOpen(false);
+                  setDeleteAck(false);
+                }}
+                labelledBy="fnx-delete-account-title"
+              >
+                <h2 id="fnx-delete-account-title" style={{ marginTop: 0, fontSize: 20 }}>Konto wirklich zur Löschung vormerken?</h2>
+                <ul style={{ paddingLeft: 20, margin: "0 0 12px", display: "grid", gap: 6 }}>
+                  <li>Dein Konto wird sofort gesperrt; du kannst nicht mehr damit arbeiten.</li>
+                  <li>Innerhalb von 30 Tagen kannst du die Löschung abbrechen und das Konto wiederherstellen.</li>
+                  <li>Danach werden Konto, Projekte, Dateien und Community-Beiträge endgültig gelöscht. Das lässt sich nicht rückgängig machen.</li>
+                </ul>
+                <label style={{ display: "flex", gap: 8, alignItems: "flex-start", cursor: "pointer", marginBottom: 14 }}>
+                  <input type="checkbox" checked={deleteAck} onChange={(e) => setDeleteAck(e.target.checked)} style={{ marginTop: 4 }} />
+                  <span>Ich habe verstanden, dass mein Konto nach 30 Tagen endgültig gelöscht wird.</span>
+                </label>
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
+                  <Button
+                    data-autofocus
+                    onClick={() => {
+                      setDeleteOpen(false);
+                      setDeleteAck(false);
+                    }}
+                  >
+                    Abbrechen
+                  </Button>
+                  <Button variant="danger" disabled={!deleteAck} onClick={requestDeletion}>Konto zur Löschung vormerken</Button>
+                </div>
+              </Dialog>
+            )}
           </Card>
 
           <Card>
@@ -1419,8 +1375,8 @@ export function MemberAppSettingsView({
   const [profiles, setProfiles] = React.useState<any[]>([]);
   const [profName, setProfName] = React.useState("");
   const [profMaterial, setProfMaterial] = React.useState("PLA");
-  const [profNozzle, setProfNozzle] = React.useState("0,4");
-  const [profLayer, setProfLayer] = React.useState("0,2");
+  const [profNozzle, setProfNozzle] = React.useState(0.4);
+  const [profLayer, setProfLayer] = React.useState(0.2);
   const [defaultExport, setDefaultExport] = React.useState(() => localStorage.getItem("fnx-default-export") || "3mf");
   const [msg, setMsg] = React.useState("");
 
@@ -1452,8 +1408,8 @@ export function MemberAppSettingsView({
     e.preventDefault();
     setMsg("");
     try {
-      const nozzleMm = Number(profNozzle.replace(",", ".")) || 0.4;
-      const layerHeightMm = Number(profLayer.replace(",", ".")) || 0.2;
+      const nozzleMm = profNozzle;
+      const layerHeightMm = profLayer;
       await apiRequest("/print-profiles", {
         method: "POST",
         body: JSON.stringify({
@@ -1494,11 +1450,11 @@ export function MemberAppSettingsView({
           <div style={{ display: "grid", gap: 14 }}>
             <ParameterField id="set-locale" label="Sprache">
               <select id="set-locale" className="fnx-select" value={locale} onChange={(e) => saveDisplayDefaults(e.target.value, theme)}>
-                <option value="de">Deutsch (DE)</option>
-                <option value="en">English (EN)</option>
-                <option value="fr">Français (FR)</option>
-                <option value="es">Español (ES)</option>
-                <option value="nl">Nederlands (NL)</option>
+                {LOCALE_OPTIONS.map((o) => (
+
+                  <option key={o.code} value={o.code}>{o.label}</option>
+
+                ))}
               </select>
             </ParameterField>
 
@@ -1567,7 +1523,7 @@ export function MemberAppSettingsView({
         <h2 style={{ marginTop: 0 }}>Meine 3D-Druckprofile ({profiles.length})</h2>
         <form onSubmit={createPrintProfile} className="fnx-grid fnx-grid-3" style={{ marginBottom: 16 }}>
           <ParameterField id="pp-name" label="Profilname">
-            <input id="pp-name" className="fnx-input" required value={profName} onChange={(e) => setProfName(e.target.value)} placeholder="z. B. Bambu P1S · PETG 0,4 mm" />
+            <input id="pp-name" className="fnx-input" required value={profName} onChange={(e) => setProfName(e.target.value)} placeholder="z. B. Mein Drucker · PETG 0,4 mm" />
           </ParameterField>
           <ParameterField id="pp-mat" label="Material">
             <select id="pp-mat" className="fnx-select" value={profMaterial} onChange={(e) => setProfMaterial(e.target.value)}>
@@ -1580,10 +1536,10 @@ export function MemberAppSettingsView({
           </ParameterField>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
             <ParameterField id="pp-noz" label="Düse (mm)">
-              <input id="pp-noz" className="fnx-input fnx-tabular" value={profNozzle} onChange={(e) => setProfNozzle(e.target.value)} />
+              <NumberField id="pp-noz" min={0.15} max={1.2} step={0.05} unit="mm" value={profNozzle} onValue={setProfNozzle} />
             </ParameterField>
             <ParameterField id="pp-lay" label="Schicht (mm)">
-              <input id="pp-lay" className="fnx-input fnx-tabular" value={profLayer} onChange={(e) => setProfLayer(e.target.value)} />
+              <NumberField id="pp-lay" min={0.05} max={0.6} step={0.01} unit="mm" value={profLayer} onValue={setProfLayer} />
             </ParameterField>
           </div>
           <div style={{ gridColumn: "1 / -1" }}>
@@ -1597,8 +1553,8 @@ export function MemberAppSettingsView({
           columns={[
             { key: "name", header: "Profil", render: (p) => <strong>{p.name}</strong> },
             { key: "mat", header: "Material", render: (p) => <Badge>{p.material}</Badge> },
-            { key: "noz", header: "Düse", render: (p) => <span className="fnx-tabular">{p.nozzleDiameterMm} mm</span> },
-            { key: "lay", header: "Schichthöhe", render: (p) => <span className="fnx-tabular">{p.layerHeightMm} mm</span> },
+            { key: "noz", header: "Düse", render: (p) => <span className="fnx-tabular">{mmText(p.nozzleDiameterMm)} mm</span> },
+            { key: "lay", header: "Schichthöhe", render: (p) => <span className="fnx-tabular">{mmText(p.layerHeightMm)} mm</span> },
           ]}
         />
       </Card>

@@ -1,4 +1,6 @@
-import { THUMBNAIL_RENDER_VERSION, type ForgePlatform } from "@funkonext/core";
+import { createHash } from "node:crypto";
+import { categoryLabel } from "@funkonext/contracts";
+import type { ForgePlatform } from "@funkonext/core";
 
 /**
  * Technical SEO & Structured Data Engine for Funkonext Forge:
@@ -6,6 +8,29 @@ import { THUMBNAIL_RENDER_VERSION, type ForgePlatform } from "@funkonext/core";
  * - Dynamic XML Sitemap 0.9 + Google Image Sitemap extensions covering all public routes, categories & 4,855+ models
  * - Server-side HTML meta / Open Graph / Twitter Card / canonical / JSON-LD injection for search crawlers & social shares
  */
+
+/**
+ * Only scripts from this server run, plus those written into index.html itself. Markup that gets into the page in
+ * some other way can therefore not execute anything.
+ */
+export function buildContentSecurityPolicy(indexHtml: string, cloudinaryCloudName?: string): string {
+  const inline = [...indexHtml.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(
+    ([, code]) => `'sha256-${createHash("sha256").update(code!.replace(/\r\n/g, "\n")).digest("base64")}'`
+  );
+  const images = cloudinaryCloudName ? ` https://res.cloudinary.com/${encodeURIComponent(cloudinaryCloudName)}/` : "";
+  return [
+    "default-src 'self'",
+    ["script-src 'self'", ...inline].join(" "),
+    "style-src 'self' 'unsafe-inline'",
+    `img-src 'self' data: blob:${images}`,
+    "connect-src 'self' blob: data:",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
 
 export interface SeoMetadata {
   title: string;
@@ -159,7 +184,7 @@ export function buildSitemapXml(platform: ForgePlatform, baseUrl: string): strin
     const page = platform.catalog.queryPublicCollections({ page: p, limit: pageSize, sort: "recommended" });
     for (const item of page.items) {
       const lastmod = item.publishedAt ? String(item.publishedAt).slice(0, 10) : today;
-      const thumbAbs = `${baseUrl}/api/v1/public/collections/${encodeURIComponent(item.slug)}/thumbnail.png?v=${THUMBNAIL_RENDER_VERSION}`;
+      const thumbAbs = `${baseUrl}${item.thumbnailUrl}`;
       pushUrl(`${baseUrl}/collections/${encodeURIComponent(item.slug)}`, "weekly", p === 1 ? "0.8" : "0.65", lastmod, {
         loc: thumbAbs,
         title: item.title,
@@ -184,7 +209,7 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
   }
   baseUrl = safeBaseUrl;
   const pathname = parsed.pathname.replace(/\/+$/, "") || "/";
-  const defaultHeroImg = `${baseUrl}/api/v1/public/collections/hinge-box-klassisch/thumbnail.png?v=${THUMBNAIL_RENDER_VERSION}&size=lg`;
+  const defaultHeroImg = `${baseUrl}${platform.catalog.getThumbnailUrl("hinge-box-klassisch")}&size=lg`;
 
   const orgSchema = {
     "@context": "https://schema.org",
@@ -195,7 +220,7 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
   };
 
   // Private / auth routes -> strictly noindex, nofollow
-  if (pathname.startsWith("/app") || pathname.startsWith("/auth")) {
+  if (/^\/(?:app|auth|moderation|admin)(?:\/|$)/.test(pathname)) {
     return {
       title: pathname.startsWith("/auth") ? "Anmelden · Funkonext Forge" : "Mein Arbeitsbereich · Funkonext Forge",
       description: "Persönlicher 3D-Druck-Arbeitsbereich von Funkonext Forge.",
@@ -265,16 +290,16 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
     });
     const isFilteredSearch = Boolean(qParam);
     const title = catParam
-      ? `${catParam} (${res.total.toLocaleString("de-DE")} 3D-Modelle) · Funkonext Forge`
+      ? `${categoryLabel(catParam)} (${res.total.toLocaleString("de-DE")} 3D-Modelle) · Funkonext Forge`
       : `Öffentliche 3D-Druck-Kollektionen (${res.totalAll.toLocaleString("de-DE")} STL/3MF-Vorlagen) · Funkonext Forge`;
     const description = catParam
-      ? `Entdecke ${res.total.toLocaleString("de-DE")} kostenlose parametrische 3D-Druck-Vorlagen in der Kategorie ${catParam}. Direkt im Browser anpassen und als druckfertige STL/3MF exportieren.`
-      : `Durchsuche ${res.totalAll.toLocaleString("de-DE")} kostenlose druckfertige 3D-Modelle aus 9 Kategorien: 3D-Gadgets (Würfel, Schach, Gyro), Klappboxen, Klemmbausteine, Stempel, Schilder, Ersatzteile, Wechselsysteme & Sport/Verein.`;
+      ? `Entdecke ${res.total.toLocaleString("de-DE")} kostenlose parametrische 3D-Druck-Vorlagen in der Kategorie ${categoryLabel(catParam)}. Direkt im Browser anpassen und als druckfertige STL/3MF exportieren.`
+      : `Durchsuche ${res.totalAll.toLocaleString("de-DE")} kostenlose druckfertige 3D-Modelle aus ${res.categories.length} Kategorien: 3D-Gadgets (Würfel, Schach, Gyro), Klappboxen, Klemmbausteine, Stempel, Schilder, Ersatzteile, Wechselsysteme & Sport/Verein.`;
     const canonicalUrl = catParam
       ? `${baseUrl}/collections?category=${encodeURIComponent(catParam)}`
       : `${baseUrl}/collections`;
     const heroThumb = res.items[0]
-      ? `${baseUrl}/api/v1/public/collections/${encodeURIComponent(res.items[0].slug)}/thumbnail.png?v=${THUMBNAIL_RENDER_VERSION}&size=lg`
+      ? `${baseUrl}${res.items[0].thumbnailUrl}&size=lg`
       : defaultHeroImg;
 
     const crumbs: Array<Record<string, unknown>> = [
@@ -282,7 +307,7 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
       { "@type": "ListItem", position: 2, name: "Kollektionen", item: `${baseUrl}/collections` },
     ];
     if (catParam) {
-      crumbs.push({ "@type": "ListItem", position: 3, name: catParam, item: canonicalUrl });
+      crumbs.push({ "@type": "ListItem", position: 3, name: categoryLabel(catParam), item: canonicalUrl });
     }
 
     return {
@@ -292,7 +317,7 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
       robots: isFilteredSearch ? "noindex, follow" : "index, follow, max-image-preview:large, max-snippet:-1",
       ogType: "website",
       ogImage: heroThumb,
-      ogImageAlt: catParam ? `3D-Druck-Vorlagen: ${catParam}` : "Funkonext Forge 3D-Kollektionen",
+      ogImageAlt: catParam ? `3D-Druck-Vorlagen: ${categoryLabel(catParam)}` : "Funkonext Forge 3D-Kollektionen",
       statusCode: 200,
       jsonLd: [
         {
@@ -336,7 +361,7 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
       };
     }
     const canonicalUrl = `${baseUrl}/collections/${encodeURIComponent(item.slug)}`;
-    const thumbLg = `${baseUrl}/api/v1/public/collections/${encodeURIComponent(item.slug)}/thumbnail.png?v=${THUMBNAIL_RENDER_VERSION}&size=lg`;
+    const thumbLg = `${baseUrl}${item.thumbnailUrl}&size=lg`;
     const description = `${item.summary} Maße: ${item.approximateDimensionsMm}. Kostenlos direkt im Browser anpassen und als druckfertige STL/3MF-Datei exportieren.`;
 
     return {
@@ -363,7 +388,7 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
             { "@type": "MediaObject", encodingFormat: "model/3mf" },
           ],
           offers: { "@type": "Offer", price: "0", priceCurrency: "EUR", availability: "https://schema.org/InStock" },
-          category: item.category,
+          category: categoryLabel(item.category),
           creator: { "@type": "Organization", name: "Funkonext Forge" },
         },
         {
@@ -372,7 +397,7 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
           itemListElement: [
             { "@type": "ListItem", position: 1, name: "Home", item: `${baseUrl}/` },
             { "@type": "ListItem", position: 2, name: "Kollektionen", item: `${baseUrl}/collections` },
-            { "@type": "ListItem", position: 3, name: item.category, item: `${baseUrl}/collections?category=${encodeURIComponent(item.category)}` },
+            { "@type": "ListItem", position: 3, name: categoryLabel(item.category), item: `${baseUrl}/collections?category=${encodeURIComponent(item.category)}` },
             { "@type": "ListItem", position: 4, name: item.title, item: canonicalUrl },
           ],
         },
@@ -468,15 +493,15 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
   }
 
   return {
-    title: "Funkonext Forge · Modulare 3D-Druck-Plattform",
-    description: "Kostenlose parametrische 3D-Druck-Generatoren und über 4.850 druckfertige STL/3MF-Vorlagen.",
+    title: "Seite nicht gefunden · Funkonext Forge",
+    description: "Kostenlose parametrische 3D-Druck-Generatoren und über 6.000 druckfertige STL/3MF-Vorlagen.",
     canonicalUrl: `${baseUrl}/`,
     robots: "noindex, follow",
     ogType: "website",
     ogImage: defaultHeroImg,
     ogImageAlt: "Funkonext Forge",
     jsonLd: [orgSchema],
-    statusCode: 200,
+    statusCode: 404,
   };
 }
 

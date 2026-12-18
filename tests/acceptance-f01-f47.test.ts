@@ -322,7 +322,7 @@ describe("Funkonext Forge Fundament — Verbindliche Abnahmeszenarien F01–F47"
 
     // F20: Updating style preset does NOT mutate frozen snapshot of existing revision
     platform.styles.update(aliceActor, style.stylePresetId, { primary: "#FF0000" });
-    const rev1 = platform.projects.getRevisionRow(proj.revisionId);
+    const rev1 = platform.projects.getRevisionRow(proj.projectId, proj.revisionId);
     expect((rev1.dependencyManifest.stylePresetSnapshot as any).tokens.primary).toBe("#2A3B4C");
 
     // F21 & F22: Portable ProjectTransferPackage roundtrip into a completely fresh platform instance + reject unknown schema
@@ -428,7 +428,7 @@ describe("Funkonext Forge Fundament — Verbindliche Abnahmeszenarien F01–F47"
       measurementMethod: "Messschieber",
     });
     expect(refRev2.dependentProjects.length).toBe(1);
-    expect(platform.projects.getRevisionRow(proj.revisionId).referenceObjectRevisionIds).toEqual([refObj.revisionId]);
+    expect(platform.projects.getRevisionRow(proj.projectId, proj.revisionId).referenceObjectRevisionIds).toEqual([refObj.revisionId]);
 
     // F28: Diametral vs radial clearance factor-2 equivalence (Section 12)
     const diamFit: FitDefinition = {
@@ -712,7 +712,7 @@ describe("Funkonext Forge Fundament — Verbindliche Abnahmeszenarien F01–F47"
       }
 
       // F44: GDPR account data export + backup & restore verification preserving account state
-      const gdpr = platform.admin.exportOwnAccountData(aliceActor);
+      const gdpr = platform.accounts.exportOwnData(aliceActor);
       expect((gdpr.user as any).email).toBe("alice@funkonext.test");
       platform.identity.requestAccountDeletion(aliceActor.userId!);
       platform.db.backupTo(backupFile);

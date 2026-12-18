@@ -1,7 +1,9 @@
 import React from "react";
 import { Badge, Button, Card, ParameterField } from "@funkonext/ui/primitives";
+import { modelNotice } from "@funkonext/contracts";
 import { apiRequest } from "./api.js";
 import { LEGAL_OPERATOR } from "./legal-config.js";
+import thirdParty from "./third-party.json";
 
 export type LegalRoute = "/imprint" | "/privacy" | "/terms" | "/licenses" | "/report-abuse";
 
@@ -51,7 +53,7 @@ function PublicTakedownReportCard() {
         <Badge tone="warn">Notice-and-Takedown (Art. 16 EU-DSA)</Badge>
         <Badge tone="ok">Ohne Konto nutzbar</Badge>
       </div>
-      <h1 style={{ marginTop: 4 }}>Rechtsverstoß, Marken- oder Urheberrechtsverletzung melden</h1>
+      <h1 style={{ marginTop: 4 }}>Rechtsverstoß melden</h1>
       <p style={{ color: "var(--fnx-text-muted)", lineHeight: 1.55 }}>
         Rechteinhaber (z. B. Vereine, Markeninhaber, Urheber), Bevollmächtigte und Bürger können hier jederzeit auch{" "}
         <strong>ohne Anmeldung</strong> problematische, rechtswidrige, verfassungsfeindliche oder schutzrechtsverletzende
@@ -182,6 +184,22 @@ function PublicTakedownReportCard() {
   );
 }
 
+interface ExternalServices {
+  googleLogin: boolean;
+  cloudinary: boolean;
+  resend: boolean;
+}
+
+/** Which external services are switched on. Until that is known, the page names all of them. */
+function useExternalServices(active: boolean): ExternalServices {
+  const [services, setServices] = React.useState<ExternalServices>({ googleLogin: true, cloudinary: true, resend: true });
+  React.useEffect(() => {
+    if (!active) return;
+    apiRequest("/public/services").then(setServices).catch(() => {});
+  }, [active]);
+  return services;
+}
+
 export function LegalPageView({
   route,
   onNavigate,
@@ -189,10 +207,11 @@ export function LegalPageView({
   route: LegalRoute;
   onNavigate: (path: string) => void;
 }) {
+  const services = useExternalServices(route === "/privacy");
   return (
     <div style={{ display: "grid", gap: 16, width: "100%", maxWidth: 860, margin: "0 auto" }}>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
-        <Button size="sm" onClick={() => onNavigate("/")}>← Zur Startseite</Button>
+        <Button size="sm" title="Zurück zur Startseite" onClick={() => onNavigate("/")}>← Zurück</Button>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           <Button size="sm" aria-pressed={route === "/imprint"} onClick={() => onNavigate("/imprint")}>Impressum</Button>
           <Button size="sm" aria-pressed={route === "/privacy"} onClick={() => onNavigate("/privacy")}>Datenschutz</Button>
@@ -216,7 +235,15 @@ export function LegalPageView({
             {LEGAL_OPERATOR.country}
           </p>
           <h2>Kontakt</h2>
-          <p>E-Mail: <strong>{LEGAL_OPERATOR.contactEmail}</strong></p>
+          <p>
+            E-Mail: <strong>{LEGAL_OPERATOR.contactEmail}</strong>
+            {LEGAL_OPERATOR.contactPhone && (
+              <>
+                <br />
+                Telefon: <strong>{LEGAL_OPERATOR.contactPhone}</strong>
+              </>
+            )}
+          </p>
           <h2>Verantwortlich für den Inhalt nach § 18 Abs. 2 MStV</h2>
           <p>
             {LEGAL_OPERATOR.operatorName}, Anschrift wie oben.
@@ -231,7 +258,7 @@ export function LegalPageView({
 
       {route === "/privacy" && (
         <Card>
-          <Badge tone="ok">Kein Tracking · Keine Werbe-Cookies · Keine Drittanbieter-CDNs</Badge>
+          <Badge tone="ok">Kein Tracking · Keine Werbe-Cookies · Keine externen Schriften</Badge>
           <h1 style={{ marginTop: 12 }}>Datenschutzerklärung (DSGVO &amp; TDDDG)</h1>
           <p style={{ color: "var(--fnx-text-muted)", fontSize: 13 }}>Stand: {LEGAL_OPERATOR.lastUpdated}</p>
 
@@ -241,35 +268,61 @@ export function LegalPageView({
             Kontakt: <strong>{LEGAL_OPERATOR.contactEmail}</strong>
           </p>
 
-          <h2>2. Cookies &amp; lokaler Speicher (§ 25 Abs. 2 Nr. 2 TDDDG)</h2>
+          <h2>2. Cookies &amp; Speicher im Browser (§ 25 Abs. 2 Nr. 2 TDDDG)</h2>
           <ul>
-            <li><strong>Gäste:</strong> Beim bloßen Besuch der öffentlichen Seiten (Home, Kollektionen, FAQ, Rechtstexte) wird <strong>kein Cookie</strong> gesetzt.</li>
-            <li><strong>Angemeldete Nutzer:</strong> Nach der Anmeldung wird genau ein technisch zwingend notwendiges Sitzungs-Cookie (<code>fnx_session</code>, <code>HttpOnly</code>, <code>SameSite=Lax</code>, über HTTPS <code>Secure</code>) gespeichert, um deine Sitzung abzusichern.</li>
-            <li><strong>Lokaler Speicher (<code>localStorage</code>):</strong> Speichert ausschließlich deine gewählte Sprache (<code>fnx-locale</code>), dein Farbschema (<code>fnx-theme</code>) sowie lokale Zwischenstände deiner eigenen Projekte (<code>fnx-draft:*</code>), die beim Abmelden automatisch gelöscht werden.</li>
-            <li><strong>Kein Tracking:</strong> Es werden keine Analyse-, Werbe- oder Social-Media-Tracker und keine externen Schrift-CDNs (z. B. Google Fonts) eingebunden.</li>
+            <li><strong>Ohne Anmeldung:</strong> Beim Besuch der Seiten wird <strong>kein Cookie</strong> gesetzt.</li>
+            <li><strong>Mit Anmeldung:</strong> Ein technisch notwendiges Sitzungs-Cookie (<code>fnx_session</code>, <code>HttpOnly</code>, <code>SameSite=Lax</code>, über HTTPS <code>Secure</code>) hält dich bis zu 7 Tage angemeldet.</li>
+            {services.googleLogin && (
+              <li><strong>Anmeldung mit Google:</strong> Während der Weiterleitung zu Google schützt ein zusätzliches Cookie (<code>fnx_oauth_state</code>) den Vorgang. Es wird danach gelöscht, spätestens nach 10 Minuten.</li>
+            )}
+            <li><strong>Speicher im Browser (<code>localStorage</code>):</strong> Hier liegen deine Einstellungen, zum Beispiel Sprache, Farbschema, Ansicht und bevorzugtes Dateiformat, sowie Zwischenstände deiner Projekte (<code>fnx-draft:*</code>). Die Zwischenstände werden beim Abmelden gelöscht.</li>
+            <li><strong>Vorlagen ohne Konto anpassen:</strong> Deine Änderungen bleiben bis zu 7 Tage nur in deinem Browser (<code>fnx-draft:guest*</code>), damit du weiterarbeiten kannst. Willst du sie nach der Anmeldung als Projekt speichern, merkt sich der Browser das bis zu 24 Stunden. An uns übertragen werden sie erst, wenn du eine Vorschau, einen Download oder das Speichern auslöst.</li>
+            <li><strong>Kein Tracking:</strong> Es gibt keine Analyse-, Werbe- oder Social-Media-Tracker und keine extern geladenen Schriften.</li>
           </ul>
 
-          <h2>3. Verarbeitete Daten &amp; Zwecke (Art. 6 Abs. 1 lit. b &amp; f DSGVO)</h2>
+          <h2>3. Verarbeitete Daten, Zwecke &amp; Speicherdauer</h2>
           <ul>
-            <li><strong>Kontodaten:</strong> E-Mail-Adresse, Anzeigename, gehashtes Passwort (scrypt), optional TOTP-MFA-Konfiguration und aktive Sitzungen (Vertragserfüllung, Art. 6 Abs. 1 lit. b DSGVO).</li>
-            <li><strong>Projekte, Dateien &amp; Gegenstände:</strong> Deine gespeicherten Projekte, Revisionen, hochgeladenen SVGs, privaten Referenzobjekte („Meine Gegenstände“), Druckprofile, Passproben und Exporte bleiben standardmäßig privat und werden niemals über öffentliche Caches (<code>Cache-Control: private, no-store</code>) ausgeliefert.</li>
-            <li><strong>Community-Einreichungen:</strong> Erst wenn du ein Projekt ausdrücklich einreichst, wird ein bereinigter Snapshot ohne private Notizen, Originalfotos oder private Referenz-IDs zur Moderation übermittelt.</li>
-            <li><strong>Sicherheits- &amp; Audit-Protokolle:</strong> Privilegierte Moderations- und Administrationsaktionen werden zur Nachvollziehbarkeit und Missbrauchsabwehr protokolliert (Art. 6 Abs. 1 lit. f DSGVO).</li>
+            <li><strong>Aufruf der Seiten:</strong> Dein Browser übermittelt technisch bedingt IP-Adresse, aufgerufene Adresse und Browserkennung. Die IP-Adresse nutzen wir, um Vorschauen, Downloads, Anmeldungen und Meldungen zu begrenzen und Missbrauch abzuwehren. Dafür liegt sie höchstens zwei Stunden im Arbeitsspeicher. Nach einer Anmeldung merkt sich der Server dort auch E-Mail- und IP-Adresse zusammen, längstens bis zum nächsten Neustart, damit Fremde dein Konto nicht aussperren können. Der Hosting-Anbieter kann eigene Zugriffsprotokolle führen (Art. 6 Abs. 1 lit. f DSGVO, sicherer Betrieb).</li>
+            <li><strong>Konto:</strong> E-Mail-Adresse, Anzeigename, Passwort nur als Prüfwert (scrypt), auf Wunsch Zwei-Faktor-Anmeldung sowie Profilangaben. Gespeichert bis zur Löschung des Kontos (Art. 6 Abs. 1 lit. b DSGVO).</li>
+            <li><strong>Sitzungen:</strong> Zeitpunkt und Browserkennung jeder Anmeldung, damit du fremde Zugriffe erkennst. Gelöscht 30 Tage nach Ablauf oder Abmeldung (Art. 6 Abs. 1 lit. f DSGVO).</li>
+            {services.googleLogin && (
+              <li><strong>Anmeldung mit Google:</strong> Wenn du sie wählst, erhalten wir von Google deine E-Mail-Adresse, deinen Namen und deine Google-Kennung. E-Mail-Adresse und Name werden Teil deines Kontos, ein gekürzter Teil der Kennung steht bei der Sitzung (Art. 6 Abs. 1 lit. b DSGVO).</li>
+            )}
+            <li><strong>Projekte, Dateien &amp; Gegenstände:</strong> Projekte und Versionen, hochgeladene SVGs, Referenzobjekte („Meine Gegenstände“), Druckprofile, Passproben und Exporte bleiben privat, bis du sie selbst teilst. Gespeichert, bis du sie oder dein Konto löschst. Referenzobjekte, Druckprofile und Einträge im Drucktagebuch werden mit dem Konto gelöscht (Art. 6 Abs. 1 lit. b DSGVO).</li>
+            <li><strong>Community:</strong> Beiträge, Kommentare, Kollektionen und Druckfotos sind mit deinem Anzeigenamen öffentlich. Reichst du ein Projekt ein, wird eine Kopie ohne private Notizen, Originalfotos und private Referenz-IDs geprüft. Bestätigst du Rechte an Inhalten, speichern wir Zeitpunkt und Fassung der Bestätigung (Art. 6 Abs. 1 lit. b und f DSGVO).</li>
+            <li><strong>Hilfe-Anfragen:</strong> Dein Text und unsere Antworten, gespeichert bis zur Löschung des Kontos (Art. 6 Abs. 1 lit. b DSGVO).</li>
+            <li><strong>E-Mails an dich:</strong> Empfänger, Betreff und Versandstatus. Gelöscht nach 30 Tagen (Art. 6 Abs. 1 lit. b DSGVO).</li>
+            <li><strong>Rechtsverstoß melden:</strong> Name oder Organisation, E-Mail-Adresse, Rolle, gemeldeter Inhalt und Begründung, dazu ein gekürzter Prüfwert deiner IP-Adresse. Wir brauchen das, um die Meldung zu prüfen und dir zu antworten (Art. 6 Abs. 1 lit. c DSGVO in Verbindung mit Art. 16 DSA, im Übrigen lit. f). Der Prüfwert wird nach 90 Tagen gelöscht, die Meldung drei Jahre nach der Entscheidung.</li>
+            <li><strong>Sicherheitsprotokoll:</strong> Schlägt der Inhaltsfilter an, speichern wir einen kurzen Textausschnitt, Zeitpunkt, Konto (falls angemeldet) und einen gekürzten Prüfwert der IP-Adresse. Der Prüfwert wird nach 90 Tagen gelöscht, der Eintrag nach 12 Monaten (Art. 6 Abs. 1 lit. f DSGVO, Abwehr rechtswidriger Inhalte).</li>
+            <li><strong>Aktionsprotokoll:</strong> Wichtige Vorgänge in Konten, Moderation und Verwaltung werden festgehalten. Nach einer Kontolöschung bleiben sie ohne Bezug zu dir bestehen (Art. 6 Abs. 1 lit. f DSGVO, Nachvollziehbarkeit).</li>
           </ul>
+          <p>
+            Für ein Konto brauchst du eine E-Mail-Adresse, alles Weitere ist freiwillig. Vorlagen kannst du ohne Konto anpassen und herunterladen. Abgelaufene Einträge löscht der Server beim Start und danach alle 6 Stunden. Eine automatisierte Entscheidung mit rechtlicher Wirkung oder ein Profiling findet nicht statt.
+          </p>
 
-          <h2>4. Eingesetzte Dienstleister (Auftragsverarbeitung, Art. 28 DSGVO)</h2>
+          <h2>4. Eingesetzte Dienstleister &amp; Empfänger</h2>
           <ul>
             <li><strong>Hosting &amp; Datenspeicherung:</strong> {LEGAL_OPERATOR.hostingProvider}</li>
-            <li><strong>Transaktions-E-Mails (Bestätigung &amp; Passwort-Reset):</strong> {LEGAL_OPERATOR.mailProvider}</li>
+            <li><strong>E-Mails (Bestätigung &amp; Passwort-Reset):</strong> {services.resend ? "Resend, Plus Five Five, Inc., USA" : LEGAL_OPERATOR.mailProvider}</li>
+            {services.cloudinary && (
+              <li><strong>Profilbilder &amp; Druckfotos:</strong> Cloudinary Ltd. und verbundene Unternehmen. Zeigt eine Seite solche Bilder, lädt dein Browser sie direkt von Cloudinary und übermittelt dabei deine IP-Adresse.</li>
+            )}
+            {services.googleLogin && (
+              <li><strong>Anmeldung mit Google (freiwillig):</strong> Google Ireland Limited, Dublin. Google verarbeitet die Daten dabei in eigener Verantwortung.</li>
+            )}
           </ul>
+          <p>
+            Einige dieser Anbieter haben ihren Sitz außerhalb der EU oder gehören zu Unternehmen in den USA. Daten können deshalb dort verarbeitet werden. Auskunft zu den jeweiligen Schutzmaßnahmen (Art. 44 ff. DSGVO) bekommst du unter der oben genannten E-Mail-Adresse.
+          </p>
 
           <h2>5. Deine Rechte (Art. 15–21 DSGVO)</h2>
           <p>
-            Du hast jederzeit das Recht auf Auskunft, Berichtigung, Löschung, Einschränkung der Verarbeitung, Datenübertragbarkeit und Beschwerde bei einer Datenschutzaufsichtsbehörde.
+            Du hast jederzeit das Recht auf Auskunft, Berichtigung, Löschung, Einschränkung der Verarbeitung, Datenübertragbarkeit und Beschwerde bei einer Datenschutzaufsichtsbehörde. <strong>Einer Verarbeitung, die sich auf Art. 6 Abs. 1 lit. f DSGVO stützt, kannst du aus Gründen deiner besonderen Situation jederzeit widersprechen (Art. 21 DSGVO).</strong>
           </p>
           <ul>
             <li><strong>Datenexport (Art. 15 / 20 DSGVO):</strong> Im angemeldeten Bereich unter <em>Konto &amp; Sicherheit → DSGVO-Datenexport (JSON)</em> jederzeit selbst abrufbar.</li>
-            <li><strong>Kontolöschung (Art. 17 DSGVO):</strong> Im angemeldeten Bereich unter <em>Konto &amp; Sicherheit → Kontolöschung beantragen</em> direkt auslösbar (mit Widerrufsfrist).</li>
+            <li><strong>Projekte und Dateien löschen (Art. 17 DSGVO):</strong> In <em>Mein Studio</em> oder unter <em>Mein Profil → Meine Projekte</em>. Mit dem Projekt verschwinden alle Versionen, erzeugten Druckdateien, Freigaben und Community-Beiträge daraus, dazu Dateien, die kein anderes Projekt benutzt. Das gilt sofort; Sicherungskopien werden nach 7 Tagen entfernt, spätestens beim nächsten Start danach.</li>
+            <li><strong>Kontolöschung (Art. 17 DSGVO):</strong> Im angemeldeten Bereich unter <em>Konto &amp; Sicherheit → Kontolöschung beantragen</em> direkt auslösbar. Nach der ausdrücklichen Bestätigung bleibt dein Konto 30 Tage gesperrt und kann in dieser Zeit wiederhergestellt werden. Danach werden Konto, Projekte, Dateien und Community-Beiträge endgültig gelöscht. Sicherungskopien werden nach 7 Tagen entfernt; ruht der Dienst in dieser Zeit, beim nächsten Start. Nachdrucke, die andere Mitglieder zu deinen Beiträgen dokumentiert haben, gehören ihnen und bleiben ohne Verweis auf dich bestehen. Entscheidungen der Moderation bleiben ohne Bezug zu deiner Person erhalten.</li>
           </ul>
         </Card>
       )}
@@ -304,15 +357,23 @@ export function LegalPageView({
         <Card>
           <h1 style={{ marginTop: 0 }}>Open-Source- &amp; Schriftlizenzen</h1>
           <p style={{ color: "var(--fnx-text-muted)" }}>
-            {LEGAL_OPERATOR.productName} verwendet ausschließlich geprüfte, fest gepinnte Open-Source-Komponenten und lokal gebündelte Schriften:
+            {LEGAL_OPERATOR.productName} nutzt freie Software und Schriften. Alle Urheberhinweise und Lizenztexte stehen gesammelt in einer Datei:{" "}
+            <a href="/third-party-licenses.txt" target="_blank" rel="noopener">vollständige Lizenztexte öffnen</a>.
           </p>
           <ul>
-            <li><strong>DejaVu Fonts (`dejavu-fonts-ttf` 2.37.3):</strong> Bitstream Vera / Arev / DejaVu Fonts License (frei weiterverteilbar, lokal ausgeliefert, kein Systemfont-Fallback).</li>
-            <li><strong>Manifold (`manifold-3d` 4.0.0):</strong> Apache License 2.0 — wasserdichter 3D-Geometriekern.</li>
-            <li><strong>Three.js (`three` 0.183.2):</strong> MIT License — 3D-Vorschau im Editor.</li>
-            <li><strong>opentype.js (1.3.4):</strong> MIT License — reproduzierbare Schriftkontur-Extraktion.</li>
-            <li><strong>qrcode (1.5.4) &amp; jsQR (1.4.0):</strong> MIT License / Apache License 2.0 — QR-Matrixerzeugung und digitaler Rücklesetest.</li>
-            <li><strong>React (19.2.4), Fastify (5.12.9), Ajv (8.20.0), fflate (0.8.2):</strong> MIT License.</li>
+            <li><strong>DejaVu Fonts ({thirdParty["dejavu-fonts-ttf"]}):</strong> Bitstream Vera / DejaVu Fonts License. Schrift auf den Modellen.</li>
+            <li><strong>Manifold ({thirdParty["manifold-3d"]}):</strong> Apache License 2.0. Berechnet die 3D-Körper.</li>
+            <li><strong>three.js ({thirdParty.three}):</strong> MIT License. 3D-Vorschau im Editor.</li>
+            <li><strong>opentype.js ({thirdParty["opentype.js"]}):</strong> MIT License. Liest Schriftkonturen.</li>
+            <li><strong>qrcode ({thirdParty.qrcode}):</strong> MIT License. Erzeugt QR-Codes.</li>
+            <li><strong>jsQR ({thirdParty.jsqr}):</strong> Apache License 2.0. Prüft, ob QR-Codes lesbar sind.</li>
+            <li><strong>React ({thirdParty.react}), Fastify ({thirdParty.fastify}), Ajv ({thirdParty.ajv}), fflate ({thirdParty.fflate}):</strong> MIT License.</li>
+          </ul>
+          <h2>Fremde Systeme &amp; Marken</h2>
+          <ul>
+            <li><strong>Gridfinity:</strong> Das Rastersystem stammt von Zack Freedman. Die Modelle hier sind eine eigene Umsetzung seiner Maße. Es besteht keine Verbindung zu ihm.</li>
+            <li><strong>IKEA Skådis:</strong> {modelNotice("organizer-systems", "Skådis")}</li>
+            <li><strong>Klemmbausteine:</strong> Eigenes System im 8-mm-Raster, ohne Verbindung zu anderen Herstellern.</li>
           </ul>
         </Card>
       )}

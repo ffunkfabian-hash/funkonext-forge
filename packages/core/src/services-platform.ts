@@ -12,18 +12,19 @@ import type {
 import {
   CORE_CONTRACT_VERSION,
   computeInputDigest,
+  dimensionsText,
+  publicText,
   validateReferenceStandardEntry,
 } from "@funkonext/contracts";
 import { renderIsometricModelPreviewSvg } from "@funkonext/geometry";
 
-export const THUMBNAIL_RENDER_VERSION = "v5";
-
-export function buildCatalogThumbnailUrl(slug: string): string {
-  return `/api/v1/public/collections/${encodeURIComponent(slug)}/thumbnail.png?v=${THUMBNAIL_RENDER_VERSION}`;
+/** `key` comes from `thumbnailKey`; a changed model or generator therefore gets a new address. */
+export function buildCatalogThumbnailUrl(slug: string, key: string): string {
+  return `/api/v1/public/collections/${encodeURIComponent(slug)}/thumbnail.png?v=${key}`;
 }
 
-export function buildCommunityPostThumbnailUrl(postId: string): string {
-  return `/api/v1/community/posts/${encodeURIComponent(postId)}/thumbnail.png?v=${THUMBNAIL_RENDER_VERSION}`;
+export function buildCommunityPostThumbnailUrl(postId: string, snapshotDigest: string): string {
+  return `/api/v1/community/posts/${encodeURIComponent(postId)}/thumbnail.png?v=${thumbnailKey(snapshotDigest)}`;
 }
 import type { ForgeDatabase } from "./db.js";
 import { extractUserTextFromParameters, type SafetyService } from "./content-guard.js";
@@ -32,6 +33,7 @@ import type { AuthActor, PolicyService } from "./policy.js";
 import type { ModuleRegistry } from "./registry.js";
 import type { ProjectService, ReferenceObjectService } from "./services-workspace.js";
 import type { ObjectStore } from "./storage.js";
+import { thumbnailKey } from "./render-fingerprint.js";
 import { sha256Hex } from "./storage.js";
 
 function emitEvent(db: ForgeDatabase, eventType: string, aggregateId: string, payload: Record<string, unknown>) {
@@ -141,6 +143,8 @@ export interface VirtualCatalogEntry {
   publishedAt: string;
 }
 
+export const REFERENCE_TEST_PIECE_SLUG = "referenz-pruefkoerper-50x26";
+
 export const CANONICAL_CATALOG_CATEGORIES = [
   "3D-Körper & Gadgets",
   "Beschriftungen & Schilder",
@@ -204,9 +208,30 @@ export function normalizeCatalogCategory(rawCategory: string, moduleId?: string)
   return "Beschriftungen & Schilder";
 }
 
+/** Former subcategory names. Shared links and database entries may still carry them. */
+const RENAMED_SUBCATEGORIES: Record<string, string> = {
+  "DIN Warnschilder": "Warnschilder",
+  "DIN Verbotsschilder": "Verbotsschilder",
+  "DIN Gebotsschilder": "Gebotsschilder",
+  "DIN Rettungs- & Brandschutzschilder": "Rettungs- & Brandschutzschilder",
+  "Skådis Haken & Halter": "Haken für IKEA Skådis",
+  "Skådis Ablagen": "Ablagen für IKEA Skådis",
+};
+const SIGN_SUBCATEGORIES = new Set([
+  "Warnschilder",
+  "Verbotsschilder",
+  "Gebotsschilder",
+  "Rettungs- & Brandschutzschilder",
+  "Hinweisschilder & Alltag",
+]);
+
+function currentSubcategory(name: string): string {
+  return Object.hasOwn(RENAMED_SUBCATEGORIES, name) ? RENAMED_SUBCATEGORIES[name]! : name;
+}
+
 /** Harmonizes flagship & virtual subcategory labels so every category presents crisp, duplicate-free subcategory filter chips. */
 export function normalizeCatalogSubcategory(rawSub: string, category: string, slug = ""): string {
-  const s = String(rawSub || "").trim();
+  const s = currentSubcategory(String(rawSub || "").trim());
   const sl = slug.toLowerCase();
   if (category === "Beschriftungen & Schilder") {
     if (s === "QR-Schilder" || s === "QR-Schild") return "QR-Schilder";
@@ -217,7 +242,7 @@ export function normalizeCatalogSubcategory(rawSub: string, category: string, sl
     if (s === "Schiebeschild" || s === "Schilder & Alltag") return "Schiebeschilder (Frei/Besetzt)";
     if (s === "Werkstatt-Schild" || s === "Flache Schilder" || s === "Fundament-Referenz") return "Werkstatt- & Flache Schilder";
     if (s === "Schablonen") return "Schablonen";
-    if (s.startsWith("DIN ") || s === "Hinweisschilder & Alltag") return s;
+    if (SIGN_SUBCATEGORIES.has(s)) return s;
     return "Werkstatt- & Flache Schilder";
   }
   if (category === "3D-Körper & Gadgets") {
@@ -285,9 +310,9 @@ export class CatalogService {
   ) {}
 
   public registerVirtualCatalogEntries(entries: VirtualCatalogEntry[]): void {
-    this.virtualEntries = entries;
+    this.virtualEntries = entries.map((e) => ({ ...e, approximateDimensionsMm: dimensionsText(e.approximateDimensionsMm) }));
     this.virtualBySlug.clear();
-    for (const e of entries) {
+    for (const e of this.virtualEntries) {
       this.virtualBySlug.set(e.slug, e);
     }
   }
@@ -351,6 +376,26 @@ export class CatalogService {
     }));
   }
 
+  private rowThumbnailKey(recipeSnapshotJson: unknown): string {
+    const recipe = JSON.parse(String(recipeSnapshotJson || "{}")) as { parameters?: unknown };
+    return thumbnailKey(JSON.stringify(recipe.parameters ?? {}));
+  }
+
+  /** Cache key of a published model's preview picture, or null if there is no such model. */
+  public getThumbnailKey(slug: string): string | null {
+    const row = this.db.db
+      .prepare("SELECT recipe_snapshot_json, status FROM public_catalog_entries WHERE slug = ?")
+      .get(slug) as { recipe_snapshot_json: string; status: string } | undefined;
+    if (row) return row.status === "published" ? this.rowThumbnailKey(row.recipe_snapshot_json) : null;
+    const virtual = this.virtualBySlug.get(slug);
+    return virtual ? thumbnailKey(JSON.stringify(virtual.parameters)) : null;
+  }
+
+  /** Address of a preview picture, without a cache key if the model does not exist. */
+  public getThumbnailUrl(slug: string): string {
+    return buildCatalogThumbnailUrl(slug, this.getThumbnailKey(slug) ?? "");
+  }
+
   private renderRowPreview(r: Record<string, unknown>): string {
     try {
       const moduleId = String(r.module_id || "");
@@ -378,14 +423,13 @@ export class CatalogService {
       .all() as Array<Record<string, unknown>>;
     return rows.map((r) => ({
       slug: String(r.slug),
-      title: String(r.title),
-      summary: String(r.summary),
-      useCase: String(r.use_case),
+      title: publicText(String(r.title)),
+      summary: publicText(String(r.summary)),
+      useCase: publicText(String(r.use_case)),
       category: normalizeCatalogCategory(String(r.category), String(r.module_id)),
       subcategory: String(r.category),
-      approximateDimensionsMm: String(r.approximate_dimensions_mm),
-      thumbnailUrl: buildCatalogThumbnailUrl(String(r.slug)),
-      previewSvg: this.renderRowPreview(r),
+      approximateDimensionsMm: dimensionsText(publicText(String(r.approximate_dimensions_mm))),
+      thumbnailUrl: buildCatalogThumbnailUrl(String(r.slug), this.rowThumbnailKey(r.recipe_snapshot_json)),
       license: String(r.license),
       publishedAt: r.published_at ? String(r.published_at) : null,
     }));
@@ -479,6 +523,7 @@ export class CatalogService {
     const dbSlugSet = new Set<string>();
     const combined: Array<{
       slug: string;
+      moduleId: string;
       title: string;
       summary: string;
       useCase: string;
@@ -492,7 +537,7 @@ export class CatalogService {
       likesCount: number;
       savesCount: number;
       makesCount: number;
-      renderSvg: () => string;
+      thumbKey: () => string;
     }> = [];
 
     let idxCounter = 0;
@@ -508,12 +553,13 @@ export class CatalogService {
       if (eng.savedByMe.has(slug)) eng.preferredCategories.set(cat, (eng.preferredCategories.get(cat) || 0) + 4);
       combined.push({
         slug,
-        title: String(r.title),
-        summary: String(r.summary),
-        useCase: String(r.use_case),
+        moduleId: String(r.module_id),
+        title: publicText(String(r.title)),
+        summary: publicText(String(r.summary)),
+        useCase: publicText(String(r.use_case)),
         category: cat,
         subcategory: normalizeCatalogSubcategory(String(r.category), cat, slug),
-        approximateDimensionsMm: String(r.approximate_dimensions_mm),
+        approximateDimensionsMm: dimensionsText(publicText(String(r.approximate_dimensions_mm))),
         license: String(r.license),
         publishedAt: r.published_at ? String(r.published_at) : null,
         isFlagship: true,
@@ -521,7 +567,7 @@ export class CatalogService {
         likesCount,
         savesCount,
         makesCount,
-        renderSvg: () => this.renderRowPreview(r),
+        thumbKey: () => this.rowThumbnailKey(r.recipe_snapshot_json),
       });
     }
 
@@ -535,6 +581,7 @@ export class CatalogService {
       if (eng.savedByMe.has(v.slug)) eng.preferredCategories.set(cat, (eng.preferredCategories.get(cat) || 0) + 4);
       combined.push({
         slug: v.slug,
+        moduleId: v.moduleId,
         title: v.title,
         summary: v.summary,
         useCase: v.useCase,
@@ -548,7 +595,7 @@ export class CatalogService {
         likesCount,
         savesCount,
         makesCount,
-        renderSvg: () => renderIsometricModelPreviewSvg(v.moduleId, v.parameters as Record<string, any>, v.approximateDimensionsMm),
+        thumbKey: () => thumbnailKey(JSON.stringify(v.parameters)),
       });
     }
 
@@ -581,13 +628,13 @@ export class CatalogService {
           name,
           count,
           sampleSlug,
-          sampleThumbnailUrl: sampleSlug ? buildCatalogThumbnailUrl(sampleSlug) : "",
+          sampleThumbnailUrl: sampleSlug ? this.getThumbnailUrl(sampleSlug) : "",
           subcategories,
         };
       });
 
     const catFilter = (opts?.category || "").trim();
-    const subFilter = (opts?.subcategory || "").trim();
+    const subFilter = currentSubcategory((opts?.subcategory || "").trim());
     const q = (opts?.q || "").trim().toLowerCase();
     const filtered = combined.filter((item) => {
       if (catFilter && catFilter !== "all" && item.category !== catFilter) return false;
@@ -686,6 +733,10 @@ export class CatalogService {
       });
     }
 
+    // The workshop's own test piece stays available, but never opens the list for visitors.
+    const testPiece = filtered.findIndex((item) => item.slug === REFERENCE_TEST_PIECE_SLUG);
+    if (testPiece >= 0) filtered.push(...filtered.splice(testPiece, 1));
+
     const limit = Math.max(1, Math.min(100, Math.round(Number(opts?.limit) || 48)));
     const total = filtered.length;
     const totalPages = Math.max(1, Math.ceil(total / limit));
@@ -694,16 +745,15 @@ export class CatalogService {
     const slice = filtered.slice(start, start + limit);
 
     return {
-      items: slice.map(({ renderSvg, isFlagship: _f, baseIndex: _i, ...meta }) => ({
+      items: slice.map(({ thumbKey, isFlagship: _f, baseIndex: _i, ...meta }) => ({
         ...meta,
-        thumbnailUrl: buildCatalogThumbnailUrl(meta.slug),
+        thumbnailUrl: buildCatalogThumbnailUrl(meta.slug, thumbKey()),
         ...(opts?.viewerUserId
           ? {
               likedByMe: eng.likedByMe.has(meta.slug),
               savedByMe: eng.savedByMe.has(meta.slug),
             }
           : {}),
-        previewSvg: renderSvg(),
       })),
       total,
       totalAll: combined.length,
@@ -741,12 +791,12 @@ export class CatalogService {
       const cat = normalizeCatalogCategory(String(r.category), String(r.module_id));
       pool.push({
         slug,
-        title: String(r.title),
-        summary: String(r.summary),
-        useCase: String(r.use_case),
+        title: publicText(String(r.title)),
+        summary: publicText(String(r.summary)),
+        useCase: publicText(String(r.use_case)),
         category: cat,
         subcategory: normalizeCatalogSubcategory(String(r.category), cat, slug),
-        approximateDimensionsMm: String(r.approximate_dimensions_mm),
+        approximateDimensionsMm: dimensionsText(publicText(String(r.approximate_dimensions_mm))),
       });
     }
     for (const v of this.virtualEntries) {
@@ -764,7 +814,7 @@ export class CatalogService {
     }
 
     const catFilter = (opts?.category || "").trim();
-    const subFilter = (opts?.subcategory || "").trim();
+    const subFilter = currentSubcategory((opts?.subcategory || "").trim());
     const q = (opts?.q || "").trim().toLowerCase();
     const excl = (opts?.excludeSlug || "").trim();
     let matching = pool.filter((it) => {
@@ -786,7 +836,7 @@ export class CatalogService {
     const picked = matching[Math.floor(Math.random() * matching.length)]!;
     return {
       ...picked,
-      thumbnailUrl: buildCatalogThumbnailUrl(picked.slug),
+      thumbnailUrl: this.getThumbnailUrl(picked.slug),
     };
   }
 
@@ -821,13 +871,14 @@ export class CatalogService {
       const cat = normalizeCatalogCategory(String(dbRow.category), String(dbRow.module_id));
       return {
         slug: String(dbRow.slug),
-        title: String(dbRow.title),
-        summary: String(dbRow.summary),
-        useCase: String(dbRow.use_case),
+        moduleId: String(dbRow.module_id),
+        title: publicText(String(dbRow.title)),
+        summary: publicText(String(dbRow.summary)),
+        useCase: publicText(String(dbRow.use_case)),
         category: cat,
         subcategory: normalizeCatalogSubcategory(String(dbRow.category), cat, String(dbRow.slug)),
-        approximateDimensionsMm: String(dbRow.approximate_dimensions_mm),
-        thumbnailUrl: buildCatalogThumbnailUrl(String(dbRow.slug)),
+        approximateDimensionsMm: dimensionsText(publicText(String(dbRow.approximate_dimensions_mm))),
+        thumbnailUrl: buildCatalogThumbnailUrl(String(dbRow.slug), this.rowThumbnailKey(dbRow.recipe_snapshot_json)),
         previewSvg: this.renderRowPreview(dbRow),
         license: String(dbRow.license),
         publishedAt: dbRow.published_at ? String(dbRow.published_at) : null,
@@ -841,13 +892,14 @@ export class CatalogService {
     const cat = normalizeCatalogCategory(v.category, v.moduleId);
     return {
       slug: v.slug,
+      moduleId: v.moduleId,
       title: v.title,
       summary: v.summary,
       useCase: v.useCase,
       category: cat,
       subcategory: normalizeCatalogSubcategory(v.subcategory || v.category, cat, v.slug),
       approximateDimensionsMm: v.approximateDimensionsMm,
-      thumbnailUrl: buildCatalogThumbnailUrl(v.slug),
+      thumbnailUrl: buildCatalogThumbnailUrl(v.slug, thumbnailKey(JSON.stringify(v.parameters))),
       previewSvg: renderIsometricModelPreviewSvg(v.moduleId, v.parameters as Record<string, any>, v.approximateDimensionsMm),
       license: v.license,
       publishedAt: v.publishedAt,
@@ -890,7 +942,8 @@ export class CatalogService {
   /**
    * Copies a published public catalog entry as a private project for an authenticated active user (F04).
    */
-  public copyPublicTemplateForMember(actor: AuthActor, slug: string, projects: ProjectService) {
+  /** `parameters`: values changed in the guest editor; they pass the same checks as any other new project. */
+  public copyPublicTemplateForMember(actor: AuthActor, slug: string, projects: ProjectService, parameters?: Record<string, unknown>) {
     this.policy.assert(actor, "project.write.own");
     const row = this.db.db
       .prepare("SELECT * FROM public_catalog_entries WHERE slug = ?")
@@ -906,7 +959,7 @@ export class CatalogService {
         title: `${String(row.title)} (Kopie)`,
         moduleId: String(row.module_id),
         moduleVersion: String(row.module_version),
-        parameters: recipe.parameters,
+        parameters: parameters ?? recipe.parameters,
         sourceOrigin: {
           publicCatalogSlug: slug,
           templateId: String(row.template_id),
@@ -924,7 +977,7 @@ export class CatalogService {
       title: `${v.title} (Kopie)`,
       moduleId: v.moduleId,
       moduleVersion: v.moduleVersion,
-      parameters: structuredClone(v.parameters),
+      parameters: parameters ?? structuredClone(v.parameters),
       sourceOrigin: {
         publicCatalogSlug: v.slug,
         templateId: v.templateId,
@@ -1040,8 +1093,8 @@ export class CommunityService {
     if (proj.ownerId !== actor.userId) {
       throw new Error("CORE.FORBIDDEN_OWNERSHIP: Nur eigene Projekte dürfen eingereicht werden.");
     }
-    const sourceRevId = input.revisionId || proj.currentRevisionId;
-    const rev = this.projects.getRevisionRow(sourceRevId);
+    const rev = this.projects.getAccessibleRevision(proj, input.revisionId);
+    const sourceRevId = rev.revisionId;
 
     // Freeze asset hashes + verify bytes still match SHA-256 (F31)
     const frozenAssets: Array<{ snapshotAssetId: string; sha256: string; mediaType: string }> = [];
@@ -1100,10 +1153,7 @@ export class CommunityService {
     const snapshotDigest = computeInputDigest(snapshot);
 
     const rawCover = (input.coverImageUrl || "").trim();
-    const safeCoverImageUrl =
-      rawCover && (rawCover.startsWith("https://res.cloudinary.com/") || rawCover.startsWith("/api/v1/media/public/"))
-        ? rawCover
-        : "";
+    const safeCoverImageUrl = this.isUpload(rawCover, actor.userId!) ? rawCover : "";
 
     const submissionId = randomUUID();
     const caseId = randomUUID();
@@ -1420,7 +1470,7 @@ export class CommunityService {
       targetTitle = post.title;
     }
 
-    const printerName = String(input.printerName || "Bambu Lab A1 mini").trim().slice(0, 60) || "Bambu Lab A1 mini";
+    const printerName = String(input.printerName ?? "").trim().slice(0, 60) || "3D-Drucker";
     const materialName = String(input.materialName || "PLA").trim().slice(0, 40) || "PLA";
     const nozzleRaw = Number(input.nozzleMm);
     const nozzleMm = Number.isFinite(nozzleRaw) ? Math.min(1.2, Math.max(0.15, nozzleRaw)) : 0.4;
@@ -1428,8 +1478,8 @@ export class CommunityService {
     const fitRating = validFits.includes(input.fitRating as any) ? input.fitRating! : "perfect";
     const printNote = String(input.printNote || "").trim().slice(0, 240);
     const photoUrl = String(input.photoUrl || "").trim().slice(0, 600);
-    if (photoUrl && !/^https:\/\/[^\s]+$/i.test(photoUrl)) {
-      throw new Error("CORE.INVALID_IMAGE_URL: Druckfoto-URL muss eine gültige HTTPS-Adresse sein.");
+    if (photoUrl && !this.isUpload(photoUrl, actor.userId!)) {
+      throw new Error("CORE.INVALID_IMAGE_URL: Bitte lade dein Druckfoto hoch. Adressen anderer Websites sind nicht möglich.");
     }
 
     if (this.safety && printNote) {
@@ -1450,10 +1500,11 @@ export class CommunityService {
 
     if (postAuthorId && postAuthorId !== actor.userId) {
       this.db.db
-        .prepare("INSERT INTO notifications (id, user_id, kind, title, body, link, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .prepare("INSERT INTO notifications (id, user_id, actor_id, kind, title, body, link, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
         .run(
           randomUUID(),
           postAuthorId,
+          actor.userId!,
           "community.new_make",
           "Dein 3D-Modell wurde nachgedruckt!",
           `${actorName} hat „${targetTitle}“ auf ${printerName} (${materialName}) gedruckt.`,
@@ -1479,18 +1530,24 @@ export class CommunityService {
     };
   }
 
+  /** Only pictures uploaded here are shown, and only their owner can attach them. */
+  private isUpload(url: string, ownerId?: string): boolean {
+    const row = this.db.db.prepare("SELECT owner_id FROM media_uploads WHERE url = ?").get(url) as { owner_id: string } | undefined;
+    return Boolean(row && (!ownerId || row.owner_id === ownerId));
+  }
+
   public deleteMake(actor: AuthActor, makeId: string) {
     this.policy.assert(actor, "community.read");
     const row = this.db.db
-      .prepare("SELECT id, author_id FROM community_makes WHERE id = ?")
-      .get(makeId) as { id: string; author_id: string } | undefined;
+      .prepare("SELECT id, author_id, photo_url FROM community_makes WHERE id = ?")
+      .get(makeId) as { id: string; author_id: string; photo_url: string } | undefined;
     if (!row) throw new Error("CORE.MAKE_NOT_FOUND: Nachdruck-Eintrag nicht gefunden.");
     const isModOrAdmin = actor.role === "admin" || actor.role === "moderator";
     if (row.author_id !== actor.userId && !isModOrAdmin) {
       throw new Error("CORE.FORBIDDEN: Nur eigene Nachdrucke dürfen gelöscht werden.");
     }
     this.db.db.prepare("DELETE FROM community_makes WHERE id = ?").run(makeId);
-    return { deleted: true, id: makeId };
+    return { deleted: true, id: makeId, photo: { ownerId: row.author_id, url: row.photo_url } };
   }
 
   public listMakes(
@@ -1535,17 +1592,20 @@ export class CommunityService {
       let targetTitle = targetId;
       let targetThumbnailUrl = "";
       let targetCategory = "";
+      let targetExists: boolean;
       if (targetType === "catalog_model") {
         const d = catalog?.getPublicCollectionDetail(targetId);
+        targetExists = Boolean(d);
         targetTitle = d?.title || targetId;
-        targetThumbnailUrl = buildCatalogThumbnailUrl(targetId);
+        targetThumbnailUrl = d?.thumbnailUrl ?? "";
         targetCategory = d?.category || "";
       } else {
         const p = this.db.db
-          .prepare("SELECT title, category, cover_image_url FROM community_posts WHERE id = ?")
-          .get(targetId) as { title: string; category: string; cover_image_url: string } | undefined;
-        targetTitle = p?.title || targetId;
-        targetThumbnailUrl = p?.cover_image_url || buildCommunityPostThumbnailUrl(targetId);
+          .prepare("SELECT title, category, cover_image_url, snapshot_digest FROM community_posts WHERE id = ?")
+          .get(targetId) as { title: string; category: string; cover_image_url: string; snapshot_digest: string } | undefined;
+        targetExists = Boolean(p);
+        targetTitle = p ? p.title || targetId : "Gelöschter Beitrag";
+        targetThumbnailUrl = p ? p.cover_image_url || buildCommunityPostThumbnailUrl(targetId, p.snapshot_digest) : "";
         targetCategory = p?.category || "";
       }
       return {
@@ -1557,12 +1617,14 @@ export class CommunityService {
         targetTitle,
         targetThumbnailUrl,
         targetCategory,
+        targetExists,
         printerName: String(r.printer_name),
         materialName: String(r.material_name),
         nozzleMm: Number(r.nozzle_mm),
         fitRating: String(r.fit_rating) as "perfect" | "slightly_tight" | "slightly_loose" | "needs_tuning",
         printNote: String(r.print_note || ""),
-        photoUrl: String(r.photo_url || ""),
+        // Addresses of other websites from earlier days would reveal the visitor's IP address to them
+        photoUrl: this.isUpload(String(r.photo_url || "")) ? String(r.photo_url) : "",
         canDelete: String(r.author_id) === actor.userId || actor.role === "admin" || actor.role === "moderator",
         createdAt: String(r.created_at),
       };
@@ -1647,12 +1709,6 @@ export class CommunityService {
       const category = String(r.category);
       const snapshot = JSON.parse(String(r.snapshot_json));
       const coverImageUrl = String(r.cover_image_url || "");
-      let previewSvg = "";
-      if (!coverImageUrl && snapshot?.parameters) {
-        try {
-          previewSvg = renderIsometricModelPreviewSvg(moduleId, snapshot.parameters, "");
-        } catch {}
-      }
       if (likedSet.has(id)) {
         modAffinity.set(moduleId, (modAffinity.get(moduleId) || 0) + 5);
         catAffinity.set(category, (catAffinity.get(category) || 0) + 4);
@@ -1680,9 +1736,8 @@ export class CommunityService {
         tags: JSON.parse(String(r.tags_json)) as string[],
         license: String(r.license),
         coverImageUrl,
-        thumbnailUrl: coverImageUrl || buildCommunityPostThumbnailUrl(id),
-        modelThumbnailUrl: buildCommunityPostThumbnailUrl(id),
-        previewSvg,
+        thumbnailUrl: coverImageUrl || buildCommunityPostThumbnailUrl(id, String(r.snapshot_digest)),
+        modelThumbnailUrl: buildCommunityPostThumbnailUrl(id, String(r.snapshot_digest)),
         snapshot,
         snapshotDigest: String(r.snapshot_digest),
         publicationState: String(r.publication_state) as PublicationState,
@@ -1832,6 +1887,7 @@ export class CommunityService {
       .prepare("SELECT id FROM community_posts WHERE id = ? AND publication_state = 'published'")
       .get(postId);
     if (!post) throw new Error("CORE.POST_NOT_FOUND");
+    this.safety?.checkAndLog(actor, "community_comment", [body], { targetId: postId });
     const id = randomUUID();
     const now = new Date().toISOString();
     this.db.db
@@ -2188,7 +2244,6 @@ export class CommunityService {
         category: detail.category,
         approximateDimensionsMm: detail.approximateDimensionsMm,
         thumbnailUrl: detail.thumbnailUrl,
-        previewSvg: detail.previewSvg,
         likesCount: detail.likesCount,
         likedByMe: Boolean((detail as any).likedByMe),
         savedByMe: Boolean((detail as any).savedByMe),
@@ -2205,12 +2260,6 @@ export class CommunityService {
       if (!p) return null;
       const snap = JSON.parse(String(p.snapshot_json || "{}"));
       const cover = String(p.cover_image_url || "");
-      let previewSvg = "";
-      if (!cover && snap?.parameters) {
-        try {
-          previewSvg = renderIsometricModelPreviewSvg(String(p.module_id), snap.parameters, "");
-        } catch {}
-      }
       const savedByMe = Boolean(
         this.db.db
           .prepare("SELECT 1 FROM saved_items WHERE user_id = ? AND item_type = 'community_post' AND target_id = ?")
@@ -2230,8 +2279,7 @@ export class CommunityService {
         category: String(p.category),
         authorName: String(p.author_name),
         coverImageUrl: cover,
-        thumbnailUrl: cover || buildCommunityPostThumbnailUrl(item.target_id),
-        previewSvg,
+        thumbnailUrl: cover || buildCommunityPostThumbnailUrl(item.target_id, String(p.snapshot_digest)),
         likesCount: Number(p.likes_count),
         likedByMe,
         savedByMe,
@@ -2981,7 +3029,7 @@ export class AdminService {
     const rows = this.db.db
       .prepare(
         `SELECT id, email, display_name, role, account_state, mfa_enabled, moderator_scopes_json, created_at, updated_at
-         FROM users ORDER BY created_at DESC`
+         FROM users WHERE id != 'deleted-user' ORDER BY created_at DESC`
       )
       .all() as Array<Record<string, unknown>>;
     const q = query.trim().toLowerCase();
@@ -3026,7 +3074,17 @@ export class AdminService {
     }
     const now = new Date().toISOString();
     this.db.transaction(() => {
-      this.db.db.prepare("UPDATE users SET account_state = ?, updated_at = ? WHERE id = ?").run(state, now, targetUserId);
+      this.db.db
+        .prepare(
+          // A suspension does not cancel a deletion the member has asked for
+          `UPDATE users SET state_before_deletion = CASE WHEN ?1 != 'deletion_pending' THEN NULL
+                                                         WHEN account_state = 'deletion_pending' THEN state_before_deletion
+                                                         ELSE account_state END,
+                            deletion_requested_at = CASE ?1 WHEN 'deletion_pending' THEN COALESCE(deletion_requested_at, ?2)
+                                                            WHEN 'suspended' THEN deletion_requested_at END,
+                            account_state = ?1, updated_at = ?2 WHERE id = ?3`
+        )
+        .run(state, now, targetUserId);
       if (state === "suspended") {
         this.identity.revokeAllSessionsForUser(targetUserId);
       }
@@ -3109,24 +3167,5 @@ export class AdminService {
       .prepare("SELECT status, COUNT(*) as count FROM email_outbox GROUP BY status")
       .all();
     return { jobCounts, outboxPending, mailCounts };
-  }
-
-  public exportOwnAccountData(actor: AuthActor) {
-    this.policy.assert(actor, "account.manage.own");
-    const userId = actor.userId!;
-    const user = this.db.db
-      .prepare("SELECT id, email, display_name, role, account_state, locale, theme, mfa_enabled, created_at FROM users WHERE id = ?")
-      .get(userId);
-    const projects = this.db.db.prepare("SELECT * FROM projects WHERE owner_id = ?").all(userId);
-    const referenceObjects = this.db.db.prepare("SELECT * FROM reference_objects WHERE owner_id = ?").all(userId);
-    const printJournal = this.db.db.prepare("SELECT * FROM print_journal WHERE owner_id = ?").all(userId);
-    const tickets = this.db.db.prepare("SELECT id, category, subject, status, created_at FROM support_tickets WHERE user_id = ?").all(userId);
-    this.audit.record(actor, {
-      action: "privacy.data_export",
-      resourceType: "user",
-      resourceId: userId,
-      summary: "Kontodatenexport erzeugt",
-    });
-    return { exportedAt: new Date().toISOString(), user, projects, referenceObjects, printJournal, tickets };
   }
 }

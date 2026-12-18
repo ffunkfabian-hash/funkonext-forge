@@ -1,5 +1,5 @@
 import React from "react";
-import { Badge, Button } from "@funkonext/ui/primitives";
+import { Badge, Button, Dialog } from "@funkonext/ui/primitives";
 
 export interface ShareTarget {
   path: string;
@@ -74,14 +74,7 @@ export function ShareModal({
   const mailHref = `mailto:?subject=${encodeURIComponent(target.title)}&body=${encodeURIComponent(`${shareText}\n\n${shareUrl}`)}`;
 
   return (
-    <div
-      className="fnx-dialog-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="fnx-share-modal-title"
-      onClick={onClose}
-    >
-      <div className="fnx-dialog fnx-share-dialog" onClick={(e) => e.stopPropagation()}>
+    <Dialog onClose={onClose} labelledBy="fnx-share-modal-title" className="fnx-share-dialog">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
           <div>
             <h2 id="fnx-share-modal-title" style={{ margin: 0, fontSize: 19 }}>
@@ -128,7 +121,7 @@ export function ShareModal({
                 type="text"
                 readOnly
                 className="fnx-input fnx-tabular"
-                style={{ minHeight: 38, fontSize: 12.5 }}
+                style={{ minHeight: 40, fontSize: 12.5 }}
                 value={shareUrl}
                 onFocus={(e) => e.currentTarget.select()}
               />
@@ -168,7 +161,6 @@ export function ShareModal({
             <span style={{ fontSize: 11, color: "var(--fnx-text-muted)", fontWeight: 600 }}>Auf Handy öffnen</span>
           </div>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

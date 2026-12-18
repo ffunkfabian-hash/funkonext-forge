@@ -702,7 +702,7 @@ export const CORE_MIGRATIONS: Migration[] = [
         author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         target_type TEXT NOT NULL CHECK (target_type IN ('catalog_model','community_post')),
         target_id TEXT NOT NULL,
-        printer_name TEXT NOT NULL DEFAULT 'Bambu Lab A1 mini',
+        printer_name TEXT NOT NULL DEFAULT '3D-Drucker',
         material_name TEXT NOT NULL DEFAULT 'PLA',
         nozzle_mm REAL NOT NULL DEFAULT 0.4,
         fit_rating TEXT NOT NULL CHECK (fit_rating IN ('perfect','slightly_tight','slightly_loose','needs_tuning')) DEFAULT 'perfect',
@@ -729,6 +729,58 @@ export const CORE_MIGRATIONS: Migration[] = [
       SELECT id, reporter_id, target_type, target_id, reason, details, case_id, created_at FROM community_reports;
       DROP TABLE community_reports;
       ALTER TABLE community_reports_v3 RENAME TO community_reports;
+    `,
+  },
+  {
+    id: "009_state_before_deletion",
+    sql: `
+      ALTER TABLE users ADD COLUMN state_before_deletion TEXT;
+    `,
+  },
+  {
+    id: "010_media_uploads",
+    sql: `
+      CREATE TABLE IF NOT EXISTS media_uploads (
+        url TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        purpose TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_media_uploads_owner ON media_uploads(owner_id);
+    `,
+  },
+  {
+    // A renewed second factor waits here until its first code was entered; the old one stays valid meanwhile
+    id: "011_mfa_pending",
+    sql: `
+      ALTER TABLE users ADD COLUMN mfa_pending_secret TEXT;
+      ALTER TABLE users ADD COLUMN mfa_pending_recovery_json TEXT NOT NULL DEFAULT '[]';
+    `,
+  },
+  {
+    // Notifications that name a member disappear with that member. Older ones are assigned through the print they
+    // report, which carries the same time stamp; where it is gone, the name is taken out.
+    // Images from before migration 010 get their owner, unless several members use the same address.
+    id: "012_notification_actor_media_owner_revision_index",
+    sql: `
+      ALTER TABLE notifications ADD COLUMN actor_id TEXT REFERENCES users(id) ON DELETE CASCADE;
+      UPDATE notifications
+         SET actor_id = (SELECT m.author_id FROM community_makes m WHERE m.created_at = notifications.created_at)
+       WHERE kind = 'community.new_make';
+      UPDATE notifications
+         SET body = 'Ein Mitglied' || substr(body, instr(body, ' hat „'))
+       WHERE kind = 'community.new_make' AND actor_id IS NULL AND instr(body, ' hat „') > 0;
+
+      INSERT OR IGNORE INTO media_uploads (url, owner_id, purpose, created_at)
+      SELECT url, MIN(owner), MIN(purpose), strftime('%Y-%m-%dT%H:%M:%fZ', 'now') FROM (
+        SELECT avatar_url AS url, id AS owner, 'avatar' AS purpose FROM users
+        UNION ALL SELECT cover_image_url, author_id, 'community_photo' FROM community_submissions
+        UNION ALL SELECT cover_image_url, author_id, 'community_photo' FROM community_posts
+      )
+      WHERE url LIKE '/api/v1/media/public/%' OR url LIKE 'https://res.cloudinary.com/%/funkonext-forge/%'
+      GROUP BY url HAVING COUNT(DISTINCT owner) = 1;
+
+      CREATE INDEX IF NOT EXISTS idx_project_revisions_project ON project_revisions(project_id);
     `,
   },
 ];

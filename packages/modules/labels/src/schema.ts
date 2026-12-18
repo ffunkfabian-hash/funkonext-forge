@@ -603,7 +603,7 @@ export function validateLabelsParameters(raw: unknown): { valid: boolean; data?:
             severity: "blocker",
             fieldPaths: [`${basePath}/${idx}`, c.path],
             messageKey: "errors.label.mountContentCollision",
-            suggestedAction: "Bohrung/Senkung kollidiert mit Text, Logo oder QR-Ruhezone. Position anpassen.",
+            suggestedAction: "Ein Schraubloch liegt zu nah am Text oder QR-Code. Vergrößere das Schild oder verkleinere den Inhalt.",
           });
         }
       }
@@ -638,7 +638,7 @@ export function validateLabelsParameters(raw: unknown): { valid: boolean; data?:
           severity: "blocker",
           fieldPaths: ["/parameters/mounting/railOverlapMm", c.path],
           messageKey: "errors.label.holderLipCoversContent",
-          suggestedAction: "Halterlippen verdecken Inhalt oder QR-Ruhezone. Inhalt einrücken oder railOverlapMm verkleinern.",
+          suggestedAction: "Der Rand des Halters verdeckt den Text oder den QR-Code. Vergrößere das Schild oder verkleinere den Inhalt.",
         });
       }
     }

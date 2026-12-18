@@ -16,7 +16,8 @@ import {
   GEOMETRY_ENGINE_VERSION,
   buildGeometryPart,
   extractSolidFromManifold,
-  getManifoldWasm,
+  withManifoldScope,
+  type ManifoldWasm,
   validateGeometryParts,
 } from "./kernel.js";
 import { extrudeTextManifold, getBundledDefaultFont } from "./text.js";
@@ -113,6 +114,10 @@ export function validateReferenceCouponDomain(params: ReferenceCouponParameters)
 }
 
 export async function buildReferenceCouponGeometry(req: GeometryRequest): Promise<GeometryResult> {
+  return withManifoldScope((wasm) => buildReferenceCouponGeometrySync(req, wasm));
+}
+
+function buildReferenceCouponGeometrySync(req: GeometryRequest, wasm: ManifoldWasm): GeometryResult {
   const started = performance.now();
   const schemaCheck = validateReferenceCouponParameters(req.parameters);
   const nowIso = new Date().toISOString();
@@ -159,7 +164,6 @@ export async function buildReferenceCouponGeometry(req: GeometryRequest): Promis
     };
   }
 
-  const wasm = await getManifoldWasm();
   const segments = req.qualityProfile === "export" ? 64 : req.qualityProfile === "standard" ? 48 : 32;
   const curveSteps = req.qualityProfile === "export" ? 12 : 8;
 
@@ -212,7 +216,7 @@ export async function buildReferenceCouponGeometry(req: GeometryRequest): Promis
   if (trimmedLabel.length > 0) {
     const usableWidth = Math.max(8, params.lengthMm - (effectiveHoleDiameterMm > 0 ? effectiveHoleDiameterMm + 12 : 8));
     const fontSize = Math.min(params.widthMm * 0.48, 10);
-    const { manifold: textSolid, contours } = await extrudeTextManifold(trimmedLabel, fontSize, params.labelDepthMm, {
+    const { manifold: textSolid, contours } = extrudeTextManifold(wasm, trimmedLabel, fontSize, params.labelDepthMm, {
       curveSteps,
       maxWidthMm: usableWidth,
       fieldPath: "/parameters/labelText",
@@ -255,7 +259,7 @@ export async function buildReferenceCouponGeometry(req: GeometryRequest): Promis
     refPin.delete();
   }
 
-  allIssues.push(...validateGeometryParts(parts));
+  allIssues.push(...validateGeometryParts(parts, {}, req));
   const hasBlocker = allIssues.some((i) => i.severity === "blocker");
 
   // Compute combined printable bounds

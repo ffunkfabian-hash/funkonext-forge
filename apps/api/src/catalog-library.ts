@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+import { DEFAULT_PRINTER_PROFILE_ID, PRINTER_CHOICES, PRINTER_PROFILES, printerBedText } from "@funkonext/contracts";
 import type { VirtualCatalogEntry } from "@funkonext/core";
-import { CURATED_VECTOR_ICONS } from "@funkonext/geometry";
+import { CURATED_VECTOR_ICONS, contrastRatio, relativeLuminance } from "@funkonext/geometry";
 import {
   BRICK_BUILDER_MODULE_ID,
   CURATED_BRICK_TEMPLATES,
@@ -39,6 +41,8 @@ import { CURATED_SPARE_PART_TEMPLATES } from "@funkonext/module-spare-parts";
  */
 
 const PUBLISHED_AT = "2026-12-16T00:00:00.000Z";
+/** Current version of every generator used here (a test compares it with the installed releases). */
+export const LIBRARY_MODULE_VERSION = "1.1.0";
 
 function slugify(input: string): string {
   return input
@@ -61,6 +65,14 @@ function applySafeLabelText(p: Record<string, any>, text: string): void {
   if (!tb) return;
   tb.text = text;
   tb.minFontSizeMm = Math.min(Number(tb.minFontSizeMm) || 4.5, 3.0);
+  if (p.qrBlocks?.length && tb.frame && p.size) {
+    // The text sits right of the code: grow the plate to the right and move the code along, so its quiet zone stays free
+    const delta = Math.max(0, Math.ceil(text.length * 4.4 - tb.frame.widthMm));
+    tb.frame.widthMm += delta;
+    p.size.widthMm += delta;
+    for (const qr of p.qrBlocks) qr.frame.xMm -= delta / 2;
+    return;
+  }
   if (tb.frame && typeof tb.frame.widthMm === "number") {
     const needed = Math.max(tb.frame.widthMm, text.length * 4.4);
     if (needed > tb.frame.widthMm) {
@@ -106,6 +118,72 @@ const PALETTES = [
   { name: "Creme-Anthrazit", a: "#F1ECE1", b: "#334155", c: "#EA580C" },
 ];
 
+/** Below this luminance ratio a text or motif practically disappears in front of its plate. */
+const MIN_LEGIBLE_CONTRAST = 2;
+/** Dark modules on a light plate with this ratio scan reliably. */
+const MIN_QR_CONTRAST = 4.5;
+
+function pickByContrast(against: string, candidates: string[]): string {
+  return [...candidates].sort((a, b) => contrastRatio(b, against) - contrastRatio(a, against))[0]!;
+}
+
+/** Palettes are combined freely with products, so colours that end up next to each other are checked here once. */
+function ensureLegibleColors(entry: VirtualCatalogEntry): void {
+  const m = entry.parameters.materials as Record<string, string> | undefined;
+  if (!m) return;
+  const swapIfTooClose = (front: string, back: string, spare: string) => {
+    if (contrastRatio(m[front]!, m[back]!) >= MIN_LEGIBLE_CONTRAST) return;
+    m[front] = pickByContrast(m[back]!, contrastRatio(m[spare]!, m[back]!) >= 3 ? [m[spare]!] : ["#0F172A", "#F8FAFC"]);
+  };
+  if (entry.moduleId === "labels") {
+    if ((entry.parameters.qrBlocks as unknown[] | undefined)?.length) {
+      // Phone cameras expect dark modules on a light plate
+      const colors = [m.baseHex!, m.markingHex!, m.holderHex!].sort((a, b) => relativeLuminance(a) - relativeLuminance(b));
+      m.markingHex = colors[0]!;
+      m.baseHex = contrastRatio(colors[0]!, colors[2]!) >= MIN_QR_CONTRAST ? colors[2]! : "#F8FAFC";
+    } else {
+      swapIfTooClose("markingHex", "baseHex", "holderHex");
+    }
+  } else if (entry.moduleId === SWAP_TAGS_MODULE_ID) {
+    swapIfTooClose("textHex", "plateHex", "carrierHex");
+  } else if (entry.moduleId === HINGE_BOX_MODULE_ID) {
+    swapIfTooClose("motifHex", "lidAccentHex", "boxHex");
+  }
+}
+
+/**
+ * Measured sizes of every entry: templateId -> [x, y, z, separately printed bodies].
+ * Written by `npx tsx scripts/measure-catalog.ts`; tests/catalog-library.test.ts fails when geometry and file drift apart.
+ */
+const MEASURED: Record<string, [number, number, number, number]> = (() => {
+  try {
+    return JSON.parse(readFileSync(new URL("./catalog-dimensions.json", import.meta.url), "utf8"));
+  } catch (err) {
+    console.warn("[katalog] catalog-dimensions.json fehlt oder ist beschädigt, es gelten die ungefähren Maße:", err);
+    return {};
+  }
+})();
+
+function applyMeasuredSize(entry: VirtualCatalogEntry): void {
+  const measured = MEASURED[entry.templateId];
+  if (!measured) return;
+  const [x, y, z, bodies] = measured;
+  const mm = (v: number) => String(v).replace(".", ",");
+  const round = entry.approximateDimensionsMm.startsWith("Ø") && bodies === 1 && x === y;
+  const note = /\((?:\d+ Steine|offen)\)$/.exec(entry.approximateDimensionsMm)?.[0] ?? (bodies > 1 ? `(${bodies} Teile)` : "");
+  entry.approximateDimensionsMm = `${round ? `Ø ${mm(x)}` : `${mm(x)} × ${mm(y)}`} × ${mm(z)} mm${note ? ` ${note}` : ""}`;
+
+  if (!("printerProfileId" in entry.parameters)) return;
+  const fits = PRINTER_CHOICES.find(({ id }) => {
+    const [bedX, bedY, height] = PRINTER_PROFILES[id].usableVolumeMm;
+    return z <= height && ((x <= bedX && y <= bedY) || (y <= bedX && x <= bedY));
+  });
+  if (fits && fits.id !== DEFAULT_PRINTER_PROFILE_ID) {
+    entry.parameters.printerProfileId = fits.id;
+    entry.summary = `${entry.summary} Braucht ein Druckbett ab ${printerBedText(fits.id)}.`;
+  }
+}
+
 let cachedLibrary: VirtualCatalogEntry[] | null = null;
 
 function buildLabelsCatalog(): VirtualCatalogEntry[] {
@@ -148,7 +226,7 @@ function buildLabelsCatalog(): VirtualCatalogEntry[] {
         slug: `schild-werkstatt-${slugify(text)}-${slugify(lv.suffix)}`,
         templateId: `cat-lbl-ws-${i}-${v}`,
         moduleId: "labels",
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `${lv.suffix} „${text}“ (${pal.name})`,
         summary: `Klare Werkstatt-Beschriftung „${text}“ als ${lv.suffix} mit kontrastreicher 3D-Schrift (${lv.w} × ${lv.h} mm).`,
         useCase: "Werkstatt, Sortierkasten, Schublade & Lagerfach",
@@ -188,7 +266,7 @@ function buildLabelsCatalog(): VirtualCatalogEntry[] {
         slug: `schild-raum-${slugify(room)}-${slugify(sk.suffix)}`,
         templateId: `cat-lbl-rm-${i}-${k}`,
         moduleId: "labels",
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `${sk.suffix} „${room}“ (${pal.name})`,
         summary: `Parametrisches ${sk.suffix} für „${room}“ mit kontraststarker Mehrfarb-Beschriftung.`,
         useCase: "Zuhause, Büro, Homeoffice, Verein & Gewerbe",
@@ -237,7 +315,7 @@ function buildLabelsCatalog(): VirtualCatalogEntry[] {
         slug: `schiebeschild-${slugify(a)}-${slugify(b)}-${c + 1}`,
         templateId: `cat-lbl-slide-${i}-${c}`,
         moduleId: STAMP_CRAFT_MODULE_ID,
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `Schiebeschild „${a} / ${b}“ · ${pal.name}`,
         summary: `Zweiteiliges Alltagsschild mit Schwalbenschwanz-Schieber für den Wechsel zwischen „${a}“ und „${b}“.`,
         useCase,
@@ -268,7 +346,7 @@ function buildLabelsCatalog(): VirtualCatalogEntry[] {
         slug: `qr-schild-${slugify(topic)}-${v + 1}`,
         templateId: `cat-lbl-qr-${i}-${v}`,
         moduleId: "labels",
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `QR-Schild „${topic}“ · ${pal.name}`,
         summary: `Funktionales 3D-QR-Schild „${topic}“ mit geschützter Ruhezone und Kontrast-Schrift.`,
         useCase: "Gäste-WLAN, Ferienwohnung, Büro, Messe & Smart Home",
@@ -320,7 +398,7 @@ function buildSparePartsCatalog(): VirtualCatalogEntry[] {
         slug: `ersatzteil-${slugify(label)}-d${d}mm`,
         templateId: `cat-sp-cap-${d}-${slugify(label)}`,
         moduleId: "spare-parts",
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `${label} Ø ${d} mm (${depth} mm tief)`,
         summary: `Parametrische ${label} für Ø ${d} mm Rundstab/Rohr (0,30 mm diametrales Spiel, 0,6 mm Einführfase).`,
         useCase: "Stuhlbeine, Rundrohre, Gewindestangen & Rahmenenden",
@@ -348,7 +426,7 @@ function buildSparePartsCatalog(): VirtualCatalogEntry[] {
         slug: `ersatzteil-stopfen-d${d}mm-t${depth}mm`,
         templateId: `cat-sp-plug-${d}-${depth}`,
         moduleId: "spare-parts",
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `Rohr-Einsteckstopfen Ø ${d} mm (${depth} mm Einstecktiefe)`,
         summary: `Männlicher Blindstopfen für Ø ${d} mm Öffnungen mit 2 mm Überstandflansch und Einführfase.`,
         useCase: "Stahlrohre, Möbelbohrungen, Abdeckungen & Gehäuseöffnungen",
@@ -380,7 +458,7 @@ function buildSparePartsCatalog(): VirtualCatalogEntry[] {
         slug: `ersatzteil-gleiter-${rw}x${rh}mm-sohle-${String(sole).replace(".", "_")}`,
         templateId: `cat-sp-foot-${rw}x${rh}-${sole}`,
         moduleId: "spare-parts",
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `Möbel-Schutzgleiter ${rw} × ${rh} mm (${sole} mm Sohle)`,
         summary: `Aufsteckfuß für ${rw} × ${rh} mm Vierkantrohr mit ${sole} mm verstärkter Bodensohle und 0,20 mm Seiten-Spiel.`,
         useCase: "Stuhlbeine, Tischgestelle, Regale & Werkbänke",
@@ -419,7 +497,7 @@ function buildSparePartsCatalog(): VirtualCatalogEntry[] {
         slug: `ersatzteil-distanzstueck-${slugify(b.label)}-h${sh}mm`,
         templateId: `cat-sp-sp-${i}-${sh}`,
         moduleId: "spare-parts",
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `Distanzstück ${b.label} (Höhe ${sh} mm · Außen-Ø ${b.od} mm)`,
         summary: `Abstandsring für ${b.label}-Durchgangsbohrung mit exakt ${sh} mm Funktionshöhe zwischen den Auflageflächen.`,
         useCase: "Platinen, Halterungen, 3D-Drucker-Mods & Gerätegehäuse",
@@ -455,7 +533,7 @@ function buildSparePartsCatalog(): VirtualCatalogEntry[] {
           slug: `ersatzteil-drehknopf-d${od}mm-h${kh}-${slugify(slabel)}`,
           templateId: `cat-sp-knob-${od}-${sd}-${kh}`,
           moduleId: "spare-parts",
-          moduleVersion: "1.0.0",
+          moduleVersion: LIBRARY_MODULE_VERSION,
           title: `Drehknopf Ø ${od} × ${kh} mm für ${slabel} (${ribs} Rippen)`,
           summary: `Griffiger Bedienknopf mit ${ribs} Riffelungen, Positionsmarkierung und echtem Normal-Offset auf ${slabel}.`,
           useCase: "Audio-Potis, Küchengeräte, Netzteile & Maschinenregler",
@@ -492,7 +570,7 @@ function buildSparePartsCatalog(): VirtualCatalogEntry[] {
         slug: `ersatzteil-buegelgriff-${pitch}mm-${slugify(style)}`,
         templateId: `cat-sp-hdl-${pitch}-${slugify(style)}`,
         moduleId: "spare-parts",
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `Bügelgriff ${pitch} mm Lochabstand (${style})`,
         summary: `Ergonomischer Bügelgriff mit exakt ${pitch} mm Lochmittenabstand, ${gh} mm Griffhöhe und ${gw} mm Breite.`,
         useCase: "Schubladen, Werkstatt-Schränke, Gehäuse & Klappen",
@@ -560,7 +638,7 @@ function buildSwapTagsCatalog(): VirtualCatalogEntry[] {
       }
       p.labelText = isPad ? "" : labelText;
       p.holeKind = isPad ? "none" : i % 3 === 0 ? "slot" : i % 3 === 1 ? "single_hole" : "dual_hole";
-      p.textVertical = i % 2 === 0;
+      p.textVertical = i % 2 === 0 || labelText.length > 3; // longer words do not fit across the narrow plate
       p.widthMm = isPad ? 30 : 24 + (i % 3) * 4;
       p.lengthMm = isPad ? 50 : 76 + (i % 4) * 6;
       p.materials = { carrierHex: pal.a, plateHex: pal.b, textHex: pal.c };
@@ -568,7 +646,7 @@ function buildSwapTagsCatalog(): VirtualCatalogEntry[] {
         slug: `wechsel-${slugify(conn.kind)}-${slugify(labelText)}`,
         templateId: `cat-sw-${c}-${i}`,
         moduleId: SWAP_TAGS_MODULE_ID,
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `${conn.label}: „${labelText}“ (${pal.name})`,
         summary: `Austauschbares ${conn.label}-Wechselsystem für „${labelText}“ – 100 % supportfrei in mm mit wiederverwendbarem Träger.`,
         useCase: "Schlüsselband, Rucksack, Koffer, Werkzeugkasten & Wechsel-Motive",
@@ -622,7 +700,7 @@ function buildStampCraftCatalog(): VirtualCatalogEntry[] {
         slug: `stempel-makers-mark-${slugify(icon.id)}-${slugify(t1)}-${shape}`,
         templateId: `cat-sc-mm-${icIdx}-${m}`,
         moduleId: STAMP_CRAFT_MODULE_ID,
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `Maker's Mark Stempel „${icon.labelDe}“ · ${t1} (Ø ${size} mm)`,
         summary: `Ergonomischer Handstempel mit Bogenschrift „${t1} / ${t2}“, CC0-Motiv „${icon.labelDe}“ und Wechsel-Kupplung.`,
         useCase: "Ton, Keramik, Seife, Leder, Wachssiegel & Bastelteig",
@@ -679,7 +757,7 @@ function buildStampCraftCatalog(): VirtualCatalogEntry[] {
           slug: `walze-${slugify(pat.id)}-${slugify(rc.label)}-${slugify(cf.label)}`,
           templateId: `cat-sc-rl-${pi}-${ri}-${ci}`,
           moduleId: STAMP_CRAFT_MODULE_ID,
-          moduleVersion: "1.0.0",
+          moduleVersion: LIBRARY_MODULE_VERSION,
           title: `Musterwalze ${pat.label} (${rc.label} + ${cf.label})`,
           summary: `Strukturwalze mit nahtlosem ${pat.label} inkl. 2D-Plotter-SVG/DXF für ${cf.label}.`,
           useCase: "Knete, Ton, Teig, Modellbau & Papier-Prägung mit Plotter",
@@ -709,10 +787,10 @@ function buildStampCraftCatalog(): VirtualCatalogEntry[] {
           slug: `praegeordner-${slugify(pat.id)}-${slugify(cf.label)}-${slugify(word)}`,
           templateId: `cat-sc-ef-${pi}-${fi}-${word}`,
           moduleId: STAMP_CRAFT_MODULE_ID,
-          moduleVersion: "1.0.0",
+          moduleVersion: LIBRARY_MODULE_VERSION,
           title: `Papier-Prägeordner „${word}“ · ${pat.label} (${cf.label})`,
           summary: `2-teilige Trockenpräge-Klappform inkl. passendem 1:1 2D-Plotter-Schnittbogen (SVG & DXF) für ${cf.label}.`,
-          useCase: "Bambu-Plotter / Cricut / Silhouette: erst plotten, dann blindprägen",
+          useCase: "Schneideplotter wie Cricut oder Silhouette: erst plotten, dann blindprägen",
           category: cat,
           subcategory: "Prägeordner + Plotter",
           approximateDimensionsMm: `${cf.w} × ${cf.h} mm (Karte)`,
@@ -743,7 +821,7 @@ function buildStampCraftCatalog(): VirtualCatalogEntry[] {
         slug: `ausstecher-${slugify(icon.id)}-${sh}`,
         templateId: `cat-sc-ck-${i}-${s}`,
         moduleId: STAMP_CRAFT_MODULE_ID,
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `Ausstecher + Prägestempel „${icon.labelDe}“ (${shapeNames[sh]})`,
         summary: `2-teiliges Ausstecher-Set mit ergonomischem Druckflansch und Innen-Prägestempel „${icon.labelDe}“.`,
         useCase: "Plätzchen, Fondant, Bastelteig & Salzteig (inkl. Hygiene-Hinweis)",
@@ -768,9 +846,9 @@ function buildStampCraftCatalog(): VirtualCatalogEntry[] {
         slug: `knetform-${slugify(icon.id)}-${sh}`,
         templateId: `cat-sc-cm-${i}-${s}`,
         moduleId: STAMP_CRAFT_MODULE_ID,
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `Knete-Klappform „${icon.labelDe}“ (${shapeNames[sh]} · 2-tlg.)`,
-        summary: `Aufklappbare 2-Halbschalen-Knetform mit Print-in-Place-Scharnier und Motiv „${icon.labelDe}“.`,
+        summary: `Aufklappbare 2-Halbschalen-Knetform mit fertigem Scharnier und Motiv „${icon.labelDe}“.`,
         useCase: "Knete, Modelliermasse & Kreativ-Basteln",
         category: cat,
         subcategory: "Knete-Klappform",
@@ -838,7 +916,7 @@ function buildGardenBaristaCatalog(): VirtualCatalogEntry[] {
         slug: `pflanzenschild-${slugify(name)}-${slugify(st.suffix)}`,
         templateId: `cat-gb-pl-${i}-${s}`,
         moduleId: STAMP_CRAFT_MODULE_ID,
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `${st.suffix} „${name}“ (${tip})`,
         summary: `Wetterfestes 3D-${st.suffix} für ${name} mit CC0-Gartensymbol und ${st.stake} mm V-Erdspieß (PETG/ASA empfohlen).`,
         useCase: "Hochbeet, Kräutertopf, Balkon, Gemüsebeet & Gewächshaus",
@@ -853,13 +931,13 @@ function buildGardenBaristaCatalog(): VirtualCatalogEntry[] {
   }
 
   // 2. Barista Cocoa & Baking Stencils: 26 CC0 icons × 6 real cup/cake diameters = 156 stencils!
-  const cupSizes: Array<{ label: string; d: number; printer: "bambu-a1-mini" | "bambu-p1s" }> = [
-    { label: "Espresso 68 mm", d: 68, printer: "bambu-a1-mini" },
-    { label: "Flat White 82 mm", d: 82, printer: "bambu-a1-mini" },
-    { label: "Cappuccino 92 mm", d: 92, printer: "bambu-a1-mini" },
-    { label: "Latte Macchiato 105 mm", d: 105, printer: "bambu-a1-mini" },
-    { label: "Jumbo-Tasse 120 mm", d: 120, printer: "bambu-a1-mini" },
-    { label: "Kuchen/Torte 165 mm", d: 165, printer: "bambu-a1-mini" },
+  const cupSizes: Array<{ label: string; d: number }> = [
+    { label: "Espresso 68 mm", d: 68 },
+    { label: "Flat White 82 mm", d: 82 },
+    { label: "Cappuccino 92 mm", d: 92 },
+    { label: "Latte Macchiato 105 mm", d: 105 },
+    { label: "Jumbo-Tasse 120 mm", d: 120 },
+    { label: "Kuchen/Torte 165 mm", d: 165 },
   ];
   for (let i = 0; i < CURATED_VECTOR_ICONS.length; i++) {
     const icon = CURATED_VECTOR_ICONS[i]!;
@@ -870,13 +948,12 @@ function buildGardenBaristaCatalog(): VirtualCatalogEntry[] {
       p.iconId = icon.id;
       p.diameterOrWidthMm = cs.d;
       p.lengthOrHeightMm = cs.d;
-      p.printerProfileId = cs.printer;
       p.materials = { primaryHex: pal.a, secondaryHex: pal.b, accentHex: pal.c };
       entries.push({
         slug: `barista-schablone-${slugify(icon.id)}-${cs.d}mm`,
         templateId: `cat-gb-br-${i}-${c}`,
         moduleId: STAMP_CRAFT_MODULE_ID,
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `Barista-Schablone „${icon.labelDe}“ (${cs.label})`,
         summary: `Kakaopulver- & Puderzucker-Schablone mit Motiv „${icon.labelDe}“, Grifflasche und echten Schablonenstegen für Ø ${cs.d} mm.`,
         useCase: "Cappuccino, Latte Art, Kakao, Muffins & Kuchen-Deko",
@@ -952,9 +1029,9 @@ function buildHingeBoxesCatalog(): VirtualCatalogEntry[] {
         slug: `hinge-box-${slugify(bp.name)}-${slugify(icon.id)}`,
         templateId: `cat-hb-${pi}-${ii}`,
         moduleId: HINGE_BOX_MODULE_ID,
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `${bp.name} „${icon.labelDe}“ (${bp.w} × ${bp.d} mm)`,
-        summary: `Print-in-Place Klappbox (180° flach auf Z=0, 45°-Scharnier) mit Face-Down-Deckelmotiv „${icon.labelDe}“ (${pal.name}).`,
+        summary: `Klappbox mit Deckelmotiv „${icon.labelDe}“ (${pal.name}). Wird aufgeklappt in einem Stück gedruckt, ohne Stützen.`,
         useCase: bp.useCase,
         category: cat,
         subcategory: bp.name,
@@ -1160,7 +1237,7 @@ function buildBrickCatalog(): VirtualCatalogEntry[] {
       slug: `klemmbaustein-set-${slugify(s.name)}`,
       templateId: `cat-br-set-${i}`,
       moduleId: BRICK_BUILDER_MODULE_ID,
-      moduleVersion: "1.0.0",
+      moduleVersion: LIBRARY_MODULE_VERSION,
       title: s.name,
       summary: `Komplettes 8-mm-Bauset (${s.bricks.length} Steine) – im interaktiven Builder anpassbar, mit Stückliste (BOM) & Druckplatten-Export.`,
       useCase: s.useCase,
@@ -1194,7 +1271,7 @@ function buildBrickCatalog(): VirtualCatalogEntry[] {
           slug: `baustein-${sp.kind}-${sx}x${sy}-p${ph}-${slugify(cName)}`,
           templateId: `cat-br-${sp.kind}-${sx}x${sy}-${ph}-${ci}`,
           moduleId: BRICK_BUILDER_MODULE_ID,
-          moduleVersion: "1.0.0",
+          moduleVersion: LIBRARY_MODULE_VERSION,
           title: `${sp.label} ${sx}×${sy}${ph !== 3 && sp.kind === "brick" ? ` (Hoch ${ph}P)` : ""} · ${cName}`,
           summary: `Parametrischer 8-mm-${sp.label} (${sx} × ${sy} Noppen, ${ph} Platten Höhe) mit kalibrierbarem Noppen-Ø.`,
           useCase: "Ersatzstein, Eigenbau, Modellbau & Bauset-Erweiterung",
@@ -1226,7 +1303,7 @@ function buildBrickCatalog(): VirtualCatalogEntry[] {
       slug: `baustein-fliese-text-${slugify(txt)}`,
       templateId: `cat-br-tile-${i}`,
       moduleId: BRICK_BUILDER_MODULE_ID,
-      moduleVersion: "1.0.0",
+      moduleVersion: LIBRARY_MODULE_VERSION,
       title: `Beschriftete Fliese „${txt}“ (${sx}×2 · ${cName})`,
       summary: `Mehrfarbige 8-mm-Fliese mit bündigem Aufdruck „${txt}“ für Namen, Schilder & Sets.`,
       useCase: "Namensschilder aus Klemmbausteinen, Nummerierung & Deko",
@@ -1309,7 +1386,7 @@ function buildSportsClubsCatalog(): VirtualCatalogEntry[] {
         slug: `verein-tag-${slugify(txt)}-${slugify(ck)}`,
         templateId: `cat-spclub-sw-${i}-${c}`,
         moduleId: SWAP_TAGS_MODULE_ID,
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `${cLabel} „${txt}“ (${pal.name})`,
         summary: `Wechsel-Anhänger „${txt}“ in ${pal.name} für Sporttasche, Kabinenspind oder Schlüsselbund – beliebig mit Vereinsnamen anpassbar.`,
         useCase: "Sporttasche, Vereins-Rucksack, Kabinenspind & Fan-Zubehör",
@@ -1347,9 +1424,9 @@ function buildSportsClubsCatalog(): VirtualCatalogEntry[] {
           slug: `verein-box-${slugify(bName)}-${slugify(icon.id)}-${pi + 1}`,
           templateId: `cat-spclub-hb-${icIdx}-${u}-${pi}`,
           moduleId: HINGE_BOX_MODULE_ID,
-          moduleVersion: "1.0.0",
+          moduleVersion: LIBRARY_MODULE_VERSION,
           title: `${bName} „${icon.labelDe}“ · ${pal.name}`,
-          summary: `Print-in-Place Klappbox in ${pal.name} mit lizenzfreiem CC0-Wappen/Sportmotiv „${icon.labelDe}“ (Face-Down-Deckel).`,
+          summary: `Klappbox in ${pal.name} mit lizenzfreiem Motiv „${icon.labelDe}“ im Deckel. Wird in einem Stück gedruckt.`,
           useCase: "Vereinsfest, Kabine, Medaillen, Einkaufschips & Fan-Geschenk",
           category: cat,
           subcategory: "Vereins-Klappbox",
@@ -1380,7 +1457,7 @@ function buildSportsClubsCatalog(): VirtualCatalogEntry[] {
         slug: `verein-schild-${slugify(room)}-${v === 2 ? "qr" : `v${v + 1}`}`,
         templateId: `cat-spclub-lb-${i}-${v}`,
         moduleId: "labels",
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `${v === 2 ? "Vereins-QR-Schild" : "Vereins-Türschild"} „${room}“ (${pal.name})`,
         summary: `Robustes Vereinsheim- & Kabinenschild „${room}“ in ${pal.name} – Namen & Vereins-SVG frei anpassbar.`,
         useCase: "Sportheim, Kabinen, Sporthalle, Tennisanlage & Clubhaus",
@@ -1412,7 +1489,7 @@ function buildSportsClubsCatalog(): VirtualCatalogEntry[] {
         slug: `verein-schiebeschild-${slugify(a)}-${slugify(b)}-${c + 1}`,
         templateId: `cat-spclub-sl-${i}-${c}`,
         moduleId: STAMP_CRAFT_MODULE_ID,
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `Vereins-Schiebeschild „${a} / ${b}“ (${pal.name})`,
         summary: `Zweiteiliges Vereins-Statusschild mit Schwalbenschwanz-Schieber für ${a} / ${b}.`,
         useCase: "Kabine, Sportplatz, Vereinsheim & Gerätehaus",
@@ -1444,7 +1521,7 @@ function buildSportsClubsCatalog(): VirtualCatalogEntry[] {
         slug: `verein-stempel-${slugify(icon.id)}-${slugify(t1)}`,
         templateId: `cat-spclub-st-${i}-${t1}`,
         moduleId: STAMP_CRAFT_MODULE_ID,
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `Vereins- & Wappen-Stempel „${icon.labelDe}“ (${t1})`,
         summary: `Handstempel mit Bogenschrift „${t1} / ${t2}“ & eigenem CC0-Wappen „${icon.labelDe}“ für Vereinsfeste, Kekse & Urkunden.`,
         useCase: "Vereinsfest, Backen, Urkunden, Einladungen & Fan-Deko",
@@ -1475,7 +1552,7 @@ function buildSportsClubsCatalog(): VirtualCatalogEntry[] {
       slug: `verein-pokal-podest-${slugify(pal.name)}`,
       templateId: `cat-spclub-br-pod-${i}`,
       moduleId: BRICK_BUILDER_MODULE_ID,
-      moduleVersion: "1.0.0",
+      moduleVersion: LIBRARY_MODULE_VERSION,
       title: `Klemmbaustein Pokal- & Trophäenpodest (${pal.name})`,
       summary: `5-teiliges Fan-Podest in ${pal.name} mit beschrifteter Meister-Fliese – im 3D-Builder beliebig mit Vereinsnamen anpassbar.`,
       useCase: "Pokal-Sockel, Fan-Regal, Schreibtisch & Vereins-Geschenk",
@@ -1505,7 +1582,7 @@ function buildSportsClubsCatalog(): VirtualCatalogEntry[] {
       slug: `verein-stiftehalter-${slugify(pal.name)}`,
       templateId: `cat-spclub-br-pen-${i}`,
       moduleId: BRICK_BUILDER_MODULE_ID,
-      moduleVersion: "1.0.0",
+      moduleVersion: LIBRARY_MODULE_VERSION,
       title: `Fan-Farben Stiftehalter-Set (${pal.name})`,
       summary: `9-teiliges Klemmbaustein-Set im zweifarbigen Streifen-Look (${pal.name}) inkl. Druckplatten-Export & BOM.`,
       useCase: "Fan-Schreibtisch, Vereinsbüro & Kinderzimmer",
@@ -1527,7 +1604,7 @@ function buildSportsClubsCatalog(): VirtualCatalogEntry[] {
       slug: `verein-trikotfliese-nr-${num}`,
       templateId: `cat-spclub-br-nr-${num}`,
       moduleId: BRICK_BUILDER_MODULE_ID,
-      moduleVersion: "1.0.0",
+      moduleVersion: LIBRARY_MODULE_VERSION,
       title: `Trikotnummern-Fliese #${num} (2×2 · ${pal.name})`,
       summary: `Mehrfarbige 8-mm-Fliese mit Rückennummer #${num} für Fan-Mosaike, Podeste & Mannschafts-Aufstellungen.`,
       useCase: "Trikotnummer, Taktiktafel, Mannschafts-Mosaik & Sockel",
@@ -1578,7 +1655,7 @@ function buildGadgets3dCatalog(): VirtualCatalogEntry[] {
             slug: `gadget-wuerfel-d6-${sz}mm-${style}-${carry === "removable_holder" ? "kaefig" : "pur"}-${slugify(pal.name)}`,
             templateId: `cat-g3d-dice-${sz}-${style}-${carry}-${pi}`,
             moduleId: GADGETS_3D_MODULE_ID,
-            moduleVersion: "1.0.0",
+            moduleVersion: LIBRARY_MODULE_VERSION,
             title: `Spielwürfel D6 ${sz} mm (${styleLabel} · ${carryLabel} · ${pal.name})`,
             summary:
               carry === "removable_holder"
@@ -1629,7 +1706,7 @@ function buildGadgets3dCatalog(): VirtualCatalogEntry[] {
             slug: `gadget-schach-${role.id}-d${baseD}mm-${carry === "removable_holder" ? "caddy" : "brett"}-${slugify(ed.name)}`,
             templateId: `cat-g3d-chess-${role.id}-${baseD}-${carry}-${ei}`,
             moduleId: GADGETS_3D_MODULE_ID,
-            moduleVersion: "1.0.0",
+            moduleVersion: LIBRARY_MODULE_VERSION,
             title: `Schachfigur ${role.label} Ø ${baseD} mm (${carry === "removable_holder" ? "+ Sockel-Caddy" : "Turnier"} · ${ed.name})`,
             summary:
               carry === "removable_holder"
@@ -1677,7 +1754,7 @@ function buildGadgets3dCatalog(): VirtualCatalogEntry[] {
           slug: `gadget-einkaufschip-${c.id}-${iconId}-${carry === "removable_holder" ? "caddy" : "chip"}`,
           templateId: `cat-g3d-tok-${c.id}-${iconId}-${carry}`,
           moduleId: GADGETS_3D_MODULE_ID,
-          moduleVersion: "1.0.0",
+          moduleVersion: LIBRARY_MODULE_VERSION,
           title: `Einkaufswagen-Chip ${c.label} „${iconLabel}“ (${carry === "removable_holder" ? "+ Quick-Release Caddy" : "Einzelchip"})`,
           summary: `Maßgenauer ${c.label}-Chip (Ø ${c.d} mm) mit 2-Farb-${iconLabel}-Einlage${carry === "removable_holder" ? " und herausdrückbarem Schlüssel-Caddy" : ""}.`,
           useCase: "Supermarkt-Einkaufswagen, Spind & Schlüsselbund",
@@ -1710,7 +1787,7 @@ function buildGadgets3dCatalog(): VirtualCatalogEntry[] {
           slug: `gadget-signalpfeife-${len}mm-${slugify(word)}-${carry === "removable_holder" ? "holster" : "pur"}`,
           templateId: `cat-g3d-wh-${len}-${wi}-${carry}`,
           moduleId: GADGETS_3D_MODULE_ID,
-          moduleVersion: "1.0.0",
+          moduleVersion: LIBRARY_MODULE_VERSION,
           title: `3D-Signalpfeife „${word}“ ${len} mm (${carry === "removable_holder" ? "+ Snap-Clip" : "Mit Öse"})`,
           summary: `Kugellose FDM-Akustikpfeife (${len} mm, 45°-Labium) mit Gravur „${word}“ – flach auf der Seite supportfrei druckbar.`,
           useCase: "Wandern, Sport, Hundetraining, Outdoor & Sicherheit",
@@ -1749,7 +1826,7 @@ function buildGadgets3dCatalog(): VirtualCatalogEntry[] {
             slug: `gadget-gyro-fidget-${rc}ring-d${od}mm-${ic}-${carry === "removable_holder" ? "clip" : "pur"}`,
             templateId: `cat-g3d-gyro-${rc}-${od}-${ic}-${carry}`,
             moduleId: GADGETS_3D_MODULE_ID,
-            moduleVersion: "1.0.0",
+            moduleVersion: LIBRARY_MODULE_VERSION,
             title: `Print-in-Place Gyro-Fidget ${rc} Ringe Ø ${od} mm „${icLabel}“ (${carry === "removable_holder" ? "+ C-Clip" : "Desk"})`,
             summary: `${rc} ineinander gelagerte Kugel-Ringe (0,38 mm Spiel) sofort drehbar ab Druckbett${carry === "removable_holder" ? " inkl. abnehmbarem Schlüssel-C-Clip" : ""}.`,
             useCase: "Fidget, Konzentration, Schreibtisch & Mitnehm-Gadget",
@@ -1789,7 +1866,7 @@ function buildGadgets3dCatalog(): VirtualCatalogEntry[] {
             slug: `gadget-handystaender-${slot}mm-${tilt}deg-${slugify(ed.name)}-${carry === "removable_holder" ? "sleeve" : "pur"}`,
             templateId: `cat-g3d-st-${slot}-${tilt}-${si}-${carry}`,
             moduleId: GADGETS_3D_MODULE_ID,
-            moduleVersion: "1.0.0",
+            moduleVersion: LIBRARY_MODULE_VERSION,
             title: `Taschen-Handyständer ${slot} mm Schlitz (${tilt}° · ${ed.name}${carry === "removable_holder" ? " + Schlüssel-Sleeve" : ""})`,
             summary: `Kompakter 3D-Smartphone-Ständer mit ${slot} mm Hüllen-Aufnahme, Kabelwickler-Kerbe & ${tilt}° Blickwinkel – supportfrei auf der Seite gedruckt.`,
             useCase: "Bahnreise, Schreibtisch, Video-Calls & USB-C-Kabelwickler",
@@ -1824,7 +1901,11 @@ function buildDinSignsCatalog(): VirtualCatalogEntry[] {
   // Generate complete ASR A1.3 / DIN EN ISO 7010 inspired library covering ALL 104 original 3D pictograms!
   for (let idx = 0; idx < DIN_PICTOGRAM_SPECS.length; idx++) {
     const spec = DIN_PICTOGRAM_SPECS[idx]!;
-    const cleanName = spec.label.replace(/^[A-Z0-9-]+\s*·\s*/, "");
+    const cleanName = spec.label.replace(/^[A-Z0-9-]+\s*·\s*/, "").replace(/\s*\([^()]*(?:Normcode|eigener Code|ASR A1\.3)\)$/, "");
+    // Addresses keep the code they were published with: links, likes and bookmarks refer to them
+    const addressCode = spec.legacyCodes?.[0] ?? spec.code;
+    const titleCode = spec.code ? `${spec.code} · ` : "";
+    const origin = spec.code ? `${spec.code}, angelehnt an ASR A1.3 / ISO 7010` : "eigenes Symbol ohne Normcode";
 
     if (spec.group === "warning") {
       const variants: Array<{ withCap: boolean; mount: DinSignMounting; tag: string }> = [
@@ -1843,15 +1924,15 @@ function buildDinSignsCatalog(): VirtualCatalogEntry[] {
         p.mountingKind = v.mount;
         p.materials = { plateHex: "#FACC15", borderHex: "#111827", symbolHex: "#111827" };
         entries.push({
-          slug: `din-w-${slugify(spec.code)}-${slugify(spec.id)}-${v.withCap ? "text" : "pur"}-${v.mount}`,
+          slug: `din-w-${slugify(addressCode)}-${slugify(spec.id)}-${v.withCap ? "text" : "pur"}-${v.mount}`,
           templateId: `cat-din-w-${idx}-${v.withCap ? "t" : "p"}-${v.mount}`,
           moduleId: DIN_SIGNS_MODULE_ID,
-          moduleVersion: "1.0.0",
-          title: `DIN Warnschild „${cleanName}“ (${spec.code} · ${v.tag})`,
-          summary: `Gelb-schwarzes Warndreieck (${spec.code}, ASR-A1.3-/ISO-7010-inspiriert, eigene CC0-3D-Vektorgrafik) — mehrfarbig als AMS/MMU-3MF druckbar.`,
+          moduleVersion: LIBRARY_MODULE_VERSION,
+          title: `Warnschild „${cleanName}“ (${titleCode}${v.tag})`,
+          summary: `Gelb-schwarzes Warndreieck (${origin}, eigene CC0-3D-Vektorgrafik) — auch mehrfarbig druckbar.`,
           useCase: spec.useCase,
           category: cat,
-          subcategory: "DIN Warnschilder",
+          subcategory: "Warnschilder",
           approximateDimensionsMm: v.withCap ? "94 × 110 × 3,4 mm" : "88 × 76 × 3,4 mm",
           license: "CC0 1.0 (Frei nutzbar)",
           parameters: p as unknown as Record<string, unknown>,
@@ -1875,15 +1956,15 @@ function buildDinSignsCatalog(): VirtualCatalogEntry[] {
         p.mountingKind = v.mount;
         p.materials = { plateHex: "#F8FAFC", borderHex: "#DC2626", symbolHex: "#111827" };
         entries.push({
-          slug: `din-p-${slugify(spec.code)}-${slugify(spec.id)}-${v.withCap ? "text" : "pur"}-${v.mount}`,
+          slug: `din-p-${slugify(addressCode)}-${slugify(spec.id)}-${v.withCap ? "text" : "pur"}-${v.mount}`,
           templateId: `cat-din-p-${idx}-${v.withCap ? "t" : "p"}-${v.mount}`,
           moduleId: DIN_SIGNS_MODULE_ID,
-          moduleVersion: "1.0.0",
-          title: `DIN Verbotsschild „${cleanName}“ (${spec.code} · ${v.tag})`,
-          summary: `Weiß-rot-schwarzes Verbotsschild (${spec.code}, ASR-A1.3-/ISO-7010-inspiriert) mit überlappungsfreiem 45°-Schrägbalken für sauberen Mehrfarb-3MF-Druck.`,
+          moduleVersion: LIBRARY_MODULE_VERSION,
+          title: `Verbotsschild „${cleanName}“ (${titleCode}${v.tag})`,
+          summary: `Weiß-rot-schwarzes Verbotsschild (${origin}) mit überlappungsfreiem 45°-Schrägbalken für sauberen Mehrfarb-3MF-Druck.`,
           useCase: spec.useCase,
           category: cat,
-          subcategory: "DIN Verbotsschilder",
+          subcategory: "Verbotsschilder",
           approximateDimensionsMm: v.withCap ? "90 × 114 × 3,4 mm" : "90 × 90 × 3,4 mm",
           license: "CC0 1.0 (Frei nutzbar)",
           parameters: p as unknown as Record<string, unknown>,
@@ -1907,15 +1988,15 @@ function buildDinSignsCatalog(): VirtualCatalogEntry[] {
         p.mountingKind = v.mount;
         p.materials = { plateHex: "#1D4ED8", borderHex: "#F8FAFC", symbolHex: "#F8FAFC" };
         entries.push({
-          slug: `din-m-${slugify(spec.code)}-${slugify(spec.id)}-${v.withCap ? "text" : "pur"}-${v.mount}`,
+          slug: `din-m-${slugify(addressCode)}-${slugify(spec.id)}-${v.withCap ? "text" : "pur"}-${v.mount}`,
           templateId: `cat-din-m-${idx}-${v.withCap ? "t" : "p"}-${v.mount}`,
           moduleId: DIN_SIGNS_MODULE_ID,
-          moduleVersion: "1.0.0",
-          title: `DIN Gebotsschild „${cleanName}“ (${spec.code} · ${v.tag})`,
-          summary: `Blau-weißes Gebotsschild (${spec.code}, ASR-A1.3-/ISO-7010-inspiriert) mit erhabenem 3D-Piktogramm für Werkstatt, Garage & Hobbyraum.`,
+          moduleVersion: LIBRARY_MODULE_VERSION,
+          title: `Gebotsschild „${cleanName}“ (${titleCode}${v.tag})`,
+          summary: `Blau-weißes Gebotsschild (${origin}) mit erhabenem 3D-Piktogramm für Werkstatt, Garage & Hobbyraum.`,
           useCase: spec.useCase,
           category: cat,
-          subcategory: "DIN Gebotsschilder",
+          subcategory: "Gebotsschilder",
           approximateDimensionsMm: v.withCap ? "90 × 114 × 3,4 mm" : "90 × 90 × 3,4 mm",
           license: "CC0 1.0 (Frei nutzbar)",
           parameters: p as unknown as Record<string, unknown>,
@@ -1941,15 +2022,15 @@ function buildDinSignsCatalog(): VirtualCatalogEntry[] {
         p.mountingKind = fmt.mount;
         p.materials = { plateHex: hex, borderHex: "#F8FAFC", symbolHex: "#F8FAFC" };
         entries.push({
-          slug: `din-ef-${slugify(spec.code)}-${slugify(spec.id)}-${fmt.w}x${fmt.h}-${fmt.mount}`,
+          slug: `din-ef-${slugify(addressCode)}-${slugify(spec.id)}-${fmt.w}x${fmt.h}-${fmt.mount}`,
           templateId: `cat-din-r-${idx}-${fmt.w}-${fmt.mount}`,
           moduleId: DIN_SIGNS_MODULE_ID,
-          moduleVersion: "1.0.0",
-          title: `DIN ${isFire ? "Brandschutzschild" : "Rettungsschild"} „${cleanName}“ (${spec.code} · ${fmt.tag})`,
-          summary: `Kontrastreiches ${isFire ? "rot-weißes Brandschutzzeichen" : "grün-weißes Rettungszeichen"} (${spec.code}) im ${fmt.tag} — supportfrei & mehrfarbig.`,
+          moduleVersion: LIBRARY_MODULE_VERSION,
+          title: `${isFire ? "Brandschutzschild" : "Rettungsschild"} „${cleanName}“ (${titleCode}${fmt.tag})`,
+          summary: `Kontrastreiches ${isFire ? "rot-weißes Brandschutzzeichen" : "grün-weißes Rettungszeichen"} (${origin}) im ${fmt.tag} — supportfrei & mehrfarbig.`,
           useCase: spec.useCase,
           category: cat,
-          subcategory: "DIN Rettungs- & Brandschutzschilder",
+          subcategory: "Rettungs- & Brandschutzschilder",
           approximateDimensionsMm: `${fmt.w} × ${fmt.h} × 3,4 mm`,
           license: "CC0 1.0 (Frei nutzbar)",
           parameters: p as unknown as Record<string, unknown>,
@@ -1970,10 +2051,10 @@ function buildDinSignsCatalog(): VirtualCatalogEntry[] {
         p.mountingKind = pi % 2 === 0 ? "corner_holes" : "none";
         p.materials = { plateHex: pal.plate, borderHex: pal.border, symbolHex: pal.sym };
         entries.push({
-          slug: `hinweis-${slugify(spec.code)}-${slugify(spec.id)}-${slugify(pal.name)}`,
+          slug: `hinweis-${slugify(addressCode)}-${slugify(spec.id)}-${slugify(pal.name)}`,
           templateId: `cat-din-i-${idx}-${pi}`,
           moduleId: DIN_SIGNS_MODULE_ID,
-          moduleVersion: "1.0.0",
+          moduleVersion: LIBRARY_MODULE_VERSION,
           title: `Hinweisschild „${cleanName}“ (${pal.name})`,
           summary: `Rechteckiges 3D-Hinweisschild mit Piktogramm, Rahmen und zweizeiligem Text (${pal.name}) — direkt im Text anpassbar.`,
           useCase: spec.useCase,
@@ -2017,7 +2098,7 @@ function buildDinSignsCatalog(): VirtualCatalogEntry[] {
         slug: `hinweis-extra-${slugify(n.title)}-${slugify(pal.name)}`,
         templateId: `cat-din-ie-${ei}-${pi}`,
         moduleId: DIN_SIGNS_MODULE_ID,
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `Hinweisschild „${n.title}“ (${pal.name})`,
         summary: `Rechteckiges 3D-Hinweisschild mit Piktogramm, Rahmen und zweizeiligem Text (${pal.name}).`,
         useCase: n.use,
@@ -2086,7 +2167,7 @@ function buildOrganizerCatalog(): VirtualCatalogEntry[] {
           slug: `gf-box-${ux}x${uy}-${hu}u-f${(dx + 1) * (dy + 1)}-${slugify(lbl)}-${gfIdx}-${li}`,
           templateId: `cat-org-gfb-${gfIdx}-${li}`,
           moduleId: ORGANIZER_MODULE_ID,
-          moduleVersion: "1.0.0",
+          moduleVersion: LIBRARY_MODULE_VERSION,
           title: `Gridfinity-Box ${ux}×${uy}×${hu}U „${lbl}“ (${(dx + 1) * (dy + 1)} ${(dx + 1) * (dy + 1) === 1 ? "Fach" : "Fächer"} · ${pal.name})`,
           summary: `Passgenaue 42-mm-Gridfinity-Sortierbox (${hu}U hoch) mit Stapellippe${p.magnetHoles ? ", 6×2-mm-Magnetlöchern" : ""} und mehrfarbigem Front-Label „${lbl}“.`,
           useCase: "Werkstatt-Schublade, Sortimentskasten & 3D-Druck-Zubehör",
@@ -2121,7 +2202,7 @@ function buildOrganizerCatalog(): VirtualCatalogEntry[] {
           slug: `gf-platte-${ux}x${uy}-${mag ? "magnet" : "leicht"}-${slugify(pal.name)}`,
           templateId: `cat-org-gfp-${pi}-${mag ? 1 : 0}-${ci}`,
           moduleId: ORGANIZER_MODULE_ID,
-          moduleVersion: "1.0.0",
+          moduleVersion: LIBRARY_MODULE_VERSION,
           title: `Gridfinity-Grundplatte ${ux}×${uy} (${mag ? "Magnet-Sockel" : "Leichtbau"} · ${pal.name})`,
           summary: `42-mm-Rasterplatte (${ux * 42} × ${uy * 42} mm) mit gefasten Zellensitzen${mag ? " und 6×2-mm-Magnetfassungen" : " in materialsparender Flachbauweise"}.`,
           useCase: "IKEA Alex Schublade, Werkbank & Schreibtisch",
@@ -2165,12 +2246,12 @@ function buildOrganizerCatalog(): VirtualCatalogEntry[] {
         slug: `skadis-haken-${slugify(sp.title)}-${sp.val}-${slugify(pal.name)}`,
         templateId: `cat-org-skh-${si}-${ci}`,
         moduleId: ORGANIZER_MODULE_ID,
-        moduleVersion: "1.0.0",
-        title: `Skådis ${sp.title} (${sp.val} ${sp.unit} · ${pal.name})`,
-        summary: `Passgenauer 5×15-mm-Lochwand-Halter für IKEA Skådis — liegend druckbar für maximale Schichtfestigkeit ohne Stützstrukturen.`,
+        moduleVersion: LIBRARY_MODULE_VERSION,
+        title: `${sp.title} für IKEA Skådis (${sp.val} ${sp.unit} · ${pal.name})`,
+        summary: `Lochwand-Halter, passend für IKEA Skådis (5×15-mm-Schlitze) — liegend druckbar für maximale Schichtfestigkeit ohne Stützstrukturen.`,
         useCase: "IKEA Skådis Lochwand, Werkzeuge, Kabel & Schreibtisch",
         category: cat,
-        subcategory: "Skådis Haken & Halter",
+        subcategory: "Haken für IKEA Skådis",
         approximateDimensionsMm: `${sp.val + 14} × 42 × ${sp.style === "dual_slot_heavy" ? 45 : sp.style === "double_fork" ? 21 : 12} mm`,
         license: "CC-BY-4.0",
         parameters: p as unknown as Record<string, unknown>,
@@ -2213,12 +2294,12 @@ function buildOrganizerCatalog(): VirtualCatalogEntry[] {
         slug: `skadis-ablage-${slugify(sh.lbl)}-${sh.w}x${sh.d}-${slugify(pal.name)}`,
         templateId: `cat-org-sks-${si}-${ci}`,
         moduleId: ORGANIZER_MODULE_ID,
-        moduleVersion: "1.0.0",
-        title: `Skådis Ablagebox „${sh.lbl}“ (${sh.w}×${sh.d} mm · ${pal.name})`,
-        summary: `Einhängbare Lochwand-Box mit 40-mm-Doppelhaken, Kippschutz und erhabener Front-Beschriftung „${sh.lbl}“.`,
+        moduleVersion: LIBRARY_MODULE_VERSION,
+        title: `Ablagebox „${sh.lbl}“ für IKEA Skådis (${sh.w}×${sh.d} mm · ${pal.name})`,
+        summary: `Einhängbare Lochwand-Box mit 40-mm-Doppelhaken und erhabener Front-Beschriftung „${sh.lbl}“. Die Haken brauchen Stützen vom Druckbett.`,
         useCase: "IKEA Skådis Wandregal, Büro & Maker-Arbeitsplatz",
         category: cat,
-        subcategory: "Skådis Ablagen",
+        subcategory: "Ablagen für IKEA Skådis",
         approximateDimensionsMm: `${sh.w} × ${sh.d + 8} × ${sh.h} mm`,
         license: "CC-BY-4.0",
         parameters: p as unknown as Record<string, unknown>,
@@ -2257,7 +2338,7 @@ function buildOrganizerCatalog(): VirtualCatalogEntry[] {
           slug: `kabel-clip-${slots}fach-${String(cd.d).replace(".", "p")}mm-${cm.m}`,
           templateId: `cat-org-cc-${di}-${slots}-${cm.m}`,
           moduleId: ORGANIZER_MODULE_ID,
-          moduleVersion: "1.0.0",
+          moduleVersion: LIBRARY_MODULE_VERSION,
           title: `Kabel-Clip ${slots}-fach · ${cd.label} (${cm.label})`,
           summary: `Snap-In-Kabelkamm für ${slots} Kabel (${cd.label}) mit ${cm.label} — hält USB-C, HDMI & Stromkabel rutschfest geordnet.`,
           useCase: "Schreibtisch, TV-Board, Werkbank & PC-Setup",
@@ -2292,7 +2373,7 @@ function buildOrganizerCatalog(): VirtualCatalogEntry[] {
         slug: `kabel-tag-${slugify(tn)}-${slugify(pal.name)}`,
         templateId: `cat-org-ct-${ti}-${ci}`,
         moduleId: ORGANIZER_MODULE_ID,
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `Kabel-Markierer „${tn}“ (${pal.name})`,
         summary: `Zweifarbige Kabel-Beschriftungsfahne mit zwei Kabelbinder-Schlitzen für klare Übersicht an Steckdosenleiste & Rack.`,
         useCase: "Steckdosenleiste, TV-Schrank, PC & Netzwerkschrank",
@@ -2334,7 +2415,7 @@ function buildOrganizerCatalog(): VirtualCatalogEntry[] {
         slug: `kisten-clip-${slugify(dl)}-${String(ws.mm).replace(".", "p")}mm`,
         templateId: `cat-org-dc-${di}-${wi}`,
         moduleId: ORGANIZER_MODULE_ID,
-        moduleVersion: "1.0.0",
+        moduleVersion: LIBRARY_MODULE_VERSION,
         title: `Kisten- & Schubladen-Clip „${dl}“ (${ws.desc})`,
         summary: `Aufsteckbarer U-Profil-Labelclip mit Klemmwulst für ${ws.desc} — ohne Kleben abnehmbar und sofort im Text anpassbar.`,
         useCase: "Eurobox, IKEA Samla, Kellerregal & Werkstatt-Schublade",
@@ -2369,5 +2450,9 @@ export function getParametricCatalogLibrary(): VirtualCatalogEntry[] {
     ...buildBrickCatalog(),
     ...buildSportsClubsCatalog(),
   ];
+  for (const entry of cachedLibrary) {
+    ensureLegibleColors(entry);
+    applyMeasuredSize(entry);
+  }
   return cachedLibrary;
 }

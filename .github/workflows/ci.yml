@@ -31,3 +31,26 @@ jobs:
       - run: npm run check:boundaries
       - run: npm run build
       - run: npm test
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t forge .
+      # Same memory as the hosted instance; the server has to answer and to stop cleanly on SIGTERM
+      - run: |
+          docker run -d --name forge --memory 512m -p 3081:3081 -e PUBLIC_APP_URL=http://localhost:3081 forge
+          for i in $(seq 1 60); do curl -sf http://localhost:3081/api/v1/health && break; sleep 1; done
+          curl -sf http://localhost:3081/api/v1/health
+          curl -sf http://localhost:3081/ | grep -q '/assets/'
+          curl -sf http://localhost:3081/api/v1/public/collections/hinge-box-klassisch/customizer | jq -e '.customizer.parameters' > /dev/null
+          # Rendering builds real geometry, so this also shows whether the memory is enough
+          curl -sf http://localhost:3081/api/v1/public/home | jq -r '.categories[].sampleThumbnailUrl' | while read -r url; do
+            curl -sf -o /dev/null -w "%{http_code} %{size_download} bytes $url\n" "http://localhost:3081$url" || exit 1
+          done
+          docker stats --no-stream forge
+          docker stop -t 15 forge
+          test "$(docker inspect -f '{{.State.ExitCode}}' forge)" = "0"
+      - if: failure()
+        run: docker logs forge

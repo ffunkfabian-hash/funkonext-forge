@@ -1,6 +1,10 @@
 import React from "react";
-import { Badge, Button, Card, ParameterField, Viewport3D } from "@funkonext/ui";
+import { Badge, Button, Card, ExportBlockNotice, NumberField, ParameterField, startsWithPinnedViewport, Viewport3D } from "@funkonext/ui";
+import { issueUserText, modelNotice } from "@funkonext/contracts";
 import { apiRequest } from "./api.js";
+import { issuesAfterPause } from "./full-check.js";
+import { clearGuestDraft, loadGuestDraft, saveGuestDraft } from "./guest-draft.js";
+import { GuestLabelPanel, GuestSparePartPanel } from "./GuestParameterPanels.js";
 import { DownloadIcon } from "./Icons.js";
 import { SwapTagsParameterPanel } from "./SwapTagsStudioView.js";
 import { GadgetsParameterPanel } from "./GadgetsStudioView.js";
@@ -15,7 +19,7 @@ import {
 /**
  * Lazy-loaded free Guest & Member Public Collection Customizer (/collections/:slug).
  * Allows editing parameters + downloading STL/3MF directly without an account.
- * Changes are stateless & temporary unless saved to a member account.
+ * Changes stay in this browser (see guest-draft.ts) until they are reset or saved as a project.
  */
 export function PublicCustomizerView({
   slug,
@@ -25,7 +29,8 @@ export function PublicCustomizerView({
 }: {
   slug: string;
   isMember: boolean;
-  onSaveToAccount: () => void;
+  /** Speichert die aktuellen Werte als Projekt; Gäste führt der Aufruf zuerst zur Anmeldung. */
+  onSaveToAccount: (parameters: Record<string, any> | null) => Promise<void>;
   onClose: () => void;
 }) {
   const [meta, setMeta] = React.useState<{ title: string; moduleId: string; moduleVersion: string } | null>(null);
@@ -40,30 +45,64 @@ export function PublicCustomizerView({
   } | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [exporting, setExporting] = React.useState<"stl" | "3mf" | null>(null);
-  const [viewportPinned, setViewportPinned] = React.useState(false);
+  const [viewportPinned, setViewportPinned] = React.useState(startsWithPinnedViewport);
+  const [restored, setRestored] = React.useState(false);
+  const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState("");
 
   React.useEffect(() => {
+    let cancelled = false;
     setError("");
+    setMeta(null);
+    setParams(null);
+    setPreview(null);
+    setRestored(false);
     apiRequest(`/public/collections/${encodeURIComponent(slug)}/customizer`)
       .then((res) => {
+        if (cancelled) return;
         const c = res.customizer;
         setMeta({ title: c.title, moduleId: c.moduleId, moduleVersion: c.moduleVersion });
-        setParams(structuredClone(c.parameters));
+        const draft = loadGuestDraft(slug, { moduleId: c.moduleId, moduleVersion: c.moduleVersion });
+        setRestored(Boolean(draft));
+        setParams(structuredClone(draft?.parameters ?? c.parameters));
         setDefaultParams(structuredClone(c.parameters));
       })
-      .catch((err: any) => setError(err.message));
+      .catch((err: any) => {
+        if (!cancelled) setError(err.message);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [slug]);
 
-  const runPreview = React.useCallback(
-    async (nextParams: Record<string, any>) => {
+  const changed = React.useMemo(
+    () => Boolean(params && defaultParams && JSON.stringify(params) !== JSON.stringify(defaultParams)),
+    [params, defaultParams]
+  );
+
+  // Jede Änderung sofort sichern: Zurückgehen, Neuladen und Anmelden verlieren dann nichts.
+  React.useEffect(() => {
+    if (!meta || !params || !defaultParams) return;
+    if (changed) saveGuestDraft(slug, { moduleId: meta.moduleId, moduleVersion: meta.moduleVersion, parameters: params });
+    else clearGuestDraft(slug);
+  }, [changed, params, defaultParams, meta, slug]);
+
+  // Vorschau: entprellt, und eine späte Antwort darf eine neuere nie überschreiben (AbortController je Anfrage).
+  React.useEffect(() => {
+    if (!params) return;
+    const ctrl = new AbortController();
+    const timer = setTimeout(async () => {
       setBusy(true);
       setError("");
       try {
-        const res = await apiRequest(`/public/collections/${encodeURIComponent(slug)}/preview`, {
-          method: "POST",
-          body: JSON.stringify({ parameters: nextParams }),
-        });
+        const request = (fullCheck: boolean) =>
+          apiRequest(`/public/collections/${encodeURIComponent(slug)}/preview`, {
+            method: "POST",
+            body: JSON.stringify({ parameters: params, ...(fullCheck ? { fullCheck } : {}) }),
+            signal: ctrl.signal,
+          });
+        const res = await request(false);
+        if (ctrl.signal.aborted) return;
         setPreview({
           parts: res.parts || [],
           svgTopView: res.svgTopView,
@@ -71,22 +110,21 @@ export function PublicCustomizerView({
           status: res.status || "succeeded",
           metadata: res.metadata,
         });
+        setBusy(false);
+        const issues = await issuesAfterPause(res.parts || [], ctrl.signal, () => request(true));
+        if (issues) setPreview((shown) => shown && { ...shown, issues });
       } catch (err: any) {
+        if (ctrl.signal.aborted || err?.name === "AbortError") return;
         setError(err.message);
       } finally {
-        setBusy(false);
+        if (!ctrl.signal.aborted) setBusy(false);
       }
-    },
-    [slug]
-  );
-
-  React.useEffect(() => {
-    if (!params) return;
-    const t = setTimeout(() => {
-      runPreview(params);
     }, 180);
-    return () => clearTimeout(t);
-  }, [params, runPreview]);
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [params, slug]);
 
   const downloadFormat = async (format: "stl" | "3mf") => {
     if (!params) return;
@@ -116,103 +154,95 @@ export function PublicCustomizerView({
     }
   };
 
+  const resetToTemplate = () => {
+    if (defaultParams) setParams(structuredClone(defaultParams));
+    setRestored(false);
+  };
+
+  const save = async () => {
+    setSaving(true);
+    setError("");
+    try {
+      await onSaveToAccount(changed ? params : null);
+    } catch (err: any) {
+      setError(`Speichern hat nicht geklappt: ${err.message} Deine Anpassung bleibt hier erhalten.`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   if (error && !params) {
     return (
       <Card>
         <p role="alert">{error}</p>
-        <Button size="sm" onClick={onClose}>Schließen</Button>
+        <Button size="sm" onClick={onClose}>← Zurück</Button>
       </Card>
     );
   }
   if (!meta || !params) {
-    return <Card>Kostenloser Live-Editor wird geladen …</Card>;
+    return <Card>Editor wird geladen …</Card>;
   }
 
   const updateField = (key: string, val: unknown) => {
     setParams((prev) => (prev ? { ...prev, [key]: val } : prev));
   };
 
-  const updateNested = (path: string[], val: unknown) => {
-    setParams((prev) => {
-      if (!prev) return prev;
-      const clone = structuredClone(prev);
-      let cur: any = clone;
-      for (let i = 0; i < path.length - 1; i++) {
-        cur = cur[path[i]!];
-        if (!cur) return prev;
-      }
-      cur[path[path.length - 1]!] = val;
-      return clone;
-    });
-  };
-
-  const parseNum = (raw: string, fallback: number) => {
-    const n = Number(raw.replace(",", "."));
-    return Number.isFinite(n) ? n : fallback;
-  };
-
-  const blockers = (preview?.issues || []).filter((i) => i.severity === "error" || i.severity === "blocker");
+  const isBlocking = (i: any) => i.severity === "error" || i.severity === "blocker";
+  const blockers = (preview?.issues || []).filter(isBlocking);
+  const hints = [...new Set((preview?.issues || []).filter((i) => !isBlocking(i)).map((i) => issueUserText(i)))];
+  const qualityCard = <QualityGateBanner geometry={preview as any} filePrefix={slug} />;
 
   return (
     <div style={{ display: "grid", gap: 14 }}>
       <div className="fnx-editor-bar">
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-          <Button size="sm" onClick={onClose}>← Übersicht</Button>
-          <strong className="fnx-editor-bar-title">{meta.title}</strong>
-          <span className="fnx-editor-bar-badge">
-            <Badge tone="ok">{isMember ? "Live-Anpassung" : "Kostenloser Gast-Editor"}</Badge>
-          </span>
+          <Button size="sm" onClick={onClose} title="Zurück zur Vorlage. Deine Änderungen bleiben erhalten.">← Zurück</Button>
+          <h1 className="fnx-editor-bar-title">{meta.title}</h1>
           {busy && <Badge tone="warn">Berechne …</Badge>}
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-          <Button size="sm" disabled={Boolean(exporting) || blockers.length > 0} onClick={() => downloadFormat("stl")}>
+          <Button
+            size="sm"
+            disabled={Boolean(exporting) || blockers.length > 0}
+            aria-describedby={blockers.length > 0 ? "guest-block" : undefined}
+            onClick={() => downloadFormat("stl")}
+          >
             <DownloadIcon size={14} />
             <span>{exporting === "stl" ? "STL …" : "STL"}</span>
           </Button>
-          <Button size="sm" variant="primary" disabled={Boolean(exporting) || blockers.length > 0} onClick={() => downloadFormat("3mf")}>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={Boolean(exporting) || blockers.length > 0}
+            aria-describedby={blockers.length > 0 ? "guest-block" : undefined}
+            onClick={() => downloadFormat("3mf")}
+          >
             <DownloadIcon size={14} />
             <span>{exporting === "3mf" ? "3MF …" : "3MF"}</span>
           </Button>
-          <Button size="sm" onClick={onSaveToAccount}>
-            {isMember ? "Speichern" : "Konto / Speichern"}
+          <Button size="sm" disabled={saving} onClick={save}>
+            {saving ? "Speichert …" : "Als Projekt speichern"}
           </Button>
         </div>
       </div>
 
-      {!isMember && (
-        <div
-          style={{
-            padding: "8px 12px",
-            borderRadius: 10,
-            background: "var(--fnx-accent-soft)",
-            border: "1px solid rgba(249, 115, 22, 0.35)",
-            fontSize: 12.5,
-            display: "flex",
-            flexWrap: "wrap",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: 8,
-          }}
-        >
-          <span>
-            <span className="fnx-guest-banner-long">
-              <strong>Gast-Modus (100 % kostenlos):</strong> Du kannst diese Kollektionsvorlage frei anpassen und direkt als STL/3MF herunterladen. Ohne Konto gehen Änderungen beim Schließen verloren; Share-Codes &amp; eigene Projekte sind für registrierte Nutzer.
-            </span>
-            <span className="fnx-guest-banner-short">
-              <strong>Gast-Modus:</strong> Kostenlos anpassen &amp; STL/3MF laden ·{" "}
-              <button
-                type="button"
-                onClick={onSaveToAccount}
-                style={{ border: 0, background: "transparent", color: "var(--fnx-accent)", fontWeight: 700, padding: 0, cursor: "pointer", textDecoration: "underline", font: "inherit" }}
-              >
-                Konto zum Speichern
-              </button>
-            </span>
-          </span>
-          <span className="fnx-guest-banner-long">
-            <Button size="sm" variant="primary" onClick={onSaveToAccount}>Kostenlos registrieren</Button>
-          </span>
+      <ExportBlockNotice id="guest-block" issues={blockers} />
+
+      {restored && changed && (
+        <div className="fnx-restore-notice" role="status">
+          <span>Deine letzte Anpassung ist wieder da.</span>
+          <Button size="sm" onClick={resetToTemplate}>Vorlage neu beginnen</Button>
         </div>
+      )}
+
+      {!isMember && (
+        <p className="fnx-guest-hint">
+          Kostenlos und ohne Konto. Deine Änderungen bleiben 7 Tage in diesem Browser gespeichert. Mit einem Konto findest du sie dauerhaft unter „Mein Studio“.
+        </p>
+      )}
+
+      {modelNotice(meta.moduleId, meta.title) && (
+        <p className="fnx-guest-hint">{modelNotice(meta.moduleId, meta.title)}</p>
       )}
 
       {error && <Card role="alert">{error}</Card>}
@@ -221,33 +251,31 @@ export function PublicCustomizerView({
         <aside>
           <Card>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-              <h2 style={{ margin: 0, fontSize: 17 }}>Parameter anpassen</h2>
-              {defaultParams && (
-                <Button size="sm" onClick={() => setParams(structuredClone(defaultParams))}>Zurücksetzen</Button>
-              )}
+              <h2 style={{ margin: 0, fontSize: 17 }}>Anpassen</h2>
+              <Button size="sm" disabled={!changed} onClick={resetToTemplate}>Zurücksetzen</Button>
             </div>
 
             <div style={{ display: "grid", gap: 12 }}>
               {/* Module 1: Reference Coupon / Keychain Tag */}
               {meta.moduleId === "core-reference-coupon" && (
                 <>
-                  <ParameterField id="g-text" label="Prägetext">
+                  <ParameterField id="g-text" label="Text">
                     <input id="g-text" className="fnx-input" maxLength={24} value={params.labelText || ""} onChange={(e) => updateField("labelText", e.target.value)} />
                   </ParameterField>
                   <div className="fnx-grid fnx-grid-2">
-                    <ParameterField id="g-len" label="Länge (mm)">
-                      <input id="g-len" type="number" step="1" min="25" max="140" className="fnx-input fnx-tabular" value={params.lengthMm ?? 50} onChange={(e) => updateField("lengthMm", parseNum(e.target.value, 50))} />
+                    <ParameterField id="g-len" label="Länge">
+                      <NumberField id="g-len" min={25} max={140} step={1} unit="mm" value={params.lengthMm ?? 50} onValue={(v) => updateField("lengthMm", v)} />
                     </ParameterField>
-                    <ParameterField id="g-wid" label="Breite (mm)">
-                      <input id="g-wid" type="number" step="1" min="16" max="80" className="fnx-input fnx-tabular" value={params.widthMm ?? 26} onChange={(e) => updateField("widthMm", parseNum(e.target.value, 26))} />
+                    <ParameterField id="g-wid" label="Breite">
+                      <NumberField id="g-wid" min={16} max={80} step={1} unit="mm" value={params.widthMm ?? 26} onValue={(v) => updateField("widthMm", v)} />
                     </ParameterField>
                   </div>
                   <div className="fnx-grid fnx-grid-2">
-                    <ParameterField id="g-h" label="Dicke (mm)">
-                      <input id="g-h" type="number" step="0.2" min="2" max="16" className="fnx-input fnx-tabular" value={params.heightMm ?? 5} onChange={(e) => updateField("heightMm", parseNum(e.target.value, 5))} />
+                    <ParameterField id="g-h" label="Dicke">
+                      <NumberField id="g-h" min={2} max={16} step={0.2} unit="mm" value={params.heightMm ?? 5} onValue={(v) => updateField("heightMm", v)} />
                     </ParameterField>
-                    <ParameterField id="g-hole" label="Bohrung Ø (mm)">
-                      <input id="g-hole" type="number" step="0.5" min="0" max="16" className="fnx-input fnx-tabular" value={params.holeDiameterMm ?? 6} onChange={(e) => updateField("holeDiameterMm", parseNum(e.target.value, 6))} />
+                    <ParameterField id="g-hole" label="Bohrung Ø">
+                      <NumberField id="g-hole" min={0} max={16} step={0.5} unit="mm" value={params.holeDiameterMm ?? 6} onValue={(v) => updateField("holeDiameterMm", v)} />
                     </ParameterField>
                   </div>
                   <div className="fnx-grid fnx-grid-2">
@@ -263,70 +291,12 @@ export function PublicCustomizerView({
 
               {/* Module 2: Labels & Signs */}
               {meta.moduleId === "labels" && (
-                <>
-                  {Array.isArray(params.textBlocks) && params.textBlocks[0] && (
-                    <ParameterField id="gl-text" label="Beschriftungstext">
-                      <input
-                        id="gl-text"
-                        className="fnx-input"
-                        maxLength={40}
-                        value={params.textBlocks[0].text || ""}
-                        onChange={(e) => updateNested(["textBlocks", "0", "text"], e.target.value)}
-                      />
-                    </ParameterField>
-                  )}
-                  <div className="fnx-grid fnx-grid-2">
-                    <ParameterField id="gl-w" label="Breite (mm)">
-                      <input id="gl-w" type="number" step="1" min="20" max="260" className="fnx-input fnx-tabular" value={params.plate?.widthMm ?? 80} onChange={(e) => updateNested(["plate", "widthMm"], parseNum(e.target.value, 80))} />
-                    </ParameterField>
-                    <ParameterField id="gl-h" label="Höhe (mm)">
-                      <input id="gl-h" type="number" step="1" min="12" max="180" className="fnx-input fnx-tabular" value={params.plate?.heightMm ?? 28} onChange={(e) => updateNested(["plate", "heightMm"], parseNum(e.target.value, 28))} />
-                    </ParameterField>
-                  </div>
-                  <div className="fnx-grid fnx-grid-2">
-                    <ParameterField id="gl-t" label="Basisdicke (mm)">
-                      <input id="gl-t" type="number" step="0.2" min="1.2" max="12" className="fnx-input fnx-tabular" value={params.plate?.thicknessMm ?? 2.4} onChange={(e) => updateNested(["plate", "thicknessMm"], parseNum(e.target.value, 2.4))} />
-                    </ParameterField>
-                    <ParameterField id="gl-r" label="Eckenradius (mm)">
-                      <input id="gl-r" type="number" step="0.5" min="0" max="30" className="fnx-input fnx-tabular" value={params.plate?.cornerRadiusMm ?? 3} onChange={(e) => updateNested(["plate", "cornerRadiusMm"], parseNum(e.target.value, 3))} />
-                    </ParameterField>
-                  </div>
-                  <div className="fnx-grid fnx-grid-2">
-                    <ParameterField id="gl-c1" label="Schildfarbe">
-                      <input id="gl-c1" type="color" className="fnx-input" style={{ padding: 4 }} value={params.materials?.baseHex || "#243447"} onChange={(e) => updateNested(["materials", "baseHex"], e.target.value)} />
-                    </ParameterField>
-                    <ParameterField id="gl-c2" label="Schriftfarbe">
-                      <input id="gl-c2" type="color" className="fnx-input" style={{ padding: 4 }} value={params.materials?.markingHex || "#F8FAFC"} onChange={(e) => updateNested(["materials", "markingHex"], e.target.value)} />
-                    </ParameterField>
-                  </div>
-                </>
+                <GuestLabelPanel params={params} base={defaultParams ?? params} onChange={setParams} />
               )}
 
               {/* Module 3: Spare Parts */}
               {meta.moduleId === "spare-parts" && (
-                <>
-                  {params.measurement?.outerDiameterMm !== undefined && (
-                    <ParameterField id="gs-od" label="Gemessener Außen-Ø (mm)">
-                      <input id="gs-od" type="number" step="0.1" min="4" max="120" className="fnx-input fnx-tabular" value={params.measurement.outerDiameterMm} onChange={(e) => updateNested(["measurement", "outerDiameterMm"], parseNum(e.target.value, 12))} />
-                    </ParameterField>
-                  )}
-                  {params.measurement?.openingDiameterMm !== undefined && (
-                    <ParameterField id="gs-id" label="Gemessener Öffnungs-Ø (mm)">
-                      <input id="gs-id" type="number" step="0.1" min="4" max="120" className="fnx-input fnx-tabular" value={params.measurement.openingDiameterMm} onChange={(e) => updateNested(["measurement", "openingDiameterMm"], parseNum(e.target.value, 12))} />
-                    </ParameterField>
-                  )}
-                  <div className="fnx-grid fnx-grid-2">
-                    <ParameterField id="gs-clr" label="Passungsspiel (mm)">
-                      <input id="gs-clr" type="number" step="0.05" min="-0.5" max="2" className="fnx-input fnx-tabular" value={params.fit?.clearanceMm ?? 0.3} onChange={(e) => updateNested(["fit", "clearanceMm"], parseNum(e.target.value, 0.3))} />
-                    </ParameterField>
-                    <ParameterField id="gs-wall" label="Wandstärke (mm)">
-                      <input id="gs-wall" type="number" step="0.2" min="1.2" max="12" className="fnx-input fnx-tabular" value={params.design?.wallThicknessMm ?? 2.4} onChange={(e) => updateNested(["design", "wallThicknessMm"], parseNum(e.target.value, 2.4))} />
-                    </ParameterField>
-                  </div>
-                  <ParameterField id="gs-c1" label="Filamentfarbe">
-                    <input id="gs-c1" type="color" className="fnx-input" style={{ padding: 4 }} value={params.materials?.primaryHex || "#334155"} onChange={(e) => updateNested(["materials", "primaryHex"], e.target.value)} />
-                  </ParameterField>
-                </>
+                <GuestSparePartPanel params={params} base={defaultParams ?? params} onChange={setParams} />
               )}
 
               {/* Module 4: Swap Tags & Interlocking Systems (Pilzkopf, Dovetail, Snap-Pin, Magnet) */}
@@ -364,15 +334,11 @@ export function PublicCustomizerView({
                 <OrganizerParameterPanel params={params} onChange={(next) => setParams(next)} />
               )}
 
-              {/* Validation summary */}
-              {preview && preview.issues.length > 0 && (
-                <div style={{ display: "grid", gap: 6, marginTop: 6 }}>
-                  {preview.issues.map((iss, idx) => (
-                    <Badge key={idx} tone={iss.severity === "error" || iss.severity === "blocker" ? "error" : "warn"}>
-                      {iss.message}
-                    </Badge>
-                  ))}
-                </div>
+              {/* Hinweise; Gründe für eine Sperre stehen oben neben den Knöpfen. */}
+              {hints.length > 0 && (
+                <ul className="fnx-hint-list" aria-label="Hinweise zum Druck">
+                  {hints.map((text) => <li key={text}>{text}</li>)}
+                </ul>
               )}
             </div>
           </Card>
@@ -380,7 +346,7 @@ export function PublicCustomizerView({
 
         <section
           className={viewportPinned ? "is-pinned-mobile" : undefined}
-          style={{ display: "grid", gap: 12, alignContent: "start" }}
+          style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12, alignContent: "start", gridAutoRows: "max-content" }}
         >
           <Viewport3D
             parts={preview?.parts || []}
@@ -389,8 +355,9 @@ export function PublicCustomizerView({
             pinned={viewportPinned}
             onTogglePin={() => setViewportPinned((v) => !v)}
           />
-          {!viewportPinned && <QualityGateBanner geometry={preview as any} filePrefix={slug} />}
+          {!viewportPinned && qualityCard}
         </section>
+        {viewportPinned && <div>{qualityCard}</div>}
       </div>
     </div>
   );

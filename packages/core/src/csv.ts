@@ -11,6 +11,30 @@ export interface ParsedCsvResult {
   hasBom: boolean;
 }
 
+/** Upper limit for one batch, counted in finished files (rows times quantity). */
+export const MAX_BATCH_FILES = 500;
+const MAX_CSV_CHARS = 1_000_000;
+
+export function assertBatchSize(fileCount: number): void {
+  if (fileCount <= MAX_BATCH_FILES) return;
+  const err = new Error(
+    `CORE.BATCH_TOO_LARGE: Eine Serie darf höchstens ${MAX_BATCH_FILES} Dateien erzeugen (angefordert: ${fileCount}). Bitte teile sie auf.`
+  );
+  (err as Error & { statusCode?: number }).statusCode = 400;
+  throw err;
+}
+
+/** Parses a CSV for a batch and rejects oversized tables before any row is processed. */
+export function parseBatchCsv(rawText: string): ParsedCsvResult {
+  const text = String(rawText ?? "");
+  if (text.length > MAX_CSV_CHARS) {
+    throw new Error("CORE.BATCH_TOO_LARGE: Die CSV-Datei ist größer als 1 MB. Bitte teile sie auf.");
+  }
+  const parsed = parseCsvTable(text);
+  assertBatchSize(parsed.rows.length);
+  return parsed;
+}
+
 /**
  * RFC-4180 compliant CSV parser supporting UTF-8 BOM, auto delimiter detection (comma/semicolon/tab),
  * quoted fields, escaped quotes, embedded delimiters, and embedded newlines (Section 20, Abnahme #15).
