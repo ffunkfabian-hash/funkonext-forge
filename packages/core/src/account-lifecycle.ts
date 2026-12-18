@@ -86,6 +86,9 @@ export const RETENTION_DAYS = {
   closedTakedownReports: 3 * 365,
 } as const;
 
+/** An uploaded photo waits this long for the post or print report it was meant for. */
+const UNUSED_IMAGE_DAYS = 7;
+
 const LOCAL_MEDIA_RX = /^\/api\/v1\/media\/public\/([a-zA-Z0-9-]+)\.(?:webp|png|jpg)$/;
 
 function toExportRow(row: Row): Row {
@@ -190,6 +193,19 @@ export class AccountLifecycleService {
     });
     for (const { k } of downloads) this.store.delete(String(k));
     return { deleted };
+  }
+
+  /** Deletes uploaded images that were never published, for example because the member left the form. */
+  public async purgeUnusedImages(now = new Date()): Promise<{ removed: number }> {
+    const unused = this.all(
+      `DELETE FROM media_uploads WHERE created_at < ?
+          AND url NOT IN (SELECT avatar_url FROM users UNION SELECT cover_image_url FROM community_submissions
+                          UNION SELECT cover_image_url FROM community_posts UNION SELECT photo_url FROM community_makes)
+       RETURNING url`,
+      new Date(now.getTime() - UNUSED_IMAGE_DAYS * DAY_MS).toISOString()
+    );
+    for (const { url } of unused) await this.removeImage(String(url));
+    return { removed: unused.length };
   }
 
   /** Every file a record mentions, for tidying up the external storage. */

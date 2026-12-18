@@ -413,6 +413,44 @@ try {
   console.log("6c-2. ENTWURF NACH NEULADEN / TIPPEN BEIM SPEICHERN / VERWERFEN:", Boolean(draftBack), Boolean(typedWhileSaving), Boolean(discarded));
   if (!draftBack || !typedWhileSaving || !discarded) throw new Error("Ungespeicherte Änderungen gehen verloren");
 
+  // A download asked for while an earlier save is still running waits for it and saves the rest as a version of its own
+  await evalJs(`(() => {
+    const send = window.fetch;
+    window.fetch = async (url, init) => {
+      if (init?.method === "POST" && String(url).endsWith("/revisions")) await new Promise((r) => setTimeout(r, 1200));
+      return send(url, init);
+    };
+  })()`);
+  await evalJs(setWidth(86));
+  await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.startsWith("Exportieren") && !b.disabled)`, 8000);
+  await evalJs(`${clickButton("Speichern")}; setTimeout(() => ${setWidth(88)}, 50);`);
+  await evalJs(clickButton("Exportieren (STL / 3MF)"));
+  await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.trim() === "Jetzt exportieren")`, 3000);
+  await evalJs(clickButton("Jetzt exportieren"));
+  const exportedLatest = await waitFor(`${widthIs(88, "Version 4")} && document.body.innerText.includes("erfolgreich erzeugt")`, 15000);
+  console.log("6c-3. HERUNTERLADEN WÄHREND DES SPEICHERNS:", Boolean(exportedLatest));
+  if (!exportedLatest) throw new Error("Herunterladen während des Speicherns schlägt fehl");
+
+  // Values that no longer fit the saved version stay available until the member has decided about them
+  await evalJs(setWidth(89));
+  await waitFor(widthIs(89, "Änderungen"), 5000);
+  await evalJs(`(() => {
+    const key = Object.keys(localStorage).find(k => k.startsWith("fnx-draft:"));
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), revisionCounter: 1 }));
+  })()`);
+  const undecided = `document.body.innerText.includes("Gespeicherte Version behalten")`;
+  await cdp("Page.reload", {}, sessionId);
+  const asked = await waitFor(`${widthIs(88, "Version 4")} && ${undecided}`, 10000);
+  await evalJs(setWidth(90));
+  await evalJs(clickButton("Speichern"));
+  await waitFor(widthIs(90, "Version 5"), 8000);
+  await cdp("Page.reload", {}, sessionId);
+  const askedAgain = await waitFor(`${widthIs(90, "Version 5")} && ${undecided}`, 10000);
+  await evalJs(clickButton("Gespeicherte Version behalten"));
+  const forgotten = await waitFor(`!${undecided} && !Object.keys(localStorage).some(k => k.startsWith("fnx-draft:"))`, 3000);
+  console.log("6c-4. ÄLTERE ÄNDERUNGEN BLEIBEN BIS ZUR ENTSCHEIDUNG:", Boolean(asked), Boolean(askedAgain), Boolean(forgotten));
+  if (!asked || !askedAgain || !forgotten) throw new Error("Ältere ungespeicherte Änderungen werden nicht richtig behandelt");
+
   // Toggle 2D front view and verify SVG renders cleanly
   await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.trim() === "2D").click()`);
   const has2dSvg = await waitFor(`document.querySelector(".fnx-viewport-2d img")?.naturalWidth > 0`, 5000);

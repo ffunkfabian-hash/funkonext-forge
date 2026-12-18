@@ -76,9 +76,10 @@ function parseTransform(attr: string | undefined): Mat2D {
   return mat;
 }
 
-/** Length attribute; a unit such as "12px" is accepted, missing or unreadable counts as 0. */
-function length(value: string | undefined): number {
-  return Number.parseFloat(value ?? "") || 0;
+/** Length attribute; a unit such as "12px" is accepted, "50%" refers to `full`, missing or unreadable counts as 0. */
+function length(value: string | undefined, full: number): number {
+  const n = Number.parseFloat(value ?? "") || 0;
+  return value?.trim().endsWith("%") ? (n / 100) * full : n;
 }
 
 function parseAttributes(tagContent: string): Record<string, string> {
@@ -224,6 +225,8 @@ function parseSvgPathData(d: string, maxPoints: number, curveSteps = 8): { polys
       broken = true;
       break;
     }
+    // After Z without a new M the next outline starts where the last one did
+    if (cmd !== "M" && current.length === 0) push(cx, cy);
     // Further coordinates without a letter repeat the command
     do {
       const ox = rel ? cx : 0, oy = rel ? cy : 0;
@@ -314,17 +317,17 @@ function isSvgTooComplex(polys: ReadonlyArray<ReadonlyArray<[number, number]>>):
   return false;
 }
 
-/** Removes <!-- comments -->, so drawings that were commented out are not built. */
-function withoutComments(svg: string): string {
+/** Removes comments, so drawings and rules that were commented out do not count. */
+function withoutComments(text: string, open: string, close: string): string {
   let out = "";
   let from = 0;
   for (;;) {
-    const start = svg.indexOf("<!--", from);
-    if (start < 0) return out + svg.slice(from);
-    out += svg.slice(from, start);
-    const end = svg.indexOf("-->", start + 4);
+    const start = text.indexOf(open, from);
+    if (start < 0) return out + text.slice(from);
+    out += text.slice(from, start);
+    const end = text.indexOf(close, start + open.length);
     if (end < 0) return out;
-    from = end + 3;
+    from = end + close.length;
   }
 }
 
@@ -342,28 +345,67 @@ function readDeclarations(css: string, into: PaintStyle): void {
   }
 }
 
+/** What the rules say for one selector. `order` tells which of two classes was written later and therefore wins. */
+type RuleStyle = Map<keyof PaintStyle, { value: string; order: number }>;
+
 /** Rules of <style> elements for plain `.class`, `#id` and element selectors, as drawing programs export them. */
-function readStyleSheets(svg: string): Map<string, PaintStyle> {
-  const rules = new Map<string, PaintStyle>();
+function readStyleSheets(svg: string): Map<string, RuleStyle> {
+  const rules = new Map<string, RuleStyle>();
+  let order = 0;
   let from = 0;
   for (;;) {
     const open = svg.indexOf("<style", from);
     const start = open < 0 ? -1 : svg.indexOf(">", open);
     const end = start < 0 ? -1 : svg.indexOf("</style", start);
     if (end < 0) return rules;
-    for (const rule of svg.slice(start + 1, end).split("}")) {
-      const brace = rule.lastIndexOf("{");
-      if (brace < 0) continue;
-      const style: PaintStyle = {};
-      readDeclarations(rule.slice(brace + 1), style);
-      if (Object.keys(style).length === 0) continue;
-      for (const selector of rule.slice(rule.lastIndexOf("{", brace - 1) + 1, brace).split(",")) {
-        const key = selector.trim();
-        if (/^[.#]?[\w-]+$/.test(key)) rules.set(key, { ...rules.get(key), ...style });
-      }
-    }
     from = end;
+    const css = withoutComments(svg.slice(start + 1, end).replace("<![CDATA[", "").replace("]]>", ""), "/*", "*/");
+    let depth = 0;
+    let skipFrom = 0; // depth of a block such as @media print or @font-face that does not apply here; 0 outside of one
+    let prelude = "";
+    for (const [part, text = "", brace] of css.matchAll(/([^{}]*)([{}]|$)/g)) {
+      if (part === "") break;
+      if (brace === "{") {
+        depth++;
+        prelude = text.slice(text.lastIndexOf(";") + 1).trim();
+        if (!skipFrom && prelude.startsWith("@") && !/^@media\s+(?:only\s+)?(?:all|screen)$/i.test(prelude)) skipFrom = depth;
+        continue;
+      }
+      if (!skipFrom && depth > 0) {
+        const style: PaintStyle = {};
+        readDeclarations(text, style);
+        for (const selector of prelude.split(",")) {
+          const key = selector.trim();
+          if (!/^[.#]?[\w-]+$/.test(key)) continue;
+          const known: RuleStyle = rules.get(key) ?? new Map();
+          for (const [property, value] of Object.entries(style)) known.set(property as keyof PaintStyle, { value, order: order++ });
+          rules.set(key, known);
+        }
+      }
+      if (skipFrom === depth) skipFrom = 0;
+      depth = Math.max(0, depth - 1);
+      prelude = "";
+    }
   }
+}
+
+/** Colours and visibility of one element. Later sources win: attributes, element, class and id rules, its own `style`. */
+function styleOf(tag: string, attrs: Record<string, string>, rules: Map<string, RuleStyle>): PaintStyle {
+  const style: PaintStyle = {};
+  for (const property of PAINT_PROPERTIES) if (attrs[property]) style[property] = attrs[property]!.trim().toLowerCase();
+  if (rules.size > 0) {
+    for (const keys of [[tag], (attrs.class ?? "").split(/\s+/).map((c) => `.${c}`), [`#${attrs.id ?? ""}`]]) {
+      const found: RuleStyle = new Map();
+      for (const key of keys) {
+        for (const [property, rule] of rules.get(key) ?? []) {
+          if (rule.order >= (found.get(property)?.order ?? 0)) found.set(property, rule);
+        }
+      }
+      for (const [property, { value }] of found) style[property] = value;
+    }
+  }
+  if (attrs.style) readDeclarations(attrs.style, style);
+  return style;
 }
 
 /** Elements with children; the second group is never drawn where it stands, only where something refers to it. */
@@ -487,7 +529,9 @@ export function parseSafeSvgGeometry(rawSvg: string, fieldPath = "/parameters/lo
   }
 
   let fillRule: "evenodd" | "nonzero" = svgAttrs["fill-rule"] === "nonzero" ? "nonzero" : "evenodd";
-  const svg = withoutComments(rawSvg);
+  const svg = withoutComments(rawSvg, "<!--", "-->");
+  const sheetW = viewBox?.width ?? length(svgAttrs.width, 0), sheetH = viewBox?.height ?? length(svgAttrs.height, 0);
+  const sheetR = Math.hypot(sheetW, sheetH) / Math.SQRT2; // what a radius in percent refers to
   const styleRules = readStyleSheets(svg);
   const stack: SvgContext[] = [{ tag: "", mat: IDENTITY_2D, drawn: true, fill: "black", stroke: "none", visibility: "visible" }];
   const rawPolys: Array<Array<[number, number]>> = [];
@@ -512,12 +556,7 @@ export function parseSafeSvgGeometry(rawSvg: string, fieldPath = "/parameters/lo
     }
 
     const attrs = parseAttributes(attrStr);
-    const style: PaintStyle = {};
-    for (const property of PAINT_PROPERTIES) if (attrs[property]) style[property] = attrs[property]!.trim().toLowerCase();
-    if (styleRules.size > 0) {
-      for (const key of [tag, ...(attrs.class ?? "").split(/\s+/).map((c) => `.${c}`), `#${attrs.id ?? ""}`]) Object.assign(style, styleRules.get(key));
-    }
-    if (attrs.style) readDeclarations(attrs.style, style);
+    const style = styleOf(tag, attrs, styleRules);
     const inherited = (value: string | undefined, from: string) => (!value || value === "inherit" ? from : value);
     const context: SvgContext = {
       tag,
@@ -560,10 +599,13 @@ export function parseSafeSvgGeometry(rawSvg: string, fieldPath = "/parameters/lo
       }
       imported.push(`path (${shapePolys.length} Kontur(en))`);
     } else if (tag === "rect") {
-      const x = length(attrs.x), y = length(attrs.y), w = length(attrs.width), h = length(attrs.height);
-      if (w > 0 && h > 0) {
-        const rx = Math.min(w / 2, length(attrs.rx ?? attrs.ry));
-        const ry = Math.min(h / 2, length(attrs.ry ?? attrs.rx));
+      const x = length(attrs.x, sheetW), y = length(attrs.y, sheetH), w = length(attrs.width, sheetW), h = length(attrs.height, sheetH);
+      if (attrs.width?.trim() === "100%" && attrs.height?.trim() === "100%") {
+        // Only ever a backdrop; built, it would swallow the drawing in front of it
+        reportUnsupported("Die Hintergrundfläche des SVG wird nicht gebaut.", "warning");
+      } else if (w > 0 && h > 0) {
+        const rx = Math.min(w / 2, length(attrs.rx ?? attrs.ry, sheetW));
+        const ry = Math.min(h / 2, length(attrs.ry ?? attrs.rx, sheetH));
         if (rx > 0 && ry > 0) {
           const corner = (x0: number, y0: number, x1: number, y1: number) => arcPoints(x0, y0, rx, ry, 0, false, true, x1, y1);
           shapePolys = [[
@@ -578,7 +620,7 @@ export function parseSafeSvgGeometry(rawSvg: string, fieldPath = "/parameters/lo
         converted.push(`rect (${w}×${h}) -> Kontur`);
       }
     } else if (tag === "circle") {
-      const cx = length(attrs.cx), cy = length(attrs.cy), r = length(attrs.r);
+      const cx = length(attrs.cx, sheetW), cy = length(attrs.cy, sheetH), r = length(attrs.r, sheetR);
       if (r > 0) {
         const pts: Array<[number, number]> = [];
         for (let k = 0; k < 36; k++) {
@@ -589,7 +631,7 @@ export function parseSafeSvgGeometry(rawSvg: string, fieldPath = "/parameters/lo
         converted.push(`circle (r=${r}) -> Kontur`);
       }
     } else if (tag === "ellipse") {
-      const cx = length(attrs.cx), cy = length(attrs.cy), rx = length(attrs.rx), ry = length(attrs.ry);
+      const cx = length(attrs.cx, sheetW), cy = length(attrs.cy, sheetH), rx = length(attrs.rx, sheetW), ry = length(attrs.ry, sheetH);
       if (rx > 0 && ry > 0) {
         const pts: Array<[number, number]> = [];
         for (let k = 0; k < 36; k++) {

@@ -132,6 +132,7 @@ const runMaintenance = async () => {
     if (purged > 0) console.log(`[privacy] ${purged} Konto/Konten nach Ablauf der Widerrufsfrist endgültig gelöscht.`);
     const { deleted } = platform.accounts.purgeExpiredRecords();
     if (deleted > 0) console.log(`[privacy] ${deleted} technische Einträge nach Ablauf der Aufbewahrungsfrist gelöscht.`);
+    await platform.accounts.purgeUnusedImages();
     await cloudSync?.pushSnapshotNow(platform.db);
     const tidied = await cloudStore?.removeUnreferenced(platform.accounts.storedFiles());
     if (tidied?.removed) console.log(`[cloud-sync] ${tidied.removed} nicht mehr benutzte Dateien entfernt.`);

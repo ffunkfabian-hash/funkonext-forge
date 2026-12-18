@@ -61,6 +61,8 @@ export function LogMakeModal({
   const [fitRating, setFitRating] = React.useState<"perfect" | "slightly_tight" | "slightly_loose" | "needs_tuning">("perfect");
   const [printNote, setPrintNote] = React.useState("");
   const [photo, setPhoto] = React.useState<File | null>(null);
+  /** Already uploaded by an attempt that failed afterwards */
+  const uploaded = React.useRef<{ photo: File; url: string } | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
 
@@ -71,7 +73,10 @@ export function LogMakeModal({
     setBusy(true);
     setError("");
     try {
-      const photoUrl = photo ? (await uploadCompressedExternalImage(photo, "community_photo")).url : "";
+      if (photo && uploaded.current?.photo !== photo) {
+        uploaded.current = { photo, url: (await uploadCompressedExternalImage(photo, "community_photo")).url };
+      }
+      const photoUrl = photo ? uploaded.current!.url : "";
       await apiRequest("/community/makes", {
         method: "POST",
         body: JSON.stringify({
@@ -88,6 +93,7 @@ export function LogMakeModal({
       onLogged?.(`Nachdruck (Make) für „${target.title}“ in der Druck-Galerie gespeichert!`);
       setPrintNote("");
       setPhoto(null);
+      uploaded.current = null;
       onClose();
     } catch (err: any) {
       setError(err.message || "Nachdruck konnte nicht gespeichert werden.");
