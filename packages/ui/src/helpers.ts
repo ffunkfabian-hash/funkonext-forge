@@ -253,3 +253,11 @@ export function formatLongDateDe(iso: string | null | undefined): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" });
 }
+
+/**
+ * The 2D drawing as an address for an image. Shortened texts can end in half an emoji and pasted ones can contain
+ * control characters; the first cannot be encoded, the second are not allowed in SVG.
+ */
+export function svgDataUrl(svg: string): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.replace(/[\p{Cs}\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/gu, ""))}`;
+}

@@ -165,7 +165,7 @@ export function PublicCustomizerView({
   };
 
   const resetToTemplate = () => {
-    if (defaultParams) changeParams(structuredClone(defaultParams));
+    if (defaultParams) changeParams(withUniqueBlockIds(structuredClone(defaultParams)));
     setRestored(false);
   };
 

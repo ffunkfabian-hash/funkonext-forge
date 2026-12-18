@@ -1,4 +1,5 @@
 import { libraryShape } from "@funkonext/contracts";
+
 /**
  * Reine Funktionen für die vereinfachten Felder des freien Editors (Schilder und Ersatzteile).
  * Sie ändern genau die Pfade, die der jeweilige Generator liest.
@@ -22,6 +23,72 @@ function scaledFrame(frame: any, fx: number, fy: number, square: boolean) {
 function keepEdgeDistance(pos: number, oldSize: number, newSize: number): number {
   if (pos === 0) return 0;
   return round2(Math.sign(pos) * Math.max(0, Math.abs(pos) + (newSize - oldSize) / 2));
+}
+
+type Point = [number, number];
+
+/** Umriss der Außenform in mm, soweit sie nicht das ganze Rechteck füllt. */
+function outlinePoints({ outline, size }: Params): Point[] | null {
+  const [a, b] = [size.widthMm / 2, size.heightMm / 2];
+  if (outline?.kind === "circle" || outline?.kind === "ellipse") {
+    return Array.from({ length: 48 }, (_, i): Point => [a * Math.cos((i * Math.PI) / 24), (outline.kind === "circle" ? a : b) * Math.sin((i * Math.PI) / 24)]);
+  }
+  if (outline?.kind === "hexagon") return [[a, 0], [a / 2, b], [-a / 2, b], [-a, 0], [-a / 2, -b], [a / 2, -b]];
+  const loop = outline?.kind === "shape" ? libraryShape(outline.shapeId)?.loops[0] : undefined;
+  return loop ? loop.map(([x, y]): Point => [(x / 50 - 1) * a, (y / 50 - 1) * b]) : null;
+}
+
+/** Abstand eines Punkts zum Umriss; außerhalb negativ. */
+function depthInside(x: number, y: number, outline: Point[]): number {
+  let inside = false;
+  let nearest = Infinity;
+  outline.forEach(([bx, by], i) => {
+    const [ax, ay] = outline[(i || outline.length) - 1]!;
+    if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+    const t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2 || 1)));
+    nearest = Math.min(nearest, Math.hypot(x - ax - t * (bx - ax), y - ay - t * (by - ay)));
+  });
+  return inside ? nearest : -nearest;
+}
+
+/**
+ * Löcher und Magnettaschen, die außerhalb der Außenform oder zu nah an ihrem Rand lägen, rücken an die nächste
+ * Stelle mit genug Material, möglichst neben Text, Logo und QR-Code. Die übrigen bleiben, wo sie sind.
+ */
+function fitOpenings(params: Params): Params {
+  const key = params.mounting?.pockets ? "pockets" : "holes";
+  const openings: any[] = params.mounting?.[key] ?? [];
+  const outline = openings.length ? outlinePoints(params) : null;
+  if (!outline) return params;
+  const radius = (o: any) => Math.max(o.diameterMm, o.countersink?.diameterMm ?? 0) / 2;
+  // Taschen liegen auf der Rückseite, dort stört kein Inhalt
+  const content: any[] = key === "pockets" ? [] : ["textBlocks", "logoBlocks", "qrBlocks"].flatMap((k) => (params[k] ?? []).map((b: any) => b.frame));
+  const onContent = (x: number, y: number, r: number) =>
+    content.some((f) => Math.hypot(Math.max(0, Math.abs(x - f.xMm) - f.widthMm / 2), Math.max(0, Math.abs(y - f.yMm) - f.heightMm / 2)) < r + 0.85);
+
+  const steps = 40;
+  const [dx, dy] = [params.size.widthMm / 2 / steps, params.size.heightMm / 2 / steps];
+  const places: Array<{ x: number; y: number; depth: number }> = [];
+  for (let i = -steps; i <= steps; i++) {
+    for (let k = -steps; k <= steps; k++) {
+      const depth = depthInside(i * dx, k * dy, outline);
+      if (depth > 0) places.push({ x: i * dx, y: k * dy, depth });
+    }
+  }
+  const done = openings.filter((o) => depthInside(o.xMm, o.yMm, outline) >= radius(o) + 1.05);
+  const placed = openings.map((o) => {
+    if (done.includes(o)) return o;
+    const r = radius(o);
+    const free = places.filter((p) => p.depth >= r + 1.1 && done.every((other) => Math.hypot(p.x - other.xMm, p.y - other.yMm) >= r + radius(other) + 1));
+    const clear = free.filter((p) => !onContent(p.x, p.y, r));
+    const far = (p: { x: number; y: number }) => Math.hypot(p.x - o.xMm, p.y - o.yMm);
+    const best = (clear.length ? clear : free).reduce<{ x: number; y: number } | null>((a, p) => (a && far(a) <= far(p) ? a : p), null);
+    if (!best) return o;
+    const moved = { ...o, xMm: round2(best.x), yMm: round2(best.y) };
+    done.push(moved);
+    return moved;
+  });
+  return { ...params, mounting: { ...params.mounting, [key]: placed } };
 }
 
 /**
@@ -70,7 +137,7 @@ export function resizeLabel(current: Params, base: Params, change: { widthMm?: n
       yMm: keepEdgeDistance(h.yMm, base.size.heightMm, heightMm),
     }));
   }
-  return next;
+  return fitOpenings(next);
 }
 
 /** Außenform: eine Grundform oder eine Form aus der Bibliothek (`shape:<id>`). Regelmäßige Formen geben die Höhe vor. */
@@ -80,10 +147,11 @@ export function setLabelOutline(current: Params, choice: string): Params {
   if (choice.startsWith("shape:")) {
     const shape = libraryShape(choice.slice(6));
     if (!shape) return current;
-    return { ...current, outline: { kind: "shape", shapeId: shape.id }, size: { ...current.size, heightMm: height(widthMm / shape.ratio) } };
+    return fitOpenings({ ...current, outline: { kind: "shape", shapeId: shape.id }, size: { ...current.size, heightMm: height(widthMm / shape.ratio) } });
   }
   const size = { ...current.size, heightMm: choice === "circle" ? widthMm : choice === "hexagon" ? height(widthMm * (Math.sqrt(3) / 2)) : heightMm };
-  return { ...current, size, outline: choice === "rounded_rectangle" ? { kind: choice, cornerRadiusMm: Math.min(3, Math.floor(Math.min(widthMm, heightMm) / 2 - 1)) } : { kind: choice } };
+  const outline = choice === "rounded_rectangle" ? { kind: choice, cornerRadiusMm: Math.min(3, Math.floor(Math.min(widthMm, heightMm) / 2 - 1)) } : { kind: choice };
+  return fitOpenings({ ...current, size, outline });
 }
 
 /** Freie Kennung: Nach dem Löschen eines Teils darf die nächste keine vorhandene treffen. */

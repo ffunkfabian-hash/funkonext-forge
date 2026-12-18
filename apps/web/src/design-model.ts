@@ -150,6 +150,17 @@ export function resizeFrame(f: Frame, hx: number, hy: number, to: Point, even: b
   return { ...f, x: f.x + dx, y: f.y + dy, width, height };
 }
 
+/** Result of a drag that began at `from`, carried over to the size and place the element has `now`. */
+export function rebaseFrame(from: Frame, to: Frame, now: Frame): Frame {
+  return {
+    x: now.x + to.x - from.x,
+    y: now.y + to.y - from.y,
+    width: (now.width * to.width) / from.width,
+    height: (now.height * to.height) / from.height,
+    rotation: now.rotation + to.rotation - from.rotation,
+  };
+}
+
 /** Scales a frame as part of a selection that grows from one box to another. */
 export function scaleWithin(f: Frame, from: Bounds, to: Bounds): Frame {
   const kx = (to.x1 - to.x0) / Math.max(1e-6, from.x1 - from.x0);

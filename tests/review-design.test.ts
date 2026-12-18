@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildContactPayload, normalizeDrawing, parseContactPayload, type GeometryResult } from "@funkonext/contracts";
 import { CURATED_GAME_TEMPLATES, CURATED_LABEL_TEMPLATES, CURATED_ORGANIZER_TEMPLATES } from "@funkonext/module-labels";
-import { combineOutlines, getManifoldWasm, outlinesTooTangled, textOutlines } from "@funkonext/geometry";
+import { buildTextContoursMm, combineOutlines, getManifoldWasm, listCuratedFonts, outlinesTooTangled, textOutlines } from "@funkonext/geometry";
 import { createApiApp, type ApiAppResult } from "../apps/api/src/app.js";
+import { resizeLabel, setLabelOutline } from "../apps/web/src/guest-parameters.js";
 
 type Point = [number, number];
 /** Repeatable "random" points. */
@@ -48,7 +49,9 @@ describe("Befunde der unabhängigen Prüfung: Zeichnen, Schilder, Spiele", () =>
         expect([res.status, res.code]).toEqual([422, "DESIGN.SHAPES_TOO_INTRICATE"]);
         expect(res.ms).toBeLessThan(400);
       }
-      expect((await post("combine", { operation: "union", shapes: [[scatter(9000)]] })).code).toBe("DESIGN.SHAPES_INVALID");
+      for (const operation of ["union", "round"]) {
+        expect((await post("combine", { operation, shapes: [[scatter(9000)]], amount: 1 })).code).toBe("DESIGN.SHAPES_TOO_INTRICATE");
+      }
     });
 
     it("lässt übliche Formen und lange Texte durch", async () => {
@@ -57,6 +60,45 @@ describe("Befunde der unabhängigen Prüfung: Zeichnen, Schilder, Spiele", () =>
       expect(await combineOutlines("union", [...stripes, text])).toHaveLength(1);
       expect(await combineOutlines("offset", [text], 2)).not.toBeNull();
       expect(outlinesTooTangled([scatter(120)])).toBe(false);
+    });
+
+    it("verbindet und verdickt ganze Schildtexte in jeder Schrift", async () => {
+      const lines = ["Hier wohnen, lachen und streiten", "Anna, Bernd, Clara und Dieter Mustermann"];
+      for (const { fontAssetId } of listCuratedFonts()) {
+        const loops = lines.flatMap((line, i) =>
+          buildTextContoursMm(line, 8, { fontId: fontAssetId, curveSteps: 6 }).polygons.map((loop) => loop.map(([x, y]): Point => [x, y - i * 11]))
+        );
+        expect(await combineOutlines("offset", [loops], 1), fontAssetId).not.toBeNull();
+        expect(await combineOutlines("outline", [loops], 1), fontAssetId).not.toBeNull();
+      }
+    });
+
+    it("zählt auch das Spiegelbild einer Zeichnung und Texte über Formen mit", async () => {
+      const slanted = Array.from({ length: 100 }, (_, i): Point[] => [[0, i / 2], [100, 50 + i / 2], [100, 50.2 + i / 2], [0, 0.2 + i / 2]]);
+      const game = CURATED_GAME_TEMPLATES.find((t) => t.parameters.gameFamily === "game_figure")!.parameters;
+      const areas = [slanted.slice(0, 50), slanted.slice(50)].map(([points, ...loops]) => ({ kind: "fill", smooth: false, points, loops }));
+      const label = structuredClone(CURATED_LABEL_TEMPLATES[0]!.parameters);
+      const line = "Herzlichen Glueckwunsch zum Geburtstag liebe Oma Gisela";
+      const sign = {
+        ...label, outline: { kind: "rectangle" }, mounting: { kind: "none" }, size: { ...label.size, widthMm: 200, heightMm: 200 },
+        textBlocks: [60, 20, -20, -60].map((yMm, i) => ({
+          ...label.textBlocks[0]!, id: `t${i}`, text: [line, line, line, line].join("\n"), fontSizeMm: 3, minFontSizeMm: null, fitMode: "fixed",
+          frame: { xMm: 0, yMm, widthMm: 190, heightMm: 20, rotationDeg: 0 },
+        })),
+        shapeBlocks: Array.from({ length: 20 }, (_, i) => ({
+          id: `s${i}`, name: "x", smooth: false, knockout: false, frame: { xMm: 0, yMm: 0, widthMm: 180, heightMm: 180, rotationDeg: 0 },
+          loops: Array.from({ length: 100 }, (_, k) => rect((i * 100 + k) / 20, 0, 0.02, 100)),
+        })),
+      };
+      for (const [moduleId, parameters, code] of [
+        ["tabletop-games", { ...game, figureKind: "drawn", drawing: { mirror: true, foot: false, areas } }, "GAME.DRAWING_TOO_INTRICATE"],
+        ["labels", sign, "LABEL.SHAPES_TOO_INTRICATE"],
+      ] as const) {
+        const started = performance.now();
+        expect(blockers(await build(moduleId, parameters))).toContain(code);
+        expect(performance.now() - started).toBeLessThan(1500);
+      }
+      expect(blockers(await build("labels", { ...sign, shapeBlocks: [] }))).toEqual([]);
     });
 
     it("schützt auch Schilder und Spielfiguren vor solchen Zeichnungen", async () => {
@@ -105,6 +147,20 @@ describe("Befunde der unabhängigen Prüfung: Zeichnen, Schilder, Spiele", () =>
       const pocket = (mounting as { pockets: object[] }).pockets[0]!;
       const magnet = { family, mounting: { ...mounting, pockets: [{ ...pocket, xMm: 30, yMm: 30, depthMm: 1.2 }] } };
       expect(await codes("star-5", magnet)).toContain("LABEL.HOLE_EDGE_TOO_CLOSE");
+    });
+
+    it("rückt Löcher in die neue Außenform und beim Vergrößern wieder zurück", async () => {
+      const t = CURATED_LABEL_TEMPLATES.find((x) => x.parameters.mounting.kind === "screw")!.parameters as unknown as Record<string, any>;
+      for (const choice of ["circle", "ellipse", "hexagon", "shape:star-5", "shape:arrow-right"]) {
+        const chosen = setLabelOutline(t, choice);
+        for (const next of [chosen, resizeLabel(chosen, chosen, { widthMm: 200 }), resizeLabel(chosen, chosen, { widthMm: 60 })]) {
+          const codes = blockers(await build("labels", next));
+          expect(codes, choice).not.toContain("LABEL.HOLE_EDGE_TOO_CLOSE");
+        }
+        const back = resizeLabel(resizeLabel(chosen, chosen, { widthMm: 200 }), chosen, { widthMm: chosen.size.widthMm });
+        expect(back.mounting).toEqual(chosen.mounting);
+      }
+      expect(setLabelOutline(t, "rectangle").mounting).toEqual(t.mounting);
     });
 
     it("erlaubt eine Form um QR-Code und Loch, wenn dort alles ausgespart ist", async () => {

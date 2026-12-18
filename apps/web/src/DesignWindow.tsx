@@ -16,6 +16,7 @@ import {
   mapLoops,
   normalAngle,
   resizeFrame,
+  rebaseFrame,
   scaleWithin,
   simplifyOnSheet,
   snapBounds,
@@ -489,9 +490,13 @@ export function DesignWindow<V>({
   const onEnd = (e: React.PointerEvent) => {
     if (otherFinger(e)) return;
     const d = drag.current;
-    const { frames } = live.current;
+    const { frames: dragged } = live.current;
     cancelDrag();
     if (!d) return;
+    // A text typed just before can have been set anew during the drag; its new size must stay
+    const frames = dragged && "frames" in d
+      ? new Map([...dragged].map(([id, to]) => [id, d.mode === "move" && d.copy ? to : rebaseFrame(d.frames.get(id) ?? to, to, byId.get(id)?.frame ?? to)] as const))
+      : dragged;
     if (d.mode === "move") {
       if (!d.moved) {
         const whole = withGroups([d.hit]);

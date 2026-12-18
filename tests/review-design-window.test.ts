@@ -6,6 +6,7 @@ import {
   drawingAdapter,
   frameBounds,
   labelAdapter,
+  rebaseFrame,
   resizeFrame,
   retypeDrawingText,
   withUniqueBlockIds,
@@ -34,6 +35,13 @@ describe("Zeichenfenster: Teile behalten ihren Namen", () => {
     expect(new Set(odd.areas.map((x) => x.id)).size).toBe(4);
     expect(odd.areas[0]!.id).toBe("a1");
     expect(normalizeDrawing(odd)).toEqual(odd);
+  });
+
+  it("behält die neue Größe eines Textes, der während des Ziehens neu gesetzt wurde", () => {
+    const from = frame(50, 50, 40, 20);
+    expect(rebaseFrame(from, frame(60, 45, 40, 20), frame(50, 50, 90, 20))).toEqual(frame(60, 45, 90, 20));
+    expect(rebaseFrame(from, { ...from, rotation: 30 }, frame(50, 50, 90, 20))).toEqual({ ...frame(50, 50, 90, 20), rotation: 30 });
+    expect(rebaseFrame(from, frame(60, 50, 80, 40), from)).toEqual(frame(60, 50, 80, 40));
   });
 
   it("ändert nach Umordnen und Löschen immer noch dasselbe Teil", () => {

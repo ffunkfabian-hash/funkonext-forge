@@ -37,7 +37,13 @@ export function StudioProjectView({
 }) {
   const [project, setProject] = React.useState<any>(null);
   const [params, setParams] = React.useState<any>(null);
-  const [revisionCounter, setRevisionCounter] = React.useState(0);
+  const [revisionCounter, showRevisionCounter] = React.useState(0);
+  /** Also current inside a save that was started before the last one had finished. */
+  const revision = React.useRef(0);
+  const setRevisionCounter = (counter: number) => {
+    revision.current = counter;
+    showRevisionCounter(counter);
+  };
   const [geometry, setGeometry] = React.useState<GeometryResult | null>(null);
   const [saveStatus, setSaveStatus] = React.useState<"idle" | "dirty" | "saving" | "saved" | "offline" | "conflict">("idle");
   const [advancedMode, setAdvancedMode] = React.useState(false);
@@ -59,6 +65,16 @@ export function StudioProjectView({
   latest.current = params;
   /** What the server has. Anything else on screen is unsaved. */
   const savedParams = React.useRef<any>(null);
+  /** Earlier unsaved values that do not fit the saved version any more. Kept until the member has decided about them. */
+  const undecided = React.useRef<any>(null);
+  const storeDraft = (parameters: any | null) => {
+    const older = undecided.current;
+    try {
+      if (parameters) localStorage.setItem(draftKey, JSON.stringify({ parameters, revisionCounter: revision.current, older }));
+      else if (older) localStorage.setItem(draftKey, JSON.stringify({ parameters: older }));
+      else localStorage.removeItem(draftKey);
+    } catch {}
+  };
   const saving = React.useRef<Promise<boolean> | null>(null);
 
   const loadProject = React.useCallback(async (keepEditsSince?: any) => {
@@ -78,18 +94,20 @@ export function StudioProjectView({
     let cancelled = false;
     setLoadError("");
     setDraft(null);
+    undecided.current = null;
     loadProject().then((loaded) => {
       if (cancelled || !loaded?.own) return;
       try {
         const stored = JSON.parse(localStorage.getItem(draftKey) ?? "null");
-        if (!stored?.parameters || JSON.stringify(stored.parameters) === JSON.stringify(loaded.parameters)) return;
+        if (!stored?.parameters || (!stored.older && JSON.stringify(stored.parameters) === JSON.stringify(loaded.parameters))) return;
         // Continue where the member left off. If the project has changed elsewhere since, ask first.
         const restored = stored.revisionCounter === loaded.revisionCounter;
         if (restored) {
           setParams(withUniqueBlockIds(stored.parameters));
           setSaveStatus("dirty");
         }
-        setDraft({ parameters: stored.parameters, restored });
+        undecided.current = restored ? (stored.older ?? null) : stored.parameters;
+        setDraft(undecided.current ? { parameters: undecided.current, restored: false } : { parameters: stored.parameters, restored });
       } catch {}
     }).catch((e) => {
       if (cancelled) return;
@@ -137,9 +155,7 @@ export function StudioProjectView({
 
   const applyParams = (next: any) => {
     setParams(next);
-    try {
-      localStorage.setItem(draftKey, JSON.stringify({ parameters: next, revisionCounter }));
-    } catch {}
+    storeDraft(next);
     setSaveStatus("dirty");
   };
   const { record, ...history } = useHistory(params, applyParams, projectId);
@@ -174,21 +190,18 @@ export function StudioProjectView({
       const saved = await apiRequest(`/projects/${encodeURIComponent(projectId)}/revisions`, {
         method: "POST",
         body: JSON.stringify({
-          expectedRevisionCounter: revisionCounter,
+          expectedRevisionCounter: revision.current,
           parameters: sent,
           milestoneLabel: milestoneLabel || "Manueller Stand",
         }),
       });
       setRevisionCounter(saved.revisionCounter);
-      setDraft(null);
+      if (!undecided.current) setDraft(null);
       savedParams.current = sent;
       await loadProject(sent);
       // Typed while saving: that part is still unsaved, and its draft has to name the new version
       const complete = latest.current === sent || latest.current === savedParams.current;
-      try {
-        if (complete) localStorage.removeItem(draftKey);
-        else localStorage.setItem(draftKey, JSON.stringify({ parameters: latest.current, revisionCounter: saved.revisionCounter }));
-      } catch {}
+      storeDraft(complete ? null : latest.current);
       setSaveStatus(complete ? "saved" : "dirty");
       return complete;
     } catch (err: any) {
@@ -364,9 +377,7 @@ export function StudioProjectView({
               <Button
                 size="sm"
                 onClick={() => {
-                  try {
-                    localStorage.removeItem(draftKey);
-                  } catch {}
+                  storeDraft(null);
                   setParams(savedParams.current);
                   setSaveStatus("idle");
                   setDraft(null);
@@ -378,8 +389,17 @@ export function StudioProjectView({
             </>
           ) : (
             <>
-              <Button size="sm" onClick={() => { replaceParams(draft.parameters); setDraft(null); }}>Meine Änderungen laden</Button>
-              <Button size="sm" onClick={() => setDraft(null)}>Gespeicherte Version behalten</Button>
+              <Button size="sm" onClick={() => { undecided.current = null; replaceParams(withUniqueBlockIds(draft.parameters)); setDraft(null); }}>Meine Änderungen laden</Button>
+              <Button
+                size="sm"
+                onClick={() => {
+                  undecided.current = null;
+                  storeDraft(latest.current === savedParams.current ? null : latest.current);
+                  setDraft(null);
+                }}
+              >
+                Gespeicherte Version behalten
+              </Button>
             </>
           )}
         </div>

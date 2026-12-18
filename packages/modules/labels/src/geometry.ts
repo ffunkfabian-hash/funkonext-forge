@@ -371,28 +371,12 @@ function buildLabelsGeometrySync(
   const qrRects: Array<{ id: string; frame: { xMm: number; yMm: number; widthMm: number; heightMm: number }; path: string }> = [];
   const nonQrRects: Array<{ frame: { xMm: number; yMm: number; widthMm: number; heightMm: number }; path: string }> = [];
 
-  const shapeLoops = (p.shapeBlocks ?? []).map((sb) => placeInFrame(sb.loops.map((points) => drawingOutline({ points, smooth: sb.smooth })), sb.frame));
-  if (outlinesTooTangled(shapeLoops.flat())) {
-    issues.push({
-      code: "LABEL.SHAPES_TOO_INTRICATE",
-      severity: "blocker",
-      fieldPaths: ["/parameters/shapeBlocks"],
-      messageKey: "Die Formen auf dem Schild haben zusammen zu viele Ecken oder Überschneidungen.",
-      suggestedAction: "Lösche einige Formen oder verwende einfachere.",
-    });
-    outlineSection.delete();
-    return makeFailureResult({ svgImportReports, qrChecks, resolvedTextBlocks });
-  }
+  // First all outlines, then one look at how often they cross, and only then the sections made of them
+  const pieces: Array<{ loops: Array<Array<[number, number]>>; nonZero?: boolean; knockout?: boolean; shapePath?: string }> = [];
   for (const [i, sb] of (p.shapeBlocks ?? []).entries()) {
-    const loops = shapeLoops[i]!;
+    const loops = placeInFrame(sb.loops.map((points) => drawingOutline({ points, smooth: sb.smooth })), sb.frame);
     noteDesignItem(sb.id, sb.frame, loops);
-    const section = loops.length > 1 ? wasm.CrossSection.evenOdd(loops) : wasm.CrossSection.nonZero(loops);
-    if (section.isEmpty()) continue;
-    if (sb.knockout) knockOut(section);
-    else {
-      contentSections.push(section);
-      shapeSections.push({ section, path: `/parameters/shapeBlocks/${i}/frame` });
-    }
+    pieces.push({ loops, nonZero: loops.length === 1, knockout: sb.knockout, shapePath: `/parameters/shapeBlocks/${i}/frame` });
   }
 
   for (let i = 0; i < p.textBlocks.length; i++) {
@@ -422,11 +406,7 @@ function buildLabelsGeometrySync(
       fontVersion: shaped.fontMeta?.version ?? null,
     });
     noteDesignItem(tb.id, tb.frame, shaped.polygons);
-    if (shaped.polygons.length > 0) {
-      const section = wasm.CrossSection.evenOdd(shaped.polygons);
-      if (tb.knockout) knockOut(section);
-      else contentSections.push(section);
-    }
+    if (shaped.polygons.length > 0) pieces.push({ loops: shaped.polygons, knockout: tb.knockout });
   }
 
   for (let i = 0; i < p.logoBlocks.length; i++) {
@@ -470,7 +450,7 @@ function buildLabelsGeometrySync(
         })
       );
       noteDesignItem(lb.id, lb.frame, placed);
-      contentSections.push(rep.fillRule === "nonzero" ? wasm.CrossSection.nonZero(placed) : wasm.CrossSection.evenOdd(placed));
+      pieces.push({ loops: placed, nonZero: rep.fillRule === "nonzero" });
     }
   }
 
@@ -498,8 +478,27 @@ function buildLabelsGeometrySync(
       decodedPayload: qrRes.decodedPayload,
     });
     noteDesignItem(qb.id, qb.frame, qrRes.polygons);
-    if (qrRes.polygons.length > 0) {
-      contentSections.push(wasm.CrossSection.evenOdd(qrRes.polygons));
+    if (qrRes.polygons.length > 0) pieces.push({ loops: qrRes.polygons });
+  }
+
+  if (outlinesTooTangled(pieces.flatMap((piece) => piece.loops))) {
+    issues.push({
+      code: "LABEL.SHAPES_TOO_INTRICATE",
+      severity: "blocker",
+      fieldPaths: [p.shapeBlocks?.length ? "/parameters/shapeBlocks" : "/parameters/textBlocks"],
+      messageKey: "Formen, Texte und Logos auf dem Schild haben zusammen zu viele Ecken oder Überschneidungen.",
+      suggestedAction: "Lösche einige Teile, schiebe sie auseinander oder verwende einfachere Formen.",
+    });
+    outlineSection.delete();
+    return makeFailureResult({ svgImportReports, qrChecks, resolvedTextBlocks });
+  }
+  for (const { loops, nonZero, knockout, shapePath } of pieces) {
+    const section = nonZero ? wasm.CrossSection.nonZero(loops) : wasm.CrossSection.evenOdd(loops);
+    if (section.isEmpty()) continue;
+    if (knockout) knockOut(section);
+    else {
+      contentSections.push(section);
+      if (shapePath) shapeSections.push({ section, path: shapePath });
     }
   }
 

@@ -444,9 +444,16 @@ export class IdentityService {
     };
   }
 
-  /** Counts a requested link, or returns false if this address has had enough of them. */
-  private mayMail(limit: RateLimiter, email: string): boolean {
-    if (!limit.isBelow(email) || !this.linkMailsPerDay.isBelow(email)) return false;
+  /**
+   * Counts a requested link, or returns false if this address has had enough of them. Strangers can use up the limit,
+   * so it never applies while no earlier link of this kind is valid: the owner always has one that works.
+   */
+  private mayMail(limit: RateLimiter, email: string, purpose: "verify_email" | "reset_password"): boolean {
+    const hasValidLink = () =>
+      this.db.db
+        .prepare("SELECT 1 FROM auth_tokens WHERE target_email = ? AND purpose = ? AND used_at IS NULL AND expires_at > ?")
+        .get(email, purpose, new Date().toISOString()) !== undefined;
+    if (!limit.isBelow(email) || !this.linkMailsPerDay.isBelow(email)) return !hasValidLink();
     limit.hit(email);
     this.linkMailsPerDay.hit(email);
     return true;
@@ -460,7 +467,7 @@ export class IdentityService {
 
   public resendVerification(emailRaw: string) {
     const email = readEmail(emailRaw);
-    const tooOften = !this.mayMail(this.verifyResend, email);
+    const tooOften = !this.mayMail(this.verifyResend, email, "verify_email");
     const user = this.db.db
       .prepare("SELECT id, account_state FROM users WHERE email = ?")
       .get(email) as { id: string; account_state: AccountState } | undefined;
@@ -782,7 +789,7 @@ export class IdentityService {
 
   public requestPasswordReset(emailRaw: string) {
     const email = readEmail(emailRaw);
-    const tooOften = !this.mayMail(this.resetRequest, email);
+    const tooOften = !this.mayMail(this.resetRequest, email, "reset_password");
     const user = this.db.db.prepare("SELECT id FROM users WHERE email = ?").get(email) as { id: string } | undefined;
     if (tooOften || !user) {
       const mailDeliveryStatus = this.silentMailStatus();

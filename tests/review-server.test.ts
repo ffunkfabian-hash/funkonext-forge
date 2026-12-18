@@ -2,12 +2,13 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { OPENAPI_SPEC } from "@funkonext/contracts";
 import { ForgeDatabase, ForgePlatform, SupabaseBackedObjectStore, SupabaseSqliteSync } from "@funkonext/core";
 import { getParametricCatalogLibrary } from "../apps/api/src/catalog-library.js";
 import { createApiApp, type ApiAppResult } from "../apps/api/src/app.js";
 import { buildContentSecurityPolicy } from "../apps/api/src/seo.js";
+import { svgDataUrl } from "../packages/ui/src/helpers.js";
 
 const PASSWORD = "Password1234!";
 const DAY = 24 * 3600_000;
@@ -94,6 +95,30 @@ describe("Befunde der unabhängigen Prüfung: Server, Konten, Daten", () => {
       expect(rows("SELECT id FROM email_outbox WHERE recipient_email = ? AND template = 'reset_password'", email).length).toBeLessThanOrEqual(5);
       expect((await call("POST", "/auth/password/reset-confirm", undefined, { token, newPassword: "NeuesPasswort99" })).status).toBe(200);
     });
+
+    it("schickt auch nach vielen fremden Anforderungen wieder einen Link, sobald der letzte abgelaufen ist", async () => {
+      const email = "dauerhaft-belagert@review.test";
+      await member(email);
+      const { identity } = api.platform;
+      const mails = () => rows("SELECT id FROM email_outbox WHERE recipient_email = ? AND template = 'reset_password'", email).length;
+      const expire = () => api.platform.db.db.prepare("UPDATE auth_tokens SET expires_at = '2020-01-01' WHERE target_email = ?").run(email);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        for (let round = 0; round < 4; round++) {
+          for (let i = 0; i < 5; i++) identity.requestPasswordReset(email);
+          vi.setSystemTime(Date.now() + 16 * 60_000);
+        }
+        const before = mails();
+        expect(before).toBeLessThanOrEqual(13);
+        expire();
+        const { devResetToken } = identity.requestPasswordReset(email) as { devResetToken?: string };
+        expect(devResetToken).toBeTruthy();
+        for (let i = 0; i < 5; i++) identity.requestPasswordReset(email);
+        expect(mails()).toBe(before + 1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   describe("Bilder und Namen", () => {
@@ -120,6 +145,22 @@ describe("Befunde der unabhängigen Prüfung: Server, Konten, Daten", () => {
 
       expect((await call("DELETE", `/community/makes/${id}`, s)).body).toEqual({ deleted: true, id });
       expect((await call("GET", path)).status).toBe(404);
+    });
+
+    it("zeigt die 2D-Ansicht auch, wenn ein gekürzter Text mitten in einem Emoji endet", () => {
+      expect(decodeURIComponent(svgDataUrl("<text>GARTEN\uD83D\u0008</text>").split(",")[1]!)).toBe("<text>GARTEN</text>");
+      expect(decodeURIComponent(svgDataUrl("<text>\u{1F600}\n</text>").split(",")[1]!)).toBe("<text>\u{1F600}\n</text>");
+    });
+
+    it("räumt hochgeladene Fotos weg, die nach einer Woche nirgends gezeigt werden", async () => {
+      const s = await member("liegengeblieben@review.test");
+      const unused = (await uploadImage(s, "community_photo")).replace("/api/v1", "");
+      const avatar = (await uploadImage(s, "avatar")).replace("/api/v1", "");
+      const { accounts } = api.platform;
+      await accounts.purgeUnusedImages();
+      expect((await call("GET", unused)).status).toBe(200);
+      await accounts.purgeUnusedImages(new Date(Date.now() + 8 * DAY));
+      expect([(await call("GET", unused)).status, (await call("GET", avatar)).status]).toEqual([404, 200]);
     });
 
     it("entfernt das alte Profilbild, sobald ein neues da ist", async () => {

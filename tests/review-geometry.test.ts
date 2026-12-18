@@ -236,6 +236,40 @@ describe("3: SVG import", () => {
     expect(contracts.issueUserText(broken.issues[0]!)).toMatch(/beschädigt/);
   });
 
+  it("starts the next outline where the closed one began", () => {
+    expect(area(read('<path d="M50 50h40v40h-40z h-40v-40h40z"/>'))).toBeCloseTo(3200, 0);
+    expect(area(read('<path d="M50 50h40v40h-40z l-40 0 0-40z"/>'))).toBeCloseTo(2400, 0);
+  });
+
+  it("takes percentages from the viewBox and leaves the backdrop out", () => {
+    expect(area(read('<rect x="10%" y="10%" width="50%" height="20%"/>', 'width="20"'))).toBeCloseTo(1000, 0);
+    expect(read('<circle cx="50%" cy="50%" r="40%"/>').bounds.width).toBeCloseTo(80, 0);
+    const logo = read('<rect width="100%" height="100%" fill="#fff"/><rect x="10" y="10" width="20" height="20"/>');
+    expect([logo.ok, area(logo)]).toEqual([true, 400]);
+    expect(logo.issues.map((i) => i.severity)).toEqual(["warning"]);
+  });
+
+  it("reads style sheets in their own order and without comments, CDATA and print rules", () => {
+    const styled = (css: string, cls = "a b") => read(`<style>${css}</style><rect class="${cls}" width="20" height="20"/>`).ok;
+    expect(styled(".a{fill:none}.b{fill:red}", "b a")).toBe(true);
+    expect(styled(".b{fill:red}.a{fill:none}", "a b")).toBe(false);
+    expect(styled(".a{fill:none}.b{fill:red}.a{fill:none}")).toBe(false);
+    expect(styled("@media print{.a{fill:none}} @font-face{src:x} .b{fill:red}")).toBe(true);
+    expect(styled("@media print{.a{fill:red}}.b{fill:none}")).toBe(false);
+    expect(styled("@media screen{.a{fill:none}}")).toBe(false);
+    expect(styled("@import 'x';.a{fill:none}")).toBe(false);
+    expect(styled("<![CDATA[.a{fill:none}]]>")).toBe(false);
+    expect(styled("/* {x} */.a{fill:none}/*.a{fill:red}*/")).toBe(false);
+  });
+
+  it("keeps hostile style sheets fast", () => {
+    const t0 = performance.now();
+    for (const css of ["{".repeat(1_500_000), "@media print{".repeat(120_000), "/*".repeat(700_000), ".a{fill:red}".repeat(100_000), " ".repeat(1_500_000)]) {
+      read(`<style>${css}</style>${'<rect class="a a a a" width="9" height="9"/>'.repeat(5_000)}`);
+    }
+    expect(performance.now() - t0).toBeLessThan(5000);
+  });
+
   it("keeps hostile paths fast and limited", () => {
     const t0 = performance.now();
     const arcs = geometry.parseSafeSvgGeometry(`<svg><path d="M0 0${"a1 1 0 011 1".repeat(150_000)}"/></svg>`);

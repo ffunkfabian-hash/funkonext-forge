@@ -164,6 +164,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   const limits = {
     preview: new RateLimiter(120, minute, "CORE.RATE_LIMIT", "Zu viele Vorschauen in kurzer Zeit. Bitte warte einen Moment."),
     design: new RateLimiter(120, minute, "CORE.RATE_LIMIT", "Zu viele Änderungen in kurzer Zeit. Bitte warte einen Moment."),
+    combine: new RateLimiter(40, minute, "CORE.RATE_LIMIT", "Zu viele Änderungen in kurzer Zeit. Bitte warte einen Moment."),
     export: new RateLimiter(30, minute, "CORE.RATE_LIMIT", "Zu viele Exporte in kurzer Zeit. Bitte warte einen Moment."),
     login: new RateLimiter(60, 5 * minute, "CORE.RATE_LIMIT_LOGIN"),
     thumbnail: new RateLimiter(240, minute, "CORE.RATE_LIMIT", "Zu viele Vorschaubilder in kurzer Zeit. Bitte warte einen Moment."),
@@ -705,8 +706,8 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   });
 
   /** Joins, cuts, grows or rounds shapes for the design window. */
-  app.post("/api/v1/public/design/combine", { bodyLimit: 512 * 1024 }, async (req, reply) => {
-    limits.design.hit(req.clientIp);
+  app.post("/api/v1/public/design/combine", { bodyLimit: 1024 * 1024 }, async (req, reply) => {
+    limits.combine.hit(req.clientIp);
     const body = (req.body || {}) as { operation?: unknown; shapes?: unknown; amount?: unknown };
     const operation = OUTLINE_OPERATIONS.find((o) => o === body.operation);
     const shapes = parseOutlineShapes(body.shapes);

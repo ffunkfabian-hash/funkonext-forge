@@ -2,6 +2,7 @@ import React from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { GeometryPart } from "@funkonext/contracts";
+import { svgDataUrl } from "./helpers.js";
 
 type ViewPreset = "iso" | "front" | "right" | "back" | "left" | "top" | "bottom";
 
@@ -393,7 +394,7 @@ export function Viewport3D({
           <div className="fnx-viewport-2d" aria-label={`2D-Frontansicht: ${title}`}>
             {svgTopView ? (
               // As an image, markup from a shared project can never run as part of the page
-              <img src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgTopView)}`} alt="" />
+              <img src={svgDataUrl(svgTopView)} alt="" />
             ) : (
               <div style={{ textAlign: "center", color: "#cbd5e1" }}>
                 <strong>2D-Vorschau</strong>

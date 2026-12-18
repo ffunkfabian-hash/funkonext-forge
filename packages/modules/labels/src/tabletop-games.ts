@@ -21,7 +21,6 @@ import {
   RISK_CLASS_NOTICES,
   clampToBounds,
   computeInputDigest,
-  drawingLoops,
   evaluatePrintabilityG2,
   getPrinterProfile,
   mmText,
@@ -38,7 +37,6 @@ import {
   buildTextContoursMm,
   extractSolidFromManifold,
   getCuratedVectorIcon,
-  outlinesTooTangled,
   scaleIconPolygonsMm,
   scaleSafeSvgPolygonsMm,
   validateGeometryParts,
@@ -58,7 +56,7 @@ import {
   type DieKind,
   type FigureKind,
 } from "./tabletop-shapes.js";
-import { buildFigureStack, drawingSections, thinArea } from "./tabletop-custom.js";
+import { buildFigureStack, drawingSections, drawingTooTangled, thinArea } from "./tabletop-custom.js";
 
 export const TABLETOP_GAMES_MODULE_ID = "tabletop-games" as const;
 export const TABLETOP_GAMES_MODULE_VERSION = "1.1.0" as const;
@@ -386,7 +384,7 @@ function report(ctx: Ctx, code: string, severity: StructuredIssue["severity"], f
 function ownShape(ctx: Ctx, source: "drawing" | "svg", sizeMm: number): { outline: any; details: any | null } | null {
   const { CrossSection, p, issues } = ctx;
   if (source === "drawing") {
-    if (outlinesTooTangled(p.drawing.areas.flatMap(drawingLoops))) {
+    if (drawingTooTangled(p.drawing)) {
       report(ctx, "DRAWING_TOO_INTRICATE", "blocker", "drawing", "Deine Zeichnung hat zu viele Ecken oder Überschneidungen.", "Lösche einige Teile oder verwende einfachere Formen.");
       return null;
     }

@@ -1,5 +1,6 @@
 /** Geometry of self-built pieces: figures stacked from parts and shapes drawn on the sheet. */
 import { BALL_REST, drawingLoops, mirrorPoints, type DrawingAreaKind, type FigurePart, type FigurePartShape, type GameDrawing } from "@funkonext/contracts";
+import { outlinesTooTangled } from "@funkonext/geometry";
 
 type Pt = [number, number];
 
@@ -112,13 +113,20 @@ export function buildFigureStack(Manifold: any, CrossSection: any, parts: Figure
   };
 }
 
+/** Outlines of one area as they are built, with their mirror image if the drawing is symmetrical. */
+const areaLoops = (drawing: GameDrawing, area: GameDrawing["areas"][number]) => {
+  const loops = drawingLoops(area);
+  return drawing.mirror ? [loops, loops.map(mirrorPoints)] : [loops];
+};
+
+export const drawingTooTangled = (drawing: GameDrawing): boolean => outlinesTooTangled(drawing.areas.flatMap((a) => areaLoops(drawing, a).flat()));
+
 /** Printed shape of a drawing in sheet units: the outline without its holes, and the areas in the second colour. */
 export function drawingSections(CrossSection: any, drawing: GameDrawing): { outline: any; details: any | null } | null {
   const collect = (kind: DrawingAreaKind): any | null => {
     const parts = drawing.areas
       .filter((a) => a.kind === kind)
-      .map((a) => drawingLoops(a))
-      .flatMap((loops) => (drawing.mirror ? [loops, loops.map(mirrorPoints)] : [loops]));
+      .flatMap((a) => areaLoops(drawing, a));
     // A single outline may cross itself when drawn by hand and is then filled completely
     return parts.length
       ? CrossSection.union(parts.map((loops) => (loops.length > 1 ? CrossSection.evenOdd(loops) : CrossSection.nonZero(loops))))
