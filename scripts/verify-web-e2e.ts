@@ -438,7 +438,7 @@ try {
     const key = Object.keys(localStorage).find(k => k.startsWith("fnx-draft:"));
     localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), revisionCounter: 1 }));
   })()`);
-  const undecided = `document.body.innerText.includes("Gespeicherte Version behalten")`;
+  const undecided = `document.body.innerText.includes("Ältere Änderungen verwerfen")`;
   await cdp("Page.reload", {}, sessionId);
   const asked = await waitFor(`${widthIs(88, "Version 4")} && ${undecided}`, 10000);
   await evalJs(setWidth(90));
@@ -446,7 +446,7 @@ try {
   await waitFor(widthIs(90, "Version 5"), 8000);
   await cdp("Page.reload", {}, sessionId);
   const askedAgain = await waitFor(`${widthIs(90, "Version 5")} && ${undecided}`, 10000);
-  await evalJs(clickButton("Gespeicherte Version behalten"));
+  await evalJs(clickButton("Ältere Änderungen verwerfen"));
   const forgotten = await waitFor(`!${undecided} && !Object.keys(localStorage).some(k => k.startsWith("fnx-draft:"))`, 3000);
   console.log("6c-4. ÄLTERE ÄNDERUNGEN BLEIBEN BIS ZUR ENTSCHEIDUNG:", Boolean(asked), Boolean(askedAgain), Boolean(forgotten));
   if (!asked || !askedAgain || !forgotten) throw new Error("Ältere ungespeicherte Änderungen werden nicht richtig behandelt");
