@@ -797,8 +797,8 @@ describe("Masterprompt 02 — Beschriftungen & Schilder (Abnahme L01–L27)", ()
     ).rejects.toThrow();
   });
 
-  it("L18, L19 & L20: Alle 7 Startvorlagen bauen valide, portabler Projektexport inkl. SVG-Logo & Schrift-Manifest in anderes Konto importierbar", async () => {
-    expect(CURATED_LABEL_TEMPLATES.length).toBe(7);
+  it("L18, L19 & L20: Alle 12 Startvorlagen bauen valide, portabler Projektexport inkl. SVG-Logo & Schrift-Manifest in anderes Konto importierbar", async () => {
+    expect(CURATED_LABEL_TEMPLATES.length).toBe(12);
     for (const tpl of CURATED_LABEL_TEMPLATES) {
       const geo = await platform.geometry.execute({
         actorUserId: aliceActor.userId,

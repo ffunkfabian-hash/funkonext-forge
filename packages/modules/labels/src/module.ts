@@ -118,7 +118,7 @@ export function createLabelsModuleImplementation(platform: ForgePlatform): Regis
 }
 
 /**
- * Registers labels@1.1.0 once in the central ModuleRegistry and seeds the 7 curated starter templates
+ * Registers labels@1.1.0 once in the central ModuleRegistry and seeds the curated starter templates
  * into the public catalog with strictly guest-safe metadata (no parameters or meshes exposed to guests — Abnahme #21).
  */
 export function registerLabelsModule(platform: ForgePlatform): void {

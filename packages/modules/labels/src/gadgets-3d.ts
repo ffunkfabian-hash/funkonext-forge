@@ -35,6 +35,7 @@ import {
   getCuratedVectorIcon,
   scaleIconPolygonsMm,
   validateGeometryParts,
+  withTextFont,
 } from "@funkonext/geometry";
 
 export const GADGETS_3D_MODULE_ID = "gadgets-3d" as const;
@@ -1352,7 +1353,7 @@ function buildPocketStand(Manifold: any, CrossSection: any, p: Gadgets3dParamete
  * -------------------------------------------------------------------------- */
 
 async function executeGadgets3dGeometry(request: GeometryRequest): Promise<GeometryResult> {
-  return withManifoldScope((wasm) => executeGadgets3dGeometrySync(request, wasm));
+  return withManifoldScope((wasm) => withTextFont(request.parameters?.textFontId, () => executeGadgets3dGeometrySync(request, wasm)));
 }
 
 function executeGadgets3dGeometrySync(request: GeometryRequest, mod: ManifoldWasm): GeometryResult {

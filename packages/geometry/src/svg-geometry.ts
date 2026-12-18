@@ -1,4 +1,5 @@
 import type { StructuredIssue } from "@funkonext/contracts";
+import { outlinesTooTangled } from "./outline-ops.js";
 
 export interface SvgImportReport {
   ok: boolean;
@@ -281,40 +282,8 @@ const MAX_SVG_PAIR_TESTS = 4_000_000;
  * already yields tens of thousands of crossings, so the file size alone says nothing about the cost.
  */
 function isSvgTooComplex(polys: ReadonlyArray<ReadonlyArray<[number, number]>>): boolean {
-  let points = 0;
-  for (const poly of polys) points += poly.length;
-  if (points > MAX_SVG_POINTS) return true;
-
-  type Edge = { ax: number; ay: number; bx: number; by: number; minX: number; maxX: number; minY: number; maxY: number };
-  const edges: Edge[] = [];
-  for (const poly of polys) {
-    for (let i = 0; i < poly.length; i++) {
-      const [ax, ay] = poly[i]!;
-      const [bx, by] = poly[(i + 1) % poly.length]!;
-      edges.push({
-        ax, ay, bx, by,
-        minX: Math.min(ax, bx), maxX: Math.max(ax, bx),
-        minY: Math.min(ay, by), maxY: Math.max(ay, by),
-      });
-    }
-  }
-  edges.sort((p, q) => p.minX - q.minX);
-
-  const side = (e: Edge, x: number, y: number) => (e.bx - e.ax) * (y - e.ay) - (e.by - e.ay) * (x - e.ax);
-  let crossings = 0;
-  let tests = 0;
-  for (let i = 0; i < edges.length; i++) {
-    const p = edges[i]!;
-    for (let j = i + 1; j < edges.length && edges[j]!.minX <= p.maxX; j++) {
-      if (++tests > MAX_SVG_PAIR_TESTS) return true;
-      const q = edges[j]!;
-      if (q.minY > p.maxY || q.maxY < p.minY) continue;
-      if (side(p, q.ax, q.ay) * side(p, q.bx, q.by) < 0 && side(q, p.ax, p.ay) * side(q, p.bx, p.by) < 0) {
-        if (++crossings > MAX_SVG_CROSSINGS) return true;
-      }
-    }
-  }
-  return false;
+  const points = polys.reduce((n, poly) => n + poly.length, 0);
+  return points > MAX_SVG_POINTS || outlinesTooTangled(polys, MAX_SVG_CROSSINGS, MAX_SVG_PAIR_TESTS);
 }
 
 /** Removes comments, so drawings and rules that were commented out do not count. */

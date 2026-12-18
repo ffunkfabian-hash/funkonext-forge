@@ -11,7 +11,7 @@ Dieses Dokument beschreibt Aufbau, zentrale Fundament-Erweiterungen, Geometriede
 - **Einstiegsroute:** `/app/create/labels` (nur für angemeldete, aktive Mitglieder); gespeicherte Projekte öffnen sich regulär über `/app/projects/:projectId` im gemeinsamen `EditorShell` + `Viewport3D`.
 - **API-Endpunkte:** ausschließlich unter `/api/v1`:
   - `GET /api/v1/labels/fonts` (kuratierter Schriftkatalog)
-  - `GET /api/v1/labels/templates` (7 parametrische Startvorlagen)
+  - `GET /api/v1/labels/templates` (12 parametrische Startvorlagen, davon 5 Visitenkarten)
   - `POST /api/v1/labels/svg-report` (sichere SVG-Importprüfung mit `SvgImportReport`)
   - `POST /api/v1/labels/batches/csv-preview` & `POST /api/v1/labels/batches/csv-run` (CSV-Seriendienst über `BatchService`)
   - `GET /api/v1/batches/:batchId/download` (Batch-ZIP-Download)
@@ -69,3 +69,22 @@ Gemäß Masterprompt 01 & 02 wurden alle übergreifenden Fähigkeiten zentral im
 - **Wechselschild:** Beim Bajonett begrenzt der Generator das Spiel so, dass der Kopf je Seite mindestens 0,35 mm greift. Zwei Magnete müssen in Breite und Länge passen, sonst sperrt `LABEL.SWAP_MAGNET_TOO_LARGE`.
 - **Klappbox:** Die Scharnierachse liegt auf halber Höhe von Boden plus Deckel. Arme oberhalb des eigenen Randes müssen im Spalt bleiben, sonst schließt die Box nicht. `tests/catalog-library.test.ts` klappt jede Form in mehreren Größen rechnerisch zu. `BOX.SNAP_FINGER_STRESS` warnt, wenn sich der Verschlussfinger rechnerisch um mehr als 1,5 % dehnt (er steht beim Druck und biegt sich quer zu den Schichten, wo PLA und PETG weit unter ihren üblichen 2 bis 3 % nachgeben), `BOX.SNAP_FINGER_WEAK`, wenn er bei sehr hohem Deckel kaum hält. Ein Scharnierglied ist höchstens 10 mm lang, weil der Bolzen darin frei überbrückt gedruckt wird; breite Boxen bekommen deshalb mehr Glieder. An den runden Gelenkgliedern gibt es kleine Überhänge über 45°, die ohne Stützen gedruckt werden.
 - **Schablonen:** Innenteile werden mit 1,4 mm breiten Stegen gehalten. Geht das nicht, sperrt `CRAFT.STENCIL_LOOSE_ISLANDS` den Export.
+
+## 6. Spiele, Pillendosen und Visitenkarten
+
+- **Spiele & Figuren (`tabletop-games`):** `tabletop-games.ts` (Generator), `tabletop-shapes.ts` (Formen und Würfel), `tabletop-custom.ts` (eigene Figuren). Baukasten und Zeichnung liegen in `packages/contracts/src/game-objects.ts`; Editor und Generator nutzen dieselben Funktionen, deshalb zeigt die Zeichenfläche genau den gedruckten Umriss.
+- **Stützenfrei:** Ragt ein Baukasten-Teil über das darunter hinaus, ergänzt `buildFigureStack` eine 45°-Schräge.
+- **Druckplatten:** Passt ein Set nicht aufs Bett, teilt `layoutPlate` es auf. Jede Platte wird einzeln heruntergeladen.
+- **Pillendose (`organizerFamily: "pill_box"`, `pill-care.ts`):** ein Deckel je Tag in einer schrägen Führung, `pillFitMm` ist das Spiel je Seite. Das erste Fach des Tages liegt hinten und wird beim Ziehen zuerst frei.
+- **Pillenteiler (`pill_cutter`):** für Trapezklingen aus dem Teppichmesser. Hersteller nennen 60–62 mm Länge, 18,7–19 mm Höhe und 0,6–0,65 mm Dicke, die Maße sind einstellbar. Geklemmt wird mit einer Schraube M3 × 16.
+- **Kontakt-QR-Code:** `packages/contracts/src/contact-qr.ts` schreibt und liest das Format MECARD. Leere Felder fehlen im Code, damit seine Module groß bleiben.
+
+## 7. Zeichenfenster, Schriften und Druckhilfe
+
+- **Zeichenfenster:** `apps/web/src/DesignWindow.tsx` bedient Schilder, Visitenkarten und gezeichnete Spielobjekte. Das Rechnen mit Rahmen steht ohne Oberfläche in `design-model.ts`; `labelAdapter` und `drawingAdapter` übersetzen zwischen Fenster und Parametern.
+- **Maßgeblich ist der Generator:** Er liefert `designItems`, `designOutline` und `designBorder` als Metadaten mit. Das Fenster zeigt damit genau den gedruckten Umriss und verschiebt ihn beim Ziehen nur mit.
+- **Formen auf Schildern:** `shapeBlocks` mit `knockout` (Aussparung) und `group`. Die Außenkontur kann jede geeignete Form der Bibliothek sein (`outline.kind: "shape"`).
+- **Formenbibliothek:** `packages/contracts/src/shape-library.ts`, selbst gezeichnet, jede Form auf einem Feld von 100 × 100.
+- **Schriften:** `packages/geometry/src/fonts.ts`. Fehlt einer Schrift ein Zeichen, springt DejaVu Sans ein. Alle Generatoren mit Text nehmen `textFontId` an; eine unbekannte Kennung ergibt die Standardschrift. Neue Schrift: Paket in `packages/geometry/package.json`, Eintrag in `fonts.ts`, danach `npm run licenses` und die Liste in `LegalPages.tsx` ergänzen.
+- **Rückgängig:** `apps/web/src/history.tsx`. Schnelle Änderungen innerhalb von 700 ms zählen als ein Schritt, jede Aktion im Zeichenfenster als eigener.
+- **Material und Farbwechsel:** `packages/ui/src/print-help.ts` schätzt aus Volumen und Oberfläche, ohne Stützen und Spülabfall. Ein Farbwechsel nach Höhe wird nur vorgeschlagen, wenn die Farben übereinanderliegen.

@@ -35,6 +35,7 @@ import {
   getCuratedVectorIcon,
   scaleIconPolygonsMm,
   validateGeometryParts,
+  withTextFont,
 } from "@funkonext/geometry";
 
 export const HINGE_BOX_MODULE_ID = "hinge-box" as const;
@@ -533,7 +534,7 @@ function snapFingerStrain(baseH: number, lidH: number, depth: number, clearance:
 }
 
 export async function buildHingeBoxGeometry(request: GeometryRequest): Promise<GeometryResult> {
-  return withManifoldScope((wasm) => buildHingeBoxGeometrySync(request, wasm));
+  return withManifoldScope((wasm) => withTextFont(request.parameters?.textFontId, () => buildHingeBoxGeometrySync(request, wasm)));
 }
 
 function buildHingeBoxGeometrySync(request: GeometryRequest, mod: ManifoldWasm): GeometryResult {

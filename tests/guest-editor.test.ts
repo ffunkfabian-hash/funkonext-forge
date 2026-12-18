@@ -291,7 +291,7 @@ describe("Druckerwahl unabhängig vom Hersteller", () => {
   it("alle Generatoren mit Bauraumprüfung übernehmen die eigene Größe", async () => {
     const { app, platform } = createApiApp();
     const id = customPrinterProfileId(400, 400, 400);
-    for (const moduleId of ["hinge-box", "stamp-craft", "brick-builder", "gadgets-3d", "din-signs", "organizer-systems"]) {
+    for (const moduleId of ["hinge-box", "stamp-craft", "brick-builder", "gadgets-3d", "din-signs", "organizer-systems", "tabletop-games"]) {
       const result = await platform.geometry.execute({
         revisionId: `test:${moduleId}`, purpose: "preview", moduleId, moduleVersion: "1.0.0", qualityProfile: "preview",
         parameters: { printerProfileId: id },

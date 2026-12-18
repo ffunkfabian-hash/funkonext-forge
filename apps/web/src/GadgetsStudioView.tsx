@@ -2,7 +2,9 @@ import React from "react";
 import { GADGET_PARAMETER_BOUNDS, GADGET_SIZE_BOUNDS } from "@funkonext/contracts";
 import { NumberField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import { Badge, Button, Card, ParameterField } from "@funkonext/ui/primitives";
+import { TextFontField } from "./FontPicker.js";
 import { apiRequest } from "./api.js";
+import { SYMBOL_OPTIONS } from "./symbol-options.js";
 import { PrinterMaterialPicker } from "./PrinterMaterialPicker.js";
 
 const FAMILY_LABELS: Record<string, string> = {
@@ -35,29 +37,7 @@ const FAMILY_TIPS: Record<string, string> = {
     "FDM-Tipp (Handyständer): Druckt liegend auf der Seite für maximale Biegefestigkeit (Schichtlinien quer zur Last). Mit abziehbarem Schlüssel-Sleeve & Kabelwickler-Kerbe auf der Rückseite.",
 };
 
-const ICON_OPTIONS = [
-  ["star", "Stern"],
-  ["heart", "Herz"],
-  ["bolt", "Blitz"],
-  ["paw", "Pfote"],
-  ["football", "Fußball"],
-  ["bicycle", "Fahrrad"],
-  ["crown", "Krone"],
-  ["diamond", "Diamant"],
-  ["leaf", "Blatt"],
-  ["coffee", "Kaffee"],
-  ["music", "Musik"],
-  ["anchor", "Anker"],
-  ["mountain", "Berge"],
-  ["sun", "Sonne"],
-  ["flower", "Blume"],
-  ["smile", "Smiley"],
-  ["shield", "Wappen"],
-  ["trophy", "Pokal"],
-  ["home", "Haus"],
-  ["wrench", "Werkzeug"],
-  ["none", "Kein Symbol"],
-];
+const ICON_OPTIONS = [...SYMBOL_OPTIONS, ["none", "Kein Symbol"] as const];
 
 export function GadgetsCreateView({
   onCreated,
@@ -381,6 +361,8 @@ export function GadgetsParameterPanel({
           </ParameterField>
         </>
       )}
+
+      <TextFontField id="g3d-font" params={params} show={["shopping_token", "whistle", "pocket_stand"].includes(family) && Boolean(params.monogramText)} onChange={onChange} />
 
       {carry !== "standalone" && (
         <ParameterField

@@ -1,3 +1,4 @@
+import { CURATED_BUSINESS_CARD_TEMPLATES } from "./business-cards.js";
 import type { LabelParameters } from "./types.js";
 
 export interface CuratedLabelTemplate {
@@ -332,4 +333,5 @@ export const CURATED_LABEL_TEMPLATES: CuratedLabelTemplate[] = [
       materials: { baseHex: "#334155", markingHex: "#F8FAFC", holderHex: "#475569" },
     },
   },
+  ...CURATED_BUSINESS_CARD_TEMPLATES,
 ];

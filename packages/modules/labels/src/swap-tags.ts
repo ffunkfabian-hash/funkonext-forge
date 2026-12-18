@@ -19,6 +19,7 @@ import {
   withManifoldScope,
   type ManifoldWasm,
   validateGeometryParts,
+  withTextFont,
 } from "@funkonext/geometry";
 
 export const SWAP_TAGS_MODULE_ID = "swap-tags" as const;
@@ -778,7 +779,7 @@ function buildTextSolids(
 }
 
 export async function buildSwapTagGeometry(request: GeometryRequest): Promise<GeometryResult> {
-  return withManifoldScope((wasm) => buildSwapTagGeometrySync(request, wasm));
+  return withManifoldScope((wasm) => withTextFont(request.parameters?.textFontId, () => buildSwapTagGeometrySync(request, wasm)));
 }
 
 function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): GeometryResult {

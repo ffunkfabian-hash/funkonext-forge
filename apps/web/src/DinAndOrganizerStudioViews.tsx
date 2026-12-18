@@ -3,6 +3,7 @@ import { DIN_SIGN_PARAMETER_BOUNDS, ORGANIZER_PARAMETER_BOUNDS, issueUserText, m
 import { NumberField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import type { GeometryResult } from "@funkonext/contracts";
 import { Badge, Button, Card, DataTable, ParameterField } from "@funkonext/ui/primitives";
+import { FontPicker, TextFontField } from "./FontPicker.js";
 import { apiRequest } from "./api.js";
 import { PrinterMaterialPicker } from "./PrinterMaterialPicker.js";
 import { SvgUploadControl } from "./SvgUploadControl.js";
@@ -487,6 +488,7 @@ export function DinSignsParameterPanel({
               onChange={(e) => set({ subText: e.target.value })}
             />
           </ParameterField>
+          <TextFontField id="din-font" params={params} show={Boolean(params.captionText || params.subText)} onChange={onChange} />
         </>
       )}
 
@@ -568,6 +570,8 @@ const ORG_FAMILY_LABELS: Record<string, string> = {
   cable_clip: "🔌 Kabel-Clip / Kabelkamm",
   cable_tag: "🏷️ Kabel-Markierfahne (Kabelbinder)",
   drawer_label_clip: "📎 Schubladen- & Eurobox-Labelclip",
+  pill_box: "💊 Pillendose für die Woche",
+  pill_cutter: "✂️ Pillenteiler für Trapezklingen",
 };
 
 export function OrganizerCreateView({
@@ -615,10 +619,10 @@ export function OrganizerCreateView({
     <div style={{ display: "grid", gap: 18 }}>
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
         <div>
-          <Badge tone="ok">📐 Gridfinity 42 mm · passend für IKEA Skådis · Kabel- &amp; Kisten-Clips</Badge>
-          <h1 style={{ margin: "6px 0 4px" }}>Ordnung, Gridfinity, Skådis &amp; Kabel</h1>
+          <Badge tone="ok">📐 Gridfinity 42 mm · passend für IKEA Skådis · Kabel · Pillendosen</Badge>
+          <h1 style={{ margin: "6px 0 4px" }}>Ordnung: Gridfinity, Skådis, Kabel &amp; Pillendosen</h1>
           <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
-            Gridfinity-Boxen und Grundplatten, Haken und Ablagen für Skådis-Lochwände, Kabelhalter und Etikettenclips für Kisten.
+            Gridfinity-Boxen und Grundplatten, Haken und Ablagen für Skådis-Lochwände, Kabelhalter, Etikettenclips für Kisten und Pillendosen für die Woche.
           </p>
           <p style={{ margin: "6px 0 0", fontSize: 12, lineHeight: 1.45, color: "var(--fnx-text-muted)" }}>
             {modelNotice("organizer-systems", "Skådis")}
@@ -672,11 +676,92 @@ export function OrganizerCreateView({
   );
 }
 
+const PILL_TIME_LABELS: Array<[string, string]> = [["morning", "🌅 Morgens"], ["noon", "☀️ Mittags"], ["evening", "🌇 Abends"], ["night", "🌙 Nachts"], ["none", "Ohne Symbol"]];
+const PILL_DEFAULT_TIMES: Record<number, string[]> = { 1: ["none"], 2: ["morning", "evening"], 3: ["morning", "noon", "evening"], 4: ["morning", "noon", "evening", "night"] };
+
+function PillFields({ params, geometry, set }: { params: Record<string, any>; geometry?: { metadata?: Record<string, any> } | null; set: (patch: Record<string, unknown>) => void }) {
+  const number = (key: "pillCellMm" | "pillDepthMm" | "pillFitMm" | "bladeLengthMm" | "bladeHeightMm" | "bladeThicknessMm", label: string, fallback: number, hint?: string) => (
+    <ParameterField id={`org-${key}`} label={label} {...(hint ? { hint } : {})}>
+      <NumberField id={`org-${key}`} {...ORGANIZER_PARAMETER_BOUNDS[key]} unit="mm" value={params[key] ?? fallback} onValue={(v) => set({ [key]: v })} />
+    </ParameterField>
+  );
+  const note = (text: string) => <p style={{ margin: 0, fontSize: 12.5, lineHeight: 1.5, color: "var(--fnx-text-muted)" }}>{text}</p>;
+
+  if (params.organizerFamily === "pill_cutter") {
+    return (
+      <>
+        <div className="fnx-grid fnx-grid-3">
+          {number("bladeLengthMm", "Klinge Länge", 62)}
+          {number("bladeHeightMm", "Klinge Höhe", 19)}
+          {number("bladeThicknessMm", "Klinge Dicke", 0.65)}
+        </div>
+        {note("Passt für Trapezklingen aus dem Teppichmesser, üblich sind 60–62 × 19 × 0,6–0,65 mm. Dazu brauchst du eine Schraube M3 × 16. Die Maße weichen je Hersteller etwas ab, miss deine Klinge kurz nach.")}
+        {note(modelNotice("organizer-systems", "Pillenteiler"))}
+      </>
+    );
+  }
+  const rows = Number(params.pillRows ?? 1);
+  const days = Number(params.pillDays ?? 7);
+  const times: string[] = Array.isArray(params.pillTimes) && params.pillTimes.length === rows ? params.pillTimes : PILL_DEFAULT_TIMES[rows]!;
+  const plate = geometry?.metadata?.pillPlate as { plates: number; plate: number; contents: string } | undefined;
+  return (
+    <>
+      <div className="fnx-grid fnx-grid-2">
+        <ParameterField id="org-pill-rows" label="Einnahmen am Tag">
+          <select id="org-pill-rows" className="fnx-select" value={rows} onChange={(e) => set({ pillRows: Number(e.target.value), pillTimes: PILL_DEFAULT_TIMES[Number(e.target.value)], pillPlate: 1 })}>
+            {[1, 2, 3, 4].map((n) => <option key={n} value={n}>{`${n} × ${days} Fächer`}</option>)}
+          </select>
+        </ParameterField>
+        <ParameterField id="org-pill-layout" label="Bauart">
+          <select id="org-pill-layout" className="fnx-select" value={params.pillLayout || "block"} onChange={(e) => set({ pillLayout: e.target.value, pillPlate: 1 })}>
+            <option value="block">Eine Box für alle Tage</option>
+            <option value="single">Einzelne Box je Tag</option>
+          </select>
+        </ParameterField>
+      </div>
+      {plate && plate.plates > 1 && (
+        <ParameterField id="org-pill-plate" label="Druckplatte" hint={`Diese Platte enthält: ${plate.contents}. Lade jede Platte einzeln herunter.`}>
+          <select id="org-pill-plate" className="fnx-select" value={plate.plate} onChange={(e) => set({ pillPlate: Number(e.target.value) })}>
+            {Array.from({ length: plate.plates }, (_, i) => <option key={i} value={i + 1}>{`Platte ${i + 1} von ${plate.plates}`}</option>)}
+          </select>
+        </ParameterField>
+      )}
+      {rows > 1 && (
+        <div className="fnx-grid fnx-grid-2">
+          {times.map((time, i) => (
+            <ParameterField key={i} id={`org-pill-time-${i}`} label={`${i + 1}. Fach`}>
+              <select id={`org-pill-time-${i}`} className="fnx-select" value={time} onChange={(e) => set({ pillTimes: times.map((t, k) => (k === i ? e.target.value : t)) })}>
+                {PILL_TIME_LABELS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select>
+            </ParameterField>
+          ))}
+        </div>
+      )}
+      <ParameterField id="org-pill-days" label="Beschriftung der Tage" hint="Mit Komma trennen, zum Beispiel Mo, Di, Mi oder Mon, Tue, Wed">
+        <input id="org-pill-days" className="fnx-input" maxLength={60} value={params.pillDayLabels ?? "Mo, Di, Mi, Do, Fr, Sa, So"} onChange={(e) => set({ pillDayLabels: e.target.value })} />
+      </ParameterField>
+      <FontPicker id="org-pill-font" value={params.textFontId} onChange={(textFontId) => set({ textFontId })} />
+      <div className="fnx-grid fnx-grid-2">
+        <ParameterField id="org-pill-count" label="Anzahl Tage">
+          <NumberField id="org-pill-count" {...ORGANIZER_PARAMETER_BOUNDS.pillDays} integer value={days} onValue={(v) => set({ pillDays: v, pillPlate: 1 })} />
+        </ParameterField>
+        {number("pillCellMm", "Fachgröße", 18, "Breite und Tiefe innen")}
+        {number("pillDepthMm", "Fachhöhe", 14)}
+        {number("pillFitMm", "Spiel am Deckel", 0.2, "Klemmt der Deckel, den Wert erhöhen.")}
+      </div>
+      {note("Den Deckel ziehst du zu dir. Er gibt ein Fach nach dem anderen frei, das erste zuerst.")}
+      {note(modelNotice("organizer-systems", "Pillendose"))}
+    </>
+  );
+}
+
 export function OrganizerParameterPanel({
   params,
+  geometry,
   onChange,
 }: {
   params: Record<string, any>;
+  geometry?: { metadata?: Record<string, any> } | null;
   onChange: (next: Record<string, any>) => void;
 }) {
   const set = (patch: Record<string, unknown>) => onChange({ ...params, ...patch });
@@ -808,13 +893,15 @@ export function OrganizerParameterPanel({
         </div>
       )}
 
+      {(fam === "pill_box" || fam === "pill_cutter") && <PillFields params={params} geometry={geometry ?? null} set={set} />}
+
       {fam === "drawer_label_clip" && (
         <ParameterField id="org-cw" label="Kisten- / Regal-Wandstärke (mm)">
           <NumberField id="org-cw" {...ORGANIZER_PARAMETER_BOUNDS.clipWallThicknessMm} unit="mm" value={params.clipWallThicknessMm ?? 3.2} onValue={(v) => set({ clipWallThicknessMm: v })} />
         </ParameterField>
       )}
 
-      {(fam === "gridfinity_bin" || fam === "skadis_shelf" || fam === "cable_tag" || fam === "drawer_label_clip") && (
+      {(fam === "gridfinity_bin" || fam === "skadis_shelf" || fam === "cable_tag" || fam === "drawer_label_clip" || fam === "pill_cutter") && (
         <ParameterField id="org-lbl" label="Beschriftung (optional)">
           <input
             id="org-lbl"
@@ -826,6 +913,7 @@ export function OrganizerParameterPanel({
           />
         </ParameterField>
       )}
+      <TextFontField id="org-font" params={params} show={["gridfinity_bin", "skadis_shelf", "cable_tag", "drawer_label_clip", "pill_cutter"].includes(fam) && Boolean(params.labelText)} onChange={onChange} />
 
       <div className="fnx-grid fnx-grid-2">
         <ParameterField id="org-c1" label="Körperfarbe">

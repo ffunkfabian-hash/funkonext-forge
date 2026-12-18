@@ -44,6 +44,7 @@ import {
   scaleIconPolygonsMm,
   scaleSafeSvgPolygonsMm,
   validateGeometryParts,
+  withTextFont,
 } from "@funkonext/geometry";
 
 export const STAMP_CRAFT_MODULE_ID = "stamp-craft" as const;
@@ -871,7 +872,7 @@ function extrudeTextCentered(
 }
 
 export async function buildStampCraftGeometry(request: GeometryRequest): Promise<GeometryResult> {
-  return withManifoldScope((wasm) => buildStampCraftGeometrySync(request, wasm));
+  return withManifoldScope((wasm) => withTextFont(request.parameters?.textFontId, () => buildStampCraftGeometrySync(request, wasm)));
 }
 
 function buildStampCraftGeometrySync(request: GeometryRequest, mod: ManifoldWasm): GeometryResult {

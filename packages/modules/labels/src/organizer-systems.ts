@@ -33,7 +33,17 @@ import {
   withManifoldScope,
   type ManifoldWasm,
   validateGeometryParts,
+  withTextFont,
 } from "@funkonext/geometry";
+import {
+  DEFAULT_PILL_DAYS,
+  PILL_TIMES,
+  buildPillBox,
+  buildPillCutter,
+  defaultPillTimes,
+  type PillCareResult,
+  type PillTime,
+} from "./pill-care.js";
 
 export const ORGANIZER_MODULE_ID = "organizer-systems" as const;
 export const ORGANIZER_MODULE_VERSION = "1.1.0" as const;
@@ -45,7 +55,9 @@ export type OrganizerFamily =
   | "skadis_shelf"
   | "cable_clip"
   | "cable_tag"
-  | "drawer_label_clip";
+  | "drawer_label_clip"
+  | "pill_box"
+  | "pill_cutter";
 
 export type SkadisHookStyle = "single_j" | "double_fork" | "ring_holder" | "dual_slot_heavy";
 export type CableMountStyle = "adhesive_flat" | "screw_tabs" | "desk_clamp";
@@ -79,6 +91,20 @@ export interface OrganizerParameters {
   labelWidthMm: number;
   labelHeightMm: number;
   labelText: string;
+  // Pill box: days side by side, times of day one behind the other
+  pillDays: number;
+  pillRows: number;
+  pillCellMm: number;
+  pillDepthMm: number;
+  pillFitMm: number;
+  pillPlate: number;
+  pillLayout: "block" | "single";
+  pillTimes: PillTime[];
+  pillDayLabels: string;
+  // Blade of the tablet splitter
+  bladeLengthMm: number;
+  bladeHeightMm: number;
+  bladeThicknessMm: number;
   materials: {
     bodyHex: string;
     labelHex: string;
@@ -99,7 +125,8 @@ export interface CuratedOrganizerTemplate {
     | "Ablagen für IKEA Skådis"
     | "Kabel-Clips & Kämme"
     | "Kabel-Markierer"
-    | "Schubladen- & Kisten-Clips";
+    | "Schubladen- & Kisten-Clips"
+    | "Pillendosen & Teiler";
   approximateDimensionsMm: string;
   publishToPublicCatalog: boolean;
   parameters: OrganizerParameters;
@@ -131,6 +158,18 @@ export const DEFAULT_ORGANIZER_PARAMS: OrganizerParameters = {
   labelWidthMm: 54,
   labelHeightMm: 20,
   labelText: "M3 · M4",
+  pillDays: 7,
+  pillRows: 1,
+  pillCellMm: 18,
+  pillDepthMm: 14,
+  pillFitMm: 0.2,
+  pillPlate: 1,
+  pillLayout: "block",
+  pillTimes: ["none"],
+  pillDayLabels: DEFAULT_PILL_DAYS,
+  bladeLengthMm: 62,
+  bladeHeightMm: 19,
+  bladeThicknessMm: 0.65,
   materials: {
     bodyHex: "#1E293B",
     labelHex: "#F97316",
@@ -187,6 +226,8 @@ export function normalizeOrganizerParams(raw: Record<string, unknown>): Organize
     "cable_clip",
     "cable_tag",
     "drawer_label_clip",
+    "pill_box",
+    "pill_cutter",
   ];
   const organizerFamily = validFams.includes(raw.organizerFamily as OrganizerFamily)
     ? (raw.organizerFamily as OrganizerFamily)
@@ -199,6 +240,7 @@ export function normalizeOrganizerParams(raw: Record<string, unknown>): Organize
   const mountStyle = validMount.includes(raw.mountStyle as CableMountStyle)
     ? (raw.mountStyle as CableMountStyle)
     : DEFAULT_ORGANIZER_PARAMS.mountStyle;
+  const pillRows = clampInt(raw.pillRows, DEFAULT_ORGANIZER_PARAMS.pillRows, ORGANIZER_PARAMETER_BOUNDS.pillRows.min, ORGANIZER_PARAMETER_BOUNDS.pillRows.max);
   const rawMat = (raw.materials && typeof raw.materials === "object" ? raw.materials : {}) as Record<string, unknown>;
 
   return {
@@ -227,6 +269,21 @@ export function normalizeOrganizerParams(raw: Record<string, unknown>): Organize
     labelWidthMm: clampNum(raw.labelWidthMm, DEFAULT_ORGANIZER_PARAMS.labelWidthMm, ORGANIZER_PARAMETER_BOUNDS.labelWidthMm.min, ORGANIZER_PARAMETER_BOUNDS.labelWidthMm.max),
     labelHeightMm: clampNum(raw.labelHeightMm, DEFAULT_ORGANIZER_PARAMS.labelHeightMm, ORGANIZER_PARAMETER_BOUNDS.labelHeightMm.min, ORGANIZER_PARAMETER_BOUNDS.labelHeightMm.max),
     labelText: String(raw.labelText ?? "").trim().slice(0, 24),
+    pillDays: clampInt(raw.pillDays, DEFAULT_ORGANIZER_PARAMS.pillDays, ORGANIZER_PARAMETER_BOUNDS.pillDays.min, ORGANIZER_PARAMETER_BOUNDS.pillDays.max),
+    pillRows,
+    pillCellMm: clampNum(raw.pillCellMm, DEFAULT_ORGANIZER_PARAMS.pillCellMm, ORGANIZER_PARAMETER_BOUNDS.pillCellMm.min, ORGANIZER_PARAMETER_BOUNDS.pillCellMm.max),
+    pillDepthMm: clampNum(raw.pillDepthMm, DEFAULT_ORGANIZER_PARAMS.pillDepthMm, ORGANIZER_PARAMETER_BOUNDS.pillDepthMm.min, ORGANIZER_PARAMETER_BOUNDS.pillDepthMm.max),
+    pillFitMm: clampNum(raw.pillFitMm, DEFAULT_ORGANIZER_PARAMS.pillFitMm, ORGANIZER_PARAMETER_BOUNDS.pillFitMm.min, ORGANIZER_PARAMETER_BOUNDS.pillFitMm.max),
+    pillPlate: clampInt(raw.pillPlate, DEFAULT_ORGANIZER_PARAMS.pillPlate, ORGANIZER_PARAMETER_BOUNDS.pillPlate.min, ORGANIZER_PARAMETER_BOUNDS.pillPlate.max),
+    pillLayout: raw.pillLayout === "single" ? "single" : "block",
+    pillTimes: Array.from({ length: pillRows }, (_, i) => {
+      const time = Array.isArray(raw.pillTimes) ? raw.pillTimes[i] : undefined;
+      return PILL_TIMES.includes(time as PillTime) ? (time as PillTime) : defaultPillTimes(pillRows)[i]!;
+    }),
+    pillDayLabels: typeof raw.pillDayLabels === "string" ? raw.pillDayLabels.slice(0, 60) : DEFAULT_PILL_DAYS,
+    bladeLengthMm: clampNum(raw.bladeLengthMm, DEFAULT_ORGANIZER_PARAMS.bladeLengthMm, ORGANIZER_PARAMETER_BOUNDS.bladeLengthMm.min, ORGANIZER_PARAMETER_BOUNDS.bladeLengthMm.max),
+    bladeHeightMm: clampNum(raw.bladeHeightMm, DEFAULT_ORGANIZER_PARAMS.bladeHeightMm, ORGANIZER_PARAMETER_BOUNDS.bladeHeightMm.min, ORGANIZER_PARAMETER_BOUNDS.bladeHeightMm.max),
+    bladeThicknessMm: clampNum(raw.bladeThicknessMm, DEFAULT_ORGANIZER_PARAMS.bladeThicknessMm, ORGANIZER_PARAMETER_BOUNDS.bladeThicknessMm.min, ORGANIZER_PARAMETER_BOUNDS.bladeThicknessMm.max),
     materials: {
       bodyHex: normalizeHex(rawMat.bodyHex, DEFAULT_ORGANIZER_PARAMS.materials.bodyHex),
       labelHex: normalizeHex(rawMat.labelHex, DEFAULT_ORGANIZER_PARAMS.materials.labelHex),
@@ -426,7 +483,7 @@ function buildGridfinityFootCell(wasm: any, cx: number, cy: number, magnetHoles:
 }
 
 export async function executeOrganizerGeometry(req: GeometryRequest): Promise<GeometryResult> {
-  return withManifoldScope((wasm) => executeOrganizerGeometrySync(req, wasm));
+  return withManifoldScope((wasm) => withTextFont(req.parameters?.textFontId, () => executeOrganizerGeometrySync(req, wasm)));
 }
 
 function executeOrganizerGeometrySync(req: GeometryRequest, wasm: ManifoldWasm): GeometryResult {
@@ -435,6 +492,11 @@ function executeOrganizerGeometrySync(req: GeometryRequest, wasm: ManifoldWasm):
   const issues = validateOrganizerParameters(req.parameters);
   const inputDigest = computeInputDigest(p as unknown as Record<string, unknown>);
   const { Manifold, CrossSection } = wasm;
+
+  if (p.organizerFamily === "pill_box" || p.organizerFamily === "pill_cutter") {
+    const build = p.organizerFamily === "pill_box" ? buildPillBox : buildPillCutter;
+    return finishOrganizer(req, p, issues, inputDigest, started, build(wasm, p, issues));
+  }
 
   let bodySolid: any;
   let accentSolid: any | null = null;
@@ -878,8 +940,19 @@ function executeOrganizerGeometrySync(req: GeometryRequest, wasm: ManifoldWasm):
   }
   placedBody.delete();
 
-  const geomIssues = validateGeometryParts(parts, {}, req);
-  issues.push(...geomIssues);
+  return finishOrganizer(req, p, issues, inputDigest, started, { parts, expected: {}, minWallMm: Math.min(p.wallThicknessMm, 1.6), metadata: { connectorId } });
+}
+
+/** Checks the finished parts and puts the result together. */
+function finishOrganizer(
+  req: GeometryRequest,
+  p: OrganizerParameters,
+  issues: StructuredIssue[],
+  inputDigest: string,
+  started: number,
+  { parts, expected, minWallMm, metadata }: PillCareResult
+): GeometryResult {
+  issues.push(...validateGeometryParts(parts, expected, req));
 
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -904,7 +977,7 @@ function executeOrganizerGeometrySync(req: GeometryRequest, wasm: ManifoldWasm):
     dimensionsMm: dims,
     printerId: p.printerProfileId,
     materialId: p.materialId,
-    minWallMm: Math.min(p.wallThicknessMm, 1.6),
+    minWallMm,
     riskClass: "mechanical_non_structural",
     calibrationFixtureAvailable: false,
   });
@@ -923,7 +996,7 @@ function executeOrganizerGeometrySync(req: GeometryRequest, wasm: ManifoldWasm):
     svgTopView,
     metadata: {
       organizerFamily: p.organizerFamily,
-      connectorId,
+      ...metadata,
       supportFree: !issues.some((i) => i.code === "ORG.SUPPORT_NEEDED"),
       qualityGates: g2.gate,
       riskNotice: RISK_CLASS_NOTICES.mechanical_non_structural,
@@ -1242,6 +1315,43 @@ export const ORGANIZER_RELEASE: ModuleRelease = {
   enabled: true,
   publishedAt: "2026-12-17T00:00:00.000Z",
 };
+
+/** Pill boxes and the tablet splitter. */
+export const CURATED_PILL_TEMPLATES: CuratedOrganizerTemplate[] = [
+  pillTemplate("pillendose-1x7", "Pillendose 1 × 7 Tage (Mo–So)", "140 × 51,7 × 17,6 mm",
+    "Ein Fach je Wochentag, jedes mit eigenem Schiebedeckel. Die Tage stehen auf den Deckeln.",
+    "Eine Einnahme am Tag, Vitamine", { pillRows: 1, pillCellMm: 18 }, "#0F766E"),
+  pillTemplate("pillendose-2x7", "Pillendose 2 × 7 Tage (morgens und abends)", "140 × 104,1 × 17,6 mm",
+    "Zwei Fächer je Tag mit Symbolen für Morgen und Abend. Ein Deckel je Tag gibt beim Ziehen Fach für Fach frei.",
+    "Zwei Einnahmen am Tag", { pillRows: 2 }, "#1D4ED8"),
+  pillTemplate("pillendose-3x7", "Pillendose 3 × 7 Tage (morgens, mittags, abends)", "140 × 143,3 × 17,6 mm",
+    "Drei Fächer je Tag mit Symbolen für Morgen, Mittag und Abend.",
+    "Drei Einnahmen am Tag", { pillRows: 3 }, "#7C3AED"),
+  pillTemplate("pillendose-4x7", "Pillendose 4 × 7 Tage (morgens, mittags, abends, nachts)", "140 × 90 × 17,6 mm",
+    "Vier Fächer je Tag mit Symbolen für Morgen, Mittag, Abend und Nacht. Box und Deckel liegen auf zwei Druckplatten.",
+    "Vier Einnahmen am Tag, Pflege", { pillRows: 4 }, "#0E7490"),
+  pillTemplate("pillendose-tagesboxen-4x7", "Tagesboxen zum Mitnehmen (7 × 4 Fächer)", "174,8 × 90 × 17,6 mm",
+    "Sieben einzelne Tagesboxen mit je vier Fächern. Unterwegs nimmst du nur den heutigen Tag mit.",
+    "Unterwegs, Reise, Arbeit", { pillRows: 4, pillLayout: "single" }, "#BE123C"),
+  pillTemplate("pillenteiler-trapezklinge", "Pillenteiler für Trapezklingen", "77,8 × 85,6 × 29,4 mm",
+    "Teilt Tabletten mit einer gewöhnlichen Klinge aus dem Teppichmesser. Die Schneide sitzt 8 mm tief im Oberteil, die Tablette zentriert sich von selbst.",
+    "Tabletten halbieren, laut Beipackzettel teilbar", { organizerFamily: "pill_cutter", labelText: "TEILER" }, "#0F766E"),
+];
+
+function pillTemplate(
+  id: string, title: string, approximateDimensionsMm: string, summary: string, useCase: string, overrides: Partial<OrganizerParameters>, bodyHex: string
+): CuratedOrganizerTemplate {
+  return {
+    templateId: `tpl-org-${id}`, slug: id, title, summary, useCase,
+    category: "Ordnung, Gridfinity, Skådis & Kabel", subcategory: "Pillendosen & Teiler",
+    approximateDimensionsMm, publishToPublicCatalog: true,
+    parameters: {
+      ...DEFAULT_ORGANIZER_PARAMS, organizerFamily: "pill_box", materialId: "PETG", labelText: "",
+      pillTimes: defaultPillTimes(overrides.pillRows ?? 1), ...overrides, materials: { bodyHex, labelHex: "#F8FAFC" },
+    },
+  };
+}
+CURATED_ORGANIZER_TEMPLATES.push(...CURATED_PILL_TEMPLATES);
 
 export function registerOrganizerModule(platform: ForgePlatform): void {
   const impl: RegisteredModuleImplementation = {

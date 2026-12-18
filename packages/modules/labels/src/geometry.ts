@@ -1,5 +1,13 @@
-import type { GeometryPart, GeometryRequest, GeometryResult, StructuredIssue } from "@funkonext/contracts";
 import {
+  drawingOutline,
+  libraryShape,
+  type GeometryPart,
+  type GeometryRequest,
+  type GeometryResult,
+  type StructuredIssue,
+} from "@funkonext/contracts";
+import {
+  outlinesTooTangled,
   GEOMETRY_ENGINE_VERSION,
   buildAndVerifyQrGeometry,
   buildGeometryPart,
@@ -13,7 +21,7 @@ import {
 } from "@funkonext/geometry";
 import { computeCountersinkDepthMm, validateLabelsParameters } from "./schema.js";
 import { DEFAULT_LABEL_MATERIALS } from "./templates.js";
-import type { LabelParameters } from "./types.js";
+import type { ElementFrame, LabelParameters, ScrewHole } from "./types.js";
 
 export type SvgAssetResolver = (
   assetId: string,
@@ -99,6 +107,18 @@ function makeOrientedBarPoly(x1: number, y1: number, x2: number, y2: number, wid
   ];
 }
 
+/** Places outlines given in a box of 100 × 100 units into a frame. */
+function placeInFrame(loops: Array<Array<[number, number]>>, frame: ElementFrame): Array<Array<[number, number]>> {
+  const rad = (frame.rotationDeg * Math.PI) / 180;
+  const [cos, sin] = [Math.cos(rad), Math.sin(rad)];
+  return loops.map((loop) =>
+    loop.map(([px, py]): [number, number] => {
+      const [x, y] = [(px / 100 - 0.5) * frame.widthMm, (py / 100 - 0.5) * frame.heightMm];
+      return [x * cos - y * sin + frame.xMm, x * sin + y * cos + frame.yMm];
+    })
+  );
+}
+
 function sectionBounds(section: any): { minX: number; minY: number; maxX: number; maxY: number } {
   const polys = section.toPolygons() as Array<Array<[number, number]>>;
   let minX = Infinity;
@@ -182,6 +202,16 @@ function buildLabelsGeometrySync(
   const validation = validateLabelsParameters(req.parameters);
   const issues: StructuredIssue[] = [...validation.issues];
 
+  // Outlines of every element for the design window, also when the sign cannot be printed yet
+  const designItems: Array<{ id: string; frame: ElementFrame; loops: Array<Array<[number, number]>> }> = [];
+  let designOutline: Array<Array<[number, number]>> | null = null;
+  let designBorder: Array<Array<[number, number]>> | null = null;
+  const roundLoops = (section: any) => (section.toPolygons() as Array<Array<[number, number]>>).map((l) => l.map(([x, y]): [number, number] => [Math.round(x * 100) / 100, Math.round(y * 100) / 100]));
+  const noteDesignItem = (id: string, frame: ElementFrame, loops: Array<Array<[number, number]>>) => {
+    if (req.qualityProfile !== "preview") return;
+    designItems.push({ id, frame, loops: loops.map((l) => l.map(([x, y]): [number, number] => [Math.round(x * 100) / 100, Math.round(y * 100) / 100])) });
+  };
+
   const makeFailureResult = (extraMeta: Record<string, unknown> = {}): GeometryResult => ({
     requestId: req.requestId,
     revisionId: req.revisionId,
@@ -210,7 +240,7 @@ function buildLabelsGeometrySync(
       slicer: { area: "slicer", status: "not_run" },
       physical_print: { area: "physical_print", status: "not_run" },
     },
-    metadata: extraMeta,
+    metadata: { ...extraMeta, ...(designItems.length > 0 ? { designItems } : {}), ...(designOutline ? { designOutline } : {}), ...(designBorder ? { designBorder } : {}) },
     durationMs: Math.round(performance.now() - start),
   });
 
@@ -252,6 +282,9 @@ function buildLabelsGeometrySync(
     outlineSection = wasm.CrossSection.evenOdd([makeEllipsePoly(p.size.widthMm / 2, p.size.heightMm / 2, segs)]);
   } else if (p.outline.kind === "hexagon") {
     outlineSection = wasm.CrossSection.evenOdd([makeFlatTopHexagonPoly(p.size.widthMm, p.size.heightMm)]);
+  } else if (p.outline.kind === "shape") {
+    const frame = { xMm: 0, yMm: 0, widthMm: p.size.widthMm, heightMm: p.size.heightMm, rotationDeg: 0 };
+    outlineSection = wasm.CrossSection.nonZero(placeInFrame(libraryShape(p.outline.shapeId)!.loops, frame));
   } else if (p.outline.kind === "custom_svg") {
     if (!resolveSvgAsset) {
       issues.push({
@@ -298,15 +331,53 @@ function buildLabelsGeometrySync(
     }
   }
 
+  // The bounding box is checked with the parameters. Round, pointed and drawn outlines leave part of it empty.
+  if (outlineSection && !outlineSection.isEmpty()) {
+    const path = p.mounting.kind === "magnet" ? "pockets" : "holes";
+    const openings =
+      p.mounting.kind === "magnet" ? p.mounting.pockets : p.mounting.kind === "screw" || p.mounting.kind === "hanging" ? p.mounting.holes : [];
+    openings.forEach((h, i) => {
+      const sinkMm = "countersink" in h ? ((h as ScrewHole).countersink?.diameterMm ?? 0) : 0;
+      const needed = wasm.CrossSection.circle(Math.max(h.diameterMm, sinkMm) / 2 + 1, 48).translate([h.xMm, h.yMm]);
+      if (needed.subtract(outlineSection).area() < 0.05) return;
+      issues.push({
+        code: "LABEL.HOLE_EDGE_TOO_CLOSE",
+        severity: "blocker",
+        fieldPaths: [`/parameters/mounting/${path}/${i}`],
+        messageKey: "errors.label.holeEdge",
+        suggestedAction: "Das Loch oder die Magnettasche liegt am Rand oder neben dem Schild. Rundherum muss mindestens 1 mm Material stehen bleiben.",
+      });
+    });
+  }
+
   if (!outlineSection || outlineSection.isEmpty() || issues.some((i) => i.severity === "blocker")) {
     if (outlineSection) outlineSection.delete();
     return makeFailureResult({ svgImportReports, qrChecks, resolvedTextBlocks });
   }
 
+  if (req.qualityProfile === "preview") {
+    designOutline = roundLoops(outlineSection);
+  }
+
   // 2. Build all 2D content CrossSections (textBlocks, logoBlocks, qrBlocks, border)
-  const contentSections: any[] = [];
+  let contentSections: any[] = [];
+  const shapeSections: Array<{ section: any; path: string }> = [];
+  // Cuts a shape or text out of everything placed before it
+  const knockOut = (section: any) => {
+    if (contentSections.length > 0) contentSections = [wasm.CrossSection.union(contentSections).subtract(section)];
+    // What has been cut away cannot lie on a QR code or a hole any more
+    for (const shape of shapeSections) shape.section = shape.section.subtract(section);
+  };
   const qrRects: Array<{ id: string; frame: { xMm: number; yMm: number; widthMm: number; heightMm: number }; path: string }> = [];
   const nonQrRects: Array<{ frame: { xMm: number; yMm: number; widthMm: number; heightMm: number }; path: string }> = [];
+
+  // First all outlines, then one look at how often they cross, and only then the sections made of them
+  const pieces: Array<{ loops: Array<Array<[number, number]>>; nonZero?: boolean; knockout?: boolean; shapePath?: string }> = [];
+  for (const [i, sb] of (p.shapeBlocks ?? []).entries()) {
+    const loops = placeInFrame(sb.loops.map((points) => drawingOutline({ points, smooth: sb.smooth })), sb.frame);
+    noteDesignItem(sb.id, sb.frame, loops);
+    pieces.push({ loops, nonZero: loops.length === 1, knockout: sb.knockout, shapePath: `/parameters/shapeBlocks/${i}/frame` });
+  }
 
   for (let i = 0; i < p.textBlocks.length; i++) {
     const tb = p.textBlocks[i]!;
@@ -334,9 +405,8 @@ function buildLabelsGeometrySync(
       fontAssetId: tb.fontAssetId,
       fontVersion: shaped.fontMeta?.version ?? null,
     });
-    if (shaped.polygons.length > 0) {
-      contentSections.push(wasm.CrossSection.evenOdd(shaped.polygons));
-    }
+    noteDesignItem(tb.id, tb.frame, shaped.polygons);
+    if (shaped.polygons.length > 0) pieces.push({ loops: shaped.polygons, knockout: tb.knockout });
   }
 
   for (let i = 0; i < p.logoBlocks.length; i++) {
@@ -379,7 +449,8 @@ function buildLabelsGeometrySync(
           return [sx * cos - sy * sin + lb.frame.xMm, sx * sin + sy * cos + lb.frame.yMm];
         })
       );
-      contentSections.push(rep.fillRule === "nonzero" ? wasm.CrossSection.nonZero(placed) : wasm.CrossSection.evenOdd(placed));
+      noteDesignItem(lb.id, lb.frame, placed);
+      pieces.push({ loops: placed, nonZero: rep.fillRule === "nonzero" });
     }
   }
 
@@ -406,9 +477,57 @@ function buildLabelsGeometrySync(
       digitalDecodePassed: qrRes.digitalDecodePassed,
       decodedPayload: qrRes.decodedPayload,
     });
-    if (qrRes.polygons.length > 0) {
-      contentSections.push(wasm.CrossSection.evenOdd(qrRes.polygons));
+    noteDesignItem(qb.id, qb.frame, qrRes.polygons);
+    if (qrRes.polygons.length > 0) pieces.push({ loops: qrRes.polygons });
+  }
+
+  if (outlinesTooTangled(pieces.flatMap((piece) => piece.loops))) {
+    issues.push({
+      code: "LABEL.SHAPES_TOO_INTRICATE",
+      severity: "blocker",
+      fieldPaths: [p.shapeBlocks?.length ? "/parameters/shapeBlocks" : "/parameters/textBlocks"],
+      messageKey: "Formen, Texte und Logos auf dem Schild haben zusammen zu viele Ecken oder Überschneidungen.",
+      suggestedAction: "Lösche einige Teile, kürze lange Texte oder verwende einfachere Formen.",
+    });
+    outlineSection.delete();
+    return makeFailureResult({ svgImportReports, qrChecks, resolvedTextBlocks });
+  }
+  for (const { loops, nonZero, knockout, shapePath } of pieces) {
+    const section = nonZero ? wasm.CrossSection.nonZero(loops) : wasm.CrossSection.evenOdd(loops);
+    if (section.isEmpty()) continue;
+    if (knockout) knockOut(section);
+    else {
+      contentSections.push(section);
+      if (shapePath) shapeSections.push({ section, path: shapePath });
     }
+  }
+
+  // Shapes are checked by their real outline: a frame around a QR code or a screw hole is fine, a shape on top is not
+  const touches = (shape: any, keepOut: any) => shape.intersect(keepOut).area() > 0.02;
+  const mountHoles = p.mounting.kind === "screw" || p.mounting.kind === "hanging" ? p.mounting.holes : [];
+  for (const { section, path } of shapeSections) {
+    for (const q of qrRects) {
+      if (!touches(section, wasm.CrossSection.evenOdd([makeRectPoly(q.frame.xMm, q.frame.yMm, q.frame.widthMm, q.frame.heightMm)]))) continue;
+      issues.push({
+        code: "LABEL.QR_QUIET_ZONE_VIOLATION",
+        severity: "blocker",
+        fieldPaths: [q.path, path],
+        messageKey: "errors.label.qrQuietZoneViolation",
+        suggestedAction: "Ein anderes Element überschneidet die 4-Modul-Ruhezone des QR-Codes.",
+      });
+    }
+    mountHoles.forEach((h, i) => {
+      const sinkMm = "countersink" in h ? ((h as ScrewHole).countersink?.diameterMm ?? 0) : 0;
+      const radius = Math.max(h.diameterMm, sinkMm) / 2 + 0.8;
+      if (!touches(section, wasm.CrossSection.circle(radius, 32).translate([h.xMm, h.yMm]))) return;
+      issues.push({
+        code: "LABEL.MOUNT_CONTENT_COLLISION",
+        severity: "blocker",
+        fieldPaths: [`/parameters/mounting/holes/${i}`, path],
+        messageKey: "errors.label.mountContentCollision",
+        suggestedAction: "Eine Form liegt auf einem Loch. Verschiebe sie oder mach sie kleiner.",
+      });
+    });
   }
 
   // Check QR quiet zone collisions against text/logo blocks & other QR blocks (Abnahme #14)
@@ -459,6 +578,7 @@ function buildLabelsGeometrySync(
     inner1.delete();
     inner2.delete();
     if (!borderSec.isEmpty()) {
+      if (req.qualityProfile === "preview") designBorder = roundLoops(borderSec);
       contentSections.push(borderSec);
     } else {
       borderSec.delete();
@@ -870,6 +990,9 @@ function buildLabelsGeometrySync(
       qrChecks,
       resolvedTextBlocks,
       stencilAutoBridgeCount,
+      ...(designItems.length > 0 ? { designItems } : {}),
+      ...(designOutline ? { designOutline } : {}),
+      ...(designBorder ? { designBorder } : {}),
     },
     durationMs: Math.round(performance.now() - start),
   };

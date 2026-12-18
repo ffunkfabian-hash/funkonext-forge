@@ -17,6 +17,7 @@ declare module "opentype.js" {
   export interface Font {
     charToGlyph(char: string): Glyph;
     getPath(text: string, x: number, y: number, fontSize: number): Path;
+    getAdvanceWidth(text: string, fontSize: number): number;
   }
   const opentype: {
     parse(buffer: ArrayBuffer): Font;

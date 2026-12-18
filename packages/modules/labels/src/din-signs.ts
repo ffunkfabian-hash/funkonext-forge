@@ -38,6 +38,7 @@ import {
   scaleSafeSvgPolygonsMm,
   validateGeometryParts,
   type WifiQrSecurity,
+  withTextFont,
 } from "@funkonext/geometry";
 import {
   DIN_PICTOGRAM_SPECS,
@@ -352,7 +353,7 @@ function roundedTrianglePoly(cx: number, yBottom: number, width: number, cornerR
 }
 
 export async function buildDinSignGeometry(req: GeometryRequest): Promise<GeometryResult> {
-  return withManifoldScope((wasm) => buildDinSignGeometrySync(req, wasm));
+  return withManifoldScope((wasm) => withTextFont(req.parameters?.textFontId, () => buildDinSignGeometrySync(req, wasm)));
 }
 
 function buildDinSignGeometrySync(req: GeometryRequest, wasm: ManifoldWasm): GeometryResult {

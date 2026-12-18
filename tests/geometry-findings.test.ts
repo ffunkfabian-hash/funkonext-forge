@@ -21,6 +21,7 @@ const CURATED: Array<[string, string]> = [
   ["CURATED_DIN_SIGN_TEMPLATES", "din-signs"],
   ["CURATED_ORGANIZER_TEMPLATES", "organizer-systems"],
   ["CURATED_LABEL_TEMPLATES", "labels"],
+  ["CURATED_GAME_TEMPLATES", "tabletop-games"],
 ];
 
 type Part = contracts.GeometryPart;
@@ -95,6 +96,7 @@ describe("Geometry findings G1–G11, K2, F6", () => {
       "GADGET_PARAMETER_BOUNDS",
       "DIN_SIGN_PARAMETER_BOUNDS",
       "ORGANIZER_PARAMETER_BOUNDS",
+      "GAME_PARAMETER_BOUNDS",
     ]) {
       expect(c[name], name).toBeTypeOf("object");
     }

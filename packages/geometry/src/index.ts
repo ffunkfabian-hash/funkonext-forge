@@ -9,3 +9,4 @@ export * from "./icons.js";
 export * from "./plotter-export.js";
 export * from "./thumbnail-iso.js";
 export * from "./mesh-thumbnail-renderer.js";
+export * from "./outline-ops.js";

@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import opentype, { type Font } from "opentype.js";
-import type { StructuredIssue } from "@funkonext/contracts";
-import type { ManifoldWasm } from "./kernel.js";
+import { computeInputDigest, type StructuredIssue } from "@funkonext/contracts";
+import { DEFAULT_FONT_ID, fontForCharacter, resolveCuratedFont, type LoadedFont } from "./fonts.js";
+import { mergeOverlappingOutlines, type ManifoldWasm } from "./kernel.js";
 
 const require = createRequire(import.meta.url);
 
@@ -35,6 +36,30 @@ export function getBundledDefaultFont(): { font: Font; info: BundledFontInfo } {
   };
   cachedFont = { font, info };
   return cachedFont;
+}
+
+let chosenFontId: string | null = null;
+
+/**
+ * Sets all texts of one synchronous build in the given catalogue font. Unknown or missing ids keep the default font.
+ * The font changes the model but is no parameter of the modules, so it enters the digest here.
+ */
+export function withTextFont<T extends { inputDigest: string }>(fontId: unknown, build: () => T): T {
+  const outer = chosenFontId;
+  chosenFontId = typeof fontId === "string" ? fontId : null;
+  try {
+    const result = build();
+    const used = chosenFontId ? resolveCuratedFont(chosenFontId)?.meta.fontAssetId : undefined;
+    return used && used !== DEFAULT_FONT_ID
+      ? { ...result, inputDigest: computeInputDigest({ inputDigest: result.inputDigest, textFontId: used }) }
+      : result;
+  } finally {
+    chosenFontId = outer;
+  }
+}
+
+export function currentTextFont(fontId: string | null = chosenFontId): LoadedFont {
+  return (fontId ? resolveCuratedFont(fontId) : null) ?? resolveCuratedFont(DEFAULT_FONT_ID)!;
 }
 
 function sampleQuad(
@@ -82,14 +107,12 @@ export interface TextContoursResult {
   contourCount: number;
 }
 
-/** Characters of a text the bundled font has no glyph for; they would come out as empty boxes. */
-function findMissingCharacters(text: string): string[] {
-  const { font } = getBundledDefaultFont();
+/** Characters of a text that neither the chosen font nor the default one has a glyph for; they would come out as empty boxes. */
+function findMissingCharacters(text: string, chosen: LoadedFont = currentTextFont()): string[] {
   const missing = new Set<string>();
   for (const ch of text.normalize("NFC")) {
     if (/\s/.test(ch)) continue;
-    const glyph = font.charToGlyph(ch);
-    if (!glyph || glyph.index === 0) missing.add(ch);
+    if (!fontForCharacter(chosen, ch)) missing.add(ch);
   }
   return [...missing];
 }
@@ -120,17 +143,30 @@ export function reportMissingGlyphs(issues: StructuredIssue[], text: string, fie
 export function buildTextContoursMm(
   text: string,
   fontSizeMm: number,
-  options: { curveSteps?: number; fieldPath?: string } = {}
+  options: { curveSteps?: number; fieldPath?: string; fontId?: string } = {}
 ): TextContoursResult {
-  const { font } = getBundledDefaultFont();
+  const chosen = currentTextFont(options.fontId);
   const curveSteps = options.curveSteps ?? 10;
   const fieldPath = options.fieldPath ?? "/parameters/labelText";
   const normalized = text.normalize("NFC");
 
-  const missingCharacters = findMissingCharacters(normalized);
+  const missingCharacters = findMissingCharacters(normalized, chosen);
   const issues: StructuredIssue[] = missingCharacters.length > 0 ? [missingGlyphsIssue(missingCharacters, fieldPath)] : [];
 
-  const path = font.getPath(normalized, 0, 0, fontSizeMm);
+  // Characters of one font stay together, so that kerning between them is kept
+  const runs: Array<{ font: Font; text: string }> = [];
+  for (const ch of normalized) {
+    const font = fontForCharacter(chosen, ch) ?? chosen.font;
+    const last = runs[runs.length - 1];
+    if (last && (last.font === font || /\s/.test(ch))) last.text += ch;
+    else runs.push({ font, text: ch });
+  }
+  let runX = 0;
+  const commands = runs.flatMap(({ font, text: run }) => {
+    const x = runX;
+    runX += font.getAdvanceWidth(run, fontSizeMm);
+    return font.getPath(run, x, 0, fontSizeMm).commands;
+  });
   const rawPolys: Array<Array<[number, number]>> = [];
   let current: Array<[number, number]> = [];
   let cursor: [number, number] = [0, 0];
@@ -143,7 +179,7 @@ export function buildTextContoursMm(
     }
   };
 
-  for (const cmd of path.commands) {
+  for (const cmd of commands) {
     if (cmd.type === "M") {
       if (current.length >= 3) rawPolys.push(current);
       current = [];
@@ -209,7 +245,7 @@ export function buildTextContoursMm(
   const height = maxY - minY;
 
   return {
-    polygons: centered,
+    polygons: chosen.overlaps ? mergeOverlappingOutlines(centered) : centered,
     boundsMm: {
       minX: -width / 2,
       minY: -height / 2,
@@ -229,7 +265,7 @@ export function extrudeTextManifold(
   text: string,
   fontSizeMm: number,
   depthMm: number,
-  options: { curveSteps?: number; maxWidthMm?: number; fieldPath?: string } = {}
+  options: { curveSteps?: number; maxWidthMm?: number; fieldPath?: string; fontId?: string } = {}
 ): { manifold: any | null; contours: TextContoursResult } {
   const contours = buildTextContoursMm(text, fontSizeMm, options);
   if (contours.polygons.length === 0 || contours.issues.some((i) => i.severity === "blocker")) {
