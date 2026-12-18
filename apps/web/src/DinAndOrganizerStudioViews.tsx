@@ -867,10 +867,13 @@ const DIN_CSV_PRESETS: Array<{ label: string; csv: string }> = [
 
 export function ModuleCsvBatchPanel({
   projectId,
+  onBeforeRun,
   moduleId,
   params,
 }: {
   projectId: string;
+  /** The server works with the saved version, so the one on screen has to be saved first. */
+  onBeforeRun: () => Promise<boolean>;
   moduleId: "organizer-systems" | "din-signs";
   params: Record<string, any>;
 }) {
@@ -907,6 +910,7 @@ export function ModuleCsvBatchPanel({
     setBusy(true);
     setErr("");
     try {
+      if (!(await onBeforeRun())) throw new Error("Bitte speichere zuerst deine Änderungen am Projekt.");
       const res = await apiRequest(`/projects/${encodeURIComponent(projectId)}/csv-batch/preview`, {
         method: "POST",
         body: JSON.stringify({ csvText, format }),
@@ -923,6 +927,7 @@ export function ModuleCsvBatchPanel({
     setBusy(true);
     setErr("");
     try {
+      if (!(await onBeforeRun())) throw new Error("Bitte speichere zuerst deine Änderungen am Projekt.");
       const res = await apiRequest(`/projects/${encodeURIComponent(projectId)}/csv-batch/run`, {
         method: "POST",
         body: JSON.stringify({

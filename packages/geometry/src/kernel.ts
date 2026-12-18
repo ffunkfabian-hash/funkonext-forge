@@ -6,7 +6,7 @@ import type {
   PrismaticFitDefinition,
   StructuredIssue,
 } from "@funkonext/contracts";
-import { computePrismaticSignedOffsetMm } from "@funkonext/contracts";
+import { PREVIEW_ASSEMBLY_MAX_TRIANGLES, computePrismaticSignedOffsetMm, normalizeHex } from "@funkonext/contracts";
 
 export const GEOMETRY_ENGINE_VERSION = "manifold-3d@4.0.0" as const;
 
@@ -222,7 +222,8 @@ export function buildGeometryPart(
     nameKey,
     role,
     meshRef: `mesh://${partId}`,
-    colorHex,
+    // Ends up in pages, pictures and 3MF files: nothing but a colour may get through
+    colorHex: normalizeHex(colorHex, "#888888"),
     transform: [...IDENTITY_MATRIX_4X4],
     boundsMm: extracted.boundsMm,
     materialRegionIds,
@@ -236,8 +237,8 @@ export function validateGeometryParts(
   parts: GeometryPart[],
   expectedComponentCounts: Record<string, number> = {},
   /**
-   * The request being built. The quick "preview" quality profile skips the assembly check, which costs roughly as
-   * much as the build itself on text-heavy models; the "standard" and "export" profiles always run it.
+   * The request being built. The quick "preview" quality profile runs the assembly check only up to
+   * `PREVIEW_ASSEMBLY_MAX_TRIANGLES`; the "standard" and "export" profiles always run it.
    */
   request?: { qualityProfile?: string }
 ): StructuredIssue[] {
@@ -297,8 +298,9 @@ export function validateGeometryParts(
       });
     }
   }
-  const livePreview = request?.qualityProfile === "preview";
-  if (loadedWasm && !livePreview && !issues.some((i) => i.severity === "blocker")) {
+  const triangles = parts.reduce((sum, part) => sum + (part.mesh?.triangleCount ?? 0), 0);
+  const tooSlowForPreview = request?.qualityProfile === "preview" && triangles > PREVIEW_ASSEMBLY_MAX_TRIANGLES;
+  if (loadedWasm && !tooSlowForPreview && !issues.some((i) => i.severity === "blocker")) {
     try {
       issues.push(...validatePartAssembly(loadedWasm, parts, { expectedComponentCounts }));
     } catch (err) {

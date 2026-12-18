@@ -7,13 +7,14 @@ import type {
   ModuleRelease,
   StructuredIssue,
 } from "@funkonext/contracts";
-import { CORE_CONTRACT_VERSION, SWAP_TAG_PARAMETER_BOUNDS, clampToBounds, computeInputDigest, readNum, reportUnreadableParameters } from "@funkonext/contracts";
+import { normalizeHex, CORE_CONTRACT_VERSION, SWAP_TAG_PARAMETER_BOUNDS, clampToBounds, computeInputDigest, mmText, readNum, reportClampedParameters, reportUnreadableParameters } from "@funkonext/contracts";
 import { REFRESH_BUILTIN_CATALOG_ENTRY_SQL } from "@funkonext/core";
 import type { ForgePlatform, RegisteredModuleImplementation } from "@funkonext/core";
 import {
   GEOMETRY_ENGINE_VERSION,
   buildGeometryPart,
   buildTextContoursMm,
+  reportMissingGlyphs,
   extractSolidFromManifold,
   withManifoldScope,
   type ManifoldWasm,
@@ -329,11 +330,53 @@ export const SWAP_TAGS_MODERATION_CHECKLIST = [
   { id: "swap-clearance", label: "Klick-Stärke bzw. Schiebespiel ist plausibel und dokumentiert", required: true },
 ];
 
+/** Size of carrier and plate, and the hole zone at the top that the plate leaves free. */
+function swapTagZones(p: Pick<SwapTagParameters, "outputMode" | "widthMm" | "lengthMm" | "holeKind" | "holeMarginMm">) {
+  const isTestPad = p.outputMode === "test_pad";
+  const w = isTestPad ? 22 : p.widthMm;
+  const totalL = isTestPad ? 22 : p.lengthMm;
+  const holeZone = isTestPad || p.holeKind === "none" ? 0 : Math.min(p.holeMarginMm, totalL * 0.35);
+  return { isTestPad, w, totalL, holeZone, activeL: Math.max(14, totalL - holeZone) };
+}
+
+/** Wall between a magnet pocket and the end of the plate, and half the wall between the two pockets. */
+const MAGNET_RIM_MM = 1.5;
+const MAGNET_HALF_GAP_MM = 1.0;
+
+/** Radius of the bayonet's T-head and neck; narrow tags get smaller ones. */
+function bayonetRadii(widthMm: number): { headR: number; neckR: number } {
+  const headR = Math.min(2.8, widthMm * 0.14);
+  return { headR, neckR: headR * 0.62 };
+}
+
+/** T-head and dovetail must reach at least this far under their ledge on each side, otherwise the plate falls off. */
+const MIN_HOLD_MM = 0.35;
+
+/** Height of the dovetail groove and how far its walls lean in on each side. */
+function dovetailSize(plateThicknessMm: number): { slotH: number; bevel: number } {
+  const slotH = Math.max(2.2, plateThicknessMm);
+  return { slotH, bevel: Math.min(1.4, Number((slotH * 0.55).toFixed(2))) };
+}
+/** The play is measured across the 45° wall, so it costs this much of the overlap to the side. */
+const DOVETAIL_SIDE_PER_PLAY = 1.42;
+
+/** Largest play in 0.05 mm steps with which the plate is still held. */
+function maxClearanceMm(p: SwapTagParameters): number {
+  let max: number = SWAP_TAG_PARAMETER_BOUNDS.clearanceMm.max;
+  if (p.connectorKind === "snap_pin") {
+    const { headR, neckR } = bayonetRadii(swapTagZones(p).w);
+    max = headR - neckR - MIN_HOLD_MM;
+  } else if (p.connectorKind === "dovetail_slide") {
+    max = (dovetailSize(p.plateThicknessMm).bevel - MIN_HOLD_MM) / DOVETAIL_SIDE_PER_PLAY;
+  }
+  return Math.min(SWAP_TAG_PARAMETER_BOUNDS.clearanceMm.max, Math.floor(max * 20 + 1e-6) / 20);
+}
+
 export function normalizeSwapTagParameters(raw: Record<string, unknown>): SwapTagParameters {
   const d = DEFAULT_SWAP_TAG_PARAMETERS;
   const B = SWAP_TAG_PARAMETER_BOUNDS;
   const mat = (raw.materials && typeof raw.materials === "object" ? raw.materials : {}) as Record<string, unknown>;
-  return {
+  const params: SwapTagParameters = {
     connectorKind: (["mushroom_lock", "dovetail_slide", "snap_pin", "magnet_swap"].includes(String(raw.connectorKind))
       ? String(raw.connectorKind)
       : d.connectorKind) as SwapConnectorKind,
@@ -359,11 +402,13 @@ export function normalizeSwapTagParameters(raw: Record<string, unknown>): SwapTa
     fontSizeMm: clampToBounds(raw.fontSizeMm, d.fontSizeMm, B.fontSizeMm),
     textVertical: typeof raw.textVertical === "boolean" ? raw.textVertical : d.textVertical,
     materials: {
-      carrierHex: typeof mat.carrierHex === "string" ? mat.carrierHex : d.materials.carrierHex,
-      plateHex: typeof mat.plateHex === "string" ? mat.plateHex : d.materials.plateHex,
-      textHex: typeof mat.textHex === "string" ? mat.textHex : d.materials.textHex,
+      carrierHex: normalizeHex(mat.carrierHex, d.materials.carrierHex),
+      plateHex: normalizeHex(mat.plateHex, d.materials.plateHex),
+      textHex: normalizeHex(mat.textHex, d.materials.textHex),
     },
   };
+  params.clearanceMm = Math.min(params.clearanceMm, maxClearanceMm(params));
+  return params;
 }
 
 export function validateSwapTagParameters(raw: Record<string, unknown>): { valid: boolean; params: SwapTagParameters; issues: StructuredIssue[] } {
@@ -417,13 +462,30 @@ export function validateSwapTagParameters(raw: Record<string, unknown>): { valid
     });
   }
   if (params.connectorKind === "magnet_swap") {
-    if (entered.magnetDiameterMm < 3 || entered.magnetDiameterMm > Math.min(20, entered.widthMm - 6)) {
+    const { isTestPad, w, totalL, holeZone, activeL } = swapTagZones(params);
+    if (entered.magnetDiameterMm < 3 || entered.magnetDiameterMm > Math.min(20, (isTestPad ? w : entered.widthMm) - 6)) {
       issues.push({
         code: "LABEL.SWAP_MAGNET_TOO_LARGE",
         severity: "blocker",
         fieldPaths: ["/parameters/magnetDiameterMm"],
         messageKey: "Magnetdurchmesser passt nicht in die gewählte Breite (mind. 3 mm Rand je Seite nötig).",
       });
+    } else {
+      // Two pockets sit behind each other along the length, next to the hole zone
+      const needed = (params.magnetDiameterMm + params.clearanceMm) * 2 + (MAGNET_RIM_MM + MAGNET_HALF_GAP_MM) * 2;
+      if (needed > Math.min(activeL, totalL - holeZone)) {
+        const margin = params.holeKind === "none" ? 0 : params.holeMarginMm;
+        const neededLength = Math.ceil(margin <= 0.35 * (needed + margin) ? needed + margin : needed / 0.65);
+        issues.push({
+          code: "LABEL.SWAP_MAGNET_TOO_LARGE",
+          severity: "blocker",
+          fieldPaths: ["/parameters/magnetDiameterMm", "/parameters/lengthMm"],
+          messageKey: isTestPad
+            ? "Zwei Magnete dieser Größe passen nicht auf das 22-mm-Testpad. Wähle kleinere Magnete."
+            : `Zwei Magnete mit Ø ${mmText(params.magnetDiameterMm)} mm brauchen eine Länge von mindestens ${neededLength} mm. Wähle kleinere Magnete oder ein längeres Schild.`,
+          messageParams: { neededLengthMm: neededLength, lengthMm: totalL },
+        });
+      }
     }
     if (entered.magnetDepthMm < SWAP_TAG_PARAMETER_BOUNDS.magnetDepthMm.min) {
       issues.push({
@@ -442,6 +504,16 @@ export function validateSwapTagParameters(raw: Record<string, unknown>): { valid
         messageKey: "Magnettasche ist zu tief — bitte Träger-/Schildstärke um mindestens 0,6 mm größer als die Magnettiefe wählen.",
       });
     }
+  }
+  if (entered.clearanceMm <= SWAP_TAG_PARAMETER_BOUNDS.clearanceMm.max) {
+    issues.push(
+      ...reportClampedParameters(
+        { clearanceMm: entered.clearanceMm },
+        params,
+        { clearanceMm: { min: SWAP_TAG_PARAMETER_BOUNDS.clearanceMm.min, max: maxClearanceMm(params) } },
+        "LABEL.PARAMETER_CLAMPED"
+      )
+    );
   }
   if (params.connectorKind === "snap_pin" && entered.carrierThicknessMm < 2.0) {
     issues.push({
@@ -652,6 +724,7 @@ function buildTextSolids(
 ): any | null {
   const clean = text.trim();
   if (!clean) return null;
+  reportMissingGlyphs(issues, clean, "/parameters/labelText");
 
   const maxSpan = (vertical ? areaHeightMm : areaWidthMm) * 0.82;
   const maxCross = (vertical ? areaWidthMm : areaHeightMm) * 0.72;
@@ -736,11 +809,7 @@ function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): 
 
   const { Manifold, CrossSection } = mod;
 
-  const isTestPad = p.outputMode === "test_pad";
-  const w = isTestPad ? 22 : p.widthMm;
-  const totalL = isTestPad ? 22 : p.lengthMm;
-  const holeZone = isTestPad || p.holeKind === "none" ? 0 : Math.min(p.holeMarginMm, totalL * 0.35);
-  const activeL = Math.max(14, totalL - holeZone);
+  const { isTestPad, w, totalL, holeZone, activeL } = swapTagZones(p);
   const gapX = 8;
 
   const includeCarrier = isTestPad || p.outputMode === "both" || p.outputMode === "carrier_only";
@@ -834,8 +903,7 @@ function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): 
   } else if (p.connectorKind === "dovetail_slide") {
     const carrierBase = Math.max(1.6, p.carrierThicknessMm);
     const railWall = Math.max(2.6, Math.min(4.2, w * 0.15));
-    const slotH = Math.max(2.2, p.plateThicknessMm);
-    const bevel = Math.min(1.4, Number((slotH * 0.55).toFixed(2))); // ~45° support-free dovetail angle
+    const { slotH, bevel } = dovetailSize(p.plateThicknessMm); // ~45° support-free dovetail angle
     const innerTopW = Math.max(8, w - railWall * 2);
     const innerBotW = innerTopW + bevel * 2;
 
@@ -893,7 +961,7 @@ function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): 
     if (includePlate) {
       // Exact parallel 45° dovetail walls inset perpendicularly by clearanceMm (horizClr = clr * sqrt(2))
       const clr = p.clearanceMm;
-      const horizClr = clr * 1.42;
+      const horizClr = clr * DOVETAIL_SIDE_PER_PLAY;
       const plateH = slotH - 0.15;
       const plateBotW = Math.max(6, innerBotW - horizClr * 2);
       const plateTopW = Math.max(4, plateBotW - bevel * 2 * (plateH / slotH));
@@ -945,8 +1013,7 @@ function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): 
     const recessH = carrierH - ledgeH;
     const pinY1 = -holeZone / 2 + activeL * 0.24;
     const pinY2 = -holeZone / 2 - activeL * 0.24;
-    const headR = Math.min(2.8, w * 0.14);
-    const neckR = headR * 0.62;
+    const { headR, neckR } = bayonetRadii(w);
     const slideShift = 3.6;
 
     if (includeCarrier) {
@@ -1045,7 +1112,7 @@ function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): 
   } else {
     // magnet_swap: Neodymium pockets + 2 anti-rotation alignment pins!
     const magR = (p.magnetDiameterMm + p.clearanceMm) / 2;
-    const magY = Math.max(magR + 3, activeL * 0.25);
+    const magY = Math.min(Math.max(magR + 3, activeL * 0.25), activeL / 2 - magR - MAGNET_RIM_MM);
     const alignX = Math.max(4, w / 2 - 4.2);
 
     if (includeCarrier) {

@@ -2,6 +2,7 @@ import React from "react";
 import { Badge, Button, Card, ExportBlockNotice, NumberField, ParameterField, startsWithPinnedViewport, Viewport3D } from "@funkonext/ui";
 import { issueUserText, modelNotice } from "@funkonext/contracts";
 import { apiRequest } from "./api.js";
+import { issuesAfterPause } from "./full-check.js";
 import { clearGuestDraft, loadGuestDraft, saveGuestDraft } from "./guest-draft.js";
 import { GuestLabelPanel, GuestSparePartPanel } from "./GuestParameterPanels.js";
 import { DownloadIcon } from "./Icons.js";
@@ -94,11 +95,13 @@ export function PublicCustomizerView({
       setBusy(true);
       setError("");
       try {
-        const res = await apiRequest(`/public/collections/${encodeURIComponent(slug)}/preview`, {
-          method: "POST",
-          body: JSON.stringify({ parameters: params }),
-          signal: ctrl.signal,
-        });
+        const request = (fullCheck: boolean) =>
+          apiRequest(`/public/collections/${encodeURIComponent(slug)}/preview`, {
+            method: "POST",
+            body: JSON.stringify({ parameters: params, ...(fullCheck ? { fullCheck } : {}) }),
+            signal: ctrl.signal,
+          });
+        const res = await request(false);
         if (ctrl.signal.aborted) return;
         setPreview({
           parts: res.parts || [],
@@ -107,6 +110,9 @@ export function PublicCustomizerView({
           status: res.status || "succeeded",
           metadata: res.metadata,
         });
+        setBusy(false);
+        const issues = await issuesAfterPause(res.parts || [], ctrl.signal, () => request(true));
+        if (issues) setPreview((shown) => shown && { ...shown, issues });
       } catch (err: any) {
         if (ctrl.signal.aborted || err?.name === "AbortError") return;
         setError(err.message);

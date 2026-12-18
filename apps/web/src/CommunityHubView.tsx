@@ -3,6 +3,7 @@ import { categoryLabel, mmText, moduleLabel } from "@funkonext/contracts";
 import { resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import { Badge, Button, Card, Dialog, ParameterField } from "@funkonext/ui/primitives";
 import { apiRequest } from "./api.js";
+import { uploadCompressedExternalImage } from "./image-upload.js";
 
 const REPORT_REASONS = [
   "Verfassungsfeindliche / extremistische Inhalte oder Hassrede",
@@ -59,7 +60,7 @@ export function LogMakeModal({
   const [nozzleMm, setNozzleMm] = React.useState("0.4");
   const [fitRating, setFitRating] = React.useState<"perfect" | "slightly_tight" | "slightly_loose" | "needs_tuning">("perfect");
   const [printNote, setPrintNote] = React.useState("");
-  const [photoUrl, setPhotoUrl] = React.useState("");
+  const [photo, setPhoto] = React.useState<File | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
 
@@ -70,6 +71,7 @@ export function LogMakeModal({
     setBusy(true);
     setError("");
     try {
+      const photoUrl = photo ? (await uploadCompressedExternalImage(photo, "community_photo")).url : "";
       await apiRequest("/community/makes", {
         method: "POST",
         body: JSON.stringify({
@@ -80,12 +82,12 @@ export function LogMakeModal({
           nozzleMm: Number(nozzleMm.replace(",", ".")) || 0.4,
           fitRating,
           printNote: printNote.trim(),
-          photoUrl: photoUrl.trim(),
+          photoUrl,
         }),
       });
       onLogged?.(`Nachdruck (Make) für „${target.title}“ in der Druck-Galerie gespeichert!`);
       setPrintNote("");
-      setPhotoUrl("");
+      setPhoto(null);
       onClose();
     } catch (err: any) {
       setError(err.message || "Nachdruck konnte nicht gespeichert werden.");
@@ -138,8 +140,8 @@ export function LogMakeModal({
               </select>
             </ParameterField>
           </div>
-          <ParameterField id="mk-photo" label="Optionales Druckfoto (HTTPS-Link)">
-            <input id="mk-photo" type="url" className="fnx-input" placeholder="https://…" value={photoUrl} onChange={(e) => setPhotoUrl(e.target.value)} />
+          <ParameterField id="mk-photo" label="Druckfoto (optional)" hint="Wird im Browser verkleinert. Aufnahmeort und Kameradaten werden dabei entfernt.">
+            <input id="mk-photo" type="file" accept="image/*" className="fnx-input" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
           </ParameterField>
           <ParameterField id="mk-note" label="Kurze Drucknotiz (optional, max. 240 Zeichen)">
             <input

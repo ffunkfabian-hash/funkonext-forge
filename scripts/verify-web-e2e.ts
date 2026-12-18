@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
-import { createReadStream } from "node:fs";
+import { createReadStream, readFileSync } from "node:fs";
 import { mkdir, realpath, rm, stat } from "node:fs/promises";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createApiApp } from "../apps/api/src/app.js";
+import { buildContentSecurityPolicy } from "../apps/api/src/seo.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const WEB_DIST = await realpath(path.join(ROOT, "apps/web/dist"));
@@ -28,6 +29,8 @@ const mimeTypes: Record<string, string> = {
   ".json": "application/json; charset=utf-8",
 };
 const loadedAssets = new Set<string>();
+// The same policy as in production: whatever it blocks shows up as a console error and fails this run
+const contentSecurityPolicy = buildContentSecurityPolicy(readFileSync(path.join(WEB_DIST, "index.html"), "utf8"));
 
 const proxyServer = createServer(async (req, res) => {
   const url = new URL(req.url || "/", "http://127.0.0.1");
@@ -66,7 +69,11 @@ const proxyServer = createServer(async (req, res) => {
     filePath = path.join(WEB_DIST, "index.html");
   }
   const info = await stat(filePath);
-  res.writeHead(200, { "Content-Type": mimeTypes[path.extname(filePath)] || "application/octet-stream", "Content-Length": info.size });
+  res.writeHead(200, {
+    "Content-Type": mimeTypes[path.extname(filePath)] || "application/octet-stream",
+    "Content-Length": info.size,
+    ...(filePath.endsWith(".html") ? { "Content-Security-Policy": contentSecurityPolicy } : {}),
+  });
   createReadStream(filePath).pipe(res);
 });
 await new Promise<void>((r) => proxyServer.listen(0, "127.0.0.1", r));
@@ -383,9 +390,32 @@ try {
   console.log("6c. LABELS EDITOR SHELL + LIVE 3D/2D + CSV PANEL:", JSON.stringify(labelsEditorLoaded));
   if (!labelsEditorLoaded) throw new Error("Labels-EditorShell wurde nicht korrekt geladen");
 
+  // Unsaved values survive a reload, saving keeps what is typed meanwhile, and discarding returns to the saved version
+  const setWidth = (value: number) => `(() => {
+    const el = document.querySelector("#lbl-w");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "${value}");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+  })()`;
+  const clickButton = (label: string) => `[...document.querySelectorAll("button")].find(b => b.textContent.trim() === "${label}").click()`;
+  const widthIs = (value: number, status: string) =>
+    `document.querySelector("#lbl-w")?.value === "${value}" && document.body.innerText.includes("${status}")`;
+  await evalJs(setWidth(82));
+  await waitFor(widthIs(82, "Änderungen"), 5000);
+  await cdp("Page.reload", {}, sessionId);
+  const draftBack = await waitFor(`${widthIs(82, "Änderungen")} && Boolean(document.querySelector('[data-testid="fnx-draft-notice"]'))`, 10000);
+  await evalJs(`${clickButton("Speichern")}; setTimeout(() => ${setWidth(84)}, 0);`);
+  const typedWhileSaving = await waitFor(`${widthIs(84, "Änderungen")} && document.body.innerText.includes("Version 2")`, 8000);
+  await cdp("Page.reload", {}, sessionId);
+  await waitFor(`Boolean(document.querySelector('[data-testid="fnx-draft-notice"]'))`, 10000);
+  await evalJs(clickButton("Änderungen verwerfen"));
+  const discarded = await waitFor(widthIs(82, "Bereit"), 5000);
+  console.log("6c-2. ENTWURF NACH NEULADEN / TIPPEN BEIM SPEICHERN / VERWERFEN:", Boolean(draftBack), Boolean(typedWhileSaving), Boolean(discarded));
+  if (!draftBack || !typedWhileSaving || !discarded) throw new Error("Ungespeicherte Änderungen gehen verloren");
+
   // Toggle 2D front view and verify SVG renders cleanly
   await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.trim() === "2D").click()`);
-  const has2dSvg = await waitFor(`Boolean(document.querySelector(".fnx-viewport-2d svg path"))`, 5000);
+  const has2dSvg = await waitFor(`document.querySelector(".fnx-viewport-2d img")?.naturalWidth > 0`, 5000);
   console.log("6d. LABELS 2D FRONT VIEW SVG:", Boolean(has2dSvg));
   if (!has2dSvg) throw new Error("Labels 2D-Ansicht rendert kein SVG");
 

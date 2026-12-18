@@ -713,7 +713,7 @@ export function LabelsParameterPanel({
 /**
  * CSV Batch panel using the shared Core BatchService via `/api/v1/labels/batches/*` (Section 17, Abnahme #15 & #16).
  */
-export function LabelsCsvBatchPanel({ projectId, textBlockId }: { projectId: string; textBlockId: string }) {
+export function LabelsCsvBatchPanel({ projectId, textBlockId, onBeforeRun }: { projectId: string; textBlockId: string; onBeforeRun: () => Promise<boolean> }) {
   const [csvText, setCsvText] = React.useState("Nummer;Beschriftung;Menge\n01;SCHRAUBEN M4;2\n02;DÜBEL 6MM;1\n03;WERKZEUG;1");
   const [preview, setPreview] = React.useState<any>(null);
   const [batchResult, setBatchResult] = React.useState<any>(null);
@@ -748,6 +748,7 @@ export function LabelsCsvBatchPanel({ projectId, textBlockId }: { projectId: str
     setBusy(true);
     setErr("");
     try {
+      if (!(await onBeforeRun())) throw new Error("Bitte speichere zuerst deine Änderungen am Projekt.");
       const res = await apiRequest("/labels/batches/csv-run", {
         method: "POST",
         body: JSON.stringify({ projectId, title: "CSV-Schilderserie", format: "stl", csvText, mapping, rowKeyColumn: "Nummer" }),

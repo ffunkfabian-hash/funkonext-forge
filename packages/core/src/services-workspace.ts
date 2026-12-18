@@ -1587,11 +1587,11 @@ export class ExportService {
       throw err;
     }
     this.policy.assert(actor, "project.export.own", { ownerId: String(row.owner_id) });
-    if (row.status !== "succeeded" || !row.artifact_storage_key) {
-      throw new Error(`CORE.EXPORT_NOT_READY: Auftrag hat Status '${row.status}'.`);
-    }
     if (row.expires_at && String(row.expires_at) <= now.toISOString()) {
       throw new Error("CORE.EXPORT_EXPIRED: Download-Artefakt ist abgelaufen (Auftragsherkunft bleibt erhalten).");
+    }
+    if (row.status !== "succeeded" || !row.artifact_storage_key) {
+      throw new Error(`CORE.EXPORT_NOT_READY: Auftrag hat Status '${row.status}'.`);
     }
     const bytes = this.store.get(String(row.artifact_storage_key));
     if (!bytes) throw new Error("CORE.STORAGE_MISSING");

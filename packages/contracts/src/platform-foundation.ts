@@ -413,6 +413,49 @@ export const STAMP_CRAFT_PARAMETER_BOUNDS = {
   plotterCardHeightMm: { min: 35, max: 220, step: 1 },
 } as const satisfies Record<string, NumericParameterBounds>;
 
+/**
+ * What each stamp-craft product really allows, inside `STAMP_CRAFT_PARAMETER_BOUNDS`. Only fields the product uses are
+ * listed. `embossing_folder` is the folder variant of `pattern_roller`.
+ */
+export const STAMP_CRAFT_KIND_PARAMETER_BOUNDS = {
+  makers_mark: {
+    depthOrThicknessMm: { min: 6.2, max: 35, step: 0.2 },
+    reliefDepthMm: { min: 0.4, max: 3.5, step: 0.1 },
+  },
+  plant_marker: {
+    diameterOrWidthMm: { min: 32, max: 280, step: 1 },
+    lengthOrHeightMm: { min: 22, max: 260, step: 1 },
+    depthOrThicknessMm: { min: 1.8, max: 35, step: 0.2 },
+  },
+  barista_stencil: {
+    depthOrThicknessMm: { min: 0.8, max: 2.6, step: 0.2 },
+  },
+  cookie_cutter: {
+    diameterOrWidthMm: { min: 30, max: 280, step: 1 },
+    lengthOrHeightMm: { min: 30, max: 260, step: 1 },
+    depthOrThicknessMm: { min: 10, max: 24, step: 0.5 },
+  },
+  clay_mold: {
+    diameterOrWidthMm: { min: 36, max: 90, step: 1 },
+    depthOrThicknessMm: { min: 8, max: 18, step: 0.5 },
+    reliefDepthMm: { min: 3, max: 10, step: 0.2 },
+  },
+  pattern_roller: {
+    diameterOrWidthMm: { min: 24, max: 68, step: 1 },
+    lengthOrHeightMm: { min: 20, max: 130, step: 1 },
+    reliefDepthMm: { min: 0.6, max: 2.4, step: 0.1 },
+  },
+  embossing_folder: {
+    depthOrThicknessMm: { min: 1.8, max: 4, step: 0.2 },
+    reliefDepthMm: { min: 0.5, max: 1, step: 0.1 },
+  },
+  slide_door_sign: {
+    diameterOrWidthMm: { min: 90, max: 220, step: 1 },
+    lengthOrHeightMm: { min: 28, max: 70, step: 1 },
+    depthOrThicknessMm: { min: 2.4, max: 35, step: 0.2 },
+  },
+} as const satisfies Record<string, Partial<Record<keyof typeof STAMP_CRAFT_PARAMETER_BOUNDS, NumericParameterBounds>>>;
+
 export const BRICK_BUILDER_PARAMETER_BOUNDS = {
   studDiameterMm: { min: 4.7, max: 4.98, step: 0.02 },
   wallThicknessMm: { min: 1.1, max: 2.2, step: 0.1 },
@@ -470,3 +513,16 @@ export const ORGANIZER_PARAMETER_BOUNDS = {
   labelWidthMm: { min: 32, max: 95, step: 2 },
   labelHeightMm: { min: 14, max: 32, step: 1 },
 } as const satisfies Record<string, NumericParameterBounds>;
+
+/** Colours end up in SVG and 3MF, so anything but #RRGGBB is replaced. */
+export function normalizeHex(raw: unknown, fallback: string): string {
+  const s = typeof raw === "string" ? raw.trim() : "";
+  return /^#[0-9a-f]{6}$/i.test(s) ? s.toUpperCase() : fallback;
+}
+
+/**
+ * Largest model whose assembly is checked in the live preview. Measured on the 74 curated templates: 44 stay below it
+ * with a median of 4 ms and at most 120 ms; text-heavy models above it take up to 240 ms, several times their build.
+ * For those the editor asks for a full check as soon as nothing is changed for a moment.
+ */
+export const PREVIEW_ASSEMBLY_MAX_TRIANGLES = 6000;

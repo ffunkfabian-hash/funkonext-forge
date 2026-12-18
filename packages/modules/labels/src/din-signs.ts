@@ -10,6 +10,7 @@ import type {
   StructuredIssue,
 } from "@funkonext/contracts";
 import {
+  normalizeHex,
   CORE_CONTRACT_VERSION,
   DIN_SIGN_PARAMETER_BOUNDS,
   RISK_CLASS_NOTICES,
@@ -27,10 +28,10 @@ import {
   GEOMETRY_ENGINE_VERSION,
   buildAndVerifyQrGeometry,
   buildGeometryPart,
-  buildTextContoursMm,
   buildWifiQrPayload,
   extractSolidFromManifold,
   fitTextLinesInBox,
+  reportMissingGlyphs,
   relativeLuminance,
   withManifoldScope,
   type ManifoldWasm,
@@ -136,11 +137,6 @@ export const DEFAULT_DIN_SIGN_PARAMS: DinSignParameters = {
 
 type Pt2 = [number, number];
 type Poly2 = Pt2[];
-
-function normalizeHex(raw: unknown, fallback: string): string {
-  const s = String(raw || "").trim();
-  return /^#[0-9a-f]{6}$/i.test(s) ? s.toUpperCase() : fallback;
-}
 
 function defaultMaterialsForKind(kind: DinSignKind): { plateHex: string; borderHex: string; symbolHex: string } {
   switch (kind) {
@@ -881,6 +877,8 @@ function buildDinSignGeometrySync(req: GeometryRequest, wasm: ManifoldWasm): Geo
     keepOuts: textKeepOuts,
     clearanceMm: 1.0,
   });
+  const textField = (text: string) => (text === p.subText ? "/parameters/subText" : "/parameters/captionText");
+  for (const line of captionLines) reportMissingGlyphs(issues, line.text, textField(line.text));
   for (const poly of fittedText.polygons) {
     if (poly.length >= 3) textPolys.push(poly);
   }
@@ -890,7 +888,7 @@ function buildDinSignGeometrySync(req: GeometryRequest, wasm: ManifoldWasm): Geo
     issues.push({
       code: "SIGN.TEXT_OVERFLOW",
       severity: "blocker",
-      fieldPaths: [line.text === p.subText ? "/parameters/subText" : "/parameters/captionText"],
+      fieldPaths: [textField(line.text)],
       messageKey: `Text „${line.text}“ passt nicht auf das Schild: bei ${fmt(DIN_MIN_TEXT_SIZE_MM)} mm Schrift braucht er ${fmt(line.neededWidthMm)} mm, frei sind ${fmt(line.availableWidthMm)} mm${textKeepOuts.length ? " (Rahmen und Bohrungen ausgenommen)" : ""}.`,
       messageParams: { text: line.text, neededWidthMm: line.neededWidthMm, availableWidthMm: line.availableWidthMm, minSizeMm: DIN_MIN_TEXT_SIZE_MM },
       suggestedAction: "Text kürzen, Schild breiter wählen oder kleinere Bohrungen bzw. Aufhängung ohne Eckbohrungen verwenden.",

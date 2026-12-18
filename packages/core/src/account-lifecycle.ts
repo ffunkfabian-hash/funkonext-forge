@@ -169,6 +169,10 @@ export class AccountLifecycleService {
     const before = (days: number) => new Date(now.getTime() - days * DAY_MS).toISOString();
     const signIn = before(RETENTION_DAYS.signInRecords);
     const ipHash = before(RETENTION_DAYS.ipHash);
+    const downloads = this.all(
+      "SELECT id, artifact_storage_key AS k FROM export_jobs WHERE expires_at <= ? AND artifact_storage_key IS NOT NULL",
+      now.toISOString()
+    );
     let deleted = 0;
     this.db.transaction(() => {
       const run = (sql: string, ...args: string[]) => Number(this.db.db.prepare(sql).run(...args).changes);
@@ -180,10 +184,29 @@ export class AccountLifecycleService {
         "DELETE FROM takedown_reports WHERE status != 'open' AND updated_at < ?",
         before(RETENTION_DAYS.closedTakedownReports)
       );
+      for (const { id } of downloads) deleted += run("UPDATE export_jobs SET artifact_storage_key = NULL WHERE id = ?", String(id));
       run("UPDATE safety_events SET ip_hash = '' WHERE ip_hash != '' AND created_at < ?", ipHash);
       run("UPDATE takedown_reports SET ip_hash = '' WHERE ip_hash != '' AND created_at < ?", ipHash);
     });
+    for (const { k } of downloads) this.store.delete(String(k));
     return { deleted };
+  }
+
+  /** Every file a record mentions, for tidying up the external storage. */
+  public storedFiles(): { keys: Set<string>; since: string } {
+    const keys = [
+      ...this.all("SELECT storage_key AS k FROM assets"),
+      ...this.all("SELECT artifact_storage_key AS k FROM export_jobs"),
+      ...this.all("SELECT artifact_storage_key AS k FROM batch_jobs"),
+    ].flatMap((r) => (r.k ? [String(r.k)] : []));
+    const images = this.all(
+      `SELECT url FROM media_uploads UNION SELECT avatar_url FROM users UNION SELECT cover_image_url FROM community_submissions
+       UNION SELECT cover_image_url FROM community_posts UNION SELECT photo_url FROM community_makes`
+    ).flatMap(({ url }) => {
+      const local = LOCAL_MEDIA_RX.exec(String(url));
+      return local ? [`public-media/${local[1]}`] : [];
+    });
+    return { keys: new Set([...keys, ...images]), since: String(this.all("SELECT MIN(applied_at) AS t FROM _migrations")[0]!.t) };
   }
 
   private async purgeAccount(userId: string): Promise<void> {
