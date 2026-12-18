@@ -40,19 +40,21 @@ export class ThumbnailStore {
     if (onDisk) await this.write(key, png);
   }
 
-  /** Stores a picture nobody asked for yet, without pushing others out of memory. */
-  public async write(key: string, png: Buffer): Promise<void> {
-    if (!this.dir) return;
+  /** Stores a picture nobody asked for yet, without pushing others out of memory. Returns whether that worked. */
+  public async write(key: string, png: Buffer): Promise<boolean> {
+    if (!this.dir) return false;
     // Written aside first: a crash must not leave half a picture behind
     const draft = `${this.file(key)}.${randomUUID()}.tmp`;
     try {
       await mkdir(this.dir, { recursive: true });
       await writeFile(draft, png);
       await rename(draft, this.file(key));
+      return true;
     } catch (err) {
       await rm(draft, { force: true }).catch(() => {});
       if (!this.reported) console.error("[thumbnails] Vorschaubilder lassen sich nicht speichern:", err instanceof Error ? err.message : err);
       this.reported = true;
+      return false;
     }
   }
 

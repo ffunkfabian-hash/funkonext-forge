@@ -1,7 +1,10 @@
+import { execFile } from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { Agent, request } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { GeometryResult } from "@funkonext/contracts";
 import { GeometryCache, type AuthActor } from "@funkonext/core";
@@ -67,6 +70,44 @@ describe("Berechnung im eigenen Thread", () => {
     const square = (x: number) => [[[x, 0], [x + 10, 0], [x + 10, 10], [x, 10]]];
     const res = await api.app.inject({ method: "POST", url: "/api/v1/public/design/combine", payload: { operation: "union", shapes: [square(0), square(5)] } });
     expect(res.json().shapes).toHaveLength(1);
+  });
+
+  it("zeigt dieselben Schriftmuster, auch wenn der Server selbst noch kein Modell berechnet hat", async () => {
+    // Samples are drawn once per process, hence a process of its own
+    const script = join(dir, "schriften.mts");
+    const load = (file: string) => JSON.stringify(pathToFileURL(resolve(file)).href);
+    writeFileSync(
+      script,
+      `const { createApiApp } = await import(${load("apps/api/src/app.ts")});
+       const { getManifoldWasm, textOutlines, listFontChoices } = await import(${load("packages/geometry/src/index.ts")});
+       const { app } = createApiApp({ computeThreads: 1 });
+       const first = (await app.inject({ url: "/api/v1/public/fonts" })).json().items;
+       await app.close();
+       await getManifoldWasm();
+       const wrong = first.filter((f) => f.sample.d.split("M").length - 1 !== textOutlines("Grüße 123", f.fontAssetId, 3).loops.length);
+       console.log(JSON.stringify({ fonts: first.length, wrong: wrong.map((f) => f.label) }));`
+    );
+    const { stdout } = await promisify(execFile)(process.execPath, ["--import", "tsx", script], { cwd: resolve(".") });
+    expect(JSON.parse(stdout.trim().split("\n").at(-1)!)).toEqual({ fonts: expect.any(Number), wrong: [] });
+  });
+
+  it("schließt gleich nach der letzten Antwort, auch wenn der Browser die Verbindung hält", async () => {
+    const { app } = createApiApp({ computeThreads: 1 });
+    const address = await app.listen({ port: 0, host: "127.0.0.1" });
+    const agent = new Agent({ keepAlive: true });
+    const answer = new Promise<number>((done, fail) => {
+      const req = request(`${address}/api/v1/public/collections/visitenkarte-nfc/preview`, { method: "POST", agent, headers: { "content-type": "application/json" } }, (res) => {
+        res.resume().on("end", () => done(res.statusCode!));
+      });
+      req.on("error", fail).end("{}");
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const closed = app.close();
+    expect(await answer).toBe(200);
+    const started = performance.now();
+    await closed;
+    expect(performance.now() - started).toBeLessThan(2000);
+    agent.destroy();
   });
 
   it("antwortet anderen, während ein Modell berechnet wird", async () => {
@@ -205,10 +246,26 @@ describe("Rechen-Threads, die ausfallen", () => {
     await compute.close();
   });
 
-  it("rechnet selbst, wenn Threads gar nicht starten", async () => {
-    const compute = new ThreadedCompute(2, tasks, { entry: thread("kaputt", `throw new Error("geht nicht");`) });
-    expect(await Promise.all([ask(compute, "a"), ask(compute, "b", "background")])).toEqual(["selbst", "selbst"]);
+  it.each([
+    ["abstürzen", `throw new Error("geht nicht");`],
+    ["hängen", `setInterval(() => {}, 1000);`],
+  ])("rechnet selbst, wenn Threads beim Start %s", async (name, code) => {
+    const compute = new ThreadedCompute(2, tasks, { entry: thread(name, code), startTimeoutMs: 500 });
+    const background = expect(ask(compute, "b", "background")).rejects.toThrow("CORE.GEOMETRY_ABORTED");
+    expect(await Promise.all([ask(compute, "a"), ask(compute, "b", "picture")])).toEqual(["selbst", "selbst"]);
+    await background;
+    expect(compute.parallel).toBe(false);
     expect(await ask(compute, "c")).toBe("selbst");
+    await compute.close();
+  });
+
+  it("versucht es später wieder mit Threads", async () => {
+    const entry = thread("spaeter", `throw new Error("noch nicht");`);
+    const compute = new ThreadedCompute(1, tasks, { entry, retryMs: 300 });
+    expect(await ask(compute, "a")).toBe("selbst");
+    thread("spaeter", working);
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(await ask(compute, "b")).toBe("b");
     await compute.close();
   });
 });
@@ -239,7 +296,7 @@ describe("Vorschaubilder auf der Festplatte", () => {
 
   it("werden vorab gezeichnet, fehlende zuerst, bis der Server endet", async () => {
     const thumbnailDir = join(dir, "vorab");
-    const { app, platform, maintainThumbnails } = createApiApp({ thumbnailDir });
+    const { app, platform, maintainThumbnails } = createApiApp({ thumbnailDir, computeThreads: 1 });
     const stop = new AbortController();
     const slugs = platform.catalog.queryPublicCollections({ limit: "all" }).items.map((i) => i.slug);
     const keyOf = platform.catalog.getThumbnailKey.bind(platform.catalog);
@@ -250,6 +307,21 @@ describe("Vorschaubilder auf der Festplatte", () => {
     const { drawn } = await work;
     expect(new Set(readdirSync(thumbnailDir))).toEqual(new Set(slugs.slice(0, drawn + 1).map((slug) => `${keyOf(slug)}-sm.png`)));
     await app.close();
+  });
+
+  it("werden nicht vorab gezeichnet, wenn das den Server aufhält oder nichts gespeichert werden kann", async () => {
+    const report = vi.spyOn(console, "error").mockImplementation(() => {});
+    const alone = createApiApp({ thumbnailDir: join(dir, "ohne-thread") });
+    expect(await alone.maintainThumbnails({ prerender: true })).toEqual({ removed: 0, drawn: 0 });
+    await alone.app.close();
+    const full = join(dir, "voll");
+    writeFileSync(full, "");
+    const { app, platform, maintainThumbnails } = createApiApp({ thumbnailDir: full, computeThreads: 1 });
+    const prepare = vi.spyOn(platform.geometry, "prepare");
+    expect(await maintainThumbnails({ prerender: true })).toEqual({ removed: 0, drawn: 0 });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    await app.close();
+    report.mockRestore();
   });
 
   it("fehlen nicht, wenn der Ordner nicht beschreibbar ist", async () => {

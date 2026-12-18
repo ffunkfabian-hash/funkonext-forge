@@ -146,6 +146,14 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   const app = Fastify({ logger: false, bodyLimit: 12 * 1024 * 1024 });
 
   app.addHook("onClose", () => compute.close());
+  // Fonts and outlines are also drawn outside the compute threads, and differ without the loaded kernel
+  app.addHook("onReady", async () => void (await getManifoldWasm()));
+  // A browser keeps its connection open after the last answer, and closing the server would wait for it
+  let closing = false;
+  app.addHook("preClose", async () => void (closing = true));
+  app.addHook("onSend", async (_req, reply) => {
+    if (closing) reply.header("connection", "close");
+  });
 
   // Sign-in forms are small. Whoever is not signed in yet must not be able to send megabytes there.
   app.addHook("onRoute", (route) => {
@@ -414,12 +422,14 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     if (!options.prerender) return { removed, drawn };
     const stored = await thumbnails.storedKeys();
     for (const slug of slugs) {
-      if (options.signal?.aborted) break;
+      // Without a thread every picture would keep the visitors waiting
+      if (options.signal?.aborted || !compute.parallel) break;
       const thumb = stored.has(`${keys.get(slug)}-sm`) ? null : catalogThumbnail(slug);
       if (!thumb) continue;
       const started = performance.now();
       try {
-        await thumbnails.write(`${thumb.key}-sm`, await drawThumbnail(thumb.spec, "sm", "background"));
+        // A full disk: everything else would be drawn for nothing as well
+        if (!(await thumbnails.write(`${thumb.key}-sm`, await drawThumbnail(thumb.spec, "sm", "background")))) break;
         drawn++;
       } catch (err) {
         if (!options.signal?.aborted) console.error(`[thumbnails] ${slug}:`, err instanceof Error ? err.message : err);

@@ -34,6 +34,8 @@ type TaskOutput<K extends TaskName> = Awaited<ReturnType<ComputeTasks[K]>>;
 export type Priority = "interactive" | "picture" | "background";
 
 export interface Compute {
+  /** Whether the server can answer while something is computed */
+  readonly parallel: boolean;
   run<K extends TaskName>(name: K, input: TaskInput<K>, priority?: Priority): Promise<TaskOutput<K>>;
   close(): Promise<void>;
 }
@@ -46,6 +48,7 @@ export type ComputeReply = { ready: true } | { value: unknown } | { error: { mes
 
 /** Computes in the server's own thread. Nothing else is answered meanwhile. */
 export class LocalCompute implements Compute {
+  public readonly parallel = false;
   private last: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly tasks: ComputeTasks) {}
@@ -71,34 +74,41 @@ interface Slot {
   ready: boolean;
   job: QueuedJob | null;
   timer?: NodeJS.Timeout;
+  /** After a failed start, not tried again before this time */
+  retryAt: number;
 }
 
 /**
  * Computes in threads of its own, so the server keeps answering and a second processor core is used. A thread takes
- * one job at a time, the most urgent first. One that crashes or hangs costs only the job it was working on.
+ * one job at a time, the most urgent first. One that crashes or hangs costs only the job it was working on. While no
+ * thread starts at all, the server computes itself: slow answers are better than none.
  */
 export class ThreadedCompute implements Compute {
   private readonly queues: Record<Priority, QueuedJob[]> = { interactive: [], picture: [], background: [] };
   private readonly slots: Slot[];
+  private readonly local: LocalCompute;
   private closed = false;
-  /** Set when threads do not start at all: slow answers are better than none. */
-  private fallback: Compute | null = null;
 
   constructor(
     threads: number,
-    private readonly tasks: ComputeTasks,
-    private readonly options: { timeoutMs?: number; entry?: URL } = {}
+    tasks: ComputeTasks,
+    private readonly options: { timeoutMs?: number; startTimeoutMs?: number; retryMs?: number; entry?: URL } = {}
   ) {
-    this.slots = Array.from({ length: threads }, () => ({ worker: null, ready: false, job: null }));
+    this.local = new LocalCompute(tasks);
+    this.slots = Array.from({ length: threads }, () => ({ worker: null, ready: false, job: null, retryAt: 0 }));
     for (const slot of this.slots) this.start(slot);
   }
 
+  public get parallel(): boolean {
+    return this.slots.some((slot) => slot.worker || Date.now() >= slot.retryAt);
+  }
+
   public run<K extends TaskName>(name: K, input: TaskInput<K>, priority: Priority = "interactive"): Promise<TaskOutput<K>> {
-    if (this.fallback) return this.fallback.run(name, input, priority);
     return new Promise((resolve, reject) => {
       if (this.closed) return reject(closedError());
       this.queues[priority].push({ name, input, resolve, reject });
-      this.pump();
+      if (this.parallel) this.pump();
+      else this.computeHere();
     });
   }
 
@@ -114,10 +124,13 @@ export class ThreadedCompute implements Compute {
     });
     worker.unref();
     Object.assign(slot, { worker, ready: false });
+    const startTimer = setTimeout(() => void worker.terminate(), this.options.startTimeoutMs ?? 60_000);
     let reason: Error | null = null;
     worker.on("message", (reply: ComputeReply) => {
-      if ("ready" in reply) slot.ready = true;
-      else if ("error" in reply) this.finish(slot, (job) => job.reject(Object.assign(new Error(reply.error.message), reply.error)));
+      if ("ready" in reply) {
+        clearTimeout(startTimer);
+        slot.ready = true;
+      } else if ("error" in reply) this.finish(slot, (job) => job.reject(Object.assign(new Error(reply.error.message), reply.error)));
       else this.finish(slot, (job) => job.resolve(reply.value));
       this.pump();
     });
@@ -125,23 +138,26 @@ export class ThreadedCompute implements Compute {
       reason = err instanceof Error ? err : new Error(String(err));
     });
     worker.on("exit", () => {
+      clearTimeout(startTimer);
       const started = slot.ready;
       Object.assign(slot, { worker: null, ready: false });
       this.finish(slot, (job) => job.reject(this.closed ? closedError() : new Error("CORE.GEOMETRY_FAILED: Die Berechnung ist abgebrochen. Bitte vereinfache das Modell und versuche es erneut.")));
       if (this.closed) return;
       console.error("[compute] Rechen-Thread beendet:", reason?.message ?? "ohne Meldung");
       if (started) return this.pump();
-      console.error("[compute] Rechen-Threads starten nicht, der Server rechnet selbst.");
-      this.useFallback();
+      slot.retryAt = Date.now() + (this.options.retryMs ?? 60_000);
+      if (this.parallel) return this.pump();
+      console.error("[compute] Rechen-Threads starten nicht, der Server rechnet vorerst selbst.");
+      this.computeHere();
     });
   }
 
   private pump(): void {
     for (const slot of this.slots) {
-      if (slot.job || this.closed || this.fallback) continue;
+      if (slot.job || this.closed) continue;
       const job = this.queues.interactive[0] ?? this.queues.picture[0] ?? this.queues.background[0];
       if (!job) return;
-      if (!slot.worker) this.start(slot);
+      if (!slot.worker && Date.now() >= slot.retryAt) this.start(slot);
       if (!slot.ready) continue;
       for (const queue of Object.values(this.queues)) if (queue[0] === job) queue.shift();
       slot.job = job;
@@ -164,11 +180,12 @@ export class ThreadedCompute implements Compute {
     if (job) settle(job);
   }
 
-  private useFallback(): void {
-    this.fallback ??= new LocalCompute(this.tasks);
-    for (const [priority, queue] of Object.entries(this.queues) as Array<[Priority, QueuedJob[]]>) {
-      for (const job of queue.splice(0)) this.fallback.run(job.name, job.input as never, priority).then(job.resolve, job.reject);
+  private computeHere(): void {
+    for (const priority of ["interactive", "picture"] as const) {
+      for (const job of this.queues[priority].splice(0)) this.local.run(job.name, job.input as never, priority).then(job.resolve, job.reject);
     }
+    // Nobody waits for these, and they would keep everybody else waiting
+    for (const job of this.queues.background.splice(0)) job.reject(new Error("CORE.GEOMETRY_ABORTED: Dafür fehlt gerade ein Rechen-Thread."));
   }
 }
 
