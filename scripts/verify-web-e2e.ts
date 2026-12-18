@@ -599,6 +599,37 @@ try {
   if (!areasAfter) throw new Error("Form einfügen ändert die Zeichnung nicht");
   await evalJs(`document.querySelector('.fnx-design [aria-label="Rückgängig"]').click()`);
   if (!(await waitFor(`${layerCount} === ${areasBefore}`, 5000))) throw new Error("Rückgängig nimmt die Form nicht zurück");
+
+  // Auswahl bleibt nach dem Umordnen, Strg+Z während des Ziehens ändert nichts, und der letzte Text geht bei „Fertig“ nicht verloren
+  const layerLabels = `[...document.querySelectorAll(".fnx-design-list button span")].map(s => s.textContent).join("|")`;
+  const selectedLabel = `document.querySelector('.fnx-design-list button[aria-pressed="true"] span')?.textContent ?? ""`;
+  await evalJs(`[...document.querySelectorAll(".fnx-design-insert button")].find(b => b.textContent === "Text einfügen").click()`);
+  if (!(await waitFor(`(${selectedLabel}) === "„Text“"`, 8000))) throw new Error("Text einfügen wählt den Text nicht aus");
+  await evalJs(`[...document.querySelectorAll(".fnx-design-edit button")].find(b => b.textContent === "Ganz nach hinten").click()`);
+  if (!(await waitFor(`(${selectedLabel}) === "„Text“" && (${layerLabels}).endsWith("„Text“")`, 4000))) throw new Error("Auswahl geht beim Umordnen verloren");
+  const grab = await evalJs(`(() => {
+    const r = document.querySelector(".fnx-design svg[aria-label='Zeichenfläche']").getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+  })()`);
+  const mouse = (type: string, x: number, y: number) => cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 }, sessionId);
+  const framePath = `document.querySelector(".fnx-design-numbers input")?.value`;
+  const xBefore = await evalJs(framePath);
+  await mouse("mousePressed", grab.x, grab.y);
+  await mouse("mouseMoved", grab.x - 40, grab.y);
+  await mouse("mouseMoved", grab.x - 60, grab.y);
+  await evalJs(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }))`);
+  await mouse("mouseReleased", grab.x - 60, grab.y);
+  if (!(await waitFor(`(${layerLabels}).includes("„Text“") && ${framePath} !== ${JSON.stringify(xBefore)}`, 4000))) throw new Error("Ziehen mit Strg+Z dazwischen verändert die Zeichnung falsch");
+  await evalJs(`(() => {
+    const field = document.querySelector("#de-text");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, "Ende");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await evalJs(`document.querySelector(".fnx-design-done").click()`);
+  if (!(await waitFor(`!document.querySelector(".fnx-design")`, 4000))) throw new Error("Zeichenfenster schließt nicht");
+  await new Promise((r) => setTimeout(r, 1500));
+  await evalJs(`document.querySelector(".fnx-design-open").click()`);
+  if (!(await waitFor(`(${layerLabels}).includes("„Ende“")`, 5000))) throw new Error("Der zuletzt getippte Text fehlt nach „Fertig“");
   await evalJs(`document.querySelector(".fnx-design-done").click()`);
   console.log("6m-2b. SPIELOBJEKT-EDITOR:", gameStarts, "Vorlagen, Flächen", areasBefore, "→", areasAfter);
 
