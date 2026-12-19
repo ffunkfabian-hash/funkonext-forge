@@ -86,8 +86,12 @@ if (process.env.BREVO_API_KEY?.trim()) {
   mailTransport = new DevCapturedMailTransport();
 }
 
-const { app, platform } = createApiApp({
+// Render's free instances have a tenth of a processor core and 512 MB: too little for a second thread or for drawing ahead
+const smallHost = Boolean(process.env.RENDER);
+const { app, platform, maintainThumbnails } = createApiApp({
   dbPath,
+  computeThreads: Math.max(0, Math.min(8, Math.round(Number(process.env.FORGE_COMPUTE_THREADS ?? (smallHost ? 0 : 1)) || 0))),
+  thumbnailDir: process.env.FORGE_THUMBNAIL_DIR?.trim() || path.join(path.dirname(dbPath), "thumbnails"),
   storageDir,
   objectStore: cloudStore,
   mailTransport,
@@ -106,7 +110,9 @@ if (cloudSync) {
 }
 
 // Always registered: as the first process in a container, Node ignores SIGTERM without a handler and gets killed
+const stopping = new AbortController();
 const shutdown = async (signal: string) => {
+  stopping.abort();
   // First let running requests finish and accept no new ones: what they write belongs into the last snapshot
   await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 8000))]);
   if (cloudSync) {
@@ -142,6 +148,14 @@ const runMaintenance = async () => {
 };
 void runMaintenance();
 setInterval(() => void runMaintenance(), 6 * 3600_000).unref();
+
+// Draws the pictures of the whole catalog once, so that nobody has to wait for them
+const prerender = process.env.FORGE_PRERENDER_THUMBNAILS?.trim() || (process.env.NODE_ENV === "production" && !smallHost ? "1" : "0");
+setTimeout(() => {
+  maintainThumbnails({ prerender: prerender === "1", signal: stopping.signal })
+    .then(({ removed, drawn }) => console.log(`[thumbnails] ${drawn} Vorschaubilder vorab gezeichnet, ${removed} veraltete entfernt.`))
+    .catch((err) => console.error("[thumbnails] Vorabzeichnen fehlgeschlagen:", err));
+}, 10_000).unref();
 
 // 3. Single-origin production hosting: serve built Vite SPA + server-side SEO meta/JSON-LD injection
 const indexHtmlPath = path.join(webDistDir, "index.html");

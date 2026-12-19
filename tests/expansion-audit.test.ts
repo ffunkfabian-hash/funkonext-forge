@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   CONNECTOR_REGISTRY,
   MATERIAL_SPECS,
@@ -41,7 +41,7 @@ import {
   type StampCraftParameters,
 } from "@funkonext/module-labels";
 import { createApiApp } from "../apps/api/src/app.js";
-import { injectSeoIntoHtml, resolvePublicBaseUrl, resolveRouteSeo } from "../apps/api/src/seo.js";
+import { buildSitemapXml, injectSeoIntoHtml, resolvePublicBaseUrl, resolveRouteSeo } from "../apps/api/src/seo.js";
 
 function makeTempEnv() {
   const dir = mkdtempSync(join(tmpdir(), "fnx-expansion-audit-"));
@@ -1007,6 +1007,14 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       expect(sitemapRes.body).toContain("sitemap-image/1.1");
       expect(sitemapRes.body).toContain("/collections/hinge-box-klassisch</loc>");
       expect(sitemapRes.body).toContain("<image:loc>");
+      // Every published model once, from a single pass over the catalog; requests still get at most 100
+      const listed = [...sitemapRes.body.matchAll(/<loc>[^<]*\/collections\/([^<]+)<\/loc>/g)].map((m) => m[1]);
+      const overview = (await api.app.inject({ method: "GET", url: "/api/v1/public/collections?limit=all" })).json();
+      expect([listed.length, new Set(listed).size, overview.items.length]).toEqual([overview.totalAll, overview.totalAll, 48]);
+      const query = vi.spyOn(api.platform.catalog, "queryPublicCollections");
+      buildSitemapXml(api.platform, "https://example.com");
+      expect(query).toHaveBeenCalledTimes(1);
+      query.mockRestore();
 
       const base = "https://funkonext-forge.onrender.com";
       const homeSeo = resolveRouteSeo(api.platform, "/", base);
