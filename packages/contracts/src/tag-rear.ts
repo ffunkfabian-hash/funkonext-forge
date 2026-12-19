@@ -80,16 +80,19 @@ export function tagPressClearance(layers: readonly TagLayer[]): number {
 }
 
 export interface TagPlace { x: number; y: number; angle: number; w: number; h: number }
-/** Middle and size of the body, in the direction it is turned. */
+/** Middle and size of the body, in the direction it is turned. If its largest text runs along another side, that one counts. */
 export function tagBasePlace(layers: readonly TagLayer[]): TagPlace | null {
   const base = layers.find((l) => l.role === "base" && l.op === "add" && l.path && !l.hidden) ?? layers.find((l) => l.op === "add" && l.path && !l.hidden);
   if (!base) return null;
   const b = boundsOf(tagLayerLoops(base).map((loop) => loop.map(([x, y]): TagPoint => [(x * base.w) / 2, (y * base.h) / 2])));
   const a = (base.angle * Math.PI) / 180;
   const [mx, my] = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
+  const text = layers.filter((l) => l.text?.trim() && !l.hidden && !l.back).reduce<TagLayer | null>((best, l) => (best && best.w * best.h >= l.w * l.h ? best : l), null);
+  const quarters = text ? Math.round((text.angle - base.angle) / 90) : 0;
+  const [along, up] = quarters % 2 ? [b.y1 - b.y0, b.x1 - b.x0] : [b.x1 - b.x0, b.y1 - b.y0];
   return {
     x: round(base.x + mx * Math.cos(a) - my * Math.sin(a)), y: round(base.y + mx * Math.sin(a) + my * Math.cos(a)),
-    angle: base.angle, w: b.x1 - b.x0, h: b.y1 - b.y0,
+    angle: base.angle + quarters * 90, w: along, h: up,
   };
 }
 
@@ -99,10 +102,11 @@ export function setTagSocket(layers: readonly TagLayer[], fastening: TagFastenin
   if (!fastening) return rest;
   const old = tagSocket(layers);
   // Bolts and pins sit one above the other; a tag that is too low for that gets them side by side
-  const turned = fastening !== "glue" && at.h < PAIR_HEIGHT && at.w > at.h;
-  // Still where it was put: another fastening may need the other direction
-  const untouched = old && fastening !== tagFastening(layers) && Math.hypot(old.x - at.x, old.y - at.y) < 0.05 && [0, 90].includes(Math.round(old.angle - at.angle));
-  const pose = old && !untouched ? { x: old.x, y: old.y, angle: old.angle } : { x: at.x, y: at.y, angle: at.angle + (turned ? 90 : 0) };
+  const angleFor = (f: TagFastening | null) => at.angle + (f !== "glue" && at.h < PAIR_HEIGHT && at.w > at.h ? 90 : 0);
+  // Still as it was put: another fastening may need the other direction
+  const before = tagFastening(layers);
+  const untouched = old && fastening !== before && Math.hypot(old.x - at.x, old.y - at.y) < 0.05 && Math.abs(old.angle - angleFor(before)) < 0.05;
+  const pose = old && !untouched ? { x: old.x, y: old.y, angle: old.angle } : { x: at.x, y: at.y, angle: angleFor(fastening) };
   // One group, so the sheet moves all of it together
   const group = old?.group ?? Math.max(0, ...layers.map((l) => l.group ?? 0)) + 1;
   const common = { ...pose, group, back: true, fixed: true };

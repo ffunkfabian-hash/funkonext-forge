@@ -236,6 +236,21 @@ describe("Rückseite der Anhänger", () => {
     expect(scaleTagLayers(layers, 0.8)).toEqual(layers);
   });
 
+  it("richtet die Aufnahme nach der Schrift aus und lässt eine von Hand gedrehte stehen", async () => {
+    const plate = (angle: number, textAngle: number, h = 40) => normalizeTagLayers([
+      { id: "base", name: "Platte", op: "add", role: "base", path: square, w: 70, h, x: 0, y: 0, angle },
+      { id: "text", name: "Text", op: "relief", path: "", text: "AB", w: 20, h: 10, x: 0, y: 0, angle: textAngle },
+    ]);
+    expect(tagBasePlace(plate(90, 0))).toMatchObject({ angle: 0, w: 40, h: 70 });
+    for (const [layers, angle] of [[plate(90, 0), 0], [plate(0, 0), 180]] as const) {
+      const p = applyTagSocket({ ...DEFAULT_TAG_PARAMS, family: "design", layers }, "glue")!;
+      const turned = p.layers.map((l) => (l.role === "module-socket" ? { ...l, angle: l.angle + angle } : l));
+      expect(faults(await tag({ ...p, family: "design", layers: turned, rearModule: "hanger" }))).toEqual([]);
+    }
+    const byHand = setTagSocket(plate(0, 0), "screw", tagBasePlace(plate(0, 0))!).map((l) => (l.back ? { ...l, angle: 90 } : l));
+    expect(setTagSocket(byHand, "press", tagBasePlace(byHand)!).find((l) => l.role === "module-socket")!.angle).toBe(90);
+  });
+
   it("ordnet Anhänger und Teil so an, dass beide aufs Bett passen", async () => {
     const layers = setTagSocket(normalizeTagLayers([{ id: "base", name: "Platte", op: "add", role: "base", path: square, w: 100, h: 80, x: 0, y: 0, angle: 0 }]), "glue", { x: 0, y: 0, angle: 0, w: 100, h: 80 });
     const r = await tag({ family: "design", layers, rearModule: "ties" });

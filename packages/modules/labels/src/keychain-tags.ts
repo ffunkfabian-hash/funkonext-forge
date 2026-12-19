@@ -110,10 +110,13 @@ function buildRearPart(wasm: any, p: KeychainTagParameters, tag: TagBuild, add: 
   const points = tag.outline.flat();
   const fastening = tagFastening(p.layers)!;
   const upright = p.family === "word" ? 0 : tagBasePlace(p.layers)?.angle ?? 0;
-  const lies = (angle: number) => Math.abs(Math.sin(((angle - upright) * Math.PI) / 180)) > 0.7;
+  const turn = (angle: number) => ((angle - upright) * Math.PI) / 180;
+  const lies = (angle: number) => Math.abs(Math.sin(turn(angle))) > 0.7;
   // Bolts or pins side by side: the part itself still stands upright behind the tag
   const across = fastening !== "glue" && lies(socket.angle);
-  const angle = socket.angle - (across ? 90 : 0);
+  const fits = socket.angle - (across ? 90 : 0);
+  // It fits in both ways round, so it goes in with its top up
+  const angle = Math.cos(turn(fits)) < -0.01 ? fits - 180 : fits;
   const a = (-angle * Math.PI) / 180;
   // Complex outlines have too many points for Math.max(...points)
   const range = (value: (q: TagPoint) => number) => points.reduce(([lo, hi], q) => [Math.min(lo, value(q)), Math.max(hi, value(q))], [Infinity, -Infinity]) as [number, number];
