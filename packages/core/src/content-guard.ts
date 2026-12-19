@@ -476,7 +476,7 @@ export function extractTextFromSvgBytes(bytes: Uint8Array, originalFilename = ""
  * Templates hold a handful of texts and an embedded graphic at most 2 million characters. More than this is
  * refused instead of being checked only in part, so nothing can slip past behind a mass of other texts.
  */
-const MAX_CHECKED_TEXTS = 200_000;
+const MAX_CHECKED_TEXTS = 100_000;
 const MAX_CHECKED_CHARACTERS = 4_000_000;
 
 /** Amount and results of one check. Rows of a table share one, so texts they have in common are checked once. */

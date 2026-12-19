@@ -341,7 +341,7 @@ describe("Server-Befunde: Serien, Datenschutz, Filter, Limits, Cloud-Sync", () =
       expect((await preview({ note: `${"ab c,".repeat(400_000)} Hakenkreuz` })).json().code).toBe("CORE.CONTENT_BLOCKED");
       // Repetitions are checked once and do not count
       expect((await preview({ note: Array.from({ length: 6 }, () => many).flat() })).statusCode).toBe(200);
-      expect((await preview({ note: words(210_000) })).json().code).toBe("CORE.TOO_MUCH_TEXT");
+      expect((await preview({ note: words(110_000) })).json().code).toBe("CORE.TOO_MUCH_TEXT");
       expect((await preview({ note: "ab c,".repeat(900_000) })).json().code).toBe("CORE.TOO_MUCH_TEXT");
       expect(Date.now() - started).toBeLessThan(12_000);
     }, 30_000);
