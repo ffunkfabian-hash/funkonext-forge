@@ -204,7 +204,8 @@ if (existsSync(indexHtmlPath)) {
     const seo = resolveRouteSeo(platform, req.url, baseUrl);
     const html = injectSeoIntoHtml(indexHtmlTemplate, seo);
     reply.code(seo.statusCode);
-    reply.header("Cache-Control", seo.robots.startsWith("noindex") ? "private, no-store" : "public, max-age=300");
+    // The page names its bundles by content hash. A stale copy would ask for files an update has removed and stay blank.
+    reply.header("Cache-Control", seo.robots.startsWith("noindex") ? "private, no-store" : "no-cache");
     reply.header("Content-Security-Policy", contentSecurityPolicy);
     reply.type("text/html; charset=utf-8");
     return reply.send(html);
