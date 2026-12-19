@@ -97,4 +97,5 @@ Das Modul `keychain-tags` übernimmt den Ebenen-Kern der Keychain Forge. Was sch
 - **Schriftzug oder Entwurf:** `family: "word"` baut den Anhänger aus einem Wort (Kontur, Kapsel, Platte). `family: "design"` besteht aus frei bearbeitbaren Ebenen.
 - **Größe ändern:** `scaleTagLayers` vergrößert den Entwurf, Öse, Bohrungen und Skalen behalten ihr Maß.
 - **QR-Codes:** Jeder Code wird zurückgelesen. `TAG.QR_COVERED` meldet, wenn Schrift, ein anderes Teil, der freie Ring oder der Rand ihn verdeckt, `TAG.QR_CONTRAST` zu schwache oder vertauschte Farben.
+- **Rückseite:** `setTagSocket` (`packages/contracts/src/tag-rear.ts`) legt eine Aufnahme aus gewöhnlichen Ebenen in die Rückseite, `rearModuleModel` baut das Teil dazu. Mit `rearModule` druckt es neben dem Anhänger mit, seine Höhe richtet sich nach dem Umriss. Schriftzüge bekommen dafür eine volle Grundform (`fitWordToSocket`).
 - **Rechenzeit:** `TAG.TOO_INTRICATE` lehnt überladene Entwürfe ab, bevor sie den Server minutenlang belegen. Für Aufsätze gilt eine eigene, engere Grenze, weil sie räumlich aus allen anderen Farben geschnitten werden.

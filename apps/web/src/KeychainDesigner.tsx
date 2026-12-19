@@ -146,7 +146,8 @@ export function KeychainDesigner({ params, geometry, onChange }: { params: Param
   return (
     <>
       <button type="button" className="fnx-design-open" onClick={() => setOpen(true)}>
-        <DesignPreview elements={adapter.elements(params)} sheet={sheet} />
+        {/* The front, without the pockets of the back */}
+        <DesignPreview elements={adapter.elements(params).filter((e) => e.tone !== "back")} sheet={sheet} />
         <span>Frei gestalten</span>
       </button>
       {open && (

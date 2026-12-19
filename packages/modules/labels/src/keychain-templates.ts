@@ -1,4 +1,4 @@
-import { encodeTagPath, tagCirclePath, type KeychainTagParameters, type TagLayer, type TagPoint, type TagWord } from "@funkonext/contracts";
+import { REAR_MODULES, TAG_FASTENINGS, encodeTagPath, rearModuleModel, setTagSocket, tagCirclePath, type KeychainTagParameters, type TagLayer, type TagPoint, type TagWord } from "@funkonext/contracts";
 import { REFRESH_BUILTIN_CATALOG_ENTRY_SQL } from "@funkonext/core";
 import type { ForgePlatform, VirtualCatalogEntry } from "@funkonext/core";
 import { listKeychainDesigns } from "./keychain-designs.js";
@@ -65,6 +65,16 @@ export const CURATED_KEYCHAIN_TEMPLATES: CuratedKeychainTemplate[] = [
         layer("eye", "Öse", "cut", 6, 6, -25, { role: "bore" }),
       ],
     }, true),
+  template("schild-mit-rueckseite", "Schild mit Kabelhalter auf der Rückseite", "91 × 51 × 5,6 mm (2 Teile)",
+    "Schild zum Beschriften, hinten mit Aufnahme. Daneben druckt das passende Teil für Kabelbinder. Gurt, Clip, Magnet und Wandhaken stehen ebenso zur Wahl.",
+    "Kabel, Werkstatt, Regal, Wand", {
+      family: "design", thicknessMm: 4.8, bevelMm: 0.5, rearModule: "ties", colors: ["#1E293B", "#38BDF8", "#F8FAFC"],
+      layers: setTagSocket([
+        layer("base", "Grundkörper", "add", 62, 32, 0, { role: "base", path: plate(0.16, 0.31) }),
+        layer("frame", "Feld", "inset", 56, 26, 0, { path: plate(0.14, 0.3), depth: 0.6 }),
+        layer("text", "Text", "relief", 46, 11, 0, { path: "", text: "NETZ", fontId: "font-oswald", depth: 0.8 }),
+      ], "glue", { x: 0, y: 0, angle: 0, w: 62, h: 32 }),
+    }, true),
   template("name-luise", "Namensanhänger Luise", "57,8 × 19 × 4,8 mm",
     "Runde Schrift auf einer Kontur, die den Buchstaben folgt. Name, Schrift und Farben sind frei wählbar.",
     "Kindergarten, Schulranzen, Geschenk", { colors: ["#BE185D", "#FBCFE8", "#FFF1F2"], word: { text: "Luise", heightMm: 14 } }),
@@ -82,9 +92,30 @@ export const CURATED_KEYCHAIN_TEMPLATES: CuratedKeychainTemplate[] = [
     "Verein, Trainingstasche, Fanartikel", { colors: ["#1D4ED8", "#FACC15", "#FFFFFF"], word: { text: "TEAM 24", base: "plate", heightMm: 10, marginMm: 3.5, underline: true } }),
 ];
 
+const REAR_COLORS = ["#475569", "#94A3B8", "#F8FAFC"] as [string, string, string];
+const REAR_SIZES: Record<string, string> = {
+  "ties-glue": "23 × 49 × 5", "ties-screw": "23 × 49 × 4,6", "ties-press": "23 × 49 × 7,2",
+  "webbing-glue": "26 × 49 × 5", "webbing-screw": "26 × 49 × 4,6", "webbing-press": "26 × 49 × 7,2",
+  "cord-glue": "23 × 39,8 × 5", "cord-screw": "23 × 43,8 × 4,6", "cord-press": "23 × 43,8 × 7,2",
+  "magnet-glue": "23 × 16 × 5", "magnet-screw": "23 × 28 × 4,6", "magnet-press": "23 × 28 × 7,2",
+  "hanger-glue": "23 × 40 × 5", "hanger-screw": "23 × 44 × 4,6", "hanger-press": "23 × 44 × 7,2",
+};
+/** Parts for the socket in the back, each for gluing, screwing and plugging. */
+const REAR_TEMPLATES: CuratedKeychainTemplate[] = REAR_MODULES.flatMap((m) => TAG_FASTENINGS.map((f) => ({
+  ...template(`rueckseite-${m.id}-${f.id}`, `Rückseitenteil ${m.label}, ${f.label.charAt(0).toLowerCase()}${f.label.slice(1).replace(" (2 × M3)", " mit 2 × M3")}`, `${REAR_SIZES[`${m.id}-${f.id}`]} mm`,
+    `${m.description} Passt zu Anhängern mit der Aufnahme „${f.label}“ ${f.id === "glue" ? "bis" : "von 27 bis"} etwa 30 mm Höhe. Für andere druckst du es im Editor des Anhängers passend mit. ${f.hint}`,
+    "Kabel, Werkstatt, Regal, Wand", { family: "design", colors: REAR_COLORS, ...rearModuleModel(m.id, f.id, 30) }),
+  subcategory: "Montage und Module",
+})));
+
+const libraryEntry = ({ publishToPublicCatalog: _p, parameters, ...tpl }: CuratedKeychainTemplate): VirtualCatalogEntry => ({
+  ...tpl, moduleId: KEYCHAIN_TAGS_MODULE_ID, moduleVersion: KEYCHAIN_TAGS_MODULE_VERSION, license: "CC-BY-4.0",
+  parameters: parameters as unknown as Record<string, unknown>, publishedAt: "2026-12-19T00:00:00.000Z",
+});
+
 /** Every design of the former Keychain Forge as a catalogue entry. */
 export function buildKeychainCatalog(): VirtualCatalogEntry[] {
-  return listKeychainDesigns().map((d): VirtualCatalogEntry => {
+  return [...listKeychainDesigns().map((d): VirtualCatalogEntry => {
     const series = d.subcategory.startsWith("Motive: ") ? d.subcategory.slice(8) : "";
     const [x, y, z] = d.sizeMm.map((v) => String(Math.round(v * 10) / 10).replace(".", ","));
     return {
@@ -102,7 +133,7 @@ export function buildKeychainCatalog(): VirtualCatalogEntry[] {
       parameters: d.parameters() as unknown as Record<string, unknown>,
       publishedAt: "2026-12-18T00:00:00.000Z",
     };
-  });
+  }), ...REAR_TEMPLATES.map(libraryEntry)];
 }
 
 export function registerKeychainTagsModule(platform: ForgePlatform): void {

@@ -63,11 +63,12 @@ describe("Anhänger aus der Keychain Forge", () => {
 });
 
 describe("Anhänger mit Schriftzug", () => {
-  it.each(CURATED_KEYCHAIN_TEMPLATES.map((t) => [t.title, t] as const))("%s: ein Stück ohne Mängel", async (_title, t) => {
+  it.each(CURATED_KEYCHAIN_TEMPLATES.map((t) => [t.title, t] as const))("%s: ohne Mängel, der Anhänger ist ein Stück", async (_title, t) => {
     const r = await build(t.parameters, "export");
     expect(r.issues.filter((i) => i.severity !== "info").map((i) => `${i.code} ${i.messageKey}`)).toEqual([]);
-    expect(groupTouchingParts(r.parts).length).toBe(1);
-    const label = t.approximateDimensionsMm.replace(" mm", "").split(" × ").map((v) => Number(v.replace(",", ".")));
+    // The part for the back is printed beside the tag
+    expect(groupTouchingParts(r.parts).length).toBe(t.parameters.rearModule === "none" ? 1 : 2);
+    const label = t.approximateDimensionsMm.replace(/ mm.*/, "").split(" × ").map((v) => Number(v.replace(",", ".")));
     r.dimensionsMm.forEach((v, axis) => expect(Math.abs(v - label[axis]!), t.approximateDimensionsMm).toBeLessThan(0.1));
   });
 

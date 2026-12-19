@@ -275,7 +275,7 @@ export function normalizeCatalogSubcategory(rawSub: string, category: string, sl
     return s;
   }
   if (category === "Schlüsselanhänger") {
-    if (s === category) return /eigen/.test(sl) ? "Selbst gestalten" : "Namen und Schriftzüge";
+    if (s === category) return /eigen|rueckseite/.test(sl) ? "Selbst gestalten" : "Namen und Schriftzüge";
     return s;
   }
   if (category === "Steck- & Wechselsysteme") {

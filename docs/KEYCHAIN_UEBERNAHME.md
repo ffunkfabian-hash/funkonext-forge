@@ -6,7 +6,7 @@ Alles aus dem Vorgängerprojekt **Keychain Forge 1.44** (`G:\FORGE_ThreeJS\FORGE
 
 - Die alten Entwürfe bestehen aus Ebenen: Körper, Durchbruch, Schnittmenge, Farbfläche, Einlage, Gravur, Relief. Das Modul `keychain-tags` baut genau dieses Format nach. Dadurch bleiben alle Vorlagen Ebene für Ebene bearbeitbar.
 - Vorlagen werden nicht abgetippt. Die alten Generatoren liefen einmal durch, das Ergebnis liegt gepackt in `packages/modules/labels/src/designs/keychain-designs.json.gz`.
-- Maßstab ist der alte Rechenkern: Volumen und Außenmaße müssen übereinstimmen (`tests/keychain-tags.test.ts`).
+- Maßstab ist der alte Rechenkern: Volumen und Außenmaße müssen übereinstimmen (`tests/keychain-tags.test.ts`, `tests/keychain-parts.test.ts`).
 - Es gibt keine Importe aus dem Altprojekt, die Prüfung `check:boundaries` überwacht das.
 
 ## Bestand und Stand
@@ -24,9 +24,9 @@ Alles aus dem Vorgängerprojekt **Keychain Forge 1.44** (`G:\FORGE_ThreeJS\FORGE
 | Buchstaben, Schilder, persönliche Marken, Praktisches, QR | 36 | 1 | übernommen |
 | Montageschilder und Schilder für Rückseitenmodule | 16 | 1 | übernommen |
 | Ösenschutz und Stegprüfung | | 1 | übernommen |
-| Einkaufschip-Halter mit Rastschienen | 12 | 2 | offen |
-| Rückseitenmodule: Kabel, Band, Wand, Magnet | | 2 | offen |
-| 3D-Körper und Gadgets | 40 | 2 | offen, zuerst mit `gadgets-3d` abgleichen |
+| Einkaufschip-Halter mit Rastschienen | 12 | 2 | übernommen, Familie `coin_slide` in `gadgets-3d` |
+| Rückseitenmodule: Kabelbinder, Gurt, Clip, Magnet, Wand | 5 × 3 | 2 | übernommen, geklebt, verschraubt oder gesteckt |
+| 3D-Körper und Gadgets | 40 | 2 | 29 übernommen, 11 gab es schon, siehe unten |
 | Symbolbibliothek: Fluent Emoji (MIT), Material Icons (Apache 2.0) | 3.692 | 3 | offen |
 | 28 Schriftfamilien samt fett und kursiv | | 3 | offen, teils schon vorhanden |
 | Befestigungen im Editor: Laschen, Bandstege, Schrauben, Magnete | | 3 | offen |
@@ -41,6 +41,20 @@ Alles aus dem Vorgängerprojekt **Keychain Forge 1.44** (`G:\FORGE_ThreeJS\FORGE
 | Schrank Forge (1.39 bis 1.43) | 10 Module | 6 | Quelltext fehlt, siehe unten |
 
 Konten, Freigaben, Moderation und Projektablage hat die Funkonext Forge bereits selbst. Sie werden nicht übernommen.
+
+## 3D-Körper im Einzelnen
+
+29 Formen sind als Familie `body` in `gadgets-3d` übernommen, jede mit oder ohne Öse, in drei Farben und in der Größe verstellbar. Nur Schrauberknauf und Einkaufswagen-Griff behalten ihr Maß, weil sie passen müssen. Nicht noch einmal gebaut sind elf Formen, die es schon gab: zwei Spielwürfel, Spielfigur (Halma), sechs Schachfiguren, Signalpfeife und Handyständer.
+
+Bewusst anders als im Original:
+
+- **Fußball:** Die Fünfecke lagen dort verdreht zu den Sechsecken. Jetzt sind es 12 Fünfecke und 20 Sechsecke mit gleichen Kanten.
+- **Kurzhantel:** liegt auf einer Fläche statt auf einer Kante.
+- **Stehende Ösen** sitzen bei großen Körpern so hoch, dass ein Schlüsselring mit 25 mm durchpasst. Vorher konnten sie im Material verschwinden. Bei der Katze gilt das schon in Originalgröße (2,5 mm höher).
+- **Liegende Ösen** reichen bis zum Druckbett, vorher begannen sie in der Luft.
+- **Klemmhalter für alle Körper** gibt es nicht mehr. Er fasste die Körper nur seitlich und hielt sie nicht sicher. Dafür gibt es die feste Öse.
+- **Namen:** „Zauberwürfel“ heißt Rasterwürfel, „Olympia-Hantelscheibe“ heißt Hantelscheibe.
+- **Druckhinweise:** Kabelspule, Rennwagen und Sternenpreis brauchen Stützen, Kreisel und Kugelhantel einen Rand. Das steht in der Beschreibung und im Editor.
 
 ## Schrank Forge
 

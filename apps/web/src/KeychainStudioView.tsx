@@ -1,10 +1,11 @@
 import React from "react";
 import {
-  MAX_TAG_TEXT, TAG_BODY_PROFILES, TAG_BOUNDS, TAG_WORD_BOUNDS, isTagText, normalizeTagLayers, normalizeTagWord, scaleTagLayers, type TagLayer,
+  MAX_TAG_TEXT, TAG_BODY_PROFILES, TAG_BOUNDS, TAG_WORD_BOUNDS, hasFixedBody, isTagText, normalizeTagLayers, normalizeTagWord, scaleTagLayers, type TagLayer,
 } from "@funkonext/contracts";
 import { Badge, Button, Card, NumberField, ParameterField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import { FontPicker } from "./FontPicker.js";
 import { KeychainDesigner, LayerContent, TAG_COLOR_LABELS, type TagGeometry } from "./KeychainDesigner.js";
+import { KeychainRearFields } from "./KeychainRear.js";
 import { PrinterMaterialPicker } from "./PrinterMaterialPicker.js";
 import { apiRequest } from "./api.js";
 import { tagBodyBounds } from "./keychain-adapter.js";
@@ -175,7 +176,7 @@ export function KeychainParameterPanel({ params: stored, geometry, onChange }: {
       ))}
 
       <div className="fnx-grid fnx-grid-2">
-        {!isWord && width > 0 && (
+        {!isWord && width > 0 && !hasFixedBody(layers) && (
           <ParameterField id="tag-width" label="Breite" hint="Öse, Bohrungen und Skalen behalten ihr Maß.">
             <NumberField id="tag-width" min={15} max={180} step={1} unit="mm" value={width} onValue={(v) => set({ layers: scaleTagLayers(layers, v / width) })} />
           </ParameterField>
@@ -194,6 +195,8 @@ export function KeychainParameterPanel({ params: stored, geometry, onChange }: {
         {params.bodyProfile === "flat" && number("bevelMm", "Fase an den Kanten")}
         {!isWord && number("eyeClearanceMm", "Freier Ring um die Öse")}
       </div>
+
+      <KeychainRearFields params={params} geometry={geometry ?? null} onChange={onChange} />
 
       <div className="fnx-grid fnx-grid-2">
         {(params.colors as string[]).map((hex, i) => (

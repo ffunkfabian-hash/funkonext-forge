@@ -11,3 +11,5 @@ export * from "./contact-qr.js";
 export * from "./vector-icons.js";
 export * from "./shape-library.js";
 export * from "./keychain-tags.js";
+export * from "./gadget-bodies.js";
+export * from "./tag-rear.js";

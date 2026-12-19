@@ -642,7 +642,7 @@ try {
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/gadgets-3d` }, sessionId);
   const g3dCards = await waitFor(`(() => {
     const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Vorlage anpassen"));
-    return btns.length >= 14 ? btns.length : null;
+    return btns.length >= 55 ? btns.length : null;
   })()`, 10000);
   console.log("6m. GADGETS-3D CREATE ROUTE TEMPLATES:", g3dCards);
   if (!g3dCards) throw new Error("Gadgets-3D Create Route Vorlagen fehlen");
@@ -737,7 +737,16 @@ try {
   if (!(await waitFor(`(${layerLabels}).includes("Kreis")`, 4000))) throw new Error("Form auf dem Anhänger fehlt");
   await evalJs(`document.querySelector(".fnx-design-done").click()`);
   if (!(await waitFor(`/2 Körper/.test(document.body.innerText)`, 10000))) throw new Error("Anhänger wird nach dem Gestalten nicht neu berechnet");
-  console.log("6m-2c. ANHÄNGER-EDITOR:", tagStarts, "Vorlagen, Form eingefügt, Modell neu berechnet");
+  const choose = (id: string, value: string) => evalJs(`(() => {
+    const el = document.getElementById(${JSON.stringify(id)});
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(el, ${JSON.stringify(value)});
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await choose("tag-rear", "press");
+  if (!(await waitFor(`Boolean(document.getElementById("tag-rear-part") && document.getElementById("tag-rear-play"))`, 5000))) throw new Error("Aufnahme auf der Rückseite fehlt");
+  await choose("tag-rear-part", "hanger");
+  if (!(await waitFor(`/3 Körper/.test(document.body.innerText)`, 10000))) throw new Error("Teil für die Rückseite fehlt im Modell");
+  console.log("6m-2c. ANHÄNGER-EDITOR:", tagStarts, "Vorlagen, Form eingefügt, Rückseite mit Teil, Modell neu berechnet");
 
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/organizer` }, sessionId);
   const orgCards = await waitFor(`(() => {

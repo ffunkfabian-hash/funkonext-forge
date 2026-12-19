@@ -7,7 +7,9 @@ import type {
   MaterialId,
   ModuleManifest,
   ModuleRelease,
+  RearModuleKind,
   StructuredIssue,
+  TagPoint,
   TagBodyProfile,
 } from "@funkonext/contracts";
 import {
@@ -20,15 +22,22 @@ import {
   clampToBounds,
   computeInputDigest,
   evaluatePrintabilityG2,
+  getPrinterProfile,
+  isRearModule,
   normalizeHex,
   normalizeTagLayers,
   normalizeTagWord,
+  rearModuleModel,
   reportClampedParameters,
   resolvePrinterProfileId,
+  tagBasePlace,
+  tagFastening,
+  tagLayerLoops,
+  tagSocket,
 } from "@funkonext/contracts";
 import type { RegisteredModuleImplementation } from "@funkonext/core";
 import { GEOMETRY_ENGINE_VERSION, buildGeometryPart, extractSolidFromManifold, validateGeometryParts, withManifoldScope } from "@funkonext/geometry";
-import { TAG_PRINT, buildKeychainTag, type TagIssue } from "./keychain-build.js";
+import { TAG_PRINT, buildKeychainTag, type TagBuild, type TagIssue } from "./keychain-build.js";
 
 export const KEYCHAIN_TAGS_MODULE_ID = "keychain-tags" as const;
 export const KEYCHAIN_TAGS_MODULE_VERSION = "1.1.0" as const;
@@ -45,6 +54,7 @@ export const DEFAULT_TAG_PARAMS: KeychainTagParameters = {
   colors: ["#26364E", "#77C8BF", "#FFF1D5"],
   word: DEFAULT_TAG_WORD,
   layers: [],
+  rearModule: "none",
 };
 
 export function normalizeKeychainTagParameters(raw: Record<string, unknown>): KeychainTagParameters {
@@ -63,6 +73,7 @@ export function normalizeKeychainTagParameters(raw: Record<string, unknown>): Ke
     colors: [0, 1, 2].map((i) => normalizeHex(colors[i], d.colors[i]!)) as [string, string, string],
     word: normalizeTagWord(raw.word),
     layers: normalizeTagLayers(raw.layers),
+    rearModule: isRearModule(raw.rearModule) ? raw.rearModule : "none",
   };
 }
 
@@ -86,7 +97,55 @@ export function validateKeychainTagParameters(raw: Record<string, unknown>): Str
   return issues;
 }
 
+const PART_GAP = 6;
 const PART_NAMES = ["Grundkörper", "Flächen", "Motiv und Schrift"];
+
+/** The part for the socket, laid beside or below the tag: where it fits on the bed, otherwise where both take less room. */
+function buildRearPart(wasm: any, p: KeychainTagParameters, tag: TagBuild, add: TagIssue): any | null {
+  const socket = tagSocket(p.layers);
+  if (!socket) {
+    add("REAR_NO_SOCKET", "warning", "rearModule", "Das Teil für die Rückseite passt nirgends hinein, dem Anhänger fehlt die Aufnahme. Es wird deshalb nicht gedruckt.", "Unter „Aufnahme auf der Rückseite“ etwas auswählen.");
+    return null;
+  }
+  const points = tag.outline.flat();
+  const fastening = tagFastening(p.layers)!;
+  const upright = p.family === "word" ? 0 : tagBasePlace(p.layers)?.angle ?? 0;
+  const turn = (angle: number) => ((angle - upright) * Math.PI) / 180;
+  const lies = (angle: number) => Math.abs(Math.sin(turn(angle))) > 0.7;
+  // Bolts or pins side by side: the part itself still stands upright behind the tag
+  const across = fastening !== "glue" && lies(socket.angle);
+  const fits = socket.angle - (across ? 90 : 0);
+  // It fits in both ways round, so it goes in with its top up
+  const angle = Math.cos(turn(fits)) < -0.01 ? fits - 180 : fits;
+  const a = (-angle * Math.PI) / 180;
+  // Complex outlines have too many points for Math.max(...points)
+  const range = (value: (q: TagPoint) => number) => points.reduce(([lo, hi], q) => [Math.min(lo, value(q)), Math.max(hi, value(q))], [Infinity, -Infinity]) as [number, number];
+  const [low, up] = range(([x, y]) => (x - socket.x) * Math.sin(a) + (y - socket.y) * Math.cos(a));
+  const oneSided = p.rearModule === "cord" || p.rearModule === "hanger";
+  const model = rearModuleModel(p.rearModule as RearModuleKind, fastening, 2 * (oneSided ? up : Math.max(up, -low)), across);
+  const { CrossSection } = wasm;
+  const behind = CrossSection.nonZero(model.layers.filter((l) => l.op === "add").flatMap((l) => tagLayerLoops(l).map((loop) => loop.map(([x, y]): TagPoint => [l.x + (x * l.w) / 2, l.y + (y * l.h) / 2]))))
+    .rotate(angle).translate([socket.x, socket.y]);
+  if (tag.bores.some((loop) => { const bore = CrossSection.evenOdd([loop]); return bore.intersect(behind).area() > 0.25 * bore.area(); })) {
+    add("REAR_COVERS_EYE", "info", "rearModule", "Das Teil für die Rückseite verdeckt eine Öse oder Bohrung. Sie lässt sich nicht benutzen, solange es montiert ist.", "Die Öse weglassen oder an eine andere Seite setzen.");
+  }
+  if (p.rearModule === "hanger" && lies(angle)) {
+    add("REAR_SIDEWAYS", "warning", "rearModule", "An der Wand hängt der Anhänger mit diesem Teil hochkant, die Schrift steht also senkrecht.", "Die Aufnahme im Gestaltungsfenster um 90° drehen.");
+  }
+  const part = buildKeychainTag(wasm, { ...DEFAULT_TAG_PARAMS, printerProfileId: p.printerProfileId, family: "design", colors: p.colors, ...model }, add);
+  if (!part?.solids.length) return null;
+  const solid = wasm.Manifold.union(part.solids.map((s) => s.solid));
+  const box = solid.boundingBox();
+  const [[x0, x1], [y0, y1]] = [range((q) => q[0]), range((q) => q[1])];
+  const [w, h] = [box.max[0] - box.min[0], box.max[1] - box.min[1]];
+  const [bedX, bedY] = getPrinterProfile(p.printerProfileId).usableVolumeMm;
+  const size = (width: number, depth: number) => ({ area: width * depth, fits: Math.min(width, depth) <= Math.min(bedX, bedY) && Math.max(width, depth) <= Math.max(bedX, bedY) });
+  const below = size(Math.max(x1 - x0, w), y1 - y0 + PART_GAP + h);
+  const beside = size(x1 - x0 + PART_GAP + w, Math.max(y1 - y0, h));
+  return (below.fits === beside.fits ? below.area <= beside.area : below.fits)
+    ? solid.translate([(x0 + x1 - box.min[0] - box.max[0]) / 2, y0 - PART_GAP - box.max[1], 0])
+    : solid.translate([x1 + PART_GAP - box.min[0], (y0 + y1 - box.min[1] - box.max[1]) / 2, 0]);
+}
 
 export async function executeKeychainTagGeometry(request: GeometryRequest): Promise<GeometryResult> {
   return withManifoldScope((wasm) => {
@@ -104,6 +163,10 @@ export async function executeKeychainTagGeometry(request: GeometryRequest): Prom
       const onBed = solid.boundingBox().min[2] < 0.01;
       return buildGeometryPart(id, PART_NAMES[index] ?? `Farbe ${index + 1}`, index === 0 || onBed ? "body" : "insert", extractSolidFromManifold(solid), hex, [id]);
     });
+    if (built && p.rearModule !== "none") {
+      const solid = buildRearPart(wasm, p, built, add);
+      if (solid) parts.push(buildGeometryPart("rear_module", "Teil für die Rückseite", "body", extractSolidFromManifold(solid), p.colors[0], ["rear_module"]));
+    }
     issues.push(...validateGeometryParts(parts, {}, request));
 
     const lo = [0, 1, 2].map((i) => Math.min(...parts.map((part) => part.boundsMm.min[i]!)));
