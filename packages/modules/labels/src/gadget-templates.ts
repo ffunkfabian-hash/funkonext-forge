@@ -71,7 +71,7 @@ const SIZES: Record<string, string> = {
   fidget_gear: "36,7 × 36 × 11,8", knurled_capsule: "20 × 20 × 35,1", rocket: "20,4 × 23,5 × 39,8",
   lighthouse: "22 × 22 × 40,3", camera: "42 × 28,6 × 17,5", race_car: "48,3 × 21,8 × 16",
   gamepad: "47 × 33,3 × 13,7", brilliant: "23,6 × 23,6 × 16,5", heart: "30,8 × 28,2 × 14,4",
-  crown: "32,5 × 31 × 20,3", cactus: "23,2 × 21 × 37,1", cat: "21,8 × 18 × 31,9",
+  crown: "32,5 × 31 × 20,3", cactus: "23,2 × 21 × 37,1", cat: "21,8 × 18 × 34,4",
   soccer_ball: "24,9 × 24,5 × 26", trophy: "32,7 × 22,4 × 34,7", dumbbell: "38 × 20,4 × 17,7",
   kettlebell: "21,6 × 21,4 × 31,1", knight_helmet: "24,8 × 24,2 × 31,3", podium: "36 × 15,3 × 22,1",
   weight_plate: "34,5 × 32 × 9,5", star_award: "21,9 × 19 × 36,3",
@@ -87,7 +87,7 @@ export function takenOverGadgetTemplates(base: Gadgets3dParameters): CuratedGadg
       ...common,
       templateId: `g3d-slide-${id}`, slug: `gadget-chip-schiebehalter-${id}`,
       title: `Einkaufschip mit Schiebehalter „${name}“ (${coin.label})`,
-      summary: `Der Chip rastet zwischen zwei federnden Schienen ein und lässt sich vorn mit dem Daumen herausschieben. Haltekraft: ${SLIDE_GRIPS[slideGrip].label.toLowerCase()}. Auch eine echte ${coin.label}-Münze passt hinein.`,
+      summary: `Der Chip rastet zwischen zwei federnden Schienen ein und lässt sich vorn mit dem Daumen herausschieben. Haltekraft: ${SLIDE_GRIPS[slideGrip].label.toLowerCase()}. Auch eine echte Münze (${coin.label}) passt hinein.`,
       useCase: "Einkaufswagen, Spind, Schlüsselbund", subcategory: "Einkaufswagen-Chips",
       approximateDimensionsMm: `${SIZES[id]} mm (2 Teile)`,
       parameters: {
@@ -103,7 +103,7 @@ export function takenOverGadgetTemplates(base: Gadgets3dParameters): CuratedGadg
     return {
       ...common,
       templateId: `g3d-body-${id}`, slug: `gadget-3d-${id}`, title: `${label} als 3D-Anhänger`,
-      summary: `${summary} ${printHint ? `${printHint} ` : ""}${fixedSize ? "Mit oder ohne Öse, in fester Größe." : "Mit oder ohne Öse, in jeder Größe von 50 bis 220 %."}`,
+      summary: `${summary} ${printHint ? `${printHint} ` : ""}${fixedSize ? "Mit oder ohne Öse, in fester Größe." : "Mit oder ohne Öse, in der Größe von 50 bis 220 % verstellbar, soweit das Druckbett reicht."}`,
       useCase: GROUPS[group][1], subcategory: GROUPS[group][0], approximateDimensionsMm: `${SIZES[kind]} mm`,
       parameters: {
         ...base, gadgetFamily: "body", carryMode: "fixed_ring", bodyKind: kind, ringMm: 4.6, ringLengthMm: 4.6,

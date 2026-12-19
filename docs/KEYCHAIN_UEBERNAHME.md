@@ -44,12 +44,13 @@ Konten, Freigaben, Moderation und Projektablage hat die Funkonext Forge bereits 
 
 ## 3D-Körper im Einzelnen
 
-29 Formen sind als Familie `body` in `gadgets-3d` übernommen, jede mit oder ohne Öse, in drei Farben und in der Größe verstellbar. Nicht noch einmal gebaut sind elf Formen, die es schon gab: zwei Spielwürfel, Spielfigur (Halma), sechs Schachfiguren, Signalpfeife und Handyständer.
+29 Formen sind als Familie `body` in `gadgets-3d` übernommen, jede mit oder ohne Öse, in drei Farben und in der Größe verstellbar. Nur Schrauberknauf und Einkaufswagen-Griff behalten ihr Maß, weil sie passen müssen. Nicht noch einmal gebaut sind elf Formen, die es schon gab: zwei Spielwürfel, Spielfigur (Halma), sechs Schachfiguren, Signalpfeife und Handyständer.
 
 Bewusst anders als im Original:
 
 - **Fußball:** Die Fünfecke lagen dort verdreht zu den Sechsecken. Jetzt sind es 12 Fünfecke und 20 Sechsecke mit gleichen Kanten.
 - **Kurzhantel:** liegt auf einer Fläche statt auf einer Kante.
+- **Stehende Ösen** sitzen bei großen Körpern so hoch, dass ein Schlüsselring mit 25 mm durchpasst. Vorher konnten sie im Material verschwinden. Bei der Katze gilt das schon in Originalgröße (2,5 mm höher).
 - **Liegende Ösen** reichen bis zum Druckbett, vorher begannen sie in der Luft.
 - **Klemmhalter für alle Körper** gibt es nicht mehr. Er fasste die Körper nur seitlich und hielt sie nicht sicher. Dafür gibt es die feste Öse.
 - **Namen:** „Zauberwürfel“ heißt Rasterwürfel, „Olympia-Hantelscheibe“ heißt Hantelscheibe.

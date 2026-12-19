@@ -65,7 +65,7 @@ export const CURATED_KEYCHAIN_TEMPLATES: CuratedKeychainTemplate[] = [
         layer("eye", "Öse", "cut", 6, 6, -25, { role: "bore" }),
       ],
     }, true),
-  template("schild-mit-rueckseite", "Schild mit Kabelhalter auf der Rückseite", "62 × 89 × 5,6 mm (2 Teile)",
+  template("schild-mit-rueckseite", "Schild mit Kabelhalter auf der Rückseite", "91 × 51 × 5,6 mm (2 Teile)",
     "Schild zum Beschriften, hinten mit Aufnahme. Daneben druckt das passende Teil für Kabelbinder. Gurt, Clip, Magnet und Wandhaken stehen ebenso zur Wahl.",
     "Kabel, Werkstatt, Regal, Wand", {
       family: "design", thicknessMm: 4.8, bevelMm: 0.5, rearModule: "ties", colors: ["#1E293B", "#38BDF8", "#F8FAFC"],
@@ -102,8 +102,8 @@ const REAR_SIZES: Record<string, string> = {
 };
 /** Parts for the socket in the back, each for gluing, screwing and plugging. */
 const REAR_TEMPLATES: CuratedKeychainTemplate[] = REAR_MODULES.flatMap((m) => TAG_FASTENINGS.map((f) => ({
-  ...template(`rueckseite-${m.id}-${f.id}`, `Rückseitenteil ${m.label} (${f.label})`, `${REAR_SIZES[`${m.id}-${f.id}`]} mm`,
-    `${m.description} Passt zu jedem Anhänger mit Aufnahme auf der Rückseite. ${f.hint}`,
+  ...template(`rueckseite-${m.id}-${f.id}`, `Rückseitenteil ${m.label}, ${f.label.toLowerCase().replace(" (2 × m3)", " mit 2 × M3")}`, `${REAR_SIZES[`${m.id}-${f.id}`]} mm`,
+    `${m.description} Passt zu Anhängern mit der Aufnahme „${f.label}“ bis etwa 30 mm Höhe. Für höhere druckst du es im Editor des Anhängers passend mit. ${f.hint}`,
     "Kabel, Werkstatt, Regal, Wand", { family: "design", colors: REAR_COLORS, ...rearModuleModel(m.id, f.id, 30) }),
   subcategory: "Montage und Module",
 })));

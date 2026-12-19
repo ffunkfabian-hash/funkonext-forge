@@ -485,7 +485,7 @@ export function normalizeGadgets3dParameters(raw: Record<string, unknown>): Gadg
     coinThicknessMm: clampToBounds(raw.coinThicknessMm, 2.33, GADGET_PARAMETER_BOUNDS.coinThicknessMm),
     coinSideClearanceMm: clampToBounds(raw.coinSideClearanceMm, 0.28, GADGET_PARAMETER_BOUNDS.coinSideClearanceMm),
     coinTopClearanceMm: clampToBounds(raw.coinTopClearanceMm, 0.35, GADGET_PARAMETER_BOUNDS.coinTopClearanceMm),
-    slideGrip: Object.hasOwn(SLIDE_GRIPS, String(raw.slideGrip)) ? (raw.slideGrip as SlideGrip) : "standard",
+    slideGrip: typeof raw.slideGrip === "string" && Object.hasOwn(SLIDE_GRIPS, raw.slideGrip) ? (raw.slideGrip as SlideGrip) : "standard",
     ringMm,
     ringLengthMm: Math.max(ringMm, clampToBounds(raw.ringLengthMm, ringMm, GADGET_PARAMETER_BOUNDS.ringLengthMm)),
     bodyKind,

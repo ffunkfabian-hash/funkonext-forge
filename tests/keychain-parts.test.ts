@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  GADGET_BODIES, REAR_MODULES, SLIDE_GRIPS, TAG_FASTENINGS, fitWordToSocket, normalizeTagLayers, rearModuleModel, setTagSocket, tagBasePlace, tagFastening, tagPressClearance,
+  GADGET_BODIES, REAR_MODULES, SLIDE_GRIPS, TAG_FASTENINGS, applyTagSocket, fitWordToSocket, normalizeTagLayers, rearModuleModel, scaleTagLayers, setTagSocket, tagBasePlace, tagFastening, tagPressClearance,
   type GeometryResult, type RearModuleKind, type SlideGrip, type TagFastening, type TagLayer,
 } from "@funkonext/contracts";
 import { withManifoldScope } from "@funkonext/geometry";
@@ -70,14 +70,17 @@ describe("Einkaufschip mit Schiebehalter", () => {
 describe("3D-Körper", () => {
   // The dumbbell lies on a face instead of an edge here, the ball has its pentagons at the corners, where they belong
   const turned = new Set(["soccer_ball", "dumbbell"]);
+  // The ears closed the ring of the cat, it sits 2.5 mm higher here
+  const raised = new Set(["cat/ring"]);
 
   it("stimmen in Volumen und Maßen mit dem Original überein und stehen auf dem Bett", async () => {
     const wrong: string[] = [];
     for (const b of GADGET_BODIES) for (const ring of ["none", "ring"]) {
       const r = await gadget({ gadgetFamily: "body", bodyKind: b.id, carryMode: ring === "none" ? "standalone" : "fixed_ring", ringMm: 4.6 });
-      const row = reference.bodies[`${b.id}/${ring}`]!;
+      const [v, x, y, z] = reference.bodies[`${b.id}/${ring}`]!;
+      const row: Row = [v, x, y, z + (raised.has(`${b.id}/${ring}`) ? 2.5 : 0)];
       // Flat rings reach down to the bed here, that adds up to 2 %
-      const off = turned.has(b.id) ? Math.abs(volume(r) / row[0] - 1) > 0.06 : differs(r, row, ring === "none" ? 0.003 : 0.02);
+      const off = turned.has(b.id) ? Math.abs(volume(r) / row[0] - 1) > 0.06 : differs(r, row, ring === "none" ? 0.003 : raised.has(`${b.id}/${ring}`) ? 0.03 : 0.02);
       const low = Math.min(...r.parts.map((p) => p.boundsMm.min[2]!));
       if (off || faults(r).length || Math.abs(low) > 0.01) wrong.push(`${b.id}/${ring}: ${volume(r).toFixed(0)} ${r.dimensionsMm} statt ${row} ${faults(r)} ${low}`);
     }
@@ -120,10 +123,31 @@ describe("3D-Körper", () => {
     expect(wrong).toEqual([]);
   }, 60_000);
 
+  it("haben in jeder Größe eine Öse, durch die ein Schlüsselring passt", async () => {
+    const { buildGadgetBody } = await import("../packages/modules/labels/src/gadget-bodies.js");
+    const closed: string[] = [];
+    for (const { id } of GADGET_BODIES) for (const scale of [1, 1.5, 2.2]) for (const ring of [3, 4.6, 6.5]) {
+      const blocked = await withManifoldScope((wasm: any) => {
+        const { parts, hole } = buildGadgetBody(wasm, id, scale, ring);
+        const solid = wasm.Manifold.union(parts.filter(Boolean));
+        const { at: [x, y, z], axis } = hole!;
+        if (axis === "z") return { mm3: solid.intersect(wasm.Manifold.cylinder(800, ring / 2 - 0.1, ring / 2 - 0.1, 24, true).translate([x, y, z])).volume() as number };
+        // A key ring of 25 mm with the wire close to the top of the hole
+        const r = Math.min(1, ring * 0.3) - 0.05;
+        const circle = Array.from({ length: 12 }, (_, i) => [12 + r * Math.cos((i * Math.PI) / 6), r * Math.sin((i * Math.PI) / 6)]);
+        const keyRing = wasm.Manifold.revolve([circle], 64).rotate([0, 90, 0]).translate([x, y, z + ring / 2 - r - 0.35 + 12]);
+        return { mm3: solid.intersect(keyRing).volume() as number };
+      });
+      if (blocked.mm3 > 0.1) closed.push(`${id} ${Math.round(scale * 100)} % Ø ${ring}`);
+    }
+    expect(closed).toEqual([]);
+  }, 120_000);
+
   it("Werkzeuge behalten ihr Maß, unbekannte Formen fallen auf die erste zurück", () => {
     const p = (raw: object) => normalizeGadgets3dParameters({ gadgetFamily: "body", ...raw });
     expect(p({ bodyKind: "bit_driver", bodyScalePct: 200 }).bodyScalePct).toBe(100);
     expect(p({ bodyKind: "heart", bodyScalePct: 999 }).bodyScalePct).toBe(220);
+    expect(normalizeGadgets3dParameters({ gadgetFamily: "coin_slide", slideGrip: { toString: null } }).slideGrip).toBe("standard");
     expect(p({ bodyKind: "__proto__" }).bodyKind).toBe("spinning_top");
     expect(p({ carryMode: "removable_holder" }).carryMode).toBe("fixed_ring");
     expect(normalizeGadgets3dParameters({ gadgetFamily: "dice_d6", carryMode: "fixed_ring" }).carryMode).toBe("removable_holder");
@@ -166,19 +190,91 @@ describe("Rückseite der Anhänger", () => {
     expect(setTagSocket(press, null, tagBasePlace(base)!)).toEqual(base);
   });
 
+  const square = "-10000,-10000 10000,-10000 10000,10000 -10000,10000";
+  const textSize = (r: GeometryResult) => {
+    const points = (r.metadata!.designGenerated as Array<{ id: string; loops: number[][][] }>).find((d) => d.id === "word-text")!.loops.flat();
+    const [w, h] = [0, 1].map((k) => Math.max(...points.map((q) => q[k]!)) - Math.min(...points.map((q) => q[k]!)));
+    return { w: w!, h: h! };
+  };
+  const problems = (r: GeometryResult) => r.issues.filter((i) => i.severity === "blocker").map((i) => `${i.code} ${i.messageKey}`);
+
+  it("jeder Wechsel der Befestigung bleibt druckbar, auch bei Schriftzügen, flachen Platten und Feldern auf der Vorderseite", async () => {
+    const plate = (w: number, h: number, angle = 0) => ({ family: "design" as const, layers: normalizeTagLayers([
+      { id: "base", name: "Platte", op: "add", role: "base", path: square, w, h, x: 0, y: 0, angle },
+      { id: "field", name: "Feld", op: "inset", path: square, w: w - 6, h: h - 6, x: 0, y: 0, angle, depth: 0.6 },
+    ]) });
+    const starts: Array<[string, Partial<typeof DEFAULT_TAG_PARAMS>]> = [
+      ["flach", plate(60, 25)], ["hoch", plate(62, 32)], ["gedreht", plate(60, 25, 35)],
+      ...["Luise", "Maximilian Mustermann"].flatMap((text) => (["contour", "plate"] as const).map((base): [string, Partial<typeof DEFAULT_TAG_PARAMS>] => [`${text}/${base}`, { word: { ...DEFAULT_TAG_PARAMS.word, text, base } }])),
+    ];
+    const wrong: string[] = [];
+    for (const [name, start] of starts) for (const [from, to] of [["glue", "screw"], ["screw", "press"], ["press", "glue"]] as const) {
+      let p = { ...DEFAULT_TAG_PARAMS, ...start };
+      for (const next of [from, to]) {
+        const text = p.family === "word" ? textSize(await tag(p)) : null;
+        p = { ...p, ...applyTagSocket(p, next, { text, bedMm: 176 })! };
+      }
+      wrong.push(...problems(await tag({ ...p, rearModule: "magnet" })).map((e) => `${name} ${from}→${to} ${p.thicknessMm} mm: ${e}`));
+    }
+    expect(wrong).toEqual([]);
+  }, 60_000);
+
+  it("zu dünn für die Aufnahme wird nicht gedruckt, die nötige Dicke steht in der Meldung", async () => {
+    const r = await tag({ family: "design", thicknessMm: 3.4, layers: socket("press") });
+    expect(problems(r).join()).toMatch(/TAG\.POCKET_FLOOR.*4,4 mm/);
+  });
+
+  it("nimmt keine Aufnahme an, wenn kein Platz für weitere Ebenen ist", () => {
+    const full = (n: number) => ({ ...DEFAULT_TAG_PARAMS, family: "design" as const, layers: Array.from({ length: n }, (_, i) => ({ ...base[0]!, id: `l${i}` })) });
+    expect(applyTagSocket(full(59), "screw")).toBeNull();
+    expect(applyTagSocket(full(59), "glue")!.layers).toHaveLength(60);
+    expect(applyTagSocket(full(60), "glue")).toBeNull();
+  });
+
+  it("Teile für die Rückseite lassen sich nicht in der Breite verstellen", () => {
+    const { layers } = rearModuleModel("ties", "press", 30);
+    expect(scaleTagLayers(layers, 0.8)).toEqual(layers);
+  });
+
+  it("ordnet Anhänger und Teil so an, dass beide aufs Bett passen", async () => {
+    const layers = setTagSocket(normalizeTagLayers([{ id: "base", name: "Platte", op: "add", role: "base", path: square, w: 100, h: 80, x: 0, y: 0, angle: 0 }]), "glue", { x: 0, y: 0, angle: 0, w: 100, h: 80 });
+    const r = await tag({ family: "design", layers, rearModule: "ties" });
+    expect(problems(r)).toEqual([]);
+    expect(Math.max(...r.dimensionsMm)).toBeLessThan(176);
+  });
+
+  it("Teile stehen bei Schriftzügen aufrecht, passen hinein und lassen die Öse links frei", async () => {
+    const start = { ...DEFAULT_TAG_PARAMS, word: { ...DEFAULT_TAG_PARAMS.word, text: "Luise" } };
+    const text = textSize(await tag(start));
+    const codes = (r: GeometryResult) => r.issues.map((i) => i.code).filter((c) => c.startsWith("TAG."));
+    for (const f of ["glue", "screw", "press"] as const) for (const { id: rearModule } of REAR_MODULES) {
+      const p = { ...start, ...applyTagSocket(start, f, { text })!, rearModule };
+      const r = await tag(p);
+      expect(codes(r), `${f}/${rearModule}`).toEqual([]);
+      const part = r.parts.find((x) => x.partId === "rear_module")!;
+      expect(part.boundsMm.max[0]! - part.boundsMm.min[0]!, `${f}/${rearModule}`).toBeLessThan(28.1);
+    }
+    const top = { ...start, word: { ...start.word, eye: "top" as const } };
+    expect(codes(await tag({ ...top, ...applyTagSocket(top, "glue", { text })!, rearModule: "ties" }))).toEqual(["TAG.REAR_COVERS_EYE"]);
+    const layers = setTagSocket(normalizeTagLayers([{ ...base[0]!, angle: 0 }]), "glue", { x: 3, y: 7, angle: 90, w: 60, h: 30 });
+    expect(codes(await tag({ family: "design", layers, rearModule: "hanger" }))).toEqual(["TAG.REAR_SIDEWAYS"]);
+  });
+
   it("jedes Teil passt berührungsfrei in seine Aufnahme", async () => {
     const meshes = async (parameters: object) => (await tag(parameters)).parts.map((p) => p.mesh!);
     for (const f of TAG_FASTENINGS) {
-      const plate = await meshes({ family: "design", thicknessMm: 4.8, bevelMm: 0, layers: setTagSocket(normalizeTagLayers([{ ...base[0]!, x: 0, y: 0, angle: 0 }]), f.id, { x: 0, y: 0, angle: 0, w: 60, h: 30 }, 0.1) });
-      for (const m of REAR_MODULES) {
-        const part = await meshes({ family: "design", ...rearModuleModel(m.id, f.id, 30) });
+      for (const m of REAR_MODULES) for (const h of [30, 22]) {
+        const plate = await meshes({ family: "design", thicknessMm: 4.8, bevelMm: 0, layers: setTagSocket(normalizeTagLayers([{ ...base[0]!, x: 0, y: 0, angle: 0, h }]), f.id, { x: 0, y: 0, angle: 0, w: 60, h }, 0.1) });
+        const r = await tag({ family: "design", ...rearModuleModel(m.id, f.id, h, h < 27 && f.id !== "glue") });
+        expect(faults(r), `${m.id}/${f.id}/${h}`).toEqual([]);
+        const part = r.parts.map((p) => p.mesh!);
         const overlap = await withManifoldScope((wasm: any) => {
           const solid = (list: typeof plate) => wasm.Manifold.union(list.map((mesh) => new wasm.Manifold(new wasm.Mesh({ numProp: 3, vertProperties: new Float32Array(mesh.positions), triVerts: new Uint32Array(mesh.indices) }))));
           // The part lies with its outer side on the bed; put under the plate, its pins reach into the sockets
           const thick = f.id === "screw" ? 3.4 : 3.8;
           return solid(plate).intersect(solid(part).translate([0, 0, -thick])).volume();
         });
-        expect(overlap, `${m.id}/${f.id}`).toBeLessThan(0.05);
+        expect(overlap, `${m.id}/${f.id}/${h}`).toBeLessThan(0.05);
       }
     }
   }, 60_000);

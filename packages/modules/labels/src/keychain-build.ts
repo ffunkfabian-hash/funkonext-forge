@@ -7,6 +7,7 @@ import {
   getPrinterProfile,
   mmText,
   tagLayerLoops,
+  tagWordHeight,
   type KeychainTagParameters,
   type StructuredIssue,
   type TagLayer,
@@ -29,7 +30,6 @@ const MAX_BORE_OUTLINES = 32;
 /** Raised bodies are cut out of every other colour in 3D, which takes far more time and memory. Templates have up to 5. */
 const MAX_RAISED = 12;
 const MAX_RAISED_CORNERS = 700;
-const MAX_WORD_WIDTH = 180;
 const ARC = 64;
 const EMPTY_AREA = 1e-4;
 /** Points closer to the line than this (mm) are left out; no printer shows them and they cost a lot of time. */
@@ -71,6 +71,8 @@ export interface TagBuild {
   drawn: Array<{ id: string; frame: ReturnType<typeof frameOf>; loops: Loops }>;
   /** Layers made from the text of a "word" tag. */
   generated: Array<{ id: string; loops: Loops; tone: "body" | "area" | "motif" | "cut" }>;
+  /** Openings for a ring or a screw. */
+  bores: Loops;
   /** Narrowest ring of material around an opening. */
   webMm: number | null;
 }
@@ -204,11 +206,8 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
       if (!unknownCharacters) add("TEXT_EMPTY", "blocker", "word/text", "Gib einen Text ein.");
       return null;
     }
-    // The whole tag has to fit on the bed, with its margin, its eye and the round ends of a capsule
-    const ends = w.base === "capsule" ? (w.underline ? 1.15 : 1) : 0;
-    const around = 2 * w.marginMm + (w.eye === "left" ? (w.eyeMm / 2 + 2.7) * 1.65 : 0) + (w.underline ? 1.6 : 0);
     const bed = Math.max(...getPrinterProfile(p.printerProfileId).usableVolumeMm.slice(0, 2));
-    const k = Math.min(w.heightMm / text.height, Math.max(10, Math.min(MAX_WORD_WIDTH, bed) - around) / (text.width + ends * text.height));
+    const k = tagWordHeight(w, text.width / text.height, bed) / text.height;
     if (k * text.height < w.heightMm - 0.05) {
       add("TEXT_SHRUNK", "info", "word/heightMm", `Der Text ist sehr lang und wird deshalb ${mmText(Math.round(k * text.height * 10) / 10)} mm hoch.`);
     }
@@ -288,6 +287,10 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
     }
     let used: number = depth;
     if ((op === "inset" || op === "engrave") && depth > thickness - floor) {
+      if (wall || role === "module-socket") {
+        add("POCKET_FLOOR", "blocker", "thicknessMm", `„${layer.name}“ braucht einen Anhänger von mindestens ${mmText(Math.ceil((depth + floor) * 5 - 1e-6) / 5)} mm Dicke und fehlt deshalb.`, "Anhänger dicker machen.");
+        return;
+      }
       used = Math.max(0, Math.round((thickness - floor) * 1000) / 1000);
       add("FLOOR_TOO_THIN", "warning", "thicknessMm", `„${layer.name}“ reicht zu tief: Darunter müssen mindestens ${mmText(floor)} mm stehen bleiben.`, "Anhänger dicker machen oder die Tiefe verringern.");
       if (used < 0.2) return;
@@ -391,13 +394,14 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
     const outline = polygonsOf(pocket.section);
     const tight = pocket.wall > 0 && (closestPoints(outline, polygonsOf(body)).distance < pocket.wall || others.some((o) => closestPoints(outline, o).distance < pocket.wall));
     if (!covers(room, pocket.section) || tight) {
-      add("POCKET_NO_ROOM", "blocker", "layers", `„${pocket.name}“ hat auf der Rückseite nicht genug Material ringsum und fehlt deshalb.`, "Grundform vergrößern oder die Tasche verkleinern.");
+      add("POCKET_NO_ROOM", "blocker", "layers", `„${pocket.name}“ hat auf der Rückseite nicht genug Material ringsum und fehlt deshalb.`, p.family === "word" ? "Schrift oder Rand um die Schrift vergrößern oder „Geklebt“ wählen." : "Grundform vergrößern oder die Tasche verkleinern.");
       return false;
     }
     const floor = pocket.wall ? 0.8 : 0.4;
-    const thin = (["inset", "engrave"] as const).some((op) => groups[op].some((s) => pocket.depth + s.depth > thickness - floor + 0.001 && pocket.section.intersect(s.section).area() > 0.001));
-    if (thin) {
-      add("POCKET_FLOOR", "blocker", "thicknessMm", `Zwischen „${pocket.name}“ und der Vorderseite bleiben weniger als ${mmText(floor)} mm, die Tasche fehlt deshalb.`, "Anhänger dicker machen.");
+    const above = [...groups.inset, ...groups.engrave].filter((s) => pocket.depth + s.depth > thickness - floor + 0.001 && pocket.section.intersect(s.section).area() > 0.001);
+    if (above.length) {
+      const needed = Math.ceil((pocket.depth + Math.max(...above.map((s) => s.depth)) + floor) * 5 - 1e-6) / 5;
+      add("POCKET_FLOOR", "blocker", "thicknessMm", `Zwischen „${pocket.name}“ und der Vorderseite bleiben weniger als ${mmText(floor)} mm, die Tasche fehlt deshalb.`, `Anhänger mindestens ${mmText(needed)} mm dick machen.`);
       return false;
     }
     return true;
@@ -543,6 +547,7 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
   return {
     solids: [...solids].filter(([, s]) => !s.isEmpty() && s.volume() > 1e-3).sort(([a], [b]) => a - b).map(([index, solid]) => ({ index, hex: colors[index]!, solid })),
     outline: tidy(polygonsOf(body)),
+    bores: bores.flatMap(polygonsOf),
     drawn: drawn.map((d) => ({ ...d, loops: tidy(d.loops) })),
     generated: generated.map((g) => ({ ...g, loops: tidy(g.loops) })),
     webMm,

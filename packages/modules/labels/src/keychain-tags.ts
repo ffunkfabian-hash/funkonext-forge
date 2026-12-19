@@ -22,6 +22,7 @@ import {
   clampToBounds,
   computeInputDigest,
   evaluatePrintabilityG2,
+  getPrinterProfile,
   isRearModule,
   normalizeHex,
   normalizeTagLayers,
@@ -29,7 +30,9 @@ import {
   rearModuleModel,
   reportClampedParameters,
   resolvePrinterProfileId,
+  tagBasePlace,
   tagFastening,
+  tagLayerLoops,
   tagSocket,
 } from "@funkonext/contracts";
 import type { RegisteredModuleImplementation } from "@funkonext/core";
@@ -97,26 +100,46 @@ export function validateKeychainTagParameters(raw: Record<string, unknown>): Str
 const PART_GAP = 6;
 const PART_NAMES = ["Grundkörper", "Flächen", "Motiv und Schrift"];
 
-/** The part for the socket, laid beside the tag on its shorter side. */
+/** The part for the socket, laid beside or below the tag: where it fits on the bed, otherwise where both take less room. */
 function buildRearPart(wasm: any, p: KeychainTagParameters, tag: TagBuild, add: TagIssue): any | null {
   const socket = tagSocket(p.layers);
   if (!socket) {
-    add("REAR_NO_SOCKET", "warning", "rearModule", "Das Teil für die Rückseite passt nirgends hinein, dem Anhänger fehlt die Aufnahme. Es wird deshalb nicht gedruckt.", "Unter „Rückseite“ eine Aufnahme wählen.");
+    add("REAR_NO_SOCKET", "warning", "rearModule", "Das Teil für die Rückseite passt nirgends hinein, dem Anhänger fehlt die Aufnahme. Es wird deshalb nicht gedruckt.", "Unter „Aufnahme auf der Rückseite“ etwas auswählen.");
     return null;
   }
   const points = tag.outline.flat();
-  const a = (-socket.angle * Math.PI) / 180;
+  const fastening = tagFastening(p.layers)!;
+  const upright = p.family === "word" ? 0 : tagBasePlace(p.layers)?.angle ?? 0;
+  const lies = (angle: number) => Math.abs(Math.sin(((angle - upright) * Math.PI) / 180)) > 0.7;
+  // Bolts or pins side by side: the part itself still stands upright behind the tag
+  const across = fastening !== "glue" && lies(socket.angle);
+  const angle = socket.angle - (across ? 90 : 0);
+  const a = (-angle * Math.PI) / 180;
   // Complex outlines have too many points for Math.max(...points)
   const range = (value: (q: TagPoint) => number) => points.reduce(([lo, hi], q) => [Math.min(lo, value(q)), Math.max(hi, value(q))], [Infinity, -Infinity]) as [number, number];
   const [low, up] = range(([x, y]) => (x - socket.x) * Math.sin(a) + (y - socket.y) * Math.cos(a));
   const oneSided = p.rearModule === "cord" || p.rearModule === "hanger";
-  const model = rearModuleModel(p.rearModule as RearModuleKind, tagFastening(p.layers)!, 2 * (oneSided ? up : Math.max(up, -low)));
+  const model = rearModuleModel(p.rearModule as RearModuleKind, fastening, 2 * (oneSided ? up : Math.max(up, -low)), across);
+  const { CrossSection } = wasm;
+  const behind = CrossSection.nonZero(model.layers.filter((l) => l.op === "add").flatMap((l) => tagLayerLoops(l).map((loop) => loop.map(([x, y]): TagPoint => [l.x + (x * l.w) / 2, l.y + (y * l.h) / 2]))))
+    .rotate(angle).translate([socket.x, socket.y]);
+  if (tag.bores.some((loop) => { const bore = CrossSection.evenOdd([loop]); return bore.intersect(behind).area() > 0.25 * bore.area(); })) {
+    add("REAR_COVERS_EYE", "info", "rearModule", "Das Teil für die Rückseite verdeckt eine Öse oder Bohrung. Sie lässt sich nicht benutzen, solange es montiert ist.", "Die Öse weglassen oder an eine andere Seite setzen.");
+  }
+  if (p.rearModule === "hanger" && lies(angle)) {
+    add("REAR_SIDEWAYS", "warning", "rearModule", "An der Wand hängt der Anhänger mit diesem Teil hochkant, die Schrift steht also senkrecht.", "Die Aufnahme im Gestaltungsfenster um 90° drehen.");
+  }
   const part = buildKeychainTag(wasm, { ...DEFAULT_TAG_PARAMS, printerProfileId: p.printerProfileId, family: "design", colors: p.colors, ...model }, add);
   if (!part?.solids.length) return null;
   const solid = wasm.Manifold.union(part.solids.map((s) => s.solid));
   const box = solid.boundingBox();
   const [[x0, x1], [y0, y1]] = [range((q) => q[0]), range((q) => q[1])];
-  return x1 - x0 > y1 - y0
+  const [w, h] = [box.max[0] - box.min[0], box.max[1] - box.min[1]];
+  const [bedX, bedY] = getPrinterProfile(p.printerProfileId).usableVolumeMm;
+  const size = (width: number, depth: number) => ({ area: width * depth, fits: Math.min(width, depth) <= Math.min(bedX, bedY) && Math.max(width, depth) <= Math.max(bedX, bedY) });
+  const below = size(Math.max(x1 - x0, w), y1 - y0 + PART_GAP + h);
+  const beside = size(x1 - x0 + PART_GAP + w, Math.max(y1 - y0, h));
+  return (below.fits === beside.fits ? below.area <= beside.area : below.fits)
     ? solid.translate([(x0 + x1 - box.min[0] - box.max[0]) / 2, y0 - PART_GAP - box.max[1], 0])
     : solid.translate([x1 + PART_GAP - box.min[0], (y0 + y1 - box.min[1] - box.max[1]) / 2, 0]);
 }

@@ -256,8 +256,12 @@ export function normalizeTagWord(raw: unknown): TagWord {
   };
 }
 
+/** A body that has to fit something else, such as a part for the back, keeps its size as a whole. */
+export const hasFixedBody = (layers: readonly TagLayer[]) => layers.some((l) => l.role === "base" && l.op === "add" && l.fixed && !l.hidden);
+
 /** Scales a tag without touching the ring opening, screw holes, scales and everything else that has to fit something. */
 export function scaleTagLayers(layers: readonly TagLayer[], factor: number): TagLayer[] {
+  if (hasFixedBody(layers)) return [...layers];
   const r = (v: number) => Math.round(v * 1000) / 1000;
   return layers.map((l) => {
     const keeps = l.fixed || l.role === "bore" || l.role === "fastener" || l.role?.startsWith("module-");

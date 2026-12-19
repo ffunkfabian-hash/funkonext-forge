@@ -376,6 +376,8 @@ export interface GadgetBodyModel {
   /** Body, second and third colour; the latter two are cut out of the body. */
   parts: [any, any | null, any | null];
   components: number;
+  /** Middle of the hole in the ring and the direction it runs in. */
+  hole: { at: V3; axis: "y" | "z" } | null;
 }
 
 export function buildGadgetBody(wasm: any, kind: GadgetBodyKind, scale: number, ringMm: number | null): GadgetBodyModel {
@@ -386,9 +388,12 @@ export function buildGadgetBody(wasm: any, kind: GadgetBodyKind, scale: number, 
   const drop = -raw.boundingBox().min[2];
   const placed = (solid: any) => sized(solid)?.translate([0, 0, drop]) ?? null;
   let body = raw.translate([0, 0, drop]);
+  let hole: GadgetBodyModel["hole"] = null;
   if (ringMm !== null) {
     const { at: [x, y, z], axis } = made.ring;
-    body = withRing(k, body, [x * scale, y * scale, z * scale], axis, ringMm);
+    const ringed = withRing(k, body, [x * scale, y * scale, z * scale], axis, ringMm);
+    body = ringed.solid;
+    hole = { at: ringed.at, axis };
   }
   // The hole of the ring can cut a crumb off an edge
   const pieces: any[] = body.decompose();
@@ -405,20 +410,32 @@ export function buildGadgetBody(wasm: any, kind: GadgetBodyKind, scale: number, 
   };
   const detail = take(placed(made.detail));
   const accent = take(placed(made.accent));
-  return { parts: [body, accent, detail], components };
+  return { parts: [body, accent, detail], components, hole };
 }
 
 /** Ring for the key ring. Upright ones get a foot, flat ones reach down to the bed, so neither hangs in the air. */
-function withRing(k: ReturnType<typeof toolkit>, body: any, [x, y, z]: V3, axis: "y" | "z", hole: number): any {
+function withRing(k: ReturnType<typeof toolkit>, body: any, [x, y, z]: V3, axis: "y" | "z", hole: number): { solid: any; at: V3 } {
+  const box = body.boundingBox();
   const wall = Math.max(2, hole * 0.42);
   const outer = hole / 2 + wall;
   const thick = Math.max(3.6, wall * 1.65);
   if (axis === "z") {
     const top = Math.max(z, thick / 2) + thick / 2;
-    return k.join(body, k.cylinder(outer, outer, top, 80, [x, y, 0])).subtract(k.cylinder(hole / 2, hole / 2, top + 20, 24, [x, y, -10]));
+    const drill = k.cylinder(hole / 2, hole / 2, Math.max(top, box.max[2]) + 20, 24, [x, y, -10]);
+    return { solid: k.join(body, k.cylinder(outer, outer, top, 80, [x, y, 0])).subtract(drill), at: [x, y, top / 2] };
   }
-  const middle = Math.max(z, outer);
+  let middle = Math.max(z, outer);
   const lying = (r: number, h: number, steps: number) => k.cylinder(r, r, h, steps, [0, 0, -h / 2]).rotate([90, 0, 0]).translate([x, y, middle]);
+  // A large body reaches past both ends of the drilling and can close them. The ring then sits higher, so that a common
+  // key ring (25 mm wide) passes through.
+  const wire = Math.min(1, hole * 0.3);
+  const circle = Array.from({ length: 16 }, (_, i): V2 => [12 + wire * Math.cos((i * Math.PI) / 8), wire * Math.sin((i * Math.PI) / 8)]);
+  const keyRing = k.Manifold.revolve([circle], 48).rotate([0, 90, 0]).translate([x, y, hole / 2 - wire - 0.3 + 12]);
+  const closed = () => {
+    const left = body.intersect(keyRing.translate([0, 0, middle])).subtract(lying(hole / 2, thick + 8, 24));
+    return !left.isEmpty() && left.volume() > 0.05;
+  };
+  while (middle < box.max[2] + hole && closed()) middle += 0.5;
   const stem = k.cylinder(outer * 0.62, outer * 0.5, Math.max(2, middle - z + 1.8), 20, [x, y, Math.max(0, z - 1.5)]);
-  return k.join(body, lying(outer, thick, 80), stem).subtract(lying(hole / 2, thick + 8, 24));
+  return { solid: k.join(body, lying(outer, thick, 80), stem).subtract(lying(hole / 2, thick + 8, 24)), at: [x, y, middle] };
 }
