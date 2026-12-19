@@ -383,6 +383,7 @@ export const ISSUE_TEXTS_DE: Record<string, string> = {
   "CORE.REVISION_NOT_FOUND": "Diese Version ist nicht (mehr) verfügbar. Der Freigabe-Link ist möglicherweise abgelaufen oder wurde widerrufen.",
   "CORE.SHARE_NOT_FOUND": "Dieser Freigabe-Link ist ungültig, abgelaufen oder wurde widerrufen.",
   "CORE.PROJECT_NOT_FOUND": "Dieses Projekt wurde nicht gefunden oder ist für dich nicht freigegeben.",
+  "CORE.TOO_MUCH_TEXT": "Das sind zu viele Texte auf einmal. Entferne einige oder kürze sie.",
   "CORE.BATCH_TOO_LARGE": "Die Serie ist zu groß. Reduziere die Zahl der Zeilen oder teile die Datei in mehrere kleinere Serien.",
   "LABEL.SVG_TOO_COMPLEX": "Die SVG-Grafik ist zu detailreich (zu viele Pfade oder Punkte). Vereinfache sie im Grafikprogramm, zum Beispiel mit „Pfad vereinfachen“, und lade sie erneut hoch.",
   "LABEL.SVG_TOO_LARGE": "Die SVG-Datei ist zu groß. Entferne eingebettete Bilder und unnötige Details oder speichere sie als schlankes „Normales SVG“.",

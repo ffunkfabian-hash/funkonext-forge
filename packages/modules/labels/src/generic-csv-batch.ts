@@ -5,6 +5,7 @@ import {
   assertBatchSize,
   evaluateContentSafety,
   extractUserTextFromParameters,
+  newContentCheckRun,
   parseBatchCsv,
   type AuthActor,
   type ForgePlatform,
@@ -122,6 +123,7 @@ export function previewGenericCsvBatch(input: {
 
   const usedNames = new Set<string>();
   const rows: GenericCsvPreviewRow[] = [];
+  const checked = newContentCheckRun();
 
   for (let idx = 0; idx < parsed.rows.length; idx++) {
     const rawRow = parsed.rows[idx]!;
@@ -258,7 +260,7 @@ export function previewGenericCsvBatch(input: {
       if (!labelPreview) labelPreview = normalized.captionText || normalized.pictogram;
     }
 
-    issues.push(...evaluateContentSafety(extractUserTextFromParameters(nextParams)).issues);
+    issues.push(...evaluateContentSafety(extractUserTextFromParameters(nextParams), checked).issues);
 
     const filename = makeCollisionFreeFilename(labelHint, ext, usedNames);
     const hasBlocker = issues.some((i) => i.severity === "blocker");

@@ -4,6 +4,7 @@ import {
   neutralizeSpreadsheetFormulaCell,
   evaluateContentSafety,
   extractUserTextFromParameters,
+  newContentCheckRun,
   parseBatchCsv,
   type AuthActor,
   type ForgePlatform,
@@ -89,6 +90,7 @@ export function previewLabelsCsvBatch(input: {
   }
 
   const rows: CsvBatchPreviewRow[] = [];
+  const checked = newContentCheckRun();
 
   for (let idx = 0; idx < parsed.rows.length; idx++) {
     const rawRow = parsed.rows[idx]!;
@@ -217,7 +219,7 @@ export function previewLabelsCsvBatch(input: {
 
     const val = validateLabelsParameters(params);
     issues.push(...val.issues);
-    issues.push(...evaluateContentSafety(extractUserTextFromParameters(params)).issues);
+    issues.push(...evaluateContentSafety(extractUserTextFromParameters(params), checked).issues);
 
     const filename = makeCollisionFreeFilename(labelHint, ext, usedNames);
 
