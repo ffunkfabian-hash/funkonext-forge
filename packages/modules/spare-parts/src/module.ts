@@ -9,6 +9,8 @@ import { validateSparePartsParameters } from "./schema.js";
 import { CURATED_SPARE_PART_TEMPLATES } from "./templates.js";
 import type { SparePartsParameters } from "./types.js";
 
+type Reference = ReturnType<ReferenceObjectResolver>;
+
 export const SPARE_PARTS_MODULE_ID = "spare-parts" as const;
 export const SPARE_PARTS_MODULE_VERSION = "1.1.0" as const;
 
@@ -113,8 +115,23 @@ export function createSparePartsModuleImplementation(platform: ForgePlatform): R
     validateParameters(parameters) {
       return validateSparePartsParameters(parameters).issues;
     },
-    buildGeometry(request) {
-      return buildSparePartsGeometry(request, refResolver);
+    loadPrivateData(request) {
+      const ids = new Set<string>();
+      // The measurement sits at a different place in every family of parts
+      const collect = (value: unknown): void => {
+        if (!value || typeof value !== "object") return;
+        for (const [key, inner] of Object.entries(value)) {
+          if (key === "referenceObjectRevisionId" && typeof inner === "string" && inner) ids.add(inner);
+          else collect(inner);
+        }
+      };
+      collect(request.parameters);
+      return ids.size ? new Map([...ids].map((id) => [id, refResolver(id, request.actorUserId)])) : null;
+    },
+    buildGeometry(request, privateData) {
+      if (!privateData) return buildSparePartsGeometry(request, refResolver);
+      const missing: Reference = { ok: false, code: "CORE.REF_OBJECT_FORBIDDEN", message: "Auf dieses Messobjekt besteht kein Zugriff." };
+      return buildSparePartsGeometry(request, (id) => (privateData.get(id) as Reference | undefined) ?? missing);
     },
     moderationChecklist: SPARE_PARTS_MODERATION_CHECKLIST,
   };

@@ -224,6 +224,24 @@ try {
   }
   console.log("3. RESPONSIVE 5 BREAKPOINTS (320/390/768/1024/1440): PASS");
 
+  /** The cards below the preview once ran across the footer, because the editor had a fixed height. */
+  const checkFooterBelowEditor = async (where: string) => {
+    for (const [width, height] of [[1920, 920], [1440, 900], [1280, 640], [1181, 800], [1100, 800], [1024, 768], [768, 1024], [390, 844]] as const) {
+      await cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 769 }, sessionId);
+      await new Promise((r) => setTimeout(r, 150));
+      const found = await evalJs(`(() => {
+        const bottom = (e) => Math.round(e.getBoundingClientRect().bottom + window.scrollY);
+        const parts = [...document.querySelectorAll(".fnx-editor-shell, .fnx-editor-shell > *, .fnx-editor-shell > section > *")];
+        const footer = document.querySelector(".fnx-footer");
+        return { parts: parts.length, content: Math.max(...parts.map(bottom)), footerTop: Math.round(footer.getBoundingClientRect().top + window.scrollY), footerBottom: bottom(footer), page: document.documentElement.scrollHeight };
+      })()`);
+      if (found.parts < 4 || found.content > found.footerTop || found.footerBottom < found.page - 1) {
+        throw new Error(`Footer überdeckt den Editor (${where}, ${width}×${height}): ${JSON.stringify(found)}`);
+      }
+    }
+    console.log(`3d. FOOTER UNTER DEM EDITOR (${where}): PASS`);
+  };
+
   // 2b. Smartphone (390px) & Tablet Portrait (768px) Live Guest Customizer & Mobile Nav E2E
   for (const bp of [
     { name: "smartphone-390", width: 390, height: 844, mobile: true },
@@ -294,6 +312,8 @@ try {
     }
     console.log(`3c. VORSCHAU BLEIBT BEIM SCROLLEN SICHTBAR (${bp.name}):`, JSON.stringify(pinned));
   }
+  await evalJs(`window.scrollTo(0, 0)`);
+  await checkFooterBelowEditor("öffentliche Anpassung");
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
   await cdp("Page.navigate", { url: `${baseUrl}/` }, sessionId);
   await waitFor(`document.querySelectorAll(".fnx-nav-link").length === 3`);
@@ -615,6 +635,7 @@ try {
     }
     console.log(`6l. STUDIO RESPONSIVE (${bp.name}):`, JSON.stringify(st));
   }
+  await checkFooterBelowEditor("Projekt");
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
 
   // 6m. 3D Gadgets, DIN Signs & Organizer Create Routes

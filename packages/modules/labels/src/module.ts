@@ -9,6 +9,8 @@ import { validateLabelsParameters } from "./schema.js";
 import { CURATED_LABEL_TEMPLATES } from "./templates.js";
 import type { LabelParameters } from "./types.js";
 
+type SvgAsset = ReturnType<SvgAssetResolver>;
+
 export const LABELS_MODULE_ID = "labels" as const;
 export const LABELS_MODULE_VERSION = "1.1.0" as const;
 
@@ -110,8 +112,16 @@ export function createLabelsModuleImplementation(platform: ForgePlatform): Regis
     validateParameters(parameters) {
       return validateLabelsParameters(parameters).issues;
     },
-    buildGeometry(request) {
-      return buildLabelsGeometry(request, svgResolver);
+    loadPrivateData(request) {
+      const { outline, logoBlocks } = request.parameters as { outline?: { assetId?: unknown }; logoBlocks?: unknown };
+      const named = [outline, ...(Array.isArray(logoBlocks) ? logoBlocks : [])].map((block) => block?.assetId);
+      const ids = new Set(named.filter((id): id is string => typeof id === "string" && id !== ""));
+      return ids.size ? new Map([...ids].map((id) => [id, svgResolver(id, request.actorUserId)])) : null;
+    },
+    buildGeometry(request, privateData) {
+      if (!privateData) return buildLabelsGeometry(request, svgResolver);
+      const missing: SvgAsset = { ok: false, code: "CORE.ASSET_FORBIDDEN", message: "Auf diese Datei besteht kein Zugriff." };
+      return buildLabelsGeometry(request, (id) => (privateData.get(id) as SvgAsset | undefined) ?? missing);
     },
     moderationChecklist: LABELS_MODERATION_CHECKLIST,
   };
