@@ -11,7 +11,7 @@ import {
   SupabaseSqliteSync,
   UnavailableMailTransport,
   deleteCloudinaryImage,
-  evaluateContentSafety,
+  evaluateContentSafety, newContentCheckRun,
   generateTotpCode,
 } from "../packages/core/src/index.js";
 import { createApiApp, type ApiAppResult } from "../apps/api/src/app.js";
@@ -327,6 +327,50 @@ describe("Server-Befunde: Serien, Datenschutz, Filter, Limits, Cloud-Sync", () =
       "Juden rausxxx",
     ])("blockiert „%s“", (text) => {
       expect(evaluateContentSafety([text]).blocked).toBe(true);
+    });
+
+    it("bleibt auch bei sehr vielen und sehr langen Texten schnell und lässt nichts ungeprüft", async () => {
+      const preview = (parameters: Record<string, unknown>) =>
+        api.app.inject({ method: "POST", url: "/api/v1/public/collections/spiel-pokerchip-klassisch/preview", payload: { parameters } });
+      const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i.toString(36)}x`);
+      const many = words(40_000);
+      const started = Date.now();
+      expect((await preview({ note: many })).statusCode).toBe(200);
+      expect((await preview({ note: "ab c,".repeat(400_000) })).statusCode).toBe(200);
+      expect((await preview({ note: [...many, "Sieg Heil"] })).json().code).toBe("CORE.CONTENT_BLOCKED");
+      expect((await preview({ note: `${"ab c,".repeat(400_000)} Hakenkreuz` })).json().code).toBe("CORE.CONTENT_BLOCKED");
+      // Repetitions are checked once and do not count
+      expect((await preview({ note: Array.from({ length: 6 }, () => many).flat() })).statusCode).toBe(200);
+      expect((await preview({ note: words(110_000) })).json().code).toBe("CORE.TOO_MUCH_TEXT");
+      expect((await preview({ note: "ab c,".repeat(900_000) })).json().code).toBe("CORE.TOO_MUCH_TEXT");
+      expect(Date.now() - started).toBeLessThan(12_000);
+    }, 30_000);
+
+    it("zählt Zeichen so, wie sie geprüft werden, und bleibt bei vielen Zufallstreffern schnell", () => {
+      // One character of this kind stands for 18 letters
+      const started = Date.now();
+      expect(() => evaluateContentSafety(["\uFDFA".repeat(400_000)])).toThrow("CORE.TOO_MUCH_TEXT");
+      const coincidences = ["sieg heilpraxis", "mein kampfsport", "white powerbank", "haken kreuzschlitz", "adolf hitlerisch", "juden rauschen", "blut undehrenamt"].join(", ");
+      expect(evaluateContentSafety([`${coincidences} ${"ab c,".repeat(600_000)}`]).blocked).toBe(false);
+      expect(Date.now() - started).toBeLessThan(5_000);
+      // Accents and look-alikes are found across the pieces a long text is checked in
+      for (const word of ["Hake\u0301nkreuz", "H\u0430kenkreuz", "Sieg Heil"]) {
+        for (const filler of ["x ", "\u00e9", "\u{1F600}"]) {
+          for (let shift = 0; shift < 14; shift++) {
+            const text = `${filler.repeat(Math.floor(8_180 / filler.length))}${".".repeat(shift)} ${word}`;
+            expect(evaluateContentSafety([text]).blocked, `${word} ${filler} ${shift}`).toBe(true);
+          }
+        }
+      }
+    });
+
+    it("rechnet Texte, die sich mehrere Zeilen teilen, nur einmal und zählt sie zusammen", () => {
+      const run = newContentCheckRun();
+      const shared = "ab c,".repeat(200_000);
+      for (let i = 0; i < 500; i++) expect(evaluateContentSafety([shared, `Zeile ${i}`], run).blocked).toBe(false);
+      expect(evaluateContentSafety([shared, "Sieg Heil"], run).blocked).toBe(true);
+      expect(run.characters).toBeLessThan(1_010_000);
+      expect(() => evaluateContentSafety(["xy z,".repeat(700_000)], run)).toThrow("CORE.TOO_MUCH_TEXT");
     });
 
     it("prüft auch Profilnamen und Projekttitel", async () => {
