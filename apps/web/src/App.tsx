@@ -92,6 +92,9 @@ const GadgetsCreateView = React.lazy(() =>
 const GamesCreateView = React.lazy(() =>
   import("./GamesStudioView.js").then((m) => ({ default: m.GamesCreateView }))
 );
+const KeychainCreateView = React.lazy(() =>
+  import("./KeychainStudioView.js").then((m) => ({ default: m.KeychainCreateView }))
+);
 const DinSignsCreateView = React.lazy(() =>
   import("./DinAndOrganizerStudioViews.js").then((m) => ({ default: m.DinSignsCreateView }))
 );
@@ -292,7 +295,7 @@ export function App() {
     return () => window.removeEventListener("vite:preloadError", onPreloadError);
   }, []);
 
-  const modelCountText = collectionTotalAll > 0 ? collectionTotalAll.toLocaleString("de-DE") : "über 6.000";
+  const modelCountText = collectionTotalAll > 0 ? collectionTotalAll.toLocaleString("de-DE") : "über 7.500";
 
   // Client-side SPA SEO synchronization (title, description, canonical, robots, Open Graph & JSON-LD)
   React.useEffect(() => {
@@ -1643,6 +1646,12 @@ export function App() {
           )}
           {isMember && route === "/app/create/games" && (
             <GamesCreateView
+              onCreated={(id) => navigate(`/app/projects/${id}`)}
+              onBack={() => navigate("/app")}
+            />
+          )}
+          {isMember && route === "/app/create/keychains" && (
+            <KeychainCreateView
               onCreated={(id) => navigate(`/app/projects/${id}`)}
               onBack={() => navigate("/app")}
             />

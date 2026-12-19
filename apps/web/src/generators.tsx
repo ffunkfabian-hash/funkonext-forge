@@ -36,6 +36,10 @@ const DrawerIcon = (p: IconProps) => (
   <Svg {...p}><rect x="4" y="3" width="16" height="18" rx="1.5" /><path d="M4 9h16M4 15h16M11 6h2M11 12h2M11 18h2" /></Svg>
 );
 
+const KeyTagIcon = (p: IconProps) => (
+  <Svg {...p}><circle cx="7" cy="7" r="4" /><path d="M10 10l2.5 2.5" /><path d="M14 10.5h4.5A2.5 2.5 0 0 1 21 13v5.5a2.5 2.5 0 0 1-2.5 2.5H13a2.5 2.5 0 0 1-2.5-2.5V14a3.5 3.5 0 0 1 3.5-3.5z" /></Svg>
+);
+
 export interface GeneratorEntry {
   path: string;
   label: string;
@@ -46,6 +50,7 @@ export interface GeneratorEntry {
 /** Alle Generatoren, die Mitglieder nutzen können. Menü und „Mein Studio“ zeigen dieselbe Liste. */
 export const GENERATORS: readonly GeneratorEntry[] = [
   { path: "/app/create/labels", label: "Schilder & Visitenkarten", description: "Türschilder, QR-Schilder, Visitenkarten und Schablonen", Icon: TagIcon },
+  { path: "/app/create/keychains", label: "Schlüsselanhänger", description: "Namen, Motive und eigene Formen mit Öse", Icon: KeyTagIcon },
   { path: "/app/create/din-signs", label: "Warn- und Hinweisschilder", description: "Warn-, Verbots- und Rettungsschilder, angelehnt an ISO 7010", Icon: WarningSignIcon },
   { path: "/app/create/spare-parts", label: "Ersatzteile", description: "Kappen, Stopfen, Füße, Knöpfe und Griffe nach Maß", Icon: WrenchIcon },
   { path: "/app/create/hinge-box", label: "Klappboxen", description: "Boxen mit Scharnier, in einem Stück gedruckt", Icon: HingeBoxIcon },

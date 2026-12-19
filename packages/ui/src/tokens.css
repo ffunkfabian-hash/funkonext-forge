@@ -520,17 +520,18 @@ h1, h2, h3 { overflow-wrap: break-word; hyphens: auto; }
   display: grid;
   grid-template-columns: minmax(290px, 360px) minmax(0, 1fr) minmax(250px, 310px);
   gap: clamp(10px, 1.2vw, 16px);
-  align-items: stretch;
-  height: calc(100dvh - 168px);
-  min-height: 460px;
-  max-height: 840px;
+  align-items: start;
+}
+/* Wide screens: the preview fills the first screen and the page grows with the cards below it. The panels beside it stay in view. */
+@media (min-width: 1181px) {
+  .fnx-editor-shell .fnx-viewport-wrap { flex: none; height: clamp(400px, calc(100dvh - 220px), 800px); }
+  .fnx-editor-shell > aside { position: sticky; top: 76px; max-height: max(360px, calc(100dvh - 168px)); }
 }
 .fnx-editor-shell--two-col {
   grid-template-columns: minmax(290px, 370px) minmax(0, 1fr);
 }
 .fnx-editor-shell > aside {
   align-content: start;
-  max-height: 100%;
   overflow-y: auto;
   scrollbar-width: thin;
   min-width: 0;
@@ -545,12 +546,10 @@ h1, h2, h3 { overflow-wrap: break-word; hyphens: auto; }
 @media (max-width: 1180px) {
   .fnx-editor-shell {
     grid-template-columns: minmax(270px, 340px) minmax(0, 1fr);
-    height: auto;
-    max-height: none;
-    align-items: start;
   }
   .fnx-editor-shell > aside { max-height: 72dvh; }
-  .fnx-editor-shell > section { position: sticky; top: 68px; }
+  /* Only with two columns: with a third panel below, the preview would stay on top of it */
+  .fnx-editor-shell--two-col > section { position: sticky; top: 68px; }
   .fnx-editor-shell > aside:last-child { grid-column: 1 / -1; max-height: none; }
 }
 /* Tablet Portrait & Smartphones (<= 900px): 1 column with 3D Viewport FIRST above parameters! */
@@ -562,9 +561,6 @@ h1, h2, h3 { overflow-wrap: break-word; hyphens: auto; }
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    height: auto;
-    min-height: auto;
-    max-height: none;
   }
   .fnx-editor-shell > section {
     order: -1;

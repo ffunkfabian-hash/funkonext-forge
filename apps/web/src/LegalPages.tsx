@@ -363,6 +363,7 @@ export function LegalPageView({
           <ul>
             <li><strong>DejaVu Fonts ({thirdParty["dejavu-fonts-ttf"]}):</strong> Bitstream Vera / DejaVu Fonts License. Schrift auf den Modellen.</li>
             <li><strong>Weitere Schriften für die Modelle:</strong> Alfa Slab One, Bangers, Barlow Condensed, Bebas Neue, Caveat, Fredoka, Lobster, Montserrat, Nunito, Oswald, Pacifico, Patrick Hand, Playfair Display, Poppins, Press Start 2P und Saira Stencil One. Alle unter der SIL Open Font License 1.1.</li>
+            <li><strong>Motive der Schlüsselanhänger:</strong> Fluent Emoji High Contrast von Microsoft (MIT License) und Material Icons von Google (Apache License 2.0), für den Druck vereinfacht. Deutsche Namen aus Unicode CLDR (Unicode License).</li>
             <li><strong>Manifold ({thirdParty["manifold-3d"]}):</strong> Apache License 2.0. Berechnet die 3D-Körper.</li>
             <li><strong>three.js ({thirdParty.three}):</strong> MIT License. 3D-Vorschau im Editor.</li>
             <li><strong>opentype.js ({thirdParty["opentype.js"]}):</strong> MIT License. Liest Schriftkonturen.</li>

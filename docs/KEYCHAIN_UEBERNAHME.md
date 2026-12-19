@@ -1,0 +1,65 @@
+# Übernahme der Keychain Forge
+
+Alles aus dem Vorgängerprojekt **Keychain Forge 1.44** (`G:\FORGE_ThreeJS\FORGE_ThreeJS`, nur lesen) kommt in die Funkonext Forge. Das geschieht in Etappen. Jede hat ihren eigenen Branch, funktioniert für sich und ist getestet. Dieses Dokument ist zugleich die Übergabe an die nächste Sitzung.
+
+## Grundsatz
+
+- Die alten Entwürfe bestehen aus Ebenen: Körper, Durchbruch, Schnittmenge, Farbfläche, Einlage, Gravur, Relief. Das Modul `keychain-tags` baut genau dieses Format nach. Dadurch bleiben alle Vorlagen Ebene für Ebene bearbeitbar.
+- Vorlagen werden nicht abgetippt. Die alten Generatoren liefen einmal durch, das Ergebnis liegt gepackt in `packages/modules/labels/src/designs/keychain-designs.json.gz`.
+- Maßstab ist der alte Rechenkern: Volumen und Außenmaße müssen übereinstimmen (`tests/keychain-tags.test.ts`, `tests/keychain-parts.test.ts`).
+- Es gibt keine Importe aus dem Altprojekt, die Prüfung `check:boundaries` überwacht das.
+
+## Bestand und Stand
+
+| Bereich der Keychain Forge | Menge | Etappe | Stand |
+|---|---|---|---|
+| Ebenen-Kern mit 6 Körperprofilen und 8 Aufsatzprofilen | | 1 | übernommen |
+| Anhänger mit Schrift: Kontur, Kapsel, Platte | | 1 | übernommen |
+| Freier Designer für Anhänger | | 1 | übernommen, im vorhandenen Gestaltungsfenster |
+| Motivwelten, zehn Serien | 520 | 1 | übernommen |
+| Industrial Shield samt Relief und früheren Entwürfen | 115 | 1 | übernommen als bearbeitbare Konturen |
+| FORGE Standard und Contour Works | 32 | 1 | übernommen als bearbeitbare Konturen |
+| Studio-Edition | 62 | 1 | übernommen |
+| Ordnen & greifen, Messen & nachzeichnen, Markieren & finden | 270 | 1 | übernommen |
+| Buchstaben, Schilder, persönliche Marken, Praktisches, QR | 36 | 1 | übernommen |
+| Montageschilder und Schilder für Rückseitenmodule | 16 | 1 | übernommen |
+| Ösenschutz und Stegprüfung | | 1 | übernommen |
+| Einkaufschip-Halter mit Rastschienen | 12 | 2 | übernommen, Familie `coin_slide` in `gadgets-3d` |
+| Rückseitenmodule: Kabelbinder, Gurt, Clip, Magnet, Wand | 5 × 3 | 2 | übernommen, geklebt, verschraubt oder gesteckt |
+| 3D-Körper und Gadgets | 40 | 2 | 29 übernommen, 11 gab es schon, siehe unten |
+| Symbolbibliothek: Fluent Emoji (MIT), Material Icons (Apache 2.0) | 3.692 | 3 | offen |
+| 28 Schriftfamilien samt fett und kursiv | | 3 | offen, teils schon vorhanden |
+| Befestigungen im Editor: Laschen, Bandstege, Schrauben, Magnete | | 3 | offen |
+| Kanten mit Radius und Fase | | 3 | offen |
+| „Überrasch mich“ und Seeder mit Mustern | | 4 | offen |
+| Namensserien für Anhänger samt Druckplatten | | 4 | offen, CSV-Serien gibt es schon |
+| Bild und SVG nachzeichnen | | 4 | offen, SVG-Import gibt es schon |
+| Alte `.forge.json`-Projekte öffnen | | 4 | offen |
+| Druckdiagnose mit Ein-Klick-Korrektur, Passprobe für Ösen | | 5 | offen |
+| Inhaltsprüfung für Texte und Formen | | 5 | offen |
+| Paracord-Werkstatt (Archiv, Stand 1.23) | | 6 | offen |
+| Schrank Forge (1.39 bis 1.43) | 10 Module | 6 | Quelltext fehlt, siehe unten |
+
+Konten, Freigaben, Moderation und Projektablage hat die Funkonext Forge bereits selbst. Sie werden nicht übernommen.
+
+## 3D-Körper im Einzelnen
+
+29 Formen sind als Familie `body` in `gadgets-3d` übernommen, jede mit oder ohne Öse, in drei Farben und in der Größe verstellbar. Nur Schrauberknauf und Einkaufswagen-Griff behalten ihr Maß, weil sie passen müssen. Nicht noch einmal gebaut sind elf Formen, die es schon gab: zwei Spielwürfel, Spielfigur (Halma), sechs Schachfiguren, Signalpfeife und Handyständer.
+
+Bewusst anders als im Original:
+
+- **Fußball:** Die Fünfecke lagen dort verdreht zu den Sechsecken. Jetzt sind es 12 Fünfecke und 20 Sechsecke mit gleichen Kanten.
+- **Kurzhantel:** liegt auf einer Fläche statt auf einer Kante.
+- **Stehende Ösen** sitzen bei großen Körpern so hoch, dass ein Schlüsselring mit 25 mm durchpasst. Vorher konnten sie im Material verschwinden. Bei der Katze gilt das schon in Originalgröße (2,5 mm höher).
+- **Liegende Ösen** reichen bis zum Druckbett, vorher begannen sie in der Luft.
+- **Klemmhalter für alle Körper** gibt es nicht mehr. Er fasste die Körper nur seitlich und hielt sie nicht sicher. Dafür gibt es die feste Öse.
+- **Namen:** „Zauberwürfel“ heißt Rasterwürfel, „Olympia-Hantelscheibe“ heißt Hantelscheibe.
+- **Druckhinweise:** Kabelspule, Rennwagen und Sternenpreis brauchen Stützen, Kreisel und Kugelhantel einen Rand. Das steht in der Beschreibung und im Editor.
+
+## Schrank Forge
+
+In Version 1.44 ist der Quelltext nicht mehr enthalten, auch nicht im Archiv. Vorhanden sind nur die Abnahmeordner 1.39 bis 1.43: Bilder, ein Bedienvideo, Druckpakete und zwei Beispielpläne (`plan.schrank.json`). Daraus lässt sich die Funktion nachbauen. Taucht eine Sicherung auf, geht es schneller.
+
+## Rechte
+
+Motive aus Fluent Emoji High Contrast stehen unter der MIT-Lizenz, Motive aus Material Icons unter der Apache-Lizenz 2.0. Beide erlauben die Nutzung, auch gewerblich, wenn der Lizenztext beiliegt. Er steht unter „Lizenzen“. Industrial Shield, FORGE Standard, Contour Works und Studio-Edition sind Eigenentwürfe des Vorgängerprojekts.

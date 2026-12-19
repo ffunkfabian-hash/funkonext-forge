@@ -25,12 +25,12 @@ import {
   uploadExternalImage,
   type AuthActor,
   type CloudinaryConfig,
+  type GeometryInput,
   type PlatformOptions,
 } from "@funkonext/core";
 import {
   CURATED_VECTOR_ICONS,
   OUTLINE_OPERATIONS,
-  combineOutlines,
   export3mf,
   exportBinaryStl,
   getManifoldWasm,
@@ -38,7 +38,6 @@ import {
   listFontChoices,
   parseOutlineShapes,
   parseSafeSvgGeometry,
-  renderMeshStudioThumbnailPng,
   renderShareQrSvg,
   scaleSafeSvgPolygonsMm,
   textOutlines,
@@ -50,21 +49,13 @@ import {
   CURATED_GADGET_TEMPLATES,
   CURATED_GAME_TEMPLATES,
   CURATED_HINGE_BOX_TEMPLATES,
+  CURATED_KEYCHAIN_TEMPLATES,
   CURATED_LABEL_TEMPLATES,
   CURATED_ORGANIZER_TEMPLATES,
   CURATED_SWAP_TAG_TEMPLATES,
   DIN_PICTOGRAM_SPECS,
   previewGenericCsvBatch,
   previewLabelsCsvBatch,
-  registerBrickBuilderModule,
-  registerDinSignsModule,
-  registerGadgets3dModule,
-  registerTabletopGamesModule,
-  registerHingeBoxModule,
-  registerLabelsModule,
-  registerOrganizerModule,
-  registerStampCraftModule,
-  registerSwapTagsModule,
   runGenericCsvBatch,
   runLabelsCsvBatch,
   type CsvBatchMapping,
@@ -75,11 +66,13 @@ import {
 import {
   CURATED_SPARE_PART_TEMPLATES,
   SPARE_MEASUREMENT_SCHEMAS,
-  registerSparePartsModule,
 } from "@funkonext/module-spare-parts";
 import { LIBRARY_MODULE_VERSION, getParametricCatalogLibrary } from "./catalog-library.js";
 import { registerCompression } from "./compression.js";
+import { LocalCompute, ThreadedCompute, createComputeTasks, type Compute, type Priority } from "./compute.js";
+import { registerModules } from "./modules.js";
 import { buildRobotsTxt, buildSitemapXml, parseValidHttpOrigin, resolvePublicBaseUrl } from "./seo.js";
+import { ThumbnailStore } from "./thumbnails.js";
 
 const SESSION_COOKIE = "fnx_session";
 const OAUTH_STATE_COOKIE = "fnx_oauth_state";
@@ -133,22 +126,35 @@ function isAllowedOrigin(origin: string): boolean {
 export interface ApiAppResult {
   app: FastifyInstance;
   platform: ForgePlatform;
+  maintainThumbnails(options: { prerender: boolean; signal?: AbortSignal }): Promise<{ removed: number; drawn: number }>;
 }
 
-export function createApiApp(options: PlatformOptions & { platform?: ForgePlatform } = {}): ApiAppResult {
+export interface ApiAppOptions extends PlatformOptions {
+  platform?: ForgePlatform;
+  /** Threads that compute models and pictures. With 0 the server does it itself and answers nobody meanwhile. */
+  computeThreads?: number;
+  /** Folder that keeps the preview pictures of the catalog across restarts. */
+  thumbnailDir?: string;
+}
+
+export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   const platform = options.platform ?? new ForgePlatform(options);
-  registerLabelsModule(platform);
-  registerSparePartsModule(platform);
-  registerSwapTagsModule(platform);
-  registerStampCraftModule(platform);
-  registerHingeBoxModule(platform);
-  registerBrickBuilderModule(platform);
-  registerGadgets3dModule(platform);
-  registerTabletopGamesModule(platform);
-  registerDinSignsModule(platform);
-  registerOrganizerModule(platform);
+  registerModules(platform);
+  const tasks = createComputeTasks(platform);
+  const compute: Compute = options.computeThreads ? new ThreadedCompute(options.computeThreads, tasks) : new LocalCompute(tasks);
+  platform.geometry.runner = (request, privateData) => compute.run("build", [request, privateData]);
   platform.catalog.registerVirtualCatalogEntries(getParametricCatalogLibrary());
   const app = Fastify({ logger: false, bodyLimit: 12 * 1024 * 1024 });
+
+  app.addHook("onClose", () => compute.close());
+  // Fonts and outlines are also drawn outside the compute threads, and differ without the loaded kernel
+  app.addHook("onReady", async () => void (await getManifoldWasm()));
+  // A browser keeps its connection open after the last answer, and closing the server would wait for it
+  let closing = false;
+  app.addHook("preClose", async () => void (closing = true));
+  app.addHook("onSend", async (_req, reply) => {
+    if (closing) reply.header("connection", "close");
+  });
 
   // Sign-in forms are small. Whoever is not signed in yet must not be able to send megabytes there.
   app.addHook("onRoute", (route) => {
@@ -259,7 +265,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     if (!cachedSitemap || cachedSitemap.baseUrl !== baseUrl || cachedSitemap.expiresAt < now) {
       cachedSitemap = {
         baseUrl,
-        expiresAt: now + 10 * 60 * 1000,
+        expiresAt: now + 3600_000, // as long as the Cache-Control below
         xml: buildSitemapXml(platform, baseUrl),
       };
     }
@@ -363,77 +369,92 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     return { item };
   });
 
-  // Real 3D Studio-Lit PNG Thumbnail Engine (LRU-cached, in-flight deduped, zero WebGL on guest routes!)
-  const MAX_THUMB_CACHE = 600;
-  const thumbCache = new Map<string, Buffer>();
+  // Preview pictures of models, drawn on the server: pages with many of them need no WebGL
+  const thumbnails = new ThumbnailStore(options.thumbnailDir ?? null);
   const thumbInFlight = new Map<string, Promise<Buffer>>();
-  let lastThumb: Promise<unknown> = Promise.resolve();
+
+  type ThumbnailSpec = Pick<GeometryInput, "moduleId" | "moduleVersion" | "parameters" | "revisionId">;
+  const drawThumbnail = async (spec: ThumbnailSpec, sizeMode: "sm" | "lg", priority: Priority): Promise<Buffer> => {
+    const { request, privateData } = platform.geometry.prepare({ ...spec, purpose: "preview", qualityProfile: "preview" });
+    const size = sizeMode === "lg" ? { width: 720, height: 450 } : { width: 440, height: 275 };
+    return Buffer.from(await compute.run("thumbnail", [request, privateData, size], priority));
+  };
 
   const getOrRenderThumbPng = async (
-    cacheKey: string,
-    spec: { moduleId: string; moduleVersion: string; parameters: Record<string, unknown>; revisionId: string },
+    key: string,
+    spec: ThumbnailSpec,
     sizeMode: "sm" | "lg",
-    clientIp: string
+    clientIp: string,
+    /** Part of the public catalog, so it may stay on disk */
+    isPublic = false
   ): Promise<Buffer> => {
-    const cached = thumbCache.get(cacheKey);
-    if (cached) {
-      // Refresh LRU recency
-      thumbCache.delete(cacheKey);
-      thumbCache.set(cacheKey, cached);
-      return cached;
-    }
+    const cacheKey = `${key}-${sizeMode}`;
+    const cached = await thumbnails.get(cacheKey);
+    if (cached) return cached;
     const existing = thumbInFlight.get(cacheKey);
     if (existing) return existing;
 
     limits.thumbnail.hit(clientIp);
-    // One at a time, with a pause in between for everything else the server has to answer
-    const previous = lastThumb;
-    const job = (async () => {
-      await previous.catch(() => {});
-      await new Promise((resolve) => setImmediate(resolve));
-      const geom = await platform.geometry.execute({
-        revisionId: spec.revisionId,
-        purpose: "preview",
-        moduleId: spec.moduleId,
-        moduleVersion: spec.moduleVersion,
-        qualityProfile: "preview",
-        parameters: spec.parameters,
-      });
-      const dims = sizeMode === "lg" ? { width: 720, height: 450, ssaa: 2 as const } : { width: 440, height: 275, ssaa: 2 as const };
-      const bytes = renderMeshStudioThumbnailPng(geom.parts, {
-        ...dims,
-        moduleId: spec.moduleId,
-        metadata: geom.metadata,
-      });
-      const buf = Buffer.from(bytes);
-      thumbCache.set(cacheKey, buf);
-      if (thumbCache.size > MAX_THUMB_CACHE) {
-        const oldestKey = thumbCache.keys().next().value;
-        if (oldestKey) thumbCache.delete(oldestKey);
-      }
-      return buf;
-    })().finally(() => {
-      thumbInFlight.delete(cacheKey);
-    });
-
-    lastThumb = job;
+    const job = drawThumbnail(spec, sizeMode, "picture")
+      .then(async (png) => {
+        await thumbnails.put(cacheKey, png, isPublic);
+        return png;
+      })
+      .finally(() => thumbInFlight.delete(cacheKey));
     thumbInFlight.set(cacheKey, job);
     return job;
+  };
+
+  const catalogThumbnail = (slug: string): { key: string; spec: ThumbnailSpec } | null => {
+    const recipe = platform.catalog.getPublishedRecipeForPublicCustomizer(slug);
+    const key = platform.catalog.getThumbnailKey(slug);
+    if (!recipe || !key) return null;
+    const { moduleId, moduleVersion, parameters } = recipe;
+    return { key, spec: { moduleId, moduleVersion, parameters, revisionId: `thumb:pub:${slug}` } };
+  };
+
+  /** Tidies the stored pictures and, if asked to, draws the missing ones whenever nothing else is to be computed. */
+  const maintainThumbnails = async (options: { prerender: boolean; signal?: AbortSignal }): Promise<{ removed: number; drawn: number }> => {
+    if (!thumbnails.keepsFiles) return { removed: 0, drawn: 0 };
+    const slugs = platform.catalog.queryPublicCollections({ limit: "all" }).items.map((item) => item.slug);
+    const keys = new Map(slugs.map((slug) => [slug, platform.catalog.getThumbnailKey(slug) ?? ""]));
+    const removed = await thumbnails.removeAllExcept(new Set([...keys.values()].flatMap((key) => [`${key}-sm`, `${key}-lg`])));
+    let drawn = 0;
+    if (!options.prerender) return { removed, drawn };
+    const stored = await thumbnails.storedKeys();
+    for (const slug of slugs) {
+      // Without a thread every picture would keep the visitors waiting
+      if (options.signal?.aborted || !compute.parallel) break;
+      const thumb = stored.has(`${keys.get(slug)}-sm`) ? null : catalogThumbnail(slug);
+      if (!thumb) continue;
+      const started = performance.now();
+      try {
+        // A full disk: everything else would be drawn for nothing as well
+        if (!(await thumbnails.write(`${thumb.key}-sm`, await drawThumbnail(thumb.spec, "sm", "background")))) break;
+        drawn++;
+      } catch (err) {
+        if (options.signal?.aborted || !compute.parallel) break;
+        console.error(`[thumbnails] ${slug}:`, err instanceof Error ? err.message : err);
+      }
+      // Half the time off, for other things running on the same machine
+      await new Promise((resolve) => setTimeout(resolve, performance.now() - started));
+    }
+    return { removed, drawn };
   };
 
   app.get("/api/v1/public/collections/:slug/thumbnail.png", async (req, reply) => {
     const { slug } = req.params as { slug: string };
     const query = (req.query || {}) as { size?: string; v?: string };
     const sizeMode = query.size === "lg" ? "lg" : "sm";
-    const recipe = platform.catalog.getPublishedRecipeForPublicCustomizer(slug);
-    if (!recipe) {
+    const thumb = catalogThumbnail(slug);
+    if (!thumb) {
       return reply.code(404).send({
         code: "CORE.TEMPLATE_NOT_FOUND",
         message: "Öffentliche Vorlage nicht gefunden oder zurückgezogen.",
         requestId: req.requestId,
       });
     }
-    const key = platform.catalog.getThumbnailKey(slug) ?? "";
+    const { key } = thumb;
     const etag = `"${key}-${sizeMode}"`;
     reply.header("ETag", etag);
     // Only an address that names the current content may be kept for good
@@ -441,18 +462,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     if (req.headers["if-none-match"] === etag) {
       return reply.code(304).send();
     }
-    const cacheKey = `${key}:${sizeMode}`;
-    const png = await getOrRenderThumbPng(
-      cacheKey,
-      {
-        moduleId: recipe.moduleId,
-        moduleVersion: recipe.moduleVersion,
-        parameters: recipe.parameters,
-        revisionId: `thumb:pub:${slug}`,
-      },
-      sizeMode,
-      req.clientIp
-    );
+    const png = await getOrRenderThumbPng(key, thumb.spec, sizeMode, req.clientIp, true);
     return reply.header("Content-Type", "image/png").send(png);
   });
 
@@ -466,6 +476,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
   for (const t of CURATED_BRICK_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "brick-builder", parameters: t.parameters as unknown as Record<string, unknown> });
   for (const t of CURATED_GADGET_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "gadgets-3d", parameters: t.parameters as unknown as Record<string, unknown> });
   for (const t of CURATED_GAME_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "tabletop-games", parameters: t.parameters as unknown as Record<string, unknown> });
+  for (const t of CURATED_KEYCHAIN_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "keychain-tags", parameters: t.parameters as unknown as Record<string, unknown> });
   for (const t of CURATED_DIN_SIGN_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "din-signs", parameters: t.parameters as unknown as Record<string, unknown> });
   for (const t of CURATED_ORGANIZER_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "organizer-systems", parameters: t.parameters as unknown as Record<string, unknown> });
 
@@ -491,7 +502,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       return reply.code(304).send();
     }
     const png = await getOrRenderThumbPng(
-      `${key}:sm`,
+      key,
       {
         moduleId: tpl.moduleId,
         moduleVersion: LIBRARY_MODULE_VERSION,
@@ -531,7 +542,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       return reply.code(304).send();
     }
     const png = await getOrRenderThumbPng(
-      `${key}:sm`,
+      key,
       {
         moduleId: String(row.module_id),
         moduleVersion: snap.moduleVersion || "1.0.0",
@@ -715,7 +726,7 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
       return reply.code(422).send({ code: "DESIGN.SHAPES_INVALID", message: "Diese Formen lassen sich nicht bearbeiten.", requestId: req.requestId });
     }
     const amount = typeof body.amount === "number" && Number.isFinite(body.amount) ? Math.max(-50, Math.min(50, body.amount)) : 0;
-    const combined = await combineOutlines(operation, shapes, amount);
+    const combined = await compute.run("combine", [operation, shapes, amount]);
     if (!combined) {
       return reply.code(422).send({
         code: "DESIGN.SHAPES_TOO_INTRICATE",
@@ -1364,6 +1375,11 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     return withThumbnails(CURATED_GAME_TEMPLATES);
   });
 
+  app.get("/api/v1/keychain-tags/templates", async (req) => {
+    platform.policy.assert(req.actor, "project.read.own");
+    return withThumbnails(CURATED_KEYCHAIN_TEMPLATES);
+  });
+
   app.get("/api/v1/din-signs/templates", async (req) => {
     platform.policy.assert(req.actor, "project.read.own");
     return withThumbnails(CURATED_DIN_SIGN_TEMPLATES);
@@ -1774,5 +1790,5 @@ export function createApiApp(options: PlatformOptions & { platform?: ForgePlatfo
     items: platform.safety.listRightsConfirmations(req.actor),
   }));
 
-  return { app, platform };
+  return { app, platform, maintainThumbnails };
 }

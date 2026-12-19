@@ -224,6 +224,24 @@ try {
   }
   console.log("3. RESPONSIVE 5 BREAKPOINTS (320/390/768/1024/1440): PASS");
 
+  /** The cards below the preview once ran across the footer, because the editor had a fixed height. */
+  const checkFooterBelowEditor = async (where: string) => {
+    for (const [width, height] of [[1920, 920], [1440, 900], [1280, 640], [1181, 800], [1100, 800], [1024, 768], [768, 1024], [390, 844]] as const) {
+      await cdp("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 769 }, sessionId);
+      await new Promise((r) => setTimeout(r, 150));
+      const found = await evalJs(`(() => {
+        const bottom = (e) => Math.round(e.getBoundingClientRect().bottom + window.scrollY);
+        const parts = [...document.querySelectorAll(".fnx-editor-shell, .fnx-editor-shell > *, .fnx-editor-shell > section > *")];
+        const footer = document.querySelector(".fnx-footer");
+        return { parts: parts.length, content: Math.max(...parts.map(bottom)), footerTop: Math.round(footer.getBoundingClientRect().top + window.scrollY), footerBottom: bottom(footer), page: document.documentElement.scrollHeight };
+      })()`);
+      if (found.parts < 4 || found.content > found.footerTop || found.footerBottom < found.page - 1) {
+        throw new Error(`Footer überdeckt den Editor (${where}, ${width}×${height}): ${JSON.stringify(found)}`);
+      }
+    }
+    console.log(`3d. FOOTER UNTER DEM EDITOR (${where}): PASS`);
+  };
+
   // 2b. Smartphone (390px) & Tablet Portrait (768px) Live Guest Customizer & Mobile Nav E2E
   for (const bp of [
     { name: "smartphone-390", width: 390, height: 844, mobile: true },
@@ -231,7 +249,7 @@ try {
   ]) {
     await cdp("Emulation.setDeviceMetricsOverride", { width: bp.width, height: bp.height, deviceScaleFactor: 2, mobile: bp.mobile }, sessionId);
     await cdp("Page.navigate", { url: `${baseUrl}/collections` }, sessionId);
-    await waitFor(`document.querySelectorAll(".fnx-collection-card").length === 11`, 8000);
+    await waitFor(`document.querySelectorAll(".fnx-collection-card").length === 12`, 8000);
     const colLayout = await evalJs(`({
       overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
       bottomNavDisplay: getComputedStyle(document.querySelector(".fnx-mobile-bottom-nav")).display,
@@ -294,6 +312,8 @@ try {
     }
     console.log(`3c. VORSCHAU BLEIBT BEIM SCROLLEN SICHTBAR (${bp.name}):`, JSON.stringify(pinned));
   }
+  await evalJs(`window.scrollTo(0, 0)`);
+  await checkFooterBelowEditor("öffentliche Anpassung");
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
   await cdp("Page.navigate", { url: `${baseUrl}/` }, sessionId);
   await waitFor(`document.querySelectorAll(".fnx-nav-link").length === 3`);
@@ -480,15 +500,15 @@ try {
   console.log("6f. SPARE-PARTS EDITOR SHELL + DERIVED DIMS + FIT-TEST PANEL:", JSON.stringify(spareEditorLoaded));
   if (!spareEditorLoaded) throw new Error("Spare-Parts-EditorShell wurde nicht korrekt geladen");
 
-  // 6g. Vertical Collection Category Tiles (11 Collections) -> Click Tile -> Subcategory Chips + Share Modal!
+  // 6g. Vertical Collection Category Tiles (12 Collections) -> Click Tile -> Subcategory Chips + Share Modal!
   await cdp("Page.navigate", { url: `${baseUrl}/collections` }, sessionId);
   const colOverviewCount = await waitFor(`(() => {
     const cards = document.querySelectorAll(".fnx-collection-card");
     const imgs = document.querySelectorAll(".fnx-collection-card img").length;
-    return cards.length === 11 && imgs === 11 ? cards.length : null;
+    return cards.length === 12 && imgs === 12 ? cards.length : null;
   })()`, 8000);
-  console.log("6g-1. VERTICAL COLLECTION CATEGORY TILES (11 COLLECTIONS WITH 3D SAMPLE IMAGES):", colOverviewCount);
-  if (!colOverviewCount) throw new Error("Vertikale 11 Kollektions-Kacheln fehlen");
+  console.log("6g-1. VERTICAL COLLECTION CATEGORY TILES (12 COLLECTIONS WITH 3D SAMPLE IMAGES):", colOverviewCount);
+  if (!colOverviewCount) throw new Error("Vertikale 12 Kollektions-Kacheln fehlen");
 
   // Click "Beschriftungen & Schilder" -> verify Subcategory Chips incl. "Warnschilder" & filter works!
   await evalJs(`[...document.querySelectorAll(".fnx-collection-card")].find(c => c.innerText.includes("Beschriftungen & Schilder")).click()`);
@@ -615,13 +635,14 @@ try {
     }
     console.log(`6l. STUDIO RESPONSIVE (${bp.name}):`, JSON.stringify(st));
   }
+  await checkFooterBelowEditor("Projekt");
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
 
   // 6m. 3D Gadgets, DIN Signs & Organizer Create Routes
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/gadgets-3d` }, sessionId);
   const g3dCards = await waitFor(`(() => {
     const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Vorlage anpassen"));
-    return btns.length >= 14 ? btns.length : null;
+    return btns.length >= 55 ? btns.length : null;
   })()`, 10000);
   console.log("6m. GADGETS-3D CREATE ROUTE TEMPLATES:", g3dCards);
   if (!g3dCards) throw new Error("Gadgets-3D Create Route Vorlagen fehlen");
@@ -700,6 +721,32 @@ try {
   if (!(await waitFor(`(${layerLabels}).includes("„Ende“")`, 5000))) throw new Error("Der zuletzt getippte Text fehlt nach „Fertig“");
   await evalJs(`document.querySelector(".fnx-design-done").click()`);
   console.log("6m-2b. SPIELOBJEKT-EDITOR:", gameStarts, "Vorlagen, Flächen", areasBefore, "→", areasAfter);
+
+  // 6m-2c. Key tags: start from the empty tag, add a shape, the model grows by one colour
+  await cdp("Page.navigate", { url: `${baseUrl}/app/create/keychains` }, sessionId);
+  const tagStarts = await waitFor(`(() => {
+    const starts = [...document.querySelectorAll("button")].filter((b) => /Loslegen|Vorlage anpassen/.test(b.textContent));
+    return starts.length >= 7 ? starts.length : null;
+  })()`, 10000);
+  if (!tagStarts) throw new Error("Anhänger-Vorlagen fehlen");
+  await evalJs(`[...document.querySelectorAll("button")].filter((b) => b.textContent.includes("Loslegen"))[1].click()`);
+  if (!(await waitFor(`Boolean(document.querySelector("#tag-width") && document.querySelector(".fnx-design-open"))`, 12000))) throw new Error("Anhänger-Editor fehlt");
+  await evalJs(`document.querySelector(".fnx-design-open").click()`);
+  if (!(await waitFor(`Boolean(document.querySelector(".fnx-design-shape"))`, 5000))) throw new Error("Gestaltungsfenster für Anhänger fehlt");
+  await evalJs(`document.querySelector('.fnx-design-shape[aria-label="Kreis"]').click()`);
+  if (!(await waitFor(`(${layerLabels}).includes("Kreis")`, 4000))) throw new Error("Form auf dem Anhänger fehlt");
+  await evalJs(`document.querySelector(".fnx-design-done").click()`);
+  if (!(await waitFor(`/2 Körper/.test(document.body.innerText)`, 10000))) throw new Error("Anhänger wird nach dem Gestalten nicht neu berechnet");
+  const choose = (id: string, value: string) => evalJs(`(() => {
+    const el = document.getElementById(${JSON.stringify(id)});
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(el, ${JSON.stringify(value)});
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await choose("tag-rear", "press");
+  if (!(await waitFor(`Boolean(document.getElementById("tag-rear-part") && document.getElementById("tag-rear-play"))`, 5000))) throw new Error("Aufnahme auf der Rückseite fehlt");
+  await choose("tag-rear-part", "hanger");
+  if (!(await waitFor(`/3 Körper/.test(document.body.innerText)`, 10000))) throw new Error("Teil für die Rückseite fehlt im Modell");
+  console.log("6m-2c. ANHÄNGER-EDITOR:", tagStarts, "Vorlagen, Form eingefügt, Rückseite mit Teil, Modell neu berechnet");
 
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/organizer` }, sessionId);
   const orgCards = await waitFor(`(() => {

@@ -1,5 +1,5 @@
 import React from "react";
-import { GADGET_PARAMETER_BOUNDS, GADGET_SIZE_BOUNDS } from "@funkonext/contracts";
+import { GADGET_BODIES, GADGET_PARAMETER_BOUNDS, GADGET_SIZE_BOUNDS, SLIDE_COINS, SLIDE_GRIPS, gadgetBody } from "@funkonext/contracts";
 import { NumberField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import { Badge, Button, Card, ParameterField } from "@funkonext/ui/primitives";
 import { TextFontField } from "./FontPicker.js";
@@ -14,12 +14,15 @@ const FAMILY_LABELS: Record<string, string> = {
   whistle: "📣 3D-Signalpfeife",
   gyro_fidget: "🌀 Gyro-Fidget",
   pocket_stand: "📱 Handyständer & Kabel",
+  coin_slide: "🪙 Chip mit Schiebehalter",
+  body: "🚀 3D-Körper & Miniaturen",
 };
 
 const CARRY_LABELS: Record<string, string> = {
   removable_holder: "Herausnehmbarer Schlüssel-Halter",
   standalone: "Reines 3D-Objekt (Solo)",
   holder_only: "Nur Ersatz-Halter",
+  fixed_ring: "Mit fester Öse",
 };
 
 const FAMILY_TIPS: Record<string, string> = {
@@ -35,6 +38,9 @@ const FAMILY_TIPS: Record<string, string> = {
     "FDM-Tipp (Gyro-Fidget): In einem Stück gedruckt. Bei 0,38 mm Spiel drehen die Kugel-Ringe direkt nach dem Abkühlen frei, ohne auseinanderzufallen. Der optionale C-Clip hält den Fidget am Schlüsselbund.",
   pocket_stand:
     "FDM-Tipp (Handyständer): Druckt liegend auf der Seite für maximale Biegefestigkeit (Schichtlinien quer zur Last). Mit abziehbarem Schlüssel-Sleeve & Kabelwickler-Kerbe auf der Rückseite.",
+  coin_slide:
+    "Beide Teile flach und ohne Stützen drucken, am besten aus PETG: Die Schienen federn bei jedem Einschieben. Klemmt der Chip, gib seitlich 0,05 mm mehr Spiel. Wackelt er, nimm die festere Haltekraft.",
+  body: "Mit 3 Wandlinien und 15 % Füllung drucken. Die Farben sind eigene Teile und liegen im 3MF schon richtig zusammen.",
 };
 
 const ICON_OPTIONS = [...SYMBOL_OPTIONS, ["none", "Kein Symbol"] as const];
@@ -86,7 +92,7 @@ export function GadgetsCreateView({
         <Button size="sm" title="Zurück zu Mein Studio" onClick={onBack}>← Zurück</Button>
         <h1 style={{ margin: "10px 0 4px" }}>3D-Körper &amp; Gadgets</h1>
         <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
-          Spielwürfel, Schachfiguren, Einkaufschips, Signalpfeifen, Gyro-Fidgets und Handyständer. Alle drucken ohne Stützen, auf Wunsch mit Halter für den Schlüsselbund.
+          Spielwürfel, Schachfiguren, Einkaufschips, Signalpfeifen, Gyro-Fidgets, Handyständer und Miniaturen. Fast alle drucken ohne Stützen, auf Wunsch mit Halter oder Öse für den Schlüsselbund.
         </p>
       </div>
 
@@ -149,12 +155,21 @@ export function GadgetsParameterPanel({
     onChange({ ...params, materials: { ...(params.materials || {}), [key]: val } });
 
   const family = String(params.gadgetFamily || "dice_d6");
-  const carry = String(params.carryMode || "removable_holder");
+  const carry = family === "body" && params.carryMode !== "standalone" ? "fixed_ring" : String(params.carryMode || "removable_holder");
+  const body = gadgetBody(params.bodyKind);
+  const coin = SLIDE_COINS.find((c) => c.diameterMm === params.coinDiameterMm && c.thicknessMm === params.coinThicknessMm);
+  const number = (key: keyof typeof GADGET_PARAMETER_BOUNDS, label: string, fallback: number, unit = "mm", hint?: string) => (
+    <ParameterField id={`g3d-${key}`} label={label} hint={hint}>
+      <NumberField id={`g3d-${key}`} {...GADGET_PARAMETER_BOUNDS[key]} unit={unit} value={params[key] ?? fallback} onValue={(v) => setField(key, v)} />
+    </ParameterField>
+  );
 
   const handleFamilyChange = (nextFamily: string) => {
     onChange({
       ...params,
       gadgetFamily: nextFamily,
+      // Bodies have a ring instead of a holder
+      ...(nextFamily === "body" ? { carryMode: carry === "standalone" ? "standalone" : "fixed_ring" } : carry === "fixed_ring" ? { carryMode: "removable_holder" } : {}),
       sizeMm: GADGET_SIZE_BOUNDS[nextFamily as keyof typeof GADGET_SIZE_BOUNDS]?.defaultValue ?? 20,
     });
   };
@@ -176,18 +191,26 @@ export function GadgetsParameterPanel({
           <option value="whistle">📣 3D-Signalpfeife (Kugellos, FDM-Akustik)</option>
           <option value="gyro_fidget">🌀 Gyro-Fidget (2–3 Ringe)</option>
           <option value="pocket_stand">📱 Taschen-Handyständer &amp; Kabelwickler</option>
+          <option value="coin_slide">🪙 Einkaufschip mit Schiebehalter</option>
+          <option value="body">🚀 3D-Körper und Miniaturen (29 Formen)</option>
         </select>
       </ParameterField>
 
       <ParameterField
         id="g3d-carry"
         label="Anwendung & Schlüsselanhänger-Modus"
-        hint="Im Modus „Herausnehmbarer Halter“ bleibt das eigentliche 3D-Objekt ohne störende Öse 100 % benutzbar!"
+        hint={family === "body" ? undefined : "Im Modus „Herausnehmbarer Halter“ bleibt das eigentliche 3D-Objekt ohne störende Öse 100 % benutzbar!"}
       >
         <select id="g3d-carry" className="fnx-select" value={carry} onChange={(e) => setField("carryMode", e.target.value)}>
-          <option value="removable_holder">🔑 Objekt mit herausnehmbarem Halter (2 Teile)</option>
+          {family === "body" ? (
+            <option value="fixed_ring">🔑 Mit fester Öse</option>
+          ) : (
+            <>
+              <option value="removable_holder">🔑 Objekt mit herausnehmbarem Halter (2 Teile)</option>
+              <option value="holder_only">🧩 Nur den Ersatz-Halter / Käfig drucken</option>
+            </>
+          )}
           <option value="standalone">✨ Reines 3D-Objekt (Solo ohne Anhänger)</option>
-          <option value="holder_only">🧩 Nur den Ersatz-Halter / Käfig drucken</option>
         </select>
       </ParameterField>
 
@@ -362,9 +385,65 @@ export function GadgetsParameterPanel({
         </>
       )}
 
-      <TextFontField id="g3d-font" params={params} show={["shopping_token", "whistle", "pocket_stand"].includes(family) && Boolean(params.monogramText)} onChange={onChange} />
+      {family === "coin_slide" && (
+        <>
+          <ParameterField id="g3d-slide-coin" label="Münze">
+            <select
+              id="g3d-slide-coin" className="fnx-select" value={coin?.id ?? "own"}
+              onChange={(e) => {
+                const next = SLIDE_COINS.find((c) => c.id === e.target.value);
+                if (next) onChange({ ...params, coinDiameterMm: next.diameterMm, coinThicknessMm: next.thicknessMm });
+              }}
+            >
+              {SLIDE_COINS.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+              {!coin && <option value="own">Eigene Maße</option>}
+            </select>
+          </ParameterField>
+          <div className="fnx-grid fnx-grid-2">
+            {number("coinDiameterMm", "Durchmesser der Münze", 23.25)}
+            {number("coinThicknessMm", "Dicke der Münze", 2.33)}
+            <ParameterField id="g3d-slide-grip" label="Haltekraft">
+              <select id="g3d-slide-grip" className="fnx-select" value={params.slideGrip || "standard"} onChange={(e) => setField("slideGrip", e.target.value)}>
+                {Object.entries(SLIDE_GRIPS).map(([id, g]) => <option key={id} value={id}>{g.label}</option>)}
+              </select>
+            </ParameterField>
+            {number("coinSideClearanceMm", "Spiel seitlich", 0.28)}
+            {number("coinTopClearanceMm", "Spiel nach oben", 0.35)}
+            {number("ringMm", "Loch der Öse", 5.5)}
+            {number("ringLengthMm", "Länge der Öse", 5.5, "mm", "Länger als das Loch ergibt ein Langloch für Bänder.")}
+            <ParameterField id="g3d-slide-text" label="Kurzer Text" hint="Höchstens 3 Zeichen, leer zeigt das Symbol.">
+              <input id="g3d-slide-text" className="fnx-input" maxLength={3} value={params.monogramText || ""} onChange={(e) => setField("monogramText", e.target.value)} />
+            </ParameterField>
+            <ParameterField id="g3d-slide-icon" label="Symbol">
+              <select id="g3d-slide-icon" className="fnx-select" value={params.iconId || "star"} onChange={(e) => setField("iconId", e.target.value)}>
+                {ICON_OPTIONS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select>
+            </ParameterField>
+          </div>
+          <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, cursor: "pointer" }}>
+            <input type="checkbox" checked={params.inlayAccent !== false} onChange={(e) => setField("inlayAccent", e.target.checked)} />
+            <span>Motiv in eigener Farbe einlegen, sonst bleibt es vertieft</span>
+          </label>
+        </>
+      )}
 
-      {carry !== "standalone" && (
+      {family === "body" && (
+        <>
+          <ParameterField id="g3d-body" label="Form" hint={body.printHint}>
+            <select id="g3d-body" className="fnx-select" value={body.id} onChange={(e) => setField("bodyKind", e.target.value)}>
+              {GADGET_BODIES.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+            </select>
+          </ParameterField>
+          <div className="fnx-grid fnx-grid-2">
+            {!body.fixedSize && number("bodyScalePct", "Größe", 100, "%")}
+            {carry !== "standalone" && number("ringMm", "Loch der Öse", 5.5)}
+          </div>
+        </>
+      )}
+
+      <TextFontField id="g3d-font" params={params} show={["coin_slide", "shopping_token", "whistle", "pocket_stand"].includes(family) && Boolean(params.monogramText)} onChange={onChange} />
+
+      {carry !== "standalone" && family !== "body" && family !== "coin_slide" && (
         <ParameterField
           id="g3d-hcl"
           label="Snap-Halter Spiel je Seite (mm)"
@@ -378,12 +457,18 @@ export function GadgetsParameterPanel({
         <ParameterField id="g3d-c1" label="Objekt-Farbe">
           <input id="g3d-c1" type="color" className="fnx-input" style={{ padding: 4 }} value={params.materials?.bodyHex || "#DC2626"} onChange={(e) => setMat("bodyHex", e.target.value)} />
         </ParameterField>
-        <ParameterField id="g3d-c2" label="Akzent / Augen">
+        <ParameterField id="g3d-c2" label={family === "body" ? "Zweite Farbe" : "Akzent / Augen"}>
           <input id="g3d-c2" type="color" className="fnx-input" style={{ padding: 4 }} value={params.materials?.accentHex || "#F8FAFC"} onChange={(e) => setMat("accentHex", e.target.value)} />
         </ParameterField>
-        <ParameterField id="g3d-c3" label="Halter / Käfig">
-          <input id="g3d-c3" type="color" className="fnx-input" style={{ padding: 4 }} value={params.materials?.holderHex || "#1E293B"} onChange={(e) => setMat("holderHex", e.target.value)} />
-        </ParameterField>
+        {family === "body" ? (
+          <ParameterField id="g3d-c4" label="Dritte Farbe">
+            <input id="g3d-c4" type="color" className="fnx-input" style={{ padding: 4 }} value={params.materials?.detailHex || "#FACC15"} onChange={(e) => setMat("detailHex", e.target.value)} />
+          </ParameterField>
+        ) : (
+          <ParameterField id="g3d-c3" label="Halter / Käfig">
+            <input id="g3d-c3" type="color" className="fnx-input" style={{ padding: 4 }} value={params.materials?.holderHex || "#1E293B"} onChange={(e) => setMat("holderHex", e.target.value)} />
+          </ParameterField>
+        )}
       </div>
 
       <div

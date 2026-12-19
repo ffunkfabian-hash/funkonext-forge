@@ -24,6 +24,7 @@ import {
   STAMP_CRAFT_MODULE_ID,
   SWAP_TAGS_MODULE_ID,
   TABLETOP_GAMES_MODULE_ID,
+  buildKeychainCatalog,
   defaultPillTimes,
   type BrickPlacement,
   type CableMountStyle,
@@ -1648,7 +1649,13 @@ function buildGadgets3dCatalog(): VirtualCatalogEntry[] {
   const entries: VirtualCatalogEntry[] = [];
   const cat = "3D-Körper & Gadgets";
   const base = DEFAULT_GADGET_PARAMS;
-  void CURATED_GADGET_TEMPLATES;
+  for (const { publishToPublicCatalog, parameters, subcategory, ...tpl } of CURATED_GADGET_TEMPLATES) {
+    if (publishToPublicCatalog) continue;
+    entries.push({
+      ...tpl, subcategory: subcategory!, moduleId: GADGETS_3D_MODULE_ID, moduleVersion: LIBRARY_MODULE_VERSION, license: "CC-BY-4.0",
+      parameters: parameters as unknown as Record<string, unknown>, publishedAt: "2026-12-19T00:00:00.000Z",
+    });
+  }
 
   const palettes = [
     { name: "Casino-Rot", body: "#DC2626", accent: "#F8FAFC", holder: "#1E293B" },
@@ -2493,6 +2500,7 @@ export function getParametricCatalogLibrary(): VirtualCatalogEntry[] {
   cachedLibrary = [
     ...buildGadgets3dCatalog(),
     ...buildGamesCatalog(LIBRARY_MODULE_VERSION),
+    ...buildKeychainCatalog(),
     ...buildDinSignsCatalog(),
     ...buildLabelsCatalog(),
     ...buildOrganizerCatalog(),

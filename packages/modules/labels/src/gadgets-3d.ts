@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type {
+  GadgetBodyKind,
   GeometryPart,
   GeometryRequest,
   GeometryResult,
@@ -7,9 +8,15 @@ import type {
   ModuleManifest,
   ModuleRelease,
   PrinterProfileId,
+  SlideGrip,
   StructuredIssue,
 } from "@funkonext/contracts";
 import {
+  GADGET_BODIES,
+  SLIDE_COINS,
+  SLIDE_GRIPS,
+  gadgetBody,
+  mmText,
   normalizeHex,
   CORE_CONTRACT_VERSION,
   GADGET_PARAMETER_BOUNDS,
@@ -37,6 +44,9 @@ import {
   validateGeometryParts,
   withTextFont,
 } from "@funkonext/geometry";
+import { buildGadgetBody } from "./gadget-bodies.js";
+import { takenOverGadgetTemplates } from "./gadget-templates.js";
+import { buildCoinSlideHolder, buildSlideCoin } from "./gadget-coin-slide.js";
 
 export const GADGETS_3D_MODULE_ID = "gadgets-3d" as const;
 export const GADGETS_3D_MODULE_VERSION = "1.1.0" as const;
@@ -47,9 +57,12 @@ export type GadgetFamily =
   | "shopping_token"
   | "whistle"
   | "gyro_fidget"
-  | "pocket_stand";
+  | "pocket_stand"
+  | "coin_slide"
+  | "body";
 
-export type GadgetCarryMode = "standalone" | "removable_holder" | "holder_only";
+/** "fixed_ring" is only for the 3D bodies, which have no holder. */
+export type GadgetCarryMode = "standalone" | "removable_holder" | "holder_only" | "fixed_ring";
 export type ChessPieceRole = "pawn" | "rook" | "knight" | "bishop" | "queen" | "king";
 export type DiceStyle = "pips" | "numerals";
 export type CoinStandard = "eur_1" | "eur_2" | "eur_50ct";
@@ -79,6 +92,17 @@ export interface Gadgets3dParameters {
   slotWidthMm: number;
   tiltAngleDeg: number;
   whistleWidthMm: number;
+  // Coin between sprung rails
+  coinDiameterMm: number;
+  coinThicknessMm: number;
+  coinSideClearanceMm: number;
+  coinTopClearanceMm: number;
+  slideGrip: SlideGrip;
+  ringMm: number;
+  ringLengthMm: number;
+  // 3D bodies
+  bodyKind: GadgetBodyKind;
+  bodyScalePct: number;
   // Personalization
   iconId: string;
   monogramText: string;
@@ -86,6 +110,8 @@ export interface Gadgets3dParameters {
     bodyHex: string;
     accentHex: string;
     holderHex: string;
+    /** Third colour of the 3D bodies. */
+    detailHex?: string;
   };
 }
 
@@ -96,7 +122,9 @@ export interface CuratedGadgetTemplate {
   summary: string;
   useCase: string;
   category: string;
+  subcategory?: string;
   approximateDimensionsMm: string;
+  /** The others get into the catalogue through the library, see `buildGadgets3dCatalog`. */
   publishToPublicCatalog: boolean;
   parameters: Gadgets3dParameters;
 }
@@ -120,12 +148,22 @@ export const DEFAULT_GADGET_PARAMS: Gadgets3dParameters = {
   slotWidthMm: 12,
   tiltAngleDeg: 65,
   whistleWidthMm: 18,
+  coinDiameterMm: 23.25,
+  coinThicknessMm: 2.33,
+  coinSideClearanceMm: 0.28,
+  coinTopClearanceMm: 0.35,
+  slideGrip: "standard",
+  ringMm: 5.5,
+  ringLengthMm: 5.5,
+  bodyKind: "spinning_top",
+  bodyScalePct: 100,
   iconId: "star",
   monogramText: "",
   materials: {
     bodyHex: "#DC2626",
     accentHex: "#F8FAFC",
     holderHex: "#1E293B",
+    detailHex: "#FACC15",
   },
 };
 
@@ -396,10 +434,11 @@ export const CURATED_GADGET_TEMPLATES: CuratedGadgetTemplate[] = [
       materials: { bodyHex: "#2563EB", accentHex: "#F8FAFC", holderHex: "#18181B" },
     },
   },
+  ...takenOverGadgetTemplates(DEFAULT_GADGET_PARAMS),
 ];
 
 export function normalizeGadgets3dParameters(raw: Record<string, unknown>): Gadgets3dParameters {
-  const validFamilies: GadgetFamily[] = ["dice_d6", "chess_piece", "shopping_token", "whistle", "gyro_fidget", "pocket_stand"];
+  const validFamilies: GadgetFamily[] = ["dice_d6", "chess_piece", "shopping_token", "whistle", "gyro_fidget", "pocket_stand", "coin_slide", "body"];
   const validCarry: GadgetCarryMode[] = ["standalone", "removable_holder", "holder_only"];
   const validChess: ChessPieceRole[] = ["pawn", "rook", "knight", "bishop", "queen", "king"];
   const validCoins: CoinStandard[] = ["eur_1", "eur_2", "eur_50ct"];
@@ -413,6 +452,9 @@ export function normalizeGadgets3dParameters(raw: Record<string, unknown>): Gadg
   // Per-family sensible size bounds (shared with the editor panel)
   const sizeBounds = GADGET_SIZE_BOUNDS[gadgetFamily];
 
+  const ringMm = clampToBounds(raw.ringMm, DEFAULT_GADGET_PARAMS.ringMm, GADGET_PARAMETER_BOUNDS.ringMm);
+  const bodyKind = gadgetBody(raw.bodyKind).id as GadgetBodyKind;
+
   const mRaw = (raw.materials && typeof raw.materials === "object" ? raw.materials : {}) as Record<string, unknown>;
   const rawText = typeof raw.monogramText === "string" ? raw.monogramText.trim().slice(0, 10) : "";
 
@@ -420,7 +462,9 @@ export function normalizeGadgets3dParameters(raw: Record<string, unknown>): Gadg
     printerProfileId: resolvePrinterProfileId(raw.printerProfileId),
     materialId: validMats.includes(raw.materialId as MaterialId) ? (raw.materialId as MaterialId) : "PLA",
     gadgetFamily,
-    carryMode: validCarry.includes(raw.carryMode as GadgetCarryMode)
+    carryMode: gadgetFamily === "body"
+      ? raw.carryMode === "standalone" ? "standalone" : "fixed_ring"
+      : validCarry.includes(raw.carryMode as GadgetCarryMode)
       ? (raw.carryMode as GadgetCarryMode)
       : DEFAULT_GADGET_PARAMS.carryMode,
     sizeMm: clampToBounds(raw.sizeMm, sizeBounds.defaultValue, sizeBounds),
@@ -437,12 +481,22 @@ export function normalizeGadgets3dParameters(raw: Record<string, unknown>): Gadg
     slotWidthMm: clampToBounds(raw.slotWidthMm, 12, GADGET_PARAMETER_BOUNDS.slotWidthMm),
     tiltAngleDeg: clampToBounds(raw.tiltAngleDeg, 65, GADGET_PARAMETER_BOUNDS.tiltAngleDeg),
     whistleWidthMm: clampToBounds(raw.whistleWidthMm, 18, GADGET_PARAMETER_BOUNDS.whistleWidthMm),
+    coinDiameterMm: clampToBounds(raw.coinDiameterMm, 23.25, GADGET_PARAMETER_BOUNDS.coinDiameterMm),
+    coinThicknessMm: clampToBounds(raw.coinThicknessMm, 2.33, GADGET_PARAMETER_BOUNDS.coinThicknessMm),
+    coinSideClearanceMm: clampToBounds(raw.coinSideClearanceMm, 0.28, GADGET_PARAMETER_BOUNDS.coinSideClearanceMm),
+    coinTopClearanceMm: clampToBounds(raw.coinTopClearanceMm, 0.35, GADGET_PARAMETER_BOUNDS.coinTopClearanceMm),
+    slideGrip: typeof raw.slideGrip === "string" && Object.hasOwn(SLIDE_GRIPS, raw.slideGrip) ? (raw.slideGrip as SlideGrip) : "standard",
+    ringMm,
+    ringLengthMm: Math.max(ringMm, clampToBounds(raw.ringLengthMm, ringMm, GADGET_PARAMETER_BOUNDS.ringLengthMm)),
+    bodyKind,
+    bodyScalePct: gadgetBody(bodyKind).fixedSize ? 100 : clampToBounds(raw.bodyScalePct, 100, GADGET_PARAMETER_BOUNDS.bodyScalePct),
     iconId: typeof raw.iconId === "string" && raw.iconId.trim() ? raw.iconId.trim() : "star",
     monogramText: rawText,
     materials: {
       bodyHex: normalizeHex(mRaw.bodyHex, DEFAULT_GADGET_PARAMS.materials.bodyHex),
       accentHex: normalizeHex(mRaw.accentHex, DEFAULT_GADGET_PARAMS.materials.accentHex),
       holderHex: normalizeHex(mRaw.holderHex, DEFAULT_GADGET_PARAMS.materials.holderHex),
+      detailHex: normalizeHex(mRaw.detailHex, DEFAULT_GADGET_PARAMS.materials.detailHex!),
     },
   };
 }
@@ -454,7 +508,11 @@ export function validateGadgets3dParameters(raw: Record<string, unknown>): Struc
     p,
     { ...GADGET_PARAMETER_BOUNDS, sizeMm: GADGET_SIZE_BOUNDS[p.gadgetFamily] },
     "GADGET.PARAMETER_CLAMPED",
-    p.gadgetFamily === "shopping_token" ? ["sizeMm"] : [] // the coin sets the size of a token
+    [
+      ...(["shopping_token", "coin_slide", "body"].includes(p.gadgetFamily) ? ["sizeMm"] : []), // set by the coin or the body
+      ...(gadgetBody(p.bodyKind).fixedSize || p.gadgetFamily !== "body" ? ["bodyScalePct"] : []),
+      "ringLengthMm", // a slot is at least as long as it is wide
+    ]
   );
 
   if (p.gadgetFamily === "chess_piece" && p.weightPocket === "coin_2ct" && p.sizeMm < 23.5) {
@@ -489,7 +547,7 @@ export function validateGadgets3dParameters(raw: Record<string, unknown>): Struc
       messageKey: "Unter 0,22 mm Halter-Spiel sitzt der Snap-Fit sehr stramm; für leichtes Herausnehmen empfehlen wir 0,28–0,35 mm.",
     });
   }
-  const engravedChars = { shopping_token: 4, whistle: 8, pocket_stand: 8 }[p.gadgetFamily as string];
+  const engravedChars = { shopping_token: 4, coin_slide: 3, whistle: 8, pocket_stand: 8 }[p.gadgetFamily as string];
   if (engravedChars && p.carryMode !== "holder_only") {
     reportMissingGlyphs(issues, p.monogramText.trim().slice(0, engravedChars), "/parameters/monogramText");
   }
@@ -1365,6 +1423,8 @@ function executeGadgets3dGeometrySync(request: GeometryRequest, mod: ManifoldWas
   const parts: GeometryPart[] = [];
   let bodySolid: any = null;
   let accentSolid: any | null = null;
+  let detailSolid: any | null = null;
+  let ringWebMm: number | null = null;
   let holderSolid: any = null;
   let bodyName = "3D-Gadget";
   let accentName = "Akzent-Einlage";
@@ -1414,6 +1474,27 @@ function executeGadgets3dGeometrySync(request: GeometryRequest, mod: ManifoldWas
     bodyName = `Print-in-Place Gyro-Fidget (${p.ringCount} Ringe)`;
     accentName = "Gyro-Zentrum-Icon";
     holderName = "Abnehmbarer Gyro-C-Clip";
+  } else if (p.gadgetFamily === "coin_slide") {
+    const { coin, motif } = buildSlideCoin(mod, p, p.monogramText.trim().slice(0, 3), p.iconId);
+    const slide = buildCoinSlideHolder(mod, p);
+    bodySolid = coin;
+    accentSolid = p.inlayAccent ? motif : null;
+    holderSolid = slide.holder;
+    ringWebMm = slide.webMm;
+    bodyName = "Einkaufschip";
+    accentName = "Motiv auf dem Chip";
+    holderName = "Halter mit Rastschienen";
+  } else if (p.gadgetFamily === "body") {
+    const made = buildGadgetBody(mod, p.bodyKind, p.bodyScalePct / 100, p.carryMode === "standalone" ? null : p.ringMm);
+    [bodySolid, accentSolid, detailSolid] = made.parts;
+    bodyName = gadgetBody(p.bodyKind).label;
+    accentName = "Zweite Farbe";
+    if (made.components !== 1) {
+      issues.push({
+        code: "GADGET.BODY_SPLIT", severity: "blocker", fieldPaths: ["/parameters/bodyScalePct"],
+        messageKey: "In dieser Größe zerfällt der Körper in einzelne Teile.", suggestedAction: "Eine andere Größe wählen.",
+      });
+    }
   } else {
     const res = buildPocketStand(Manifold, CrossSection, p);
     bodySolid = res.body;
@@ -1423,19 +1504,26 @@ function executeGadgets3dGeometrySync(request: GeometryRequest, mod: ManifoldWas
   }
 
   // Position parts cleanly on the Z=0 build plate with guaranteed >= 8 mm separation (0.000 mm³ overlap!)
-  if (p.carryMode === "standalone") {
-    const bb = bodySolid.boundingBox();
+  if (p.carryMode === "standalone" || p.carryMode === "fixed_ring") {
+    const bb = mod.Manifold.union([bodySolid, accentSolid, detailSolid].filter(Boolean)).boundingBox();
     const shiftX = -(bb.min[0] + bb.max[0]) / 2;
     const shiftY = -(bb.min[1] + bb.max[1]) / 2;
     const shiftZ = -bb.min[2];
     const placedBody = bodySolid.translate([shiftX, shiftY, shiftZ]);
+    // Cactus, cup and star stand on a foot in the second colour
+    const onFoot = p.gadgetFamily === "body" && accentSolid && bodySolid.boundingBox().min[2] - bb.min[2] > 0.01;
     parts.push(
-      buildGeometryPart("gadget_body", bodyName, "body", extractSolidFromManifold(placedBody), p.materials.bodyHex, ["gadget_body"])
+      buildGeometryPart("gadget_body", bodyName, onFoot ? "insert" : "body", extractSolidFromManifold(placedBody), p.materials.bodyHex, ["gadget_body"])
     );
     if (accentSolid && accentSolid.volume() > 0.05) {
       const placedAccent = accentSolid.translate([shiftX, shiftY, shiftZ]);
       parts.push(
-        buildGeometryPart("gadget_accent", accentName, "insert", extractSolidFromManifold(placedAccent), p.materials.accentHex, ["gadget_accent"])
+        buildGeometryPart("gadget_accent", accentName, onFoot ? "body" : "insert", extractSolidFromManifold(placedAccent), p.materials.accentHex, ["gadget_accent"])
+      );
+    }
+    if (detailSolid) {
+      parts.push(
+        buildGeometryPart("gadget_detail", "Dritte Farbe", "insert", extractSolidFromManifold(detailSolid.translate([shiftX, shiftY, shiftZ])), p.materials.detailHex!, ["gadget_detail"])
       );
     }
   } else if (p.carryMode === "holder_only") {
@@ -1479,7 +1567,8 @@ function executeGadgets3dGeometrySync(request: GeometryRequest, mod: ManifoldWas
 
   // One-piece families must stay one solid (G11: the pocket stand used to leave a loose wedge behind); the gyro body is
   // deliberately several nested rings printed in place.
-  const onePieceBody = p.gadgetFamily !== "gyro_fidget";
+  // Colours divide a 3D body into several pieces; it was checked as a whole above.
+  const onePieceBody = p.gadgetFamily !== "gyro_fidget" && p.gadgetFamily !== "body";
   const expectedComponents: Record<string, number> = { gadget_holder: 1, ...(onePieceBody ? { gadget_body: 1 } : {}) };
   const geomIssues = validateGeometryParts(parts, expectedComponents, request);
   issues.push(...geomIssues);
@@ -1509,7 +1598,7 @@ function executeGadgets3dGeometrySync(request: GeometryRequest, mod: ManifoldWas
     materialId: p.materialId,
     minWallMm: p.gadgetFamily === "gyro_fidget" ? 2.2 : 1.6,
     riskClass: "mechanical_non_structural",
-    calibrationFixtureAvailable: true,
+    calibrationFixtureAvailable: p.gadgetFamily !== "body",
   });
   issues.push(...g2.issues);
 
@@ -1526,7 +1615,8 @@ function executeGadgets3dGeometrySync(request: GeometryRequest, mod: ManifoldWas
     metadata: {
       gadgetFamily: p.gadgetFamily,
       carryMode: p.carryMode,
-      connectorId: p.carryMode === "standalone" ? null : "fnx.conn.gadget-snap-cage@1.0.0",
+      ...(ringWebMm !== null ? { eyeWebMm: Math.round(ringWebMm * 100) / 100 } : {}),
+      connectorId: p.carryMode === "standalone" || p.gadgetFamily === "coin_slide" || p.gadgetFamily === "body" ? null : "fnx.conn.gadget-snap-cage@1.0.0",
       qualityGates: g2.gate,
       riskNotice: RISK_CLASS_NOTICES.mechanical_non_structural,
     },
@@ -1545,6 +1635,10 @@ function executeGadgets3dGeometrySync(request: GeometryRequest, mod: ManifoldWas
 }
 
 export function buildGadgetPreviewSvg(p: Gadgets3dParameters): string {
+  if (p.gadgetFamily === "body") {
+    const { bodyHex, accentHex, detailHex } = { ...DEFAULT_GADGET_PARAMS.materials, ...p.materials };
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 140"><path d="M120 24 168 48v48l-48 24-48-24V48z" fill="${bodyHex}" stroke="#64748b" stroke-width="2"/><path d="M72 64l48 24 48-24v14l-48 24-48-24z" fill="${accentHex}"/><circle cx="120" cy="24" r="9" fill="none" stroke="${p.carryMode === "standalone" ? "none" : detailHex}" stroke-width="5"/></svg>`;
+  }
   const c1 = p.materials.bodyHex || "#DC2626";
   const c2 = p.materials.accentHex || "#F8FAFC";
   const c3 = p.materials.holderHex || "#1E293B";
@@ -1585,7 +1679,7 @@ export const GADGETS_3D_RELEASE: ModuleRelease = {
 };
 
 export const GADGETS_3D_MODERATION_CHECKLIST = [
-  { id: "g3d-support-free", label: "Alle 3D-Gadgets liegen flach auf dem Druckbett und sind ohne Stützstrukturen (≤45°) druckbar.", required: true },
+  { id: "g3d-support-free", label: "Alle 3D-Gadgets liegen flach auf dem Druckbett und sind ohne Stützstrukturen (≤45°) druckbar. Ausnahmen unter den 3D-Körpern tragen einen Hinweis.", required: true },
   { id: "g3d-holder-clearance", label: "Bei herausnehmbarem Halter: 0,00 mm³ Überlappung und realistisches Spiel (0,22–0,45 mm).", required: true },
   { id: "g3d-safe-monogram", label: "Monogramme & Symbole frei von verbotenen Zeichen und unlizenzierten Fremdmarken.", required: true },
 ];

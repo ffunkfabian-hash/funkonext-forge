@@ -403,7 +403,7 @@ function chooseCameraDirection(size: Vec3, moduleId?: string): Vec3 {
   const flatness = sz / xyMax;
   const yTall = sy > sx * 1.25;
 
-  if (moduleId === "labels" || moduleId === "din-signs" || moduleId === "core-reference-coupon") {
+  if (moduleId === "labels" || moduleId === "din-signs" || moduleId === "keychain-tags" || moduleId === "core-reference-coupon") {
     if (flatness > 0.32) return norm3(0.40, -0.86, 0.44);
     return norm3(0.18, -0.52, 0.84);
   }

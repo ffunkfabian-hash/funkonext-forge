@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   CONNECTOR_REGISTRY,
   MATERIAL_SPECS,
@@ -41,7 +41,7 @@ import {
   type StampCraftParameters,
 } from "@funkonext/module-labels";
 import { createApiApp } from "../apps/api/src/app.js";
-import { injectSeoIntoHtml, resolvePublicBaseUrl, resolveRouteSeo } from "../apps/api/src/seo.js";
+import { buildSitemapXml, injectSeoIntoHtml, resolvePublicBaseUrl, resolveRouteSeo } from "../apps/api/src/seo.js";
 
 function makeTempEnv() {
   const dir = mkdtempSync(join(tmpdir(), "fnx-expansion-audit-"));
@@ -468,7 +468,7 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       const items = colJson.items as Array<{ slug: string; thumbnailUrl: string; previewSvg: string; category: string }>;
       expect(items.length).toBeGreaterThanOrEqual(24);
       expect(colJson.totalAll).toBeGreaterThanOrEqual(6100);
-      expect(colJson.categories.length).toBe(11);
+      expect(colJson.categories.length).toBe(12);
       for (const cat of colJson.categories as Array<{ name: string; count: number; sampleThumbnailUrl?: string }>) {
         expect(cat.count, `Kategorie "${cat.name}" hat unter 500 Modelle: ${cat.count}`).toBeGreaterThanOrEqual(500);
         expect(cat.sampleThumbnailUrl, `Kategorie "${cat.name}" fehlt Beispielbild`).toMatch(/\/thumbnail\.png\?v=[0-9a-f]{16}$/);
@@ -1007,6 +1007,14 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       expect(sitemapRes.body).toContain("sitemap-image/1.1");
       expect(sitemapRes.body).toContain("/collections/hinge-box-klassisch</loc>");
       expect(sitemapRes.body).toContain("<image:loc>");
+      // Every published model once, from a single pass over the catalog; requests still get at most 100
+      const listed = [...sitemapRes.body.matchAll(/<loc>[^<]*\/collections\/([^<]+)<\/loc>/g)].map((m) => m[1]);
+      const overview = (await api.app.inject({ method: "GET", url: "/api/v1/public/collections?limit=all" })).json();
+      expect([listed.length, new Set(listed).size, overview.items.length]).toEqual([overview.totalAll, overview.totalAll, 48]);
+      const query = vi.spyOn(api.platform.catalog, "queryPublicCollections");
+      buildSitemapXml(api.platform, "https://example.com");
+      expect(query).toHaveBeenCalledTimes(1);
+      query.mockRestore();
 
       const base = "https://funkonext-forge.onrender.com";
       const homeSeo = resolveRouteSeo(api.platform, "/", base);
@@ -1430,11 +1438,11 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       }
     });
 
-    it("exposes 11 categories (>= 500 models each), subcategory filter chips & privacy-safe Share QR SVG", async () => {
+    it("exposes 12 categories (>= 500 models each), subcategory filter chips & privacy-safe Share QR SVG", async () => {
       const colRes = await api.app.inject({ method: "GET", url: "/api/v1/public/collections?limit=24" });
       expect(colRes.statusCode).toBe(200);
       const body = colRes.json();
-      expect(body.categories.length).toBe(11);
+      expect(body.categories.length).toBe(12);
       expect(body.totalAll).toBeGreaterThanOrEqual(6100);
       for (const cat of body.categories as Array<{ name: string; count: number; subcategories: Array<{ name: string; count: number }> }>) {
         expect(cat.count, `Kategorie ${cat.name} hat < 500 Modelle`).toBeGreaterThanOrEqual(500);

@@ -32,9 +32,10 @@ Dieses Dokument beschreibt verbindlich, wie die Fachmodule **`labels`** (Masterp
    }
    ```
 3. **Validator (`validateParameters`)**: liefert strukturierte `StructuredIssue[]` mit Präfix `LABEL.*` bzw. `SPARE.*` und JSON-Pointer `fieldPaths`.
-4. **Konstruktion (`buildGeometry`)**: nutzt `packages/geometry` (`getManifoldWasm`, `extrudeTextManifold`, `computeOffsetPrismaticContour`, `validateGeometryParts`), liefert `GeometryResult` inkl. `svgTopView` und kennzeichnet Kaufteile strikt als `role: "hardware_reference"`.
+4. **Konstruktion (`buildGeometry`)**: nutzt `packages/geometry` (`getManifoldWasm`, `extrudeTextManifold`, `computeOffsetPrismaticContour`, `validateGeometryParts`), liefert `GeometryResult` inkl. `svgTopView` und kennzeichnet Kaufteile strikt als `role: "hardware_reference"`. Modelle entstehen in einem Thread ohne Datenbank: Nennen die Parameter private Dateien oder Messobjekte eines Mitglieds, **muss** das Modul sie in `loadPrivateData` mit den Rechten von `request.actorUserId` lesen und in `buildGeometry` nur das übergebene `privateData` verwenden. Solche Modelle werden nicht zwischengespeichert.
 5. **UI-Slot in `EditorShell`**: liefert nur `parameterSlot` (nutzt `DimensionInput`, `ParameterField`, `MeasurementDiagram`) — Speichern, Konflikte, Revisionen, Passproben, ExportDialog und Einreichung kommen unverändert aus Core & `packages/ui`.
 6. **Moderations-Checkliste**: versionierte Liste fachlicher Prüfpunkte für `ModerationService`.
+7. **Startseite `/app/create/…`**: Eintrag in `apps/web/src/generators.tsx` und in der Routenliste von `packages/ui/src/helpers.ts`, sonst zeigt der direkte Aufruf „Seite nicht gefunden“.
 
 ## 4. Konformitätsprüfung vor Aktivierung
 Jedes neue Modul muss bestehen:

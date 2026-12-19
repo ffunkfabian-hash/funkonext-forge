@@ -148,6 +148,7 @@ export const REFERENCE_TEST_PIECE_SLUG = "referenz-pruefkoerper-50x26";
 export const CANONICAL_CATALOG_CATEGORIES = [
   "3D-Körper & Gadgets",
   "Spiele & Würfel",
+  "Schlüsselanhänger",
   "Beschriftungen & Schilder",
   "Ordnung, Gridfinity, Skådis & Kabel",
   "Kleine Ersatzteile",
@@ -162,6 +163,7 @@ export const CANONICAL_CATALOG_CATEGORIES = [
 export const CATEGORY_SAMPLE_SLUGS: Record<string, string> = {
   "3D-Körper & Gadgets": "gadget-spielwuerfel-d6-snap-kaefig",
   "Spiele & Würfel": "spiel-pokerchip-klassisch",
+  "Schlüsselanhänger": "anhaenger-eigener-schriftzug",
   "Beschriftungen & Schilder": "din-warnschild-heisse-duese-3d-drucker",
   "Ordnung, Gridfinity, Skådis & Kabel": "gridfinity-box-2x1-4u-beschriftet",
   "Kleine Ersatzteile": "bedienknopf-d-welle-6mm",
@@ -177,6 +179,7 @@ export function normalizeCatalogCategory(rawCategory: string, moduleId?: string)
   const c = String(rawCategory || "").trim();
   if ((CANONICAL_CATALOG_CATEGORIES as readonly string[]).includes(c)) return c;
   if (moduleId === "tabletop-games") return "Spiele & Würfel";
+  if (moduleId === "keychain-tags") return "Schlüsselanhänger";
   const low = c.toLowerCase();
   if (moduleId === "organizer-systems" || low.includes("gridfinity") || low.includes("skådis") || low.includes("skadis") || low.includes("kabel") || low.includes("ordnung") || low.includes("schubladen")) {
     return "Ordnung, Gridfinity, Skådis & Kabel";
@@ -269,6 +272,10 @@ export function normalizeCatalogSubcategory(rawSub: string, category: string, sl
       if (/sortier/.test(sl)) return "Sortiereinsätze";
       return "Spielfiguren";
     }
+    return s;
+  }
+  if (category === "Schlüsselanhänger") {
+    if (s === category) return /eigen|rueckseite/.test(sl) ? "Selbst gestalten" : "Namen und Schriftzüge";
     return s;
   }
   if (category === "Steck- & Wechselsysteme") {
@@ -524,7 +531,8 @@ export class CatalogService {
     q?: string;
     sort?: "recommended" | "for_you" | "top" | "popular" | "newest";
     page?: number;
-    limit?: number;
+    /** At most 100, so that a request cannot fetch the whole catalog. "all" is for the server itself. */
+    limit?: number | "all";
     viewerUserId?: string;
   }) {
     const dbAllRows = this.db.db
@@ -756,8 +764,8 @@ export class CatalogService {
     const testPiece = filtered.findIndex((item) => item.slug === REFERENCE_TEST_PIECE_SLUG);
     if (testPiece >= 0) filtered.push(...filtered.splice(testPiece, 1));
 
-    const limit = Math.max(1, Math.min(100, Math.round(Number(opts?.limit) || 48)));
     const total = filtered.length;
+    const limit = opts?.limit === "all" ? Math.max(1, total) : Math.max(1, Math.min(100, Math.round(Number(opts?.limit) || 48)));
     const totalPages = Math.max(1, Math.ceil(total / limit));
     const page = Math.max(1, Math.min(totalPages, Math.round(Number(opts?.page) || 1)));
     const start = (page - 1) * limit;
