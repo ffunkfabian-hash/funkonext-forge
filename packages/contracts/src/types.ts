@@ -50,7 +50,7 @@ export type Capability =
   | "audit.read.moderation"
   | "audit.read.all";
 
-export type IssuePrefix = "CORE" | "LABEL" | "SPARE" | "BOX" | "CRAFT" | "BRICK" | "SWAP" | "GADGET" | "SIGN" | "ORG" | "GAME";
+export type IssuePrefix = "CORE" | "LABEL" | "SPARE" | "BOX" | "CRAFT" | "BRICK" | "SWAP" | "GADGET" | "SIGN" | "ORG" | "GAME" | "TAG";
 export type IssueSeverity = "blocker" | "warning" | "info";
 
 export interface StructuredIssue {

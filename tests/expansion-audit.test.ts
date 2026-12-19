@@ -468,7 +468,7 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       const items = colJson.items as Array<{ slug: string; thumbnailUrl: string; previewSvg: string; category: string }>;
       expect(items.length).toBeGreaterThanOrEqual(24);
       expect(colJson.totalAll).toBeGreaterThanOrEqual(6100);
-      expect(colJson.categories.length).toBe(11);
+      expect(colJson.categories.length).toBe(12);
       for (const cat of colJson.categories as Array<{ name: string; count: number; sampleThumbnailUrl?: string }>) {
         expect(cat.count, `Kategorie "${cat.name}" hat unter 500 Modelle: ${cat.count}`).toBeGreaterThanOrEqual(500);
         expect(cat.sampleThumbnailUrl, `Kategorie "${cat.name}" fehlt Beispielbild`).toMatch(/\/thumbnail\.png\?v=[0-9a-f]{16}$/);
@@ -1438,11 +1438,11 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       }
     });
 
-    it("exposes 11 categories (>= 500 models each), subcategory filter chips & privacy-safe Share QR SVG", async () => {
+    it("exposes 12 categories (>= 500 models each), subcategory filter chips & privacy-safe Share QR SVG", async () => {
       const colRes = await api.app.inject({ method: "GET", url: "/api/v1/public/collections?limit=24" });
       expect(colRes.statusCode).toBe(200);
       const body = colRes.json();
-      expect(body.categories.length).toBe(11);
+      expect(body.categories.length).toBe(12);
       expect(body.totalAll).toBeGreaterThanOrEqual(6100);
       for (const cat of body.categories as Array<{ name: string; count: number; subcategories: Array<{ name: string; count: number }> }>) {
         expect(cat.count, `Kategorie ${cat.name} hat < 500 Modelle`).toBeGreaterThanOrEqual(500);

@@ -49,6 +49,7 @@ import {
   CURATED_GADGET_TEMPLATES,
   CURATED_GAME_TEMPLATES,
   CURATED_HINGE_BOX_TEMPLATES,
+  CURATED_KEYCHAIN_TEMPLATES,
   CURATED_LABEL_TEMPLATES,
   CURATED_ORGANIZER_TEMPLATES,
   CURATED_SWAP_TAG_TEMPLATES,
@@ -475,6 +476,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   for (const t of CURATED_BRICK_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "brick-builder", parameters: t.parameters as unknown as Record<string, unknown> });
   for (const t of CURATED_GADGET_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "gadgets-3d", parameters: t.parameters as unknown as Record<string, unknown> });
   for (const t of CURATED_GAME_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "tabletop-games", parameters: t.parameters as unknown as Record<string, unknown> });
+  for (const t of CURATED_KEYCHAIN_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "keychain-tags", parameters: t.parameters as unknown as Record<string, unknown> });
   for (const t of CURATED_DIN_SIGN_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "din-signs", parameters: t.parameters as unknown as Record<string, unknown> });
   for (const t of CURATED_ORGANIZER_TEMPLATES) studioTemplateLookup.set(t.slug, { moduleId: "organizer-systems", parameters: t.parameters as unknown as Record<string, unknown> });
 
@@ -1371,6 +1373,11 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   app.get("/api/v1/tabletop-games/templates", async (req) => {
     platform.policy.assert(req.actor, "project.read.own");
     return withThumbnails(CURATED_GAME_TEMPLATES);
+  });
+
+  app.get("/api/v1/keychain-tags/templates", async (req) => {
+    platform.policy.assert(req.actor, "project.read.own");
+    return withThumbnails(CURATED_KEYCHAIN_TEMPLATES);
   });
 
   app.get("/api/v1/din-signs/templates", async (req) => {

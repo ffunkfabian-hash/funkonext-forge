@@ -249,7 +249,7 @@ try {
   ]) {
     await cdp("Emulation.setDeviceMetricsOverride", { width: bp.width, height: bp.height, deviceScaleFactor: 2, mobile: bp.mobile }, sessionId);
     await cdp("Page.navigate", { url: `${baseUrl}/collections` }, sessionId);
-    await waitFor(`document.querySelectorAll(".fnx-collection-card").length === 11`, 8000);
+    await waitFor(`document.querySelectorAll(".fnx-collection-card").length === 12`, 8000);
     const colLayout = await evalJs(`({
       overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
       bottomNavDisplay: getComputedStyle(document.querySelector(".fnx-mobile-bottom-nav")).display,
@@ -500,15 +500,15 @@ try {
   console.log("6f. SPARE-PARTS EDITOR SHELL + DERIVED DIMS + FIT-TEST PANEL:", JSON.stringify(spareEditorLoaded));
   if (!spareEditorLoaded) throw new Error("Spare-Parts-EditorShell wurde nicht korrekt geladen");
 
-  // 6g. Vertical Collection Category Tiles (11 Collections) -> Click Tile -> Subcategory Chips + Share Modal!
+  // 6g. Vertical Collection Category Tiles (12 Collections) -> Click Tile -> Subcategory Chips + Share Modal!
   await cdp("Page.navigate", { url: `${baseUrl}/collections` }, sessionId);
   const colOverviewCount = await waitFor(`(() => {
     const cards = document.querySelectorAll(".fnx-collection-card");
     const imgs = document.querySelectorAll(".fnx-collection-card img").length;
-    return cards.length === 11 && imgs === 11 ? cards.length : null;
+    return cards.length === 12 && imgs === 12 ? cards.length : null;
   })()`, 8000);
-  console.log("6g-1. VERTICAL COLLECTION CATEGORY TILES (11 COLLECTIONS WITH 3D SAMPLE IMAGES):", colOverviewCount);
-  if (!colOverviewCount) throw new Error("Vertikale 11 Kollektions-Kacheln fehlen");
+  console.log("6g-1. VERTICAL COLLECTION CATEGORY TILES (12 COLLECTIONS WITH 3D SAMPLE IMAGES):", colOverviewCount);
+  if (!colOverviewCount) throw new Error("Vertikale 12 Kollektions-Kacheln fehlen");
 
   // Click "Beschriftungen & Schilder" -> verify Subcategory Chips incl. "Warnschilder" & filter works!
   await evalJs(`[...document.querySelectorAll(".fnx-collection-card")].find(c => c.innerText.includes("Beschriftungen & Schilder")).click()`);
@@ -721,6 +721,23 @@ try {
   if (!(await waitFor(`(${layerLabels}).includes("„Ende“")`, 5000))) throw new Error("Der zuletzt getippte Text fehlt nach „Fertig“");
   await evalJs(`document.querySelector(".fnx-design-done").click()`);
   console.log("6m-2b. SPIELOBJEKT-EDITOR:", gameStarts, "Vorlagen, Flächen", areasBefore, "→", areasAfter);
+
+  // 6m-2c. Key tags: start from the empty tag, add a shape, the model grows by one colour
+  await cdp("Page.navigate", { url: `${baseUrl}/app/create/keychains` }, sessionId);
+  const tagStarts = await waitFor(`(() => {
+    const starts = [...document.querySelectorAll("button")].filter((b) => /Loslegen|Vorlage anpassen/.test(b.textContent));
+    return starts.length >= 7 ? starts.length : null;
+  })()`, 10000);
+  if (!tagStarts) throw new Error("Anhänger-Vorlagen fehlen");
+  await evalJs(`[...document.querySelectorAll("button")].filter((b) => b.textContent.includes("Loslegen"))[1].click()`);
+  if (!(await waitFor(`Boolean(document.querySelector("#tag-width") && document.querySelector(".fnx-design-open"))`, 12000))) throw new Error("Anhänger-Editor fehlt");
+  await evalJs(`document.querySelector(".fnx-design-open").click()`);
+  if (!(await waitFor(`Boolean(document.querySelector(".fnx-design-shape"))`, 5000))) throw new Error("Gestaltungsfenster für Anhänger fehlt");
+  await evalJs(`document.querySelector('.fnx-design-shape[aria-label="Kreis"]').click()`);
+  if (!(await waitFor(`(${layerLabels}).includes("Kreis")`, 4000))) throw new Error("Form auf dem Anhänger fehlt");
+  await evalJs(`document.querySelector(".fnx-design-done").click()`);
+  if (!(await waitFor(`/2 Körper/.test(document.body.innerText)`, 10000))) throw new Error("Anhänger wird nach dem Gestalten nicht neu berechnet");
+  console.log("6m-2c. ANHÄNGER-EDITOR:", tagStarts, "Vorlagen, Form eingefügt, Modell neu berechnet");
 
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/organizer` }, sessionId);
   const orgCards = await waitFor(`(() => {

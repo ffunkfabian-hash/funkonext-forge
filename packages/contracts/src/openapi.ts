@@ -89,6 +89,7 @@ export const OPENAPI_SPEC = {
     "/batches": { post: { summary: "Serie anlegen und ausführen" } },
     "/batches/{batchId}/download": { get: { summary: "Serie herunterladen" } },
     "/journal": { get: { summary: "Privates Druckjournal" }, post: { summary: "Druckeintrag anlegen" } },
+    "/keychain-tags/templates": { get: { summary: "Kuratierte Vorlagen für Schlüsselanhänger" } },
     "/tabletop-games/templates": { get: { summary: "Kuratierte Vorlagen für Pokerchips, Spielsteine, Figuren, Würfel und Zubehör" } },
     "/gadgets-3d/templates": { get: { summary: "Kuratierte 3D-Körper & Gadgets Vorlagen" } },
     "/labels/templates": { get: { summary: "Kuratierte Vorlagen: Beschriftungen & Schilder" } },

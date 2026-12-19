@@ -44,6 +44,8 @@ export interface DesignElement {
   /** Outlines on the sheet, filled even-odd; a single one is filled completely. */
   loops: Point[][];
   tone: string;
+  /** Own colour on the sheet instead of the one of its tone. */
+  fill?: string;
   /** Can only be scaled evenly. */
   keepRatio: boolean;
   group?: number;
@@ -291,7 +293,7 @@ export function snapBounds(moving: Bounds, others: Bounds[], reach: number, grid
   return { dx: x.d, dy: y.d, x: x.lines, y: y.lines };
 }
 
-function moveInList<T>(list: T[], chosen: ReadonlySet<T>, step: OrderStep): T[] {
+export function moveInList<T>(list: T[], chosen: ReadonlySet<T>, step: OrderStep): T[] {
   if (step === "front" || step === "back") {
     const [rest, moved] = [list.filter((e) => !chosen.has(e)), list.filter((e) => chosen.has(e))];
     return step === "front" ? [...rest, ...moved] : [...moved, ...rest];

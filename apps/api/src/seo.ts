@@ -488,7 +488,7 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
 
   return {
     title: "Seite nicht gefunden · Funkonext Forge",
-    description: "Kostenlose parametrische 3D-Druck-Generatoren und über 6.000 druckfertige STL/3MF-Vorlagen.",
+    description: "Kostenlose parametrische 3D-Druck-Generatoren und über 7.500 druckfertige STL/3MF-Vorlagen.",
     canonicalUrl: `${baseUrl}/`,
     robots: "noindex, follow",
     ogType: "website",

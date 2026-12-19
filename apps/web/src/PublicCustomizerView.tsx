@@ -12,6 +12,7 @@ import { DownloadIcon } from "./Icons.js";
 import { SwapTagsParameterPanel } from "./SwapTagsStudioView.js";
 import { GadgetsParameterPanel } from "./GadgetsStudioView.js";
 import { GamesParameterPanel } from "./GamesStudioView.js";
+import { KeychainParameterPanel } from "./KeychainStudioView.js";
 import { DinSignsParameterPanel, OrganizerParameterPanel } from "./DinAndOrganizerStudioViews.js";
 import {
   BrickBuilderParameterPanel,
@@ -347,6 +348,10 @@ export function PublicCustomizerView({
               {/* Chips, pieces, figures, dice and accessories */}
               {meta.moduleId === "tabletop-games" && (
                 <GamesParameterPanel params={params} geometry={preview as any} onChange={changeParams} />
+              )}
+
+              {meta.moduleId === "keychain-tags" && (
+                <KeychainParameterPanel params={params} geometry={preview as any} onChange={changeParams} />
               )}
 
               {/* Module 9: DIN / ISO-7010 Warning, Prohibition, Mandatory, Rescue & Info Signs */}

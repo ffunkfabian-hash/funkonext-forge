@@ -24,6 +24,7 @@ import {
   STAMP_CRAFT_MODULE_ID,
   SWAP_TAGS_MODULE_ID,
   TABLETOP_GAMES_MODULE_ID,
+  buildKeychainCatalog,
   defaultPillTimes,
   type BrickPlacement,
   type CableMountStyle,
@@ -2493,6 +2494,7 @@ export function getParametricCatalogLibrary(): VirtualCatalogEntry[] {
   cachedLibrary = [
     ...buildGadgets3dCatalog(),
     ...buildGamesCatalog(LIBRARY_MODULE_VERSION),
+    ...buildKeychainCatalog(),
     ...buildDinSignsCatalog(),
     ...buildLabelsCatalog(),
     ...buildOrganizerCatalog(),

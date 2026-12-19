@@ -27,6 +27,13 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.`;
 
+/** Drawings and names that are part of the key tag designs; their licence texts lie next to the data. */
+const ASSETS = [
+  { name: "Fluent Emoji High Contrast (Microsoft)", license: "MIT", file: "fluent-emoji.txt" },
+  { name: "Material Icons (Google)", license: "Apache-2.0", file: "material-icons.txt" },
+  { name: "Unicode CLDR, deutsche Namen der Motive", license: "Unicode-3.0", file: "unicode-cldr.txt" },
+];
+
 function licenseText(dir: string, name: string, license: string): string {
   const files = readdirSync(dir).filter((f) => /^(?:licen[cs]e|copying|notice)/i.test(f)).sort();
   const text = files
@@ -56,6 +63,10 @@ export function collectLicenses(): { text: string; list: string } {
     sections.set(key, `${"=".repeat(78)}\n${key}\n${license}\n${"=".repeat(78)}\n\n${licenseText(dir, name, license)}\n`);
     versions.set(name, entry.version ?? "");
   }
+  for (const { name, license, file } of ASSETS) {
+    const text = readFileSync(path.join(root, "packages/modules/labels/src/designs/licenses", file), "utf8").replace(/\r\n?/g, "\n").trim();
+    sections.set(name, `${"=".repeat(78)}\n${name}\n${license}\n${"=".repeat(78)}\n\n${text}\n`);
+  }
   const direct: Record<string, string> = {};
   for (const [location, entry] of Object.entries(packages)) {
     if (location.includes("node_modules/")) continue;
@@ -65,7 +76,7 @@ export function collectLicenses(): { text: string; list: string } {
   }
   const byName = (a: [string, string], b: [string, string]) => (a[0] < b[0] ? -1 : 1);
   const text =
-    "Funkonext Forge: Lizenztexte der verwendeten Open-Source-Pakete und Schriften\n\n" +
+    "Funkonext Forge: Lizenztexte der verwendeten Open-Source-Pakete, Schriften und Motive\n\n" +
     [...sections].sort(byName).map(([, section]) => section).join("\n");
   return { text, list: JSON.stringify(Object.fromEntries(Object.entries(direct).sort(byName)), null, 2) + "\n" };
 }

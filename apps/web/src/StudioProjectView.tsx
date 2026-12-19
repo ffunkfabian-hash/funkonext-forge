@@ -11,6 +11,7 @@ import { SparePartsFitTestPanel, SparePartsParameterPanel } from "./SparePartsSt
 import { SwapTagsParameterPanel } from "./SwapTagsStudioView.js";
 import { GadgetsParameterPanel } from "./GadgetsStudioView.js";
 import { GamesParameterPanel } from "./GamesStudioView.js";
+import { KeychainParameterPanel } from "./KeychainStudioView.js";
 import { DinSignsParameterPanel, ModuleCsvBatchPanel, OrganizerParameterPanel } from "./DinAndOrganizerStudioViews.js";
 import {
   BrickBuilderParameterPanel,
@@ -454,6 +455,8 @@ export function StudioProjectView({
             <GadgetsParameterPanel params={params} onChange={replaceParams} />
           ) : project.moduleId === "tabletop-games" ? (
             <GamesParameterPanel params={params} geometry={geometry} onChange={replaceParams} />
+          ) : project.moduleId === "keychain-tags" ? (
+            <KeychainParameterPanel params={params} geometry={geometry} onChange={replaceParams} />
           ) : project.moduleId === "din-signs" ? (
             <DinSignsParameterPanel params={params} geometry={geometry} onChange={replaceParams} />
           ) : project.moduleId === "organizer-systems" ? (
