@@ -395,6 +395,8 @@ const IGNORED_PARAM_KEYS = new Set([
 ]);
 
 const HEX_COLOR_RX = /^#[0-9a-f]{3,8}$/i;
+/** Outlines of key tags are stored as lists of coordinates, in which any digits can follow each other. */
+const COORDINATES_RX = /^[-\d,| ]+$/;
 const UUID_RX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -415,7 +417,7 @@ export function extractUserTextFromParameters(value: unknown, out: string[] = []
   }
   if (typeof value === "object") {
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (IGNORED_PARAM_KEYS.has(k)) continue;
+      if (IGNORED_PARAM_KEYS.has(k) || (k === "path" && typeof v === "string" && COORDINATES_RX.test(v))) continue;
       extractUserTextFromParameters(v, out, depth + 1);
     }
   }

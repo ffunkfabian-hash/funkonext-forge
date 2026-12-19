@@ -8,6 +8,7 @@ export * from "./render-fingerprint.js";
 export * from "./policy.js";
 export * from "./identity.js";
 export * from "./registry.js";
+export * from "./geometry-cache.js";
 export * from "./content-guard.js";
 export * from "./services-workspace.js";
 export * from "./services-platform.js";

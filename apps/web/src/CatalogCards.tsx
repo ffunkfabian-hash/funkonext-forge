@@ -25,6 +25,13 @@ export const CATEGORY_META: Record<string, CategoryMeta> = {
     description:
       "Pokerchips, Spielsteine, Figuren, Würfel mit 4 bis 20 Seiten, Würfeltürme, Kartenboxen und Sortiereinsätze, einzeln oder als ganzes Set.",
   },
+  "Schlüsselanhänger": {
+    icon: "🔑",
+    color: "#0f766e",
+    shortTag: "Anhänger",
+    description:
+      "Namen, Motive, QR-Codes, Industrial Shield und FORGE Klassiker, dazu Kabelhalter, Messhilfen und Gepäckmarken. Text, Form und Farben sind frei wählbar.",
+  },
   "Beschriftungen & Schilder": {
     icon: "🏷️",
     color: "#3b82f6",

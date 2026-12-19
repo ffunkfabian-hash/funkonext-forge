@@ -12,6 +12,9 @@ import {
 } from "@funkonext/contracts";
 import type { ForgeDatabase } from "./db.js";
 
+/** What a model needs from a member's private files and measurements, by id. Already checked for access. */
+export type PrivateGeometryData = ReadonlyMap<string, unknown>;
+
 export interface RegisteredModuleImplementation {
   manifest: ModuleManifest;
   release: ModuleRelease;
@@ -19,7 +22,14 @@ export interface RegisteredModuleImplementation {
   supersedes?: readonly string[];
   defaultParameters: Record<string, unknown>;
   validateParameters(parameters: Record<string, unknown>): StructuredIssue[];
-  buildGeometry(request: GeometryRequest): Promise<GeometryResult>;
+  /**
+   * Reads what the parameters name of a member's private data, with the rights of `request.actorUserId`, or returns
+   * null if they name none. Required for every module that does so: models are built in threads without access to
+   * the database, and a model built without private data is kept and given to anyone with the same parameters.
+   */
+  loadPrivateData?(request: GeometryRequest): PrivateGeometryData | null;
+  /** Without `privateData` a module with `loadPrivateData` reads it itself. */
+  buildGeometry(request: GeometryRequest, privateData?: PrivateGeometryData | null): Promise<GeometryResult>;
   moderationChecklist: Array<{ id: string; label: string; required: boolean }>;
 }
 

@@ -133,10 +133,8 @@ export function buildRobotsTxt(baseUrl: string): string {
 
 export function buildSitemapXml(platform: ForgePlatform, baseUrl: string): string {
   const today = new Date().toISOString().slice(0, 10);
-  const query = platform.catalog.queryPublicCollections({ page: 1, limit: 1 });
-  const totalModels = query.totalAll;
-  const pageSize = 100;
-  const totalPages = Math.ceil(totalModels / pageSize);
+  // One query for everything: each one sorts the whole catalog, and the server answers nobody else meanwhile
+  const query = platform.catalog.queryPublicCollections({ limit: "all", sort: "recommended" });
 
   const lines: string[] = [
     `<?xml version="1.0" encoding="UTF-8"?>`,
@@ -180,17 +178,13 @@ export function buildSitemapXml(platform: ForgePlatform, baseUrl: string): strin
   }
 
   // All published public catalog model detail pages with real 3D studio image metadata
-  for (let p = 1; p <= totalPages; p++) {
-    const page = platform.catalog.queryPublicCollections({ page: p, limit: pageSize, sort: "recommended" });
-    for (const item of page.items) {
-      const lastmod = item.publishedAt ? String(item.publishedAt).slice(0, 10) : today;
-      const thumbAbs = `${baseUrl}${item.thumbnailUrl}`;
-      pushUrl(`${baseUrl}/collections/${encodeURIComponent(item.slug)}`, "weekly", p === 1 ? "0.8" : "0.65", lastmod, {
-        loc: thumbAbs,
-        title: item.title,
-      });
-    }
-  }
+  query.items.forEach((item, i) => {
+    const lastmod = item.publishedAt ? String(item.publishedAt).slice(0, 10) : today;
+    pushUrl(`${baseUrl}/collections/${encodeURIComponent(item.slug)}`, "weekly", i < 100 ? "0.8" : "0.65", lastmod, {
+      loc: `${baseUrl}${item.thumbnailUrl}`,
+      title: item.title,
+    });
+  });
 
   lines.push("</urlset>");
   return lines.join("\n");
@@ -494,7 +488,7 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
 
   return {
     title: "Seite nicht gefunden · Funkonext Forge",
-    description: "Kostenlose parametrische 3D-Druck-Generatoren und über 6.000 druckfertige STL/3MF-Vorlagen.",
+    description: "Kostenlose parametrische 3D-Druck-Generatoren und über 7.500 druckfertige STL/3MF-Vorlagen.",
     canonicalUrl: `${baseUrl}/`,
     robots: "noindex, follow",
     ogType: "website",
