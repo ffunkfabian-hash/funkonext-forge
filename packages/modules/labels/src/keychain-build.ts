@@ -489,7 +489,8 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
       };
       const complete = new Set([...whole("outer"), ...whole("holes")]);
       const lines = runs.filter((r) => !complete.has(r)).map((r) => r.points);
-      edgeGroups.push({ ...group, points: pointsOf(runs), outer: area("outer"), holes: area("holes"), line: lines.length ? linesOf(lines) : null });
+      // Lines cost more than whole outlines: they are widened to both sides
+      edgeGroups.push({ ...group, points: pointsOf(runs) + 2 * lines.reduce((n, l) => n + l.length, 0), outer: area("outer"), holes: area("holes"), line: lines.length ? linesOf(lines) : null });
     }
     // Where two edges meet in a narrow place nothing would be left of the face between them
     for (const side of ["top", "bottom"] as const) {
