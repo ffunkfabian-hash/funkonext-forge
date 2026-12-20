@@ -13,6 +13,8 @@ export interface CuratedFontMeta {
   fontAssetId: string;
   family: string;
   style: string;
+  bold: boolean;
+  italic: boolean;
   /** What the font is good for, in plain words. */
   category: FontCategory;
   version: string;
@@ -27,6 +29,8 @@ interface FontDefinition {
   fontAssetId: string;
   family: string;
   style: string;
+  bold: boolean;
+  italic: boolean;
   category: FontCategory;
   modulePath: string;
   /** Further file with the letters of other European languages. */
@@ -36,44 +40,96 @@ interface FontDefinition {
   recommendedMinStrokeMm: number;
 }
 
-const dejavu = (id: string, family: string, style: string, file: string, category: FontCategory, recommendedMinStrokeMm: number): FontDefinition => ({
-  fontAssetId: `font-dejavu-${id}`, family, style, category, recommendedMinStrokeMm,
-  modulePath: `dejavu-fonts-ttf/ttf/${file}.ttf`,
+type Face = readonly [suffix: string, style: string, bold: boolean, italic: boolean];
+interface FontFamily {
+  family: string;
+  category: FontCategory;
+  recommendedMinStrokeMm: number;
+  packageName: string;
+  license: string;
+  /** The first one is the style the family is offered in, all others carry a suffix in their id. */
+  faces: ReadonlyArray<{ fontAssetId: string; style: string; bold: boolean; italic: boolean; modulePath: string; extraPath?: string }>;
+}
+
+const dejavu = (family: string, category: FontCategory, recommendedMinStrokeMm: number, faces: ReadonlyArray<readonly [id: string, file: string, bold: boolean, italic: boolean]>): FontFamily => ({
+  family, category, recommendedMinStrokeMm,
   packageName: "dejavu-fonts-ttf",
   license: "DejaVu Fonts License (Bitstream Vera / Arev permissive license)",
+  faces: faces.map(([id, file, bold, italic]) => ({
+    fontAssetId: `font-dejavu-${id}`, style: styleName(bold, italic), bold, italic, modulePath: `dejavu-fonts-ttf/ttf/${file}.ttf`,
+  })),
 });
-const openFont = (id: string, family: string, weight: number, style: string, category: FontCategory, recommendedMinStrokeMm: number): FontDefinition => ({
-  fontAssetId: `font-${id}`, family, style, category, recommendedMinStrokeMm,
-  modulePath: `@fontsource/${id}/files/${id}-latin-${weight}-normal.woff`,
-  extraPath: `@fontsource/${id}/files/${id}-latin-ext-${weight}-normal.woff`,
+const styleName = (bold: boolean, italic: boolean) => (bold ? (italic ? "Bold Italic" : "Bold") : italic ? "Italic" : "Regular");
+
+const FACES: Record<"all" | "upright", readonly Face[]> = {
+  upright: [["", "Bold", true, false], ["-regular", "Regular", false, false]],
+  all: [["", "Bold", true, false], ["-regular", "Regular", false, false], ["-bold-italic", "Bold Italic", true, true], ["-italic", "Italic", false, true]],
+};
+/** A family with a bold weight that prints well; the others are its regular and italic styles. */
+const openFont = (id: string, family: string, category: FontCategory, recommendedMinStrokeMm = 0.5, bold = 700, faces: keyof typeof FACES = "all"): FontFamily =>
+  openFamily(id, family, category, recommendedMinStrokeMm, FACES[faces].map(([suffix, style, isBold, italic]) => ({ suffix, style, bold: isBold, italic, weight: isBold ? bold : 400 })));
+/** A family with a single style. */
+const singleFont = (id: string, family: string, category: FontCategory, recommendedMinStrokeMm = 0.5, style = "Regular"): FontFamily =>
+  openFamily(id, family, category, recommendedMinStrokeMm, [{ suffix: "", style, bold: false, italic: false, weight: 400 }]);
+const openFamily = (id: string, family: string, category: FontCategory, recommendedMinStrokeMm: number, faces: ReadonlyArray<{ suffix: string; style: string; bold: boolean; italic: boolean; weight: number }>): FontFamily => ({
+  family, category, recommendedMinStrokeMm,
   packageName: `@fontsource/${id}`,
   license: "SIL Open Font License 1.1",
+  faces: faces.map(({ suffix, style, bold, italic, weight }) => {
+    const file = (subset: string) => `@fontsource/${id}/files/${id}-${subset}-${weight}-${italic ? "italic" : "normal"}.woff`;
+    return { fontAssetId: `font-${id}${suffix}`, style, bold, italic, modulePath: file("latin"), extraPath: file("latin-ext") };
+  }),
 });
 
 export const DEFAULT_FONT_ID = "font-dejavu-sans-bold";
 
-const FONT_DEFINITIONS: readonly FontDefinition[] = [
-  dejavu("sans-bold", "DejaVu Sans", "Bold", "DejaVuSans-Bold", "Klar", 0.55),
-  dejavu("sans", "DejaVu Sans", "Regular", "DejaVuSans", "Klar", 0.45),
-  openFont("montserrat", "Montserrat", 700, "Bold", "Klar", 0.5),
-  openFont("poppins", "Poppins", 700, "Bold", "Klar", 0.5),
-  openFont("fredoka", "Fredoka", 600, "SemiBold", "Rund", 0.5),
-  openFont("nunito", "Nunito", 800, "ExtraBold", "Rund", 0.5),
-  openFont("oswald", "Oswald", 600, "SemiBold", "Schmal", 0.5),
-  openFont("barlow-condensed", "Barlow Condensed", 700, "Bold", "Schmal", 0.5),
-  openFont("bebas-neue", "Bebas Neue", 400, "Großbuchstaben", "Schmal", 0.5),
-  openFont("pacifico", "Pacifico", 400, "Regular", "Schreibschrift", 0.45),
-  openFont("lobster", "Lobster", 400, "Regular", "Schreibschrift", 0.45),
-  openFont("caveat", "Caveat", 700, "Bold", "Schreibschrift", 0.4),
-  openFont("patrick-hand", "Patrick Hand", 400, "Regular", "Schreibschrift", 0.4),
-  dejavu("serif-bold", "DejaVu Serif", "Bold", "DejaVuSerif-Bold", "Elegant", 0.48),
-  openFont("playfair-display", "Playfair Display", 800, "ExtraBold", "Elegant", 0.35),
-  openFont("alfa-slab-one", "Alfa Slab One", 400, "Regular", "Auffällig", 0.5),
-  openFont("bangers", "Bangers", 400, "Comic", "Auffällig", 0.5),
-  openFont("saira-stencil-one", "Saira Stencil One", 400, "Regular", "Schablone", 0.5),
-  openFont("press-start-2p", "Press Start 2P", 400, "Pixel", "Technik", 0.6),
-  dejavu("mono-bold", "DejaVu Sans Mono", "Bold", "DejaVuSansMono-Bold", "Technik", 0.52),
+const FONT_FAMILIES: readonly FontFamily[] = [
+  dejavu("DejaVu Sans", "Klar", 0.55, [["sans-bold", "DejaVuSans-Bold", true, false], ["sans", "DejaVuSans", false, false], ["sans-bold-italic", "DejaVuSans-BoldOblique", true, true], ["sans-italic", "DejaVuSans-Oblique", false, true]]),
+  openFont("montserrat", "Montserrat", "Klar"),
+  openFont("poppins", "Poppins", "Klar"),
+  openFont("inter", "Inter", "Klar"),
+  openFont("asap", "Asap", "Klar"),
+  openFont("atkinson-hyperlegible-next", "Atkinson Hyperlegible Next", "Klar"),
+  openFont("barlow", "Barlow", "Klar"),
+  openFont("cabin", "Cabin", "Klar"),
+  openFont("dm-sans", "DM Sans", "Klar"),
+  openFont("fira-sans", "Fira Sans", "Klar"),
+  openFont("lato", "Lato", "Klar"),
+  openFont("urbanist", "Urbanist", "Klar"),
+  openFont("work-sans", "Work Sans", "Klar"),
+  openFont("fredoka", "Fredoka", "Rund", 0.5, 600, "upright"),
+  openFont("nunito", "Nunito", "Rund", 0.5, 800),
+  openFont("rubik", "Rubik", "Rund"),
+  openFont("grandstander", "Grandstander", "Rund"),
+  openFont("oswald", "Oswald", "Schmal", 0.5, 600, "upright"),
+  openFont("barlow-condensed", "Barlow Condensed", "Schmal"),
+  singleFont("bebas-neue", "Bebas Neue", "Schmal", 0.5, "Großbuchstaben"),
+  singleFont("pacifico", "Pacifico", "Schreibschrift", 0.45),
+  singleFont("lobster", "Lobster", "Schreibschrift", 0.45),
+  openFont("caveat", "Caveat", "Schreibschrift", 0.4, 700, "upright"),
+  singleFont("patrick-hand", "Patrick Hand", "Schreibschrift", 0.4),
+  dejavu("DejaVu Serif", "Elegant", 0.48, [["serif-bold", "DejaVuSerif-Bold", true, false], ["serif", "DejaVuSerif", false, false], ["serif-bold-italic", "DejaVuSerif-BoldItalic", true, true], ["serif-italic", "DejaVuSerif-Italic", false, true]]),
+  openFont("playfair-display", "Playfair Display", "Elegant", 0.35, 800),
+  openFont("alegreya", "Alegreya", "Elegant", 0.4),
+  openFont("bitter", "Bitter", "Elegant", 0.45),
+  openFont("cormorant-garamond", "Cormorant Garamond", "Elegant", 0.3),
+  openFont("fraunces", "Fraunces", "Elegant", 0.4),
+  openFont("lora", "Lora", "Elegant", 0.4),
+  openFont("source-serif-4", "Source Serif 4", "Elegant", 0.4),
+  openFont("spectral", "Spectral", "Elegant", 0.35),
+  openFont("vollkorn", "Vollkorn", "Elegant", 0.4),
+  singleFont("alfa-slab-one", "Alfa Slab One", "Auffällig"),
+  singleFont("bangers", "Bangers", "Auffällig", 0.5, "Comic"),
+  singleFont("saira-stencil-one", "Saira Stencil One", "Schablone"),
+  singleFont("press-start-2p", "Press Start 2P", "Technik", 0.6, "Pixel"),
+  dejavu("DejaVu Sans Mono", "Technik", 0.52, [["mono-bold", "DejaVuSansMono-Bold", true, false], ["mono", "DejaVuSansMono", false, false], ["mono-bold-italic", "DejaVuSansMono-BoldOblique", true, true], ["mono-italic", "DejaVuSansMono-Oblique", false, true]]),
+  openFont("exo-2", "Exo 2", "Technik"),
+  openFont("jetbrains-mono", "JetBrains Mono", "Technik"),
+  openFont("roboto-mono", "Roboto Mono", "Technik"),
+  openFont("saira", "Saira", "Technik"),
+  openFont("space-mono", "Space Mono", "Technik"),
 ];
+const FONT_DEFINITIONS: readonly FontDefinition[] = FONT_FAMILIES.flatMap(({ faces, ...family }) => faces.map((face) => ({ ...family, ...face })));
 
 export interface LoadedFont {
   font: Font;
@@ -84,7 +140,9 @@ export interface LoadedFont {
   meta: CuratedFontMeta;
 }
 
-// Fonts are parsed on first use: all of them together would take memory that a small server needs elsewhere
+// Fonts are parsed on first use and only the last used ones are kept: all of them together would take memory that a
+// small server needs elsewhere
+const MAX_LOADED_FONTS = 24;
 const loadedFonts = new Map<string, LoadedFont>();
 const fontMetas = new Map<string, CuratedFontMeta>();
 
@@ -101,6 +159,8 @@ function metaOf(def: FontDefinition): CuratedFontMeta {
     fontAssetId: def.fontAssetId,
     family: def.family,
     style: def.style,
+    bold: def.bold,
+    italic: def.italic,
     category: def.category,
     version: (require(`${def.packageName}/package.json`) as { version: string }).version,
     sha256: createHash("sha256").update(readFileSync(filePath)).digest("hex"),
@@ -122,7 +182,12 @@ export function listCuratedFonts(): CuratedFontMeta[] {
  */
 export function resolveCuratedFont(fontAssetId: string): LoadedFont | null {
   const known = loadedFonts.get(fontAssetId);
-  if (known) return known;
+  if (known) {
+    // The order of the map is the order of use
+    loadedFonts.delete(fontAssetId);
+    loadedFonts.set(fontAssetId, known);
+    return known;
+  }
   const def = FONT_DEFINITIONS.find((d) => d.fontAssetId === fontAssetId);
   if (!def) return null;
   const loaded: LoadedFont = {
@@ -132,6 +197,10 @@ export function resolveCuratedFont(fontAssetId: string): LoadedFont | null {
     meta: metaOf(def),
   };
   loadedFonts.set(fontAssetId, loaded);
+  for (const id of loadedFonts.keys()) {
+    if (loadedFonts.size <= MAX_LOADED_FONTS) break;
+    if (id !== DEFAULT_FONT_ID && id !== fontAssetId) loadedFonts.delete(id);
+  }
   return loaded;
 }
 

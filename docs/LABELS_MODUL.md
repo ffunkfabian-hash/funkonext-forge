@@ -85,7 +85,7 @@ Gemäß Masterprompt 01 & 02 wurden alle übergreifenden Fähigkeiten zentral im
 - **Maßgeblich ist der Generator:** Er liefert `designItems`, `designOutline` und `designBorder` als Metadaten mit. Das Fenster zeigt damit genau den gedruckten Umriss und verschiebt ihn beim Ziehen nur mit.
 - **Formen auf Schildern:** `shapeBlocks` mit `knockout` (Aussparung) und `group`. Die Außenkontur kann jede geeignete Form der Bibliothek sein (`outline.kind: "shape"`).
 - **Formenbibliothek:** `packages/contracts/src/shape-library.ts`, selbst gezeichnet, jede Form auf einem Feld von 100 × 100.
-- **Schriften:** `packages/geometry/src/fonts.ts`. Fehlt einer Schrift ein Zeichen, springt DejaVu Sans ein. Alle Generatoren mit Text nehmen `textFontId` an; eine unbekannte Kennung ergibt die Standardschrift. Neue Schrift: Paket in `packages/geometry/package.json`, Eintrag in `fonts.ts`, danach `npm run licenses` und die Liste in `LegalPages.tsx` ergänzen.
+- **Schriften:** `packages/geometry/src/fonts.ts`. Fehlt einer Schrift ein Zeichen, springt DejaVu Sans ein. Alle Generatoren mit Text nehmen `textFontId` an; eine unbekannte Kennung ergibt die Standardschrift. Neue Schrift: Paket in `packages/geometry/package.json`, Eintrag in `FONT_FAMILIES` (`fonts.ts`), danach `npm run font-samples` und `npm run licenses` ausführen und die Liste in `LegalPages.tsx` ergänzen.
 - **Rückgängig:** `apps/web/src/history.tsx`. Schnelle Änderungen innerhalb von 700 ms zählen als ein Schritt, jede Aktion im Zeichenfenster als eigener.
 - **Material und Farbwechsel:** `packages/ui/src/print-help.ts` schätzt aus Volumen und Oberfläche, ohne Stützen und Spülabfall. Ein Farbwechsel nach Höhe wird nur vorgeschlagen, wenn die Farben übereinanderliegen.
 

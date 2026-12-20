@@ -746,7 +746,46 @@ try {
   if (!(await waitFor(`Boolean(document.getElementById("tag-rear-part") && document.getElementById("tag-rear-play"))`, 5000))) throw new Error("Aufnahme auf der Rückseite fehlt");
   await choose("tag-rear-part", "hanger");
   if (!(await waitFor(`/3 Körper/.test(document.body.innerText)`, 10000))) throw new Error("Teil für die Rückseite fehlt im Modell");
-  console.log("6m-2c. ANHÄNGER-EDITOR:", tagStarts, "Vorlagen, Form eingefügt, Rückseite mit Teil, Modell neu berechnet");
+  await choose("tag-rear", "none");
+  const sizeOf = `(document.body.innerText.match(/[\\d.,]+ × [\\d.,]+ × [\\d.,]+ mm/) || [""])[0]`;
+  const sizeBefore = await evalJs(sizeOf);
+  await choose("tag-mount", "ring");
+  if (!(await waitFor(`Boolean(document.getElementById("tag-mount-place")) && ${sizeOf} !== ${JSON.stringify(sizeBefore)}`, 10000))) throw new Error("Außenöse fehlt am Modell");
+  await evalJs(`[...document.querySelectorAll("summary")].find((s) => s.textContent.startsWith("Einzelne Kanten")).click()`);
+  await evalJs(`[...document.querySelectorAll("button")].find((b) => b.textContent === "Außenrand").click()`);
+  if (!(await waitFor(`Boolean(document.getElementById("tag-edge-kind"))`, 4000))) throw new Error("Kantenauswahl fehlt");
+  await choose("tag-edge-kind", "round");
+  if (!(await waitFor(`Boolean(document.getElementById("tag-edge-size")) && document.querySelectorAll('.fnx-tag-edges g[data-treated="true"]').length > 0`, 5000))) throw new Error("Radius wird nicht übernommen");
+  await evalJs(`document.querySelector(".fnx-design-open").click()`);
+  if (!(await waitFor(`Boolean(document.querySelector(".fnx-design-shape"))`, 5000))) throw new Error("Gestaltungsfenster öffnet nicht erneut");
+  const symbolField = await evalJs(`(() => {
+    const el = document.querySelector('.fnx-design input[type="search"]');
+    if (!el) return false;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "schildkröte");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    return true;
+  })()`);
+  if (!symbolField || !(await waitFor(`[...document.querySelectorAll(".fnx-design-shape")].some((b) => /Schildkröte/.test(b.getAttribute("aria-label")))`, 6000))) throw new Error("Symbolsuche findet die Schildkröte nicht");
+  await evalJs(`[...document.querySelectorAll(".fnx-design-shape")].find((b) => /Schildkröte/.test(b.getAttribute("aria-label"))).click()`);
+  if (!(await waitFor(`(${layerLabels}).includes("Schildkröte")`, 4000))) throw new Error("Symbol fehlt auf dem Anhänger");
+  await evalJs(`document.querySelector(".fnx-design-done").click()`);
+  // A name along its letters: the pocket needs a full back, taking it off brings back letters and eye
+  await cdp("Page.navigate", { url: `${baseUrl}/app/create/keychains` }, sessionId);
+  if (!(await waitFor(`[...document.querySelectorAll("button")].some((b) => b.textContent.includes("Loslegen"))`, 10000))) throw new Error("Anhänger-Vorlagen fehlen beim zweiten Aufruf");
+  await evalJs(`[...document.querySelectorAll("button")].filter((b) => b.textContent.includes("Loslegen"))[0].click()`);
+  if (!(await waitFor(`Boolean(document.getElementById("tag-word") && document.getElementById("tag-mount"))`, 12000))) throw new Error("Schriftzug-Editor fehlt");
+  const wordShape = `[document.getElementById("tag-base").value, document.getElementById("tag-eye").value].join()`;
+  const shapeBefore = await evalJs(wordShape);
+  await choose("tag-mount", "magnet8");
+  if (!(await waitFor(`${wordShape} === "capsule,none"`, 4000))) throw new Error("Magnettasche ändert Grundform und Öse nicht");
+  await choose("tag-mount", "none");
+  if (!(await waitFor(`${wordShape} === ${JSON.stringify(shapeBefore)}`, 4000))) throw new Error("Grundform und Öse kommen nicht zurück");
+  await choose("tag-mount", "magnet8");
+  await waitFor(`${wordShape} === "capsule,none"`, 4000);
+  await choose("tag-base", "plate");
+  await choose("tag-mount", "none");
+  if (!(await waitFor(`${wordShape} === ${JSON.stringify(`plate,${String(shapeBefore).split(",")[1]}`)}`, 4000))) throw new Error("Selbst gewählte Grundform geht beim Abwählen verloren");
+  console.log("6m-2c. ANHÄNGER-EDITOR:", tagStarts, "Vorlagen, Form, Rückseite mit Teil, Außenöse, Radius und Symbol eingefügt");
 
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/organizer` }, sessionId);
   const orgCards = await waitFor(`(() => {

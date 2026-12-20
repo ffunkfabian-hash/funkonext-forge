@@ -3,6 +3,7 @@
  * and the generator treats them like everything else.
  */
 import { MAX_TAG_LAYERS, TAG_BOUNDS, TAG_WORD_BOUNDS, encodeTagPath, tagLayerLoops, type TagLayer, type TagPoint, type TagWord } from "./keychain-tags.js";
+import { cordClip, ellipse, roundedBox, slot } from "./tag-shapes.js";
 
 export type TagFastening = "glue" | "screw" | "press";
 export const TAG_FASTENINGS: ReadonlyArray<{ id: TagFastening; label: string; minThicknessMm: number; hint: string }> = [
@@ -33,17 +34,6 @@ const PAIR_WIDTH = 28.4;
 export const PRESS_CLEARANCE = { min: -0.3, max: 0.3, step: 0.05, initial: -0.1 } as const;
 
 const round = (v: number) => Math.round(v * 10_000) / 10_000;
-const ellipse = (rx: number, ry: number, y = 0, steps = 64): TagPoint[] =>
-  Array.from({ length: steps }, (_, i) => [rx * Math.cos((i * 2 * Math.PI) / steps), y + ry * Math.sin((i * 2 * Math.PI) / steps)]);
-const roundedBox = (w: number, h: number, radius: number, y = 0): TagPoint[] => {
-  const r = Math.min(radius, w / 2, h / 2);
-  return ([[1, 1], [-1, 1], [-1, -1], [1, -1]] as const).flatMap(([sx, sy], corner) =>
-    Array.from({ length: 13 }, (_, i): TagPoint => {
-      const a = ((corner + i / 12) * Math.PI) / 2;
-      return [sx * (w / 2 - r) + r * Math.cos(a), y + sy * (h / 2 - r) + r * Math.sin(a)];
-    }));
-};
-const slot = (w: number, h: number, y = 0) => roundedBox(w, h, Math.min(w, h) / 2, y);
 const pair = (diameter: number) => [-OFFSET, OFFSET].map((y) => ellipse(diameter / 2, diameter / 2, y));
 
 const boundsOf = (loops: TagPoint[][]) => {
@@ -52,7 +42,7 @@ const boundsOf = (loops: TagPoint[][]) => {
 };
 
 /** A layer from outlines in mm. */
-function layer(id: string, name: string, op: TagLayer["op"], loops: TagPoint[][], rest: Partial<TagLayer> = {}): TagLayer {
+export function tagLayerFromMm(id: string, name: string, op: TagLayer["op"], loops: TagPoint[][], rest: Partial<TagLayer> = {}): TagLayer {
   const b = boundsOf(loops);
   const [w, h, x, y] = [b.x1 - b.x0, b.y1 - b.y0, (b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
   return {
@@ -113,9 +103,9 @@ export function setTagSocket(layers: readonly TagLayer[], fastening: TagFastenin
   const hole = PIN.diameter + Math.min(PRESS_CLEARANCE.max, Math.max(PRESS_CLEARANCE.min, clearance));
   return [
     ...rest,
-    layer("module-socket", "Aufnahme", "engrave", [slot(SOCKET.w, SOCKET.h)], { ...common, role: "module-socket", depth: SOCKET.depth }),
-    ...(fastening === "screw" ? [layer("module-insert", "Löcher für M3-Einsätze", "engrave", pair(INSERT.diameter), { ...common, role: "module-insert", depth: INSERT.depth })] : []),
-    ...(fastening === "press" ? [layer("module-press-hole", "Stecklöcher", "engrave", pair(hole), { ...common, role: "module-press-hole", depth: PIN.holeDepth })] : []),
+    tagLayerFromMm("module-socket", "Aufnahme", "engrave", [slot(SOCKET.w, SOCKET.h)], { ...common, role: "module-socket", depth: SOCKET.depth }),
+    ...(fastening === "screw" ? [tagLayerFromMm("module-insert", "Löcher für M3-Einsätze", "engrave", pair(INSERT.diameter), { ...common, role: "module-insert", depth: INSERT.depth })] : []),
+    ...(fastening === "press" ? [tagLayerFromMm("module-press-hole", "Stecklöcher", "engrave", pair(hole), { ...common, role: "module-press-hole", depth: PIN.holeDepth })] : []),
   ];
 }
 
@@ -182,7 +172,9 @@ export function fitWordToSocket(word: TagWord, fastening: TagFastening, aspect =
 export interface TagRearState { family: "word" | "design"; word: TagWord; layers: readonly TagLayer[]; thicknessMm: number }
 /** Whether the socket can still be added: a tag has room for a limited number of layers. */
 export const canAddTagSocket = (layers: readonly TagLayer[], fastening: TagFastening) =>
-  layers.filter((l) => !isSocketLayer(l)).length + (fastening === "glue" ? 1 : 2) <= MAX_TAG_LAYERS;
+  !hasTagPocket(layers) && layers.filter((l) => !isSocketLayer(l)).length + (fastening === "glue" ? 1 : 2) <= MAX_TAG_LAYERS;
+/** A pocket for a magnet or an adhesive pad already takes the middle of the back. */
+export const hasTagPocket = (layers: readonly TagLayer[]) => layers.some((l) => l.role === "fastener" && l.op === "engrave" && l.back && !l.hidden);
 
 /**
  * Sets, changes or removes the socket and adjusts the tag to it. `text` is the size of the lettering as it was
@@ -208,23 +200,6 @@ export function applyTagSocket(tag: TagRearState, fastening: TagFastening | null
 
 /* ---- Part for the socket ---- */
 
-/** Clip for a round cord of 4 mm, open to the top; `foot` is where it starts. */
-function cordClip(foot: number): TagPoint[] {
-  const [back, tip, chamber, throat] = [6, 4, 2.24, 1.56];
-  const height = chamber + 1.85;
-  const inside = Math.asin(throat / chamber);
-  const arc = (rx: number, ry: number, from: number, to: number) =>
-    Array.from({ length: 48 }, (_, i): TagPoint => {
-      const a = from + ((to - from) * i) / 47;
-      return [rx * Math.cos(a), ry * Math.sin(a)];
-    });
-  const outline: TagPoint[] = [
-    [tip, throat + 0.55], [tip, throat + 1.75], ...arc(back, height, Math.PI / 2, 1.5 * Math.PI),
-    [tip, -throat - 1.75], [tip, -throat - 0.55], ...arc(chamber, chamber, -inside, -2 * Math.PI + inside),
-  ];
-  return outline.map(([x, y]) => [-y, x + back + foot]);
-}
-
 export interface RearModuleModel { thicknessMm: number; bevelMm: number; layers: TagLayer[] }
 
 /**
@@ -244,23 +219,23 @@ export function rearModuleModel(kind: RearModuleKind, fastening: TagFastening, s
   const part = (role: string) => ({ role: `module-${role}`, fixed: true });
   const seated = (loops: TagPoint[][]) => (across ? loops.map((loop) => loop.map(([x, y]): TagPoint => [-y, x])) : loops);
   const layers = [
-    layer("module-body", "Träger", "add", [roundedBox(across ? 28 : kind === "webbing" ? 26 : 23, height, 2.1, middle)], { role: "base", fixed: true }),
-    layer("module-key", "Zentrierzapfen", "relief", seated([slot(SOCKET.w - 0.4, SOCKET.h - 0.4)]), { ...part("key"), depth: SOCKET.depth - 0.18, material: 0 }),
+    tagLayerFromMm("module-body", "Träger", "add", [roundedBox(across ? 28 : kind === "webbing" ? 26 : 23, height, 2.1, middle)], { role: "base", fixed: true }),
+    tagLayerFromMm("module-key", "Zentrierzapfen", "relief", seated([slot(SOCKET.w - 0.4, SOCKET.h - 0.4)]), { ...part("key"), depth: SOCKET.depth - 0.18, material: 0 }),
   ];
   if (wings) {
     const [w, h] = kind === "ties" ? [8, 3.5] : [16, 4];
-    for (const [id, y] of [["upper", height / 2 - 5], ["lower", 5 - height / 2]] as const) layers.push(layer(id, "Banddurchlass", "cut", [slot(w, h, y)], part("pass")));
+    for (const [id, y] of [["upper", height / 2 - 5], ["lower", 5 - height / 2]] as const) layers.push(tagLayerFromMm(id, "Banddurchlass", "cut", [slot(w, h, y)], part("pass")));
   }
-  if (kind === "cord") layers.push(layer("cord-clip", "Clip", "add", [cordClip(top - 2.2)], part("clip")));
-  if (kind === "magnet") layers.push(layer("magnet-pocket", "Tasche für den Magneten", "engrave", [ellipse(5.15, 5.15)], { ...part("magnet"), back: true, depth: 2.15 }));
+  if (kind === "cord") layers.push(tagLayerFromMm("cord-clip", "Clip", "add", [cordClip(4).map(([x, y]): TagPoint => [-y, x + 6 + top - 2.2])], part("clip")));
+  if (kind === "magnet") layers.push(tagLayerFromMm("magnet-pocket", "Tasche für den Magneten", "engrave", [ellipse(5.15, 5.15)], { ...part("magnet"), back: true, depth: 2.15 }));
   if (kind === "hanger") {
     const y = top - 9;
-    layers.push(layer("keyhole", "Schlüsselloch", "cut", [ellipse(3.8, 3.8, y - 2), roundedBox(4.4, 8, 2, y + 2)], { ...part("keyhole"), merge: true }));
+    layers.push(tagLayerFromMm("keyhole", "Schlüsselloch", "cut", [ellipse(3.8, 3.8, y - 2), roundedBox(4.4, 8, 2, y + 2)], { ...part("keyhole"), merge: true }));
   }
   if (fastening === "screw") {
     layers.push(
-      layer("module-screws", "Löcher für M3", "cut", seated(pair(BOLT.hole)), part("screw")),
-      layer("module-heads", "Senkungen für M3-Linsenköpfe", "engrave", seated(pair(BOLT.head)), { ...part("counterbore"), back: true, depth: BOLT.headDepth })
+      tagLayerFromMm("module-screws", "Löcher für M3", "cut", seated(pair(BOLT.hole)), part("screw")),
+      tagLayerFromMm("module-heads", "Senkungen für M3-Linsenköpfe", "engrave", seated(pair(BOLT.head)), { ...part("counterbore"), back: true, depth: BOLT.headDepth })
     );
   }
   if (fastening === "press") {
@@ -271,7 +246,7 @@ export function rearModuleModel(kind: RearModuleKind, fastening: TagFastening, s
     });
     [-OFFSET, OFFSET].forEach((y, i) => {
       for (const side of [1, -1]) {
-        layers.push(layer(`module-pin-${i * 2 + (side > 0 ? 1 : 2)}`, "Steckzapfen", "relief", seated([half.map(([px, py]): TagPoint => [side * px, y + side * py])]), {
+        layers.push(tagLayerFromMm(`module-pin-${i * 2 + (side > 0 ? 1 : 2)}`, "Steckzapfen", "relief", seated([half.map(([px, py]): TagPoint => [side * px, y + side * py])]), {
           ...part("pin"), solid: "bevel", depth: PIN.length, material: 0,
         }));
       }

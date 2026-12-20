@@ -1681,6 +1681,7 @@ h1, h2, h3 { overflow-wrap: break-word; hyphens: auto; }
 .fnx-design-shape { aspect-ratio: 1; padding: 8px; border-radius: 10px; border: 1px solid var(--fnx-border); background: var(--fnx-surface); color: var(--fnx-text); cursor: pointer; }
 .fnx-design-shape svg { display: block; width: 100%; height: 100%; }
 .fnx-design-shape:hover, .fnx-design-chars button:hover:not(:disabled) { border-color: var(--fnx-accent); color: var(--fnx-accent); }
+.fnx-design-shapes + .fnx-btn { justify-self: start; }
 .fnx-design-chars { display: grid; grid-template-columns: repeat(auto-fill, minmax(36px, 1fr)); gap: 4px; }
 .fnx-design-chars button { height: 36px; border-radius: 8px; border: 1px solid var(--fnx-border); background: var(--fnx-surface); color: var(--fnx-text); font-size: 17px; font-variant-emoji: text; cursor: pointer; }
 .fnx-design-row { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -1716,6 +1717,16 @@ h1, h2, h3 { overflow-wrap: break-word; hyphens: auto; }
 .fnx-font-list { display: grid; gap: 4px; max-height: 320px; overflow-y: auto; padding: 8px; border-radius: 12px; border: 1px solid var(--fnx-border); background: var(--fnx-surface); }
 .fnx-font-category { margin-top: 6px; font-weight: 700; color: var(--fnx-text-muted); }
 .fnx-font-option { border-color: transparent; }
+.fnx-tag-edges { width: 100%; max-height: 260px; border: 1px solid var(--fnx-border); border-radius: 10px; touch-action: manipulation; }
+.fnx-tag-edges g { cursor: pointer; }
+.fnx-tag-edges path { fill: none; stroke: var(--fnx-text-muted); stroke-width: 5px; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; pointer-events: none; }
+.fnx-tag-edges g[data-treated="true"] path { stroke: var(--fnx-text); stroke-dasharray: 1 8; }
+.fnx-tag-edges g:hover path { stroke-width: 8px; }
+.fnx-tag-edges g[aria-checked="true"] path { stroke: var(--fnx-accent); stroke-width: 8px; stroke-dasharray: none; }
+.fnx-tag-edges g path.fnx-tag-edge-hit { stroke: transparent; stroke-width: 18px; stroke-dasharray: none; pointer-events: stroke; }
+.fnx-tag-edges g:focus-visible { outline: 2px solid var(--fnx-accent); outline-offset: 2px; }
+.fnx-font-styles { display: flex; gap: 18px; font-size: 14px; }
+.fnx-font-styles label { display: flex; align-items: center; gap: 7px; min-height: 32px; cursor: pointer; }
 .fnx-font-option:hover, .fnx-font-option[aria-pressed="true"] { border-color: var(--fnx-accent); }
 
 @media (max-width: 1100px) and (min-width: 901px) {

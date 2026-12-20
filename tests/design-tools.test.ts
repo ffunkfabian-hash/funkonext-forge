@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   DRAWING_STARTERS,
@@ -5,12 +6,14 @@ import {
   OUTLINE_SHAPES,
   SHAPE_LIBRARY,
   SPECIAL_CHARACTERS,
+  SYMBOL_GROUPS,
   normalizeDrawing,
+  symbolLoops,
   type GameDrawing,
   type GeometryPart,
   type GeometryResult,
 } from "@funkonext/contracts";
-import { combineOutlines, listFontChoices, parseOutlineShapes, textOutlines } from "@funkonext/geometry";
+import { FONT_SAMPLE_FILE, SYMBOLS_PER_PAGE, combineOutlines, drawFontSamples, listFontChoices, listSymbols, parseOutlineShapes, searchSymbols, textOutlines } from "@funkonext/geometry";
 import { CURATED_BUSINESS_CARD_TEMPLATES, CURATED_LABEL_TEMPLATES } from "@funkonext/module-labels";
 import { createApiApp } from "../apps/api/src/app.js";
 import {
@@ -207,7 +210,14 @@ describe("Formen, Schriften und Schnittstellen", () => {
 
   it("zeichnet jede Schrift mit Umlauten und alle Sonderzeichen", () => {
     const fonts = listFontChoices();
-    expect(fonts).toHaveLength(20);
+    expect(new Set(fonts.map((f) => f.family)).size).toBe(44);
+    expect(fonts.filter((f) => f.sample)).toHaveLength(44);
+    expect(JSON.parse(readFileSync(FONT_SAMPLE_FILE, "utf8"))).toEqual(drawFontSamples());
+    // These ids are stored in projects and must never change their style
+    for (const id of ["montserrat", "poppins", "fredoka", "nunito", "oswald", "barlow-condensed", "caveat", "playfair-display", "dejavu-sans-bold", "dejavu-serif-bold", "dejavu-mono-bold"]) {
+      expect(fonts.find((f) => f.fontAssetId === `font-${id}`), id).toMatchObject({ bold: true, italic: false });
+    }
+    expect(fonts.find((f) => f.fontAssetId === "font-dejavu-sans")).toMatchObject({ bold: false, italic: false });
     const seen = new Set<string>();
     for (const f of fonts) {
       const drawn = textOutlines("ÄÖÜäöüß€é 123", f.fontAssetId)!;
@@ -218,6 +228,42 @@ describe("Formen, Schriften und Schnittstellen", () => {
     for (const set of SPECIAL_CHARACTERS) {
       for (const c of set.characters) expect(textOutlines(c, "font-dejavu-sans-bold")!.missing, c).toEqual([]);
     }
+  });
+});
+
+describe("Symbolbibliothek", () => {
+  it("enthält nur vollständige Zeichnungen in bekannten Gruppen, ohne Firmenlogos", () => {
+    const symbols = listSymbols();
+    expect(symbols.length).toBeGreaterThan(3400);
+    expect(new Set(symbols.map((s) => s.id)).size).toBe(symbols.length);
+    expect([...new Set(symbols.map((s) => s.group))].sort()).toEqual(SYMBOL_GROUPS.flatMap(({ label, groups }) => groups.map((g) => `${label}: ${g}`)).sort());
+    for (const s of symbols) {
+      const loops = symbolLoops(s.path);
+      const b = boundsOf(loops);
+      for (const v of [b.x0, b.y0]) expect(Math.abs(v), s.id).toBeLessThan(1);
+      for (const v of [b.x1, b.y1]) expect(Math.abs(v - 100), s.id).toBeLessThan(1);
+      expect(loops.every((l) => l.length >= 3), s.id).toBe(true);
+      expect(s.ratio, s.id).toBeGreaterThan(0);
+    }
+    expect(symbols.filter((s) => /\bchrome(book)?\b|youtube|android|google|gmail|iphone|whatsapp/i.test(`${s.label} ${s.words.join(" ")}`)).map((s) => s.id)).toEqual([]);
+    expect(symbols.filter((s) => /^s-(apple|facebook|whatsapp|tiktok|paypal|reddit|.*bluetooth.*|adobe|usb.*|duo|g-translate|polymer|flutter-dash)$/.test(s.id))).toEqual([]);
+  });
+
+  it("findet Symbole über deutsche und englische Wörter und das Zeichen selbst", () => {
+    const first = (query: string) => searchSymbols({ query }).items[0]?.label;
+    expect(first("hund")).toBe("Hund");
+    expect(searchSymbols({ query: "dog" }).items.map((s) => s.label)).toContain("Hund");
+    expect(first("🚀")).toBe("Rakete");
+    expect(first("❤️")).toMatch(/Herz/);
+    expect(first("schluessel")).toBe(first("schlüssel"));
+    expect(first("maedchen")).toBe(first("mädchen"));
+    expect(searchSymbols({ query: "qqqq" })).toEqual({ total: 0, items: [] });
+    expect(searchSymbols({ query: "!" }).total).toBe(0);
+    const group = { group: "Emojis: Tiere & Natur" };
+    const { total, items } = searchSymbols(group);
+    expect(items).toHaveLength(SYMBOLS_PER_PAGE);
+    const last = searchSymbols({ ...group, offset: Math.floor(total / SYMBOLS_PER_PAGE) * SYMBOLS_PER_PAGE }).items;
+    expect(last).toHaveLength(total % SYMBOLS_PER_PAGE);
   });
 });
 

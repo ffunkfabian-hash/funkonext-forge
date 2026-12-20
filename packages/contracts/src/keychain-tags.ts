@@ -3,6 +3,8 @@
  * Editor and generator share this file, so the sheet shows exactly the outlines that are printed.
  */
 import { drawingOutline } from "./game-objects.js";
+import type { TagEdge } from "./tag-edges.js";
+import { normalizeTagMount, type TagMount } from "./tag-mounts.js";
 import { normalizeHex, type MaterialId, type PrinterProfileId } from "./platform-foundation.js";
 
 export type TagPoint = [number, number];
@@ -64,6 +66,8 @@ export interface TagLayer {
   joint?: boolean;
   hidden?: boolean;
   group?: number;
+  /** Place of a fastening, see tag-mounts.ts. */
+  mount?: TagMount;
 }
 
 export type TagWordBase = "contour" | "capsule" | "plate";
@@ -97,6 +101,8 @@ export interface KeychainTagParameters {
   word: TagWord;
   /** In a "word" tag these lie on top of the text. */
   layers: TagLayer[];
+  /** Edges with a radius or a chamfer of their own, on top of `bevelMm`. */
+  edges: TagEdge[];
   /** Part for the socket in the back (see tag-rear.ts), printed beside the tag. */
   rearModule: "none" | "ties" | "webbing" | "cord" | "magnet" | "hanger";
 }
@@ -199,6 +205,7 @@ export function normalizeTagLayers(raw: unknown): TagLayer[] {
     for (let n = 2; ids.has(id); n++) id = `${id.replace(/-\d+$/, "").slice(0, 34)}-${n}`;
     ids.add(id);
     const role = line(entry.role, 24);
+    const mount = role === "fastener" ? normalizeTagMount(entry.mount) : undefined;
     const material = [0, 1, 2].includes(entry.material as number) ? (entry.material as 0 | 1 | 2) : undefined;
     const color = typeof entry.color === "string" ? normalizeHex(entry.color, "") : "";
     const ink = typeof entry.ink === "string" ? normalizeHex(entry.ink, "") : "";
@@ -228,6 +235,7 @@ export function normalizeTagLayers(raw: unknown): TagLayer[] {
       ...(entry.joint === true ? { joint: true } : {}),
       ...(entry.hidden === true ? { hidden: true } : {}),
       ...(Number.isSafeInteger(entry.group) ? { group: entry.group as number } : {}),
+      ...(mount ? { mount } : {}),
     });
   }
   return layers;

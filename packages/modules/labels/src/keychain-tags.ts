@@ -25,6 +25,7 @@ import {
   getPrinterProfile,
   isRearModule,
   normalizeHex,
+  normalizeTagEdges,
   normalizeTagLayers,
   normalizeTagWord,
   rearModuleModel,
@@ -40,7 +41,7 @@ import { GEOMETRY_ENGINE_VERSION, buildGeometryPart, extractSolidFromManifold, v
 import { TAG_PRINT, buildKeychainTag, type TagBuild, type TagIssue } from "./keychain-build.js";
 
 export const KEYCHAIN_TAGS_MODULE_ID = "keychain-tags" as const;
-export const KEYCHAIN_TAGS_MODULE_VERSION = "1.1.0" as const;
+export const KEYCHAIN_TAGS_MODULE_VERSION = "1.2.0" as const;
 
 export const DEFAULT_TAG_PARAMS: KeychainTagParameters = {
   printerProfileId: DEFAULT_PRINTER_PROFILE_ID,
@@ -55,6 +56,7 @@ export const DEFAULT_TAG_PARAMS: KeychainTagParameters = {
   word: DEFAULT_TAG_WORD,
   layers: [],
   rearModule: "none",
+  edges: [],
 };
 
 export function normalizeKeychainTagParameters(raw: Record<string, unknown>): KeychainTagParameters {
@@ -74,6 +76,7 @@ export function normalizeKeychainTagParameters(raw: Record<string, unknown>): Ke
     word: normalizeTagWord(raw.word),
     layers: normalizeTagLayers(raw.layers),
     rearModule: isRearModule(raw.rearModule) ? raw.rearModule : "none",
+    edges: normalizeTagEdges(raw.edges),
   };
 }
 
@@ -235,12 +238,12 @@ export const KEYCHAIN_TAGS_MANIFEST: ModuleManifest = {
 };
 
 export const KEYCHAIN_TAGS_RELEASE: ModuleRelease = {
-  releaseId: "keychain-tags-1.1.0-r1",
+  releaseId: "keychain-tags-1.2.0-r1",
   moduleId: KEYCHAIN_TAGS_MODULE_ID,
   moduleVersion: KEYCHAIN_TAGS_MODULE_VERSION,
   coreContractVersion: CORE_CONTRACT_VERSION,
   schemaVersion: "1.0.0",
-  buildHash: createHash("sha256").update("funkonext-keychain-tags-1.1.0-layers-word").digest("hex"),
+  buildHash: createHash("sha256").update("funkonext-keychain-tags-1.2.0-layers-word-mounts-edges").digest("hex"),
   engineVersion: GEOMETRY_ENGINE_VERSION,
   libraryVersions: { "manifold-3d": "4.0.0", "opentype.js": "2.0.2" },
   qualityProfiles: {
@@ -249,7 +252,7 @@ export const KEYCHAIN_TAGS_RELEASE: ModuleRelease = {
     export: { circularSegments: 64, curveToleranceMm: 0.05 },
   },
   enabled: true,
-  publishedAt: "2026-12-18T00:00:00.000Z",
+  publishedAt: "2026-12-20T00:00:00.000Z",
 };
 
 export const KEYCHAIN_TAGS_MODERATION_CHECKLIST = [
@@ -262,7 +265,7 @@ export function createKeychainTagsModuleImplementation(): RegisteredModuleImplem
   return {
     manifest: KEYCHAIN_TAGS_MANIFEST,
     release: KEYCHAIN_TAGS_RELEASE,
-    supersedes: ["1.0.0"],
+    supersedes: ["1.0.0", "1.1.0"],
     defaultParameters: DEFAULT_TAG_PARAMS as unknown as Record<string, unknown>,
     validateParameters: (parameters) => validateKeychainTagParameters(parameters),
     buildGeometry: (request) => executeKeychainTagGeometry(request),
