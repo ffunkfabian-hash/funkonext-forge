@@ -245,7 +245,7 @@ describe("Symbolbibliothek", () => {
       expect(loops.every((l) => l.length >= 3), s.id).toBe(true);
       expect(s.ratio, s.id).toBeGreaterThan(0);
     }
-    expect(symbols.filter((s) => /\b(chrome(book)?|youtube|android|google)\b/i.test(`${s.label} ${s.words.join(" ")}`)).map((s) => s.id)).toEqual([]);
+    expect(symbols.filter((s) => /\bchrome(book)?\b|youtube|android|google|gmail/i.test(`${s.label} ${s.words.join(" ")}`)).map((s) => s.id)).toEqual([]);
     expect(symbols.filter((s) => /^s-(apple|facebook|whatsapp|tiktok|paypal|reddit|.*bluetooth.*|adobe|usb.*|duo|g-translate|polymer|flutter-dash)$/.test(s.id))).toEqual([]);
   });
 

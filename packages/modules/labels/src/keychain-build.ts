@@ -30,7 +30,7 @@ const MIN_WEB = 1.2;
 const MAX_CORNERS = 10_000;
 const MAX_CORNERS_ON_LEVELS = 60_000;
 /** Points of all treated edges times the steps they are made of: room for a long name along its letters. */
-const MAX_EDGE_WORK = 36_000;
+const MAX_EDGE_WORK = 40_000;
 const MAX_FITTED_HOLES = 16;
 /** One layer can hold hundreds of outlines, and every fitted hole is measured against all the others. */
 const MAX_BORE_OUTLINES = 32;
@@ -424,7 +424,7 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
   const tidy = (loops: Loops): Loops => loops.map((loop) => loop.map(([x, y]): TagPoint => [round(x), round(y)]));
   const outline = tidy(polygonsOf(body));
   /** Edges of one side with the same treatment. Whole outlines are widened as areas, the rest as lines: both take one step each. */
-  interface EdgeGroup { side: "top" | "bottom"; kind: "round" | "chamfer"; size: number; profiled: boolean; outer: any; holes: any; line: any }
+  interface EdgeGroup { side: "top" | "bottom"; kind: "round" | "chamfer"; size: number; profiled: boolean; points: number; outer: any; holes: any; line: any }
   const edgeGroups: EdgeGroup[] = [];
   const edgeSteps = (size: number) => Math.min(15, Math.max(2, Math.ceil(size / TAG_PRINT.layer)));
   /** Width that is taken away beside an edge, `d` mm below the face. */
@@ -474,7 +474,8 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
         sorted.set(key, group);
       }
     });
-    const work = [...sorted.values()].reduce((sum, g) => sum + (g.runs.reduce((n, r) => n + r.points.length, 0) + 20) * edgeSteps(g.size), 0);
+    const pointsOf = (runs: typeof edgeRuns) => runs.reduce((n, r) => n + r.points.length, 20);
+    const work = [...sorted.values()].reduce((sum, g) => sum + pointsOf(g.runs) * edgeSteps(g.size), 0);
     if (work > MAX_EDGE_WORK) {
       tooMuch();
       return null;
@@ -488,7 +489,7 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
       };
       const complete = new Set([...whole("outer"), ...whole("holes")]);
       const lines = runs.filter((r) => !complete.has(r)).map((r) => r.points);
-      edgeGroups.push({ ...group, outer: area("outer"), holes: area("holes"), line: lines.length ? linesOf(lines) : null });
+      edgeGroups.push({ ...group, points: pointsOf(runs), outer: area("outer"), holes: area("holes"), line: lines.length ? linesOf(lines) : null });
     }
     // Where two edges meet in a narrow place nothing would be left of the face between them
     for (const side of ["top", "bottom"] as const) {
@@ -568,13 +569,22 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
   }
   for (const op of ["inset", "engrave"] as const) for (const s of groups[op]) levels.add(round(thickness - s.depth));
   for (const pocket of usedPockets) levels.add(round(pocket.depth));
-  for (const { side, size } of edgeGroups) {
+  for (const side of ["top", "bottom"] as const) {
+    const sizes = [...new Set(edgeGroups.filter((e) => e.side === side).map((e) => round(e.size)))];
+    if (!sizes.length) continue;
+    const size = Math.max(...sizes);
     const steps = edgeSteps(size);
-    for (let i = 1; i <= steps; i++) levels.add(round(side === "top" ? thickness - (i * size) / steps : (i * size) / steps));
+    // Edges of different sizes share their steps, one print layer each: steps of their own would cut the whole tag into ever more slabs
+    for (let i = 1; i <= steps; i++) {
+      const depth = sizes.length === 1 ? (i * size) / steps : Math.min(size, i * TAG_PRINT.layer);
+      levels.add(round(side === "top" ? thickness - depth : depth));
+    }
   }
   for (const s of groups.relief) levels.add(round(thickness + s.depth));
   const heights = [...levels].sort((a, b) => a - b);
-  if (corners * heights.length > MAX_CORNERS_ON_LEVELS) {
+  // Depths of engravings and pockets add steps to the edges as well
+  const edgeWork = edgeGroups.reduce((sum, e) => sum + e.points * heights.filter((z) => z <= thickness && (e.side === "top" ? thickness - z : z) < e.size).length, 0);
+  if (corners * heights.length > MAX_CORNERS_ON_LEVELS || edgeWork > MAX_EDGE_WORK) {
     tooMuch();
     return null;
   }

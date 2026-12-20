@@ -780,6 +780,11 @@ try {
   if (!(await waitFor(`${wordShape} === "capsule,none"`, 4000))) throw new Error("Magnettasche ändert Grundform und Öse nicht");
   await choose("tag-mount", "none");
   if (!(await waitFor(`${wordShape} === ${JSON.stringify(shapeBefore)}`, 4000))) throw new Error("Grundform und Öse kommen nicht zurück");
+  await choose("tag-mount", "magnet8");
+  await waitFor(`${wordShape} === "capsule,none"`, 4000);
+  await choose("tag-base", "plate");
+  await choose("tag-mount", "none");
+  if (!(await waitFor(`${wordShape} === ${JSON.stringify(`plate,${String(shapeBefore).split(",")[1]}`)}`, 4000))) throw new Error("Selbst gewählte Grundform geht beim Abwählen verloren");
   console.log("6m-2c. ANHÄNGER-EDITOR:", tagStarts, "Vorlagen, Form, Rückseite mit Teil, Außenöse, Radius und Symbol eingefügt");
 
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/organizer` }, sessionId);

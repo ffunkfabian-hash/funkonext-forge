@@ -217,6 +217,24 @@ describe("Einzelne Kanten des Anhängers", () => {
     expect(performance.now() - start).toBeLessThan(2000);
   });
 
+  it("teilt die Stufen unter Kanten mit verschiedenen Maßen auf", async () => {
+    const n = 80;
+    const path = encodeTagPath([Array.from({ length: n }, (_, i): TagPoint => {
+      const [a, r] = [(i * 2 * Math.PI) / n, i % 2 ? 0.97 : 1];
+      return [r * Math.cos(a), r * Math.sin(a)];
+    })]);
+    const big = { ...flat, thicknessMm: 8, layers: [layer("star", "add", 120, 120, { role: "base", path })] };
+    const plain = await build(big);
+    const edges = tagEdgeRuns(outlineOf(plain)).flatMap((r, i) => (["top", "bottom"] as const).map((side): TagEdge =>
+      ({ on: r.at, rim: r.rim, side, kind: i % 2 ? "round" : "chamfer", sizeMm: Math.round((0.2 + i * 0.035) * 100) / 100 })));
+    expect(edges).toHaveLength(160);
+    const r = await build({ ...big, edges });
+    expect(volume(r)).toBeLessThan(volume(plain) - 100);
+    // With steps of their own there were several hundred slabs, too many to calculate
+    expect(codes(r)).not.toContain("TOO_INTRICATE");
+    expect(r.parts).toHaveLength(1);
+  });
+
   it("verkleinert zu große Maße, der Körper bleibt ganz", async () => {
     const narrow = [layer("body", "add", 40, 4, { role: "base" }), layer("head", "add", 14, 14, { x: -18, joint: true })];
     const edges = (["top", "bottom"] as const).map((side): TagEdge => ({ on: "outer", side, kind: "round", sizeMm: 3 }));

@@ -17,7 +17,7 @@ export function KeychainMountFields({ params, onChange }: { params: Params; onCh
   const eyes = layers.filter((l) => l.role === "bore" && l.op === "cut");
   const mount = state?.layers[0]?.mount;
   // What a text tag looked like before its first fastening
-  const plain = React.useRef<{ eye: string; base: string } | null>(null);
+  const plain = React.useRef<{ eye: string; base?: string } | null>(null);
 
   const current: TagMountSettings | null = state && {
     kind: state.kind,
@@ -30,20 +30,24 @@ export function KeychainMountFields({ params, onChange }: { params: Params; onCh
     const changed = setTagMount(layers, next, word);
     setFailed(!changed);
     if (!changed) return;
-    if (word && next && !state) plain.current = { eye: params.word.eye, base: params.word.base };
-    const before = plain.current ?? { eye: "left", base: params.word?.base };
+    if (word && next && !state) plain.current = { eye: params.word.eye };
+    // Along the letters there is no room for holes and pockets, so those get a full back
+    const fills = word && next && params.word.base === "contour" && tagMountType(next.kind).type !== "lug";
+    if (fills) plain.current = { eye: plain.current?.eye ?? "left", base: "contour" };
+    // Whoever chose another shape since then keeps it
+    const base = params.word?.base === "capsule" ? plain.current?.base ?? "capsule" : params.word?.base;
+    const eye = params.word?.eye === "none" ? plain.current?.eye ?? "left" : params.word?.eye;
     onChange({
       ...params,
       layers: changed,
       thicknessMm: Math.max(Number(params.thicknessMm), tagMountThickness(changed, word && params.word.border ? 0.6 : 0)),
-      // The text tag has its own eye. It makes room for the first fastening and can be chosen again. Along the letters
-      // there is no room for holes and pockets, so those get a full back
+      // The text tag has its own eye. It makes room for the first fastening and can be chosen again
       ...(word && next ? { word: {
         ...params.word,
         ...(state ? {} : { eye: "none" }),
-        ...(params.word.base === "contour" && tagMountType(next.kind).type !== "lug" ? { base: "capsule" } : {}),
+        ...(fills ? { base: "capsule" } : {}),
       } } : {}),
-      ...(word && !next ? { word: { ...params.word, base: before.base, eye: params.word.eye === "none" ? before.eye : params.word.eye } } : {}),
+      ...(word && !next ? { word: { ...params.word, base, eye } } : {}),
     });
     if (!next) plain.current = null;
   };
