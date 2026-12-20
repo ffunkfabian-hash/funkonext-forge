@@ -11,6 +11,8 @@ import {
   RISK_CLASS_NOTICES,
   SUPPORTED_LOCALES,
   listConnectorSpecs,
+  readSurpriseOptions,
+  readSurpriseSeed,
   type LocaleCode,
   type ThemeMode,
 } from "@funkonext/contracts";
@@ -55,13 +57,13 @@ import {
   CURATED_ORGANIZER_TEMPLATES,
   CURATED_SWAP_TAG_TEMPLATES,
   DIN_PICTOGRAM_SPECS,
+  isCsvBatchModule,
   previewGenericCsvBatch,
   previewLabelsCsvBatch,
   runGenericCsvBatch,
   runLabelsCsvBatch,
   type CsvBatchMapping,
   type CsvManualOverride,
-  type GenericCsvModuleId,
   type LabelParameters,
 } from "@funkonext/module-labels";
 import {
@@ -707,6 +709,13 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     const text = (v: unknown) => (typeof v === "string" ? v.slice(0, 60) : "");
     reply.header("Cache-Control", "public, max-age=3600");
     return searchSymbols({ query: text(q), group: text(group), offset: Math.max(0, Math.floor(Number(text(offset))) || 0) });
+  });
+
+  /** A key tag by chance; the same seed and choices always give the same one. */
+  app.get("/api/v1/public/keychain-tags/surprise", async (req) => {
+    limits.preview.hit(req.clientIp);
+    const query = req.query as Record<string, unknown>;
+    return compute.run("surprise", [readSurpriseSeed(query.seed), readSurpriseOptions(query)]);
   });
 
   /** Outlines of a text for the design window. */
@@ -1453,20 +1462,22 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     };
     const proj = platform.projects.getProject(req.actor, id);
     const rev = platform.projects.getAccessibleRevision(proj, body.baseRevisionId);
-    if (rev.moduleId !== "organizer-systems" && rev.moduleId !== "din-signs") {
+    if (!isCsvBatchModule(rev.moduleId)) {
       return reply.code(400).send({
         code: "CORE.BATCH_MODULE_UNSUPPORTED",
-        message: "CSV-Serien werden für Beschriftungen, DIN-/Hinweisschilder sowie Organizer-Clips unterstützt.",
+        message: "CSV-Serien gibt es für Beschriftungen, Schilder, Organizer-Clips und Schlüsselanhänger.",
         requestId: req.requestId,
       });
     }
-    return previewGenericCsvBatch({
-      moduleId: rev.moduleId as GenericCsvModuleId,
+    const preview = previewGenericCsvBatch({
+      moduleId: rev.moduleId,
       baseParameters: rev.parameters,
       csvText: String(body.csvText ?? ""),
       format: body.format === "3mf" ? "3mf" : "stl",
       mapping: body.mapping,
     });
+    // A whole key tag per line would make the answer many megabytes large
+    return { ...preview, rows: preview.rows.map(({ parameters: _p, ...row }) => row) };
   });
 
   app.post("/api/v1/projects/:id/csv-batch/run", async (req, reply) => {
@@ -1478,6 +1489,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
       format?: "stl" | "3mf";
       csvText: string;
       mapping?: Record<string, string>;
+      plates?: boolean;
     };
     return reply.code(201).send(
       await runGenericCsvBatch(platform, req.actor, {
@@ -1487,6 +1499,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
         format: body.format === "3mf" ? "3mf" : "stl",
         csvText: String(body.csvText ?? ""),
         mapping: body.mapping,
+        plates: body.plates === true,
       })
     );
   });

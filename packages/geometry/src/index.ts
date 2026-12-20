@@ -11,3 +11,4 @@ export * from "./thumbnail-iso.js";
 export * from "./mesh-thumbnail-renderer.js";
 export * from "./outline-ops.js";
 export * from "./symbols.js";
+export * from "./print-plates.js";

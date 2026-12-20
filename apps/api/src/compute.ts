@@ -2,6 +2,7 @@ import { Worker } from "node:worker_threads";
 import type { GeometryRequest, GeometryResult } from "@funkonext/contracts";
 import type { ForgePlatform, PrivateGeometryData } from "@funkonext/core";
 import { combineOutlines, renderMeshStudioThumbnailPng } from "@funkonext/geometry";
+import { surpriseTag } from "@funkonext/module-labels";
 
 export interface ThumbnailSize {
   width: number;
@@ -21,6 +22,7 @@ export function createComputeTasks(platform: ForgePlatform) {
       const { parts, metadata } = await build(request, privateData);
       return renderMeshStudioThumbnailPng(parts, { ...size, ssaa: 2, moduleId: request.moduleId, metadata });
     },
+    surprise: (...args: Parameters<typeof surpriseTag>) => surpriseTag(...args),
     combine: (...args: Parameters<typeof combineOutlines>) => combineOutlines(...args),
   };
 }

@@ -213,6 +213,8 @@ if (existsSync(indexHtmlPath)) {
 }
 
 await app.listen({ port, host });
+// "0.0.0.0" and "::" mean every network card and are no address a browser can open
+const shownHost = host === "0.0.0.0" || host === "::" ? "localhost" : host.includes(":") ? `[${host}]` : host;
 console.log(
-  `[api] Funkonext Forge läuft auf http://${host}:${port} (Mail=${mailTransport.mode}, CloudSync=${cloudSync ? "Supabase" : "Lokal"}, Web=${existsSync(path.join(webDistDir, "index.html")) ? "aktiv" : "dev"})`
+  `[api] Funkonext Forge läuft auf http://${shownHost}:${port} (Mail=${mailTransport.mode}, CloudSync=${cloudSync ? "Supabase" : "Lokal"}, Web=${existsSync(path.join(webDistDir, "index.html")) ? "aktiv" : "dev"})`
 );

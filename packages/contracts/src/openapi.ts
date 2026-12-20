@@ -16,6 +16,7 @@ export const OPENAPI_SPEC = {
     "/public/foundation": { get: { summary: "Druckerprofile, Materialien, Connector-Registry, Risikoklassen & CC0-Icons" } },
     "/public/fonts": { get: { summary: "Schriften für Texte auf den Modellen mit Beispielumriss" } },
     "/public/symbols": { get: { summary: "Symbole für das Zeichenfenster suchen (q, group, offset), je Seite 60 mit Umriss" } },
+    "/public/keychain-tags/surprise": { get: { summary: "Schlüsselanhänger aus einem Startwert (seed) mit festen oder zufälligen Eigenschaften (shape, contour, pattern, palette, holes, eye)" } },
     "/public/design/text": { post: { summary: "Umrisse eines Textes für das Zeichenfenster (bis 60 Zeichen)" } },
     "/public/design/combine": { post: { summary: "Formen vereinen, abziehen, schneiden, trennen, vergrößern, runden oder umranden" } },
     "/public/services": { get: { summary: "Eingesetzte Dienstleister für die Datenschutzerklärung" } },

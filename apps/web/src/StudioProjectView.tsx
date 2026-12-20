@@ -502,7 +502,7 @@ export function StudioProjectView({
         <LabelsCsvBatchPanel projectId={projectId} onBeforeRun={ensureSaved} textBlockId={params.textBlocks?.[0]?.id || "text-main"} />
       )}
 
-      {!readOnly && (project.moduleId === "din-signs" || (project.moduleId === "organizer-systems" && !String(params.organizerFamily).startsWith("pill_"))) && (
+      {!readOnly && (project.moduleId === "din-signs" || project.moduleId === "keychain-tags" || (project.moduleId === "organizer-systems" && !String(params.organizerFamily).startsWith("pill_"))) && (
         <ModuleCsvBatchPanel projectId={projectId} onBeforeRun={ensureSaved} moduleId={project.moduleId} params={params} />
       )}
 

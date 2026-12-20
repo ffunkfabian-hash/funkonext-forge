@@ -23,3 +23,5 @@ export * from "./keychain-build.js";
 export * from "./keychain-tags.js";
 export * from "./keychain-designs.js";
 export * from "./keychain-templates.js";
+export * from "./keychain-surprise.js";
+export * from "./keychain-series.js";

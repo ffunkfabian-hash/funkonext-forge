@@ -31,8 +31,8 @@ Alles aus dem Vorgängerprojekt **Keychain Forge 1.44** (`G:\FORGE_ThreeJS\FORGE
 | 28 Schriftfamilien samt fett und kursiv | | 3 | übernommen, jetzt 44 Familien in allen Generatoren |
 | Befestigungen im Editor: Laschen, Bandstege, Schrauben, Magnete | 12 Arten, 14 Positionen | 3 | übernommen, auch für Schriftzüge |
 | Kanten mit Radius und Fase | | 3 | übernommen, Vorder- und Rückseite getrennt |
-| „Überrasch mich“ und Seeder mit Mustern | | 4 | offen |
-| Namensserien für Anhänger samt Druckplatten | | 4 | offen, CSV-Serien gibt es schon |
+| „Überrasch mich“ und Seeder mit Mustern | 32 Formen, 9 Muster | 4 | übernommen, auch für Gäste |
+| Namensserien für Anhänger samt Druckplatten | | 4 | übernommen, Druckplatten auch für Schilder und Organizer |
 | Bild und SVG nachzeichnen | | 4 | offen, SVG-Import gibt es schon |
 | Alte `.forge.json`-Projekte öffnen | | 4 | offen |
 | Druckdiagnose mit Ein-Klick-Korrektur, Passprobe für Ösen | | 5 | offen |
@@ -71,9 +71,22 @@ Bewusst anders als im Original:
 
 **Kanten** (`packages/contracts/src/tag-edges.ts`) liegen im Parameter `edges`. Ganze Ränder sind als solche gespeichert und überstehen jede Formänderung. Einzelne Kanten hängen an ihrem Mittelpunkt; gibt es ihn nicht mehr, steht ein Hinweis im Editor. Radien entstehen in Stufen von 0,2 mm, also einer Druckschicht. Sie beginnen dort, wo Profil oder Fase des ganzen Körpers enden. Zu große Maße verkleinert der Rechenkern und sagt es, ebenso wenn eine Kante ein Motiv am Rand abschneidet.
 
+## Etappe 4 im Einzelnen
+
+**Überrasch mich** (`packages/modules/labels/src/keychain-surprise.ts`) nimmt eine der 32 FORGE-Formen, ändert Länge, Breite und Öse leicht und legt ein Muster und bis zu sechs Löcher in das Feld. Dieselbe Nummer mit derselben Auswahl ergibt immer denselben Anhänger. Jede Eigenschaft hat ihre eigene Zufallsfolge, deshalb ändert eine neue Auswahl nur diese eine. Passt etwas nicht, gibt zuerst der Zufall nach und dann die Zahl der Löcher. Anders als im Original:
+
+- Nummern reichen von 0 bis 999.999, damit man sie weitersagen kann. Alte Startwerte ergeben andere Anhänger.
+- Waben und Quadrate füllen das Feld, statt einzeln darin zu stehen.
+
+Wer an den Maßen oder der Reihenfolge der Zufallszahlen etwas ändert, ändert auch, was hinter den Nummern steckt. Gespeicherte Projekte betrifft das nicht, sie enthalten die fertigen Ebenen.
+
+**Namensserien** (`packages/modules/labels/src/keychain-series.ts`) laufen über die vorhandenen CSV-Serien. „Name“ ersetzt den ersten Text, „QR“ den ersten Code. Jede weitere Spalte lässt sich als Platzhalter in einen Text oder Code schreiben, zum Beispiel `{Nummer}`. Fehlt eine Spalte oder ist ein Text zu lang, wird die Zeile nicht gedruckt und der Grund genannt.
+
+**Druckplatten** (`packages/geometry/src/print-plates.ts`) sind im Serien-ZIP zusätzliche 3MF-Dateien, passend zum Drucker des Projekts. Gleiche Stücke sind darin nur einmal gespeichert, gleiche Farben teilen sich ein Material.
+
 ## Schrank Forge
 
-In Version 1.44 ist der Quelltext nicht mehr enthalten, auch nicht im Archiv. Vorhanden sind nur die Abnahmeordner 1.39 bis 1.43: Bilder, ein Bedienvideo, Druckpakete und zwei Beispielpläne (`plan.schrank.json`). Daraus lässt sich die Funktion nachbauen. Taucht eine Sicherung auf, geht es schneller.
+In Version 1.44 ist der Quelltext nicht mehr enthalten, auch nicht im Archiv. Vorhanden sind nur die Abnahmeordner 1.39 bis 1.43. Sie liegen seit Dezember 2026 mit den übrigen Abnahmen und einer Sicherung des Altprojekts in `G:\FORGE_ThreeJS\_Archiv` und enthalten Bilder, ein Bedienvideo, Druckpakete und zwei Beispielpläne (`plan.schrank.json`). Daraus lässt sich die Funktion nachbauen. Taucht eine Sicherung auf, geht es schneller.
 
 ## Rechte
 

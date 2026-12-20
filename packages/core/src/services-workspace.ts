@@ -6,6 +6,7 @@ import type {
   ExportFormat,
   FitDefinition,
   FitTestVariant,
+  GeometryPart,
   GeometryPurpose,
   GeometryRequest,
   GeometryResult,
@@ -22,11 +23,13 @@ import {
   CORE_UNITS,
   applyFitDeltaToFitDefinition,
   computeInputDigest,
+  getPrinterProfile,
   validateFitDefinition,
   validateFitTestVariant,
   validateProjectTransferPackage,
 } from "@funkonext/contracts";
 import {
+  PlatePacker,
   export3mf,
   exportBinaryStl,
   exportStlZip,
@@ -1919,6 +1922,8 @@ export interface BatchInput {
   title: string;
   format: "stl" | "3mf";
   variants: Array<{ itemId: string; filename: string; parameterOverrides: Record<string, unknown> }>;
+  /** Also lays everything out on print plates. Copies then share one single file. Only for 3MF. */
+  plates?: boolean;
 }
 
 /** The finished archive is held in memory, so it has to leave room in a 512 MB instance. */
@@ -2031,7 +2036,26 @@ export class BatchService {
       sha256?: string;
     }> = [];
     const zip = new StreamingZip(MAX_BATCH_ZIP_BYTES);
-    let previous: { key: string; bytes: Uint8Array; sha256: string } = { key: "", bytes: new Uint8Array(), sha256: "" };
+    let previous: { key: string; bytes: Uint8Array; sha256: string; filename: string; parts: GeometryPart[] } = { key: "", bytes: new Uint8Array(), sha256: "", filename: "", parts: [] };
+    const plates: Array<{ filename: string; itemIds: string[] }> = [];
+    const notOnPlate: string[] = [];
+    let packer: PlatePacker | null = null;
+    const layOut = (geo: { parts: GeometryPart[]; engineVersion: string; inputDigest: string }, itemId: string, parameters: Record<string, unknown>) => {
+      if (!input.plates || input.format !== "3mf") return;
+      if (!packer) {
+        const { nominalVolumeMm, usableVolumeMm } = getPrinterProfile(parameters.printerProfileId as string);
+        packer = new PlatePacker(
+          { nominalMm: nominalVolumeMm, usableMm: usableVolumeMm },
+          { title: input.title, engineVersion: geo.engineVersion, inputDigest: geo.inputDigest },
+          ({ bytes, refs }) => {
+            const filename = `Druckplatte-${String(plates.length + 1).padStart(2, "0")}.3mf`;
+            zip.add(filename, bytes);
+            plates.push({ filename, itemIds: refs });
+          }
+        );
+      }
+      if (!packer.add(geo.parts, itemId)) notOnPlate.push(itemId);
+    };
 
     for (const v of input.variants) {
       await new Promise((resolve) => setImmediate(resolve));
@@ -2040,6 +2064,11 @@ export class BatchService {
 
       // Copies of one row follow each other and need to be built only once
       const key = JSON.stringify(mergedParams);
+      if (previous.key === key && input.plates && input.format === "3mf") {
+        layOut({ parts: previous.parts, engineVersion: "", inputDigest: "" }, v.itemId, mergedParams);
+        itemResults.push({ itemId: v.itemId, filename: previous.filename, status: "succeeded", sha256: previous.sha256 });
+        continue;
+      }
       if (previous.key === key) {
         zip.add(`items/${safeFile}`, previous.bytes);
         itemResults.push({ itemId: v.itemId, filename: safeFile, status: "succeeded", sha256: previous.sha256 });
@@ -2080,10 +2109,13 @@ export class BatchService {
             })
           : exportBinaryStl(geo.parts, `Funkonext Batch ${v.itemId}`);
 
-      previous = { key, bytes, sha256: sha256Hex(bytes) };
+      previous = { key, bytes, sha256: sha256Hex(bytes), filename: safeFile, parts: geo.parts };
       zip.add(`items/${safeFile}`, bytes);
-      itemResults.push({ itemId: v.itemId, filename: safeFile, status: "succeeded", sha256: previous.sha256 });
+      layOut(geo, v.itemId, mergedParams);
+      const warnings = geo.issues.filter((i) => i.severity === "warning");
+      itemResults.push({ itemId: v.itemId, filename: safeFile, status: "succeeded", sha256: previous.sha256, ...(warnings.length ? { issues: warnings } : {}) });
     }
+    (packer as PlatePacker | null)?.finish();
 
     const succeededCount = itemResults.filter((r) => r.status === "succeeded").length;
     const failedCount = itemResults.filter((r) => r.status === "failed").length;
@@ -2096,6 +2128,7 @@ export class BatchService {
       succeededCount,
       failedCount,
       items: itemResults,
+      ...(input.plates ? { plates, notOnPlate } : {}),
       createdAt: now,
     };
     zip.add("batch-manifest.json", strToU8(JSON.stringify(manifest, null, 2)));

@@ -8,6 +8,7 @@ import { KeychainDesigner, LayerContent, TAG_COLOR_LABELS, type TagGeometry } fr
 import { KeychainEdgeFields } from "./KeychainEdges.js";
 import { KeychainMountFields, withoutMounts } from "./KeychainMount.js";
 import { KeychainRearFields } from "./KeychainRear.js";
+import { KeychainSurpriseFields, fetchSurprise, randomSeed } from "./KeychainSurprise.js";
 import { PrinterMaterialPicker } from "./PrinterMaterialPicker.js";
 import { apiRequest } from "./api.js";
 import { tagBodyBounds } from "./keychain-adapter.js";
@@ -33,6 +34,20 @@ export function KeychainCreateView({ onCreated, onBack }: { onCreated: (projectI
         method: "POST",
         body: JSON.stringify({ title: tpl.title, moduleId: "keychain-tags", parameters: tpl.parameters }),
       });
+      onCreated(created.projectId);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const surprise = async () => {
+    setBusyId("surprise");
+    setError("");
+    try {
+      const { parameters } = await fetchSurprise(randomSeed());
+      const created = await apiRequest("/projects", { method: "POST", body: JSON.stringify({ title: parameters.name, moduleId: "keychain-tags", parameters }) });
       onCreated(created.projectId);
     } catch (err: any) {
       setError(err.message);
@@ -70,6 +85,18 @@ export function KeychainCreateView({ onCreated, onBack }: { onCreated: (projectI
         <h2 id="own-tags" style={{ margin: 0, fontSize: 20 }}>Selbst gestalten</h2>
         <div className="fnx-grid fnx-grid-3">
           {templates.filter(isOwn).map((t) => card(t, "Loslegen →"))}
+          <Card>
+            <div style={{ display: "grid", gap: 10 }}>
+              <div className="fnx-preview-box">
+                <img src={resolveThumbnailUrl({ slug: "anhaenger-forge-tessella" }, "collection")} alt="" loading="lazy" decoding="async" />
+              </div>
+              <h3 style={{ margin: 0 }}>Überrasch mich</h3>
+              <p style={{ margin: 0, fontSize: 13.5, color: "var(--fnx-text-muted)" }}>
+                Der Zufall wählt aus 32 Grundformen, neun Mustern und sechs Farbwelten. Im Editor würfelst du weiter und hältst fest, was dir gefällt.
+              </p>
+              <Button variant="primary" disabled={busyId === "surprise"} onClick={() => void surprise()}>{busyId === "surprise" ? "Wird gewürfelt …" : "Überrasch mich →"}</Button>
+            </div>
+          </Card>
           <Card>
             <div style={{ display: "grid", gap: 10, justifyItems: "start" }}>
               <Badge tone="ok">Über 1.000 Vorlagen</Badge>
@@ -154,6 +181,7 @@ export function KeychainParameterPanel({ params: stored, geometry, onChange }: {
         onMaterialChange={(v) => set({ materialId: v })}
       />
       <KeychainDesigner params={params} geometry={geometry ?? null} onChange={onChange} />
+      <KeychainSurpriseFields params={params} onChange={onChange} />
 
       {isWord && (
         <>
