@@ -1,5 +1,5 @@
 import React from "react";
-import { DIN_SIGN_PARAMETER_BOUNDS, ORGANIZER_PARAMETER_BOUNDS, getPrinterProfile, issueUserText, modelNotice, seriesKey, tagSeriesFields } from "@funkonext/contracts";
+import { DIN_SIGN_PARAMETER_BOUNDS, ORGANIZER_PARAMETER_BOUNDS, getPrinterProfile, issueReasonText, modelNotice, seriesKey, tagSeriesFields } from "@funkonext/contracts";
 import { NumberField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import type { GeometryResult } from "@funkonext/contracts";
 import { Badge, Button, Card, DataTable, ParameterField } from "@funkonext/ui/primitives";
@@ -1040,6 +1040,7 @@ export function ModuleCsvBatchPanel({
         body: JSON.stringify({ csvText, format }),
       });
       setPreview(res);
+      setBatchResult(null);
     } catch (e: any) {
       setErr(e?.message || "CSV-Vorschau fehlgeschlagen.");
     } finally {
@@ -1068,6 +1069,27 @@ export function ModuleCsvBatchPanel({
       setBusy(false);
     }
   };
+
+  const rowRemark = (r: any) => r.issues?.find((i: any) => i.severity === (r.status === "valid" ? "warning" : "blocker"));
+  /** Full sentences do not fit into a column of the table; equal ones are named once. */
+  const remarks: Array<[string, string]> = [];
+  if (preview && !batchResult) {
+    const lines = new Map<string, number[]>();
+    for (const r of preview.rows ?? []) {
+      const issue = rowRemark(r);
+      if (!issue) continue;
+      const text = issueReasonText(issue);
+      lines.set(text, [...(lines.get(text) ?? []), r.rowIndex]);
+    }
+    for (const [text, rows] of lines) {
+      remarks.push([text, `${rows.length === 1 ? "Zeile" : "Zeilen"} ${rows.slice(0, 5).join(", ")}${rows.length > 5 ? ` und ${rows.length - 5} weitere` : ""}: ${text}`]);
+    }
+  }
+  const reports: Array<[string, string, any[]]> = [
+    ...(batchResult?.invalidRowReports ?? []).map((r: any) => [r.rowKey, `Zeile ${r.rowIndex} fehlt`, r.issues]),
+    ...(batchResult?.rowRemarks ?? []).map((r: any) => [`${r.rowKey}-remark`, `Zeile ${r.rowIndex}`, r.issues]),
+    ...(batchResult?.items ?? []).filter((i: any) => i.issues?.length).map((i: any) => [i.itemId, i.status === "failed" ? `${i.filename} fehlt` : i.filename, i.issues]),
+  ];
 
   return (
     <Card>
@@ -1156,17 +1178,27 @@ export function ModuleCsvBatchPanel({
               {batchResult.manifest?.plates?.length ? `, verteilt auf ${batchResult.manifest.plates.length === 1 ? "eine Druckplatte" : `${batchResult.manifest.plates.length} Druckplatten`}` : ""}.
             </span>
             {batchResult.manifest?.notOnPlate?.length > 0 && <span>{batchResult.manifest.notOnPlate.length} Stück sind größer als die Druckplatte und liegen nur einzeln bei.</span>}
-            {[
-              ...(batchResult.invalidRowReports ?? []).map((r: any) => [r.rowKey, `Zeile ${r.rowIndex} fehlt`, r.issues]),
-              ...(batchResult.items ?? []).filter((i: any) => i.issues?.length).map((i: any) => [i.itemId, i.status === "failed" ? `${i.filename} fehlt` : i.filename, i.issues]),
-            ].slice(0, 12).map(([key, name, issues]: any) => {
+            {batchResult.manifest?.singleFiles === false && <span>Für die Einzeldateien war im ZIP kein Platz mehr. Enthalten sind die Druckplatten.</span>}
+            {reports.slice(0, 12).map(([key, name, issues]: any) => {
               const issue = issues?.find((i: any) => i.severity === "blocker") ?? issues?.[0];
-              return <span key={key}>{name}{issue ? `: ${issueUserText(issue)}` : ""}</span>;
+              return <span key={key}>{name}{issue ? `: ${issueReasonText(issue)}` : ""}</span>;
             })}
+            {reports.length > 12 && <span>und {reports.length - 12} weitere</span>}
           </div>
         )}
 
         {err && <div role="alert" style={{ color: "var(--fnx-error)", fontSize: 13 }}>{err}</div>}
+
+        {(batchResult ?? preview) && ((batchResult?.previewSummary ?? preview)?.notes ?? []).map((note: string) => (
+          <p key={note} role="status" style={{ margin: 0, fontSize: 13.5 }}>{note}</p>
+        ))}
+
+        {remarks.length > 0 && (
+          <div role="status" style={{ display: "grid", gap: 4, fontSize: 13.5, overflowWrap: "anywhere" }}>
+            {remarks.slice(0, 12).map(([key, text]) => <span key={key}>{text}</span>)}
+            {remarks.length > 12 && <span>und {remarks.length - 12} weitere</span>}
+          </div>
+        )}
 
         {preview && (
           <DataTable
@@ -1179,11 +1211,11 @@ export function ModuleCsvBatchPanel({
               {
                 key: "status",
                 header: "Status",
-                render: (r: any) => (
-                  <Badge tone={r.status === "valid" ? "ok" : "error"}>
-                    {r.status === "valid" ? "OK" : r.issues?.[0] ? issueUserText(r.issues[0]) : "Ungültig"}
-                  </Badge>
-                ),
+                render: (r: any) => {
+                  const valid = r.status === "valid";
+                  const remark = rowRemark(r);
+                  return <Badge tone={!valid ? "error" : remark ? "warn" : "ok"}>{!valid ? "Fehler" : remark ? "Hinweis" : "OK"}</Badge>;
+                },
               },
             ]}
           />

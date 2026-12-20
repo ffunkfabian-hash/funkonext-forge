@@ -115,7 +115,7 @@ export async function surpriseTag(seed: number, options: SurpriseOptions = {}): 
     const palette = SURPRISE_PALETTES.find(([id]) => id === options.palette) ?? pick(SURPRISE_PALETTES, chance(seed, 5));
     // Always drawn, so the numbers after it stay the same when a property is held
     const eyeByChance = pick(SURPRISE_EYES, opening);
-    const eye = SURPRISE_EYES.find(([id]) => id === options.eye) ?? eyeByChance;
+    let eye: (typeof SURPRISE_EYES)[number] = SURPRISE_EYES.find(([id]) => id === options.eye) ?? eyeByChance;
     const source = shape.parameters();
     const [base, bore, field] = [source.layers.find((l) => l.role === "base")!, source.layers.find((l) => l.role === "bore")!, source.layers.find((l) => l.op === "inset")!];
 
@@ -133,28 +133,32 @@ export async function surpriseTag(seed: number, options: SurpriseOptions = {}): 
     const body = solid(bodyLoops);
 
     // Ring opening: moved inwards and, if that is not enough, made narrower until enough material is left around it
-    const [, , size] = eye;
-    const eyeLength = size?.[0] ?? round(5.4 + opening() * 1.4);
-    const wanted = size?.[1] ?? round(5.4 + opening() * 3);
     const room = grow(body, -(EYE_WEB + BEVEL));
     const [ex, ey] = reshape([[[bore.x * fx, bore.y * fy]]], contour, bend)[0]![0]!;
-    const openingAt = (x: number, w: number) => {
-      const r = Math.min(eyeLength, w) / 2;
-      if (!size) return CrossSection.circle(1, ARC * 2).scale([eyeLength / 2, w / 2]).translate([x, ey]);
-      const reach = (w - eyeLength) / 2;
-      return CrossSection.hull([disc(x, ey - reach, r), disc(x, ey + reach, r)]);
-    };
-    let hole: any = null;
-    let eyeWidth = wanted;
-    for (; !hole && eyeWidth >= 5 - 1e-6; eyeWidth = Math.round((eyeWidth - 0.4) * 10) / 10) {
-      for (let shift = 0; !hole && shift <= 4; shift += 0.2) {
-        const trial = openingAt(ex + shift, eyeWidth);
-        if (inside(room, trial)) hole = trial;
+    const fitEye = (size: readonly [number, number] | null) => {
+      const eyeLength = size?.[0] ?? round(5.4 + opening() * 1.4);
+      const wanted = size?.[1] ?? round(5.4 + opening() * 3);
+      const openingAt = (x: number, w: number) => {
+        const r = Math.min(eyeLength, w) / 2;
+        if (!size) return CrossSection.circle(1, ARC * 2).scale([eyeLength / 2, w / 2]).translate([x, ey]);
+        const reach = (w - eyeLength) / 2;
+        return CrossSection.hull([disc(x, ey - reach, r), disc(x, ey + reach, r)]);
+      };
+      for (let w = wanted; w >= 5 - 1e-6; w = Math.round((w - 0.4) * 10) / 10) {
+        for (let shift = 0; shift <= 4; shift += 0.2) {
+          const hole = openingAt(ex + shift, w);
+          if (inside(room, hole)) return { hole, narrowed: w < wanted };
+        }
       }
-      if (hole) break;
+      return { hole: openingAt(ex, eyeLength), narrowed: true };
+    };
+    let fitted = fitEye(eye[2]);
+    if (eye[2] && fitted.narrowed) {
+      if (options.eye) notes.push("Die Öse ist schmaler als gewünscht, weil die Grundform dort zu schmal ist.");
+      // Two cords would not fit, so chance takes an opening that keeps its promise
+      else [eye, fitted] = [SURPRISE_EYES[0], fitEye(null)];
     }
-    if (!hole) hole = openingAt(ex, eyeLength);
-    if (options.eye && size && eyeWidth < wanted) notes.push("Die Öse ist schmaler als gewünscht, weil die Grundform dort zu schmal ist.");
+    const { hole } = fitted;
 
     const allowed = grow(body, -(FIELD_EDGE + BEVEL)).subtract(grow(hole, FIELD_TO_EYE));
     // Holes in the field belong to the motif that is replaced

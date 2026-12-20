@@ -47,6 +47,15 @@ describe("Überrasch mich", () => {
     expect(wrong).toEqual([]);
   }, 60_000);
 
+  it("verspricht keine Öse, die nicht passt", async () => {
+    const made = await surpriseTag(808918, { holes: 2 });
+    const eye = made.parameters.layers.find((l) => l.id === "eye")!;
+    expect(made.choices.eye === "cord4" ? [eye.w, eye.h] : "andere Öse").toEqual(made.choices.eye === "cord4" ? [5, 9] : "andere Öse");
+    expect((await surpriseTag(808918, made.choices)).parameters).toEqual(made.parameters);
+    const forced = await surpriseTag(808918, { holes: 2, eye: "cord4" });
+    expect(forced.notes.join()).toContain("Öse ist schmaler");
+  });
+
   it("kennt dieselben Grundformen wie der Katalog und liest fremde Angaben vorsichtig", () => {
     const titles = new Map(listKeychainDesigns().map((d) => [d.formerId, d.title]));
     for (const [id, label] of SURPRISE_SHAPES) expect(titles.get(id)).toBe(`FORGE ${label}`);
@@ -65,7 +74,7 @@ describe("Namensserie", () => {
     const base = badge(layer("a", "relief", { text: "ALT", path: tagCirclePath() }), layer("b", "relief", { text: "bleibt" }), layer("q", "inset", { qr: "https://alt.example" }));
     const { rows } = preview(base, "Name;QR;Anzahl\nAnna;https://neu.example;3");
     const layers = rows[0]!.parameters.layers as TagLayer[];
-    expect(rows[0]).toMatchObject({ status: "valid", quantity: 3, filename: "Anna_https_neu_example.3mf" });
+    expect(rows[0]).toMatchObject({ status: "valid", quantity: 3, filename: "Anna.3mf" });
     expect(layers.map((l) => l.text ?? l.qr)).toEqual([undefined, "Anna", "bleibt", "https://neu.example"]);
     // The old outlines would otherwise still be printed
     expect(layers[1]!.path).toBeUndefined();
@@ -93,11 +102,51 @@ describe("Namensserie", () => {
     expect(first(named, "Name;Anzahl\nAnna;0")).toEqual(["CORE.CSV_QUANTITY_INVALID"]);
   });
 
+  it("lehnt riesige Zellen und Tabellen ab, bevor sie den Server belasten", () => {
+    const crowded = badge(...Array.from({ length: 58 }, (_, i) => layer(`q${i}`, "inset", { qr: "{A}".repeat(133) })));
+    const started = Date.now();
+    const [row] = preview(crowded, `A\n${"x".repeat(900_000)}`).rows;
+    expect(row!.issues.map((i) => i.code)).toContain("TAG.SERIES_TEXT_TOO_LONG");
+    expect(JSON.stringify(row).length).toBeLessThan(100_000);
+    const wide = Array.from({ length: 50_000 }, (_, i) => `s${i}`).join(";");
+    for (const moduleId of ["keychain-tags", "organizer-systems"] as const) {
+      expect(() => previewGenericCsvBatch({ moduleId, baseParameters: {}, csvText: `${wide}\n${"1\n".repeat(499)}` })).toThrow(/50000 Spalten/);
+    }
+    expect(() => preview(crowded, `${"N".repeat(500)}\nAnna`)).toThrow(/Spaltenüberschrift/);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it("nimmt bei mehreren Textspalten den Namen und nennt, was nicht gedruckt wird", () => {
+    const named = badge(layer("n", "relief", { text: "X" }));
+    const text = (csv: string) => (preview(named, csv).rows[0]!.parameters.layers as TagLayer[])[1]!.text;
+    expect(text("Titel;Name\nDr.;Anna")).toBe("Anna");
+    expect(preview(named, "Titel;Name\nDr.;Anna").notes).toEqual([expect.stringContaining("„Titel“")]);
+    expect(preview(named, "Vorname;Nachname;Anzahl\nAnna;Funk;1").notes).toEqual([expect.stringContaining("„Nachname“")]);
+    expect(preview(named, "Name;Name\nAnna;Ben").notes).toEqual([expect.stringContaining("Mehrfach")]);
+    expect(preview(named, "Datei;Name;Anzahl\na;Anna;1").notes).toEqual([]);
+    // The design takes its text from another column, so an empty name does no harm
+    expect(preview(badge(layer("n", "relief", { text: "{Team}" })), "Name;Team\n;Rot").rows[0]!.status).toBe("valid");
+  });
+
+  it("druckt keine halben Adressen und keine Reste leerer Zellen", () => {
+    const base = badge(layer("n", "relief", { text: "{Name}" }), layer("z", "relief", { text: "Nr. {Nummer}" }), layer("q", "inset", { qr: "https://x.example/{Nummer}?n={Name}" }), layer("w", "inset", { qr: '{"id":5}' }));
+    const { rows } = preview(base, "Name;Nummer\nAnna & Ben;7\nBen;");
+    const open = (i: number) => (rows[i]!.parameters.layers as TagLayer[]).filter((l) => !l.hidden && (l.text ?? l.qr)).map((l) => l.text ?? l.qr);
+    expect(open(0)).toEqual(["Anna & Ben", "Nr. 7", "https://x.example/7?n=Anna%20%26%20Ben", '{"id":5}']);
+    expect(open(1)).toEqual(["Ben", '{"id":5}']);
+    expect(rows[1]!).toMatchObject({ status: "valid", issues: [expect.objectContaining({ code: "TAG.SERIES_CODE_LEFT_OUT", severity: "warning" })] });
+  });
+
+  it("bemerkt fehlende Schriftzeichen schon in der Vorschau", () => {
+    const [row] = preview(badge(layer("n", "relief", { text: "X" })), "Name\n李雷").rows;
+    expect(row).toMatchObject({ status: "invalid", issues: [expect.objectContaining({ code: "TAG.TEXT_CHARACTERS" })] });
+  });
+
   it("prüft 500 Zeilen eines aufwendigen Anhängers zügig", () => {
     const heavy = listKeychainDesigns().map((d) => d.parameters()).sort((a, b) => JSON.stringify(b.layers).length - JSON.stringify(a.layers).length)[0]!;
-    const row = prepareTagSeries({ ...heavy, layers: [...heavy.layers, layer("n", "relief", { text: "{Name}" })] } as never);
+    const { row } = prepareTagSeries({ ...heavy, layers: [...heavy.layers, layer("n", "relief", { text: "{Name}" })] } as never, ["Name"], { Name: "text" });
     const started = Date.now();
-    for (let i = 0; i < 500; i++) expect(row({ Name: `P${i}` }, { Name: "text" }).label).toBe(`P${i}`);
+    for (let i = 0; i < 500; i++) expect(row({ Name: `P${i}` }).label).toBe(`P${i}`);
     expect(Date.now() - started).toBeLessThan(1500);
   });
 });
@@ -157,6 +206,22 @@ describe("Druckplatten", () => {
   });
 });
 
+describe("Druckplatten mit mehreren Teilen je Stück", () => {
+  it("hält Anhänger und Rückseitenteil im selben Abstand", () => {
+    const plates: FinishedPlate[] = [];
+    const packer = new PlatePacker({ nominalMm: [180, 180, 180], usableMm: [176, 176, 176] }, { title: "", engineVersion: "1", inputDigest: "" }, (p) => plates.push(p));
+    const second = block(20, 30)[0]!;
+    const moved = { ...second, partId: "zwei", colorHex: "#445566", boundsMm: { ...second.boundsMm, min: [66, 0, 0], max: [86, 30, 3] }, mesh: { ...second.mesh!, positions: second.mesh!.positions.map((v, i) => (i % 3 === 0 ? v + 66 : v)) } } as GeometryPart;
+    const pair = [...block(60, 30), moved];
+    for (let i = 0; i < 4; i++) packer.add(pair, `p${i}`);
+    packer.finish();
+    expect(validate3mf(plates[0]!.bytes)).toMatchObject({ valid: true, buildItemCount: 8, materialCount: 2 });
+    const xml = strFromU8(unzipSync(plates[0]!.bytes)["3D/3dmodel.model"]!);
+    const at = [...xml.matchAll(/<item objectid="(\d+)" transform="([^"]+)"/g)].map((m) => [m[1], m[2]]);
+    for (let i = 0; i < at.length; i += 2) expect([at[i]![0], at[i + 1]![0], at[i]![1]]).toEqual(["2", "3", at[i + 1]![1]]);
+  });
+});
+
 describe("Serie und Überraschung über die Schnittstelle", () => {
   let api: ApiAppResult;
   let cookies: Record<string, string>;
@@ -200,6 +265,28 @@ describe("Serie und Überraschung über die Schnittstelle", () => {
     const plate = validate3mf(files["Druckplatte-01.3mf"]!);
     expect(plate).toMatchObject({ valid: true, buildItemCount: 4, materialCount: 3 });
     expect(plate.objectIds).toHaveLength(6);
+  }, 60_000);
+
+  it("behält bei vollem Archiv die Druckplatten und lässt die Einzeldateien weg", async () => {
+    const id = await create({ word: { ...DEFAULT_TAG_PARAMS.word, heightMm: 10 } });
+    const run = async () => (await call("POST", `/projects/${id}/csv-batch/run`, { csvText: "Titel;Name\nx;Anna\nx;Ben\nx;Clara", format: "3mf", plates: true })).json();
+    const before = api.platform.batches.maxArchiveBytes;
+    try {
+      const full = await run();
+      expect(full.manifest.singleFiles).toBe(true);
+      expect(full.previewSummary.notes).toHaveLength(1);
+      expect(full.rowRemarks).toEqual([]);
+      const size = (await call("GET", `/batches/${full.batchId}/download`)).rawPayload.length;
+      api.platform.batches.maxArchiveBytes = size * 0.8;
+      const tight = await run();
+      expect(tight).toMatchObject({ succeededCount: 3, manifest: { singleFiles: false } });
+      const files = unzipSync(new Uint8Array((await call("GET", `/batches/${tight.batchId}/download`)).rawPayload));
+      expect(Object.keys(files).sort()).toEqual(["Druckplatte-01.3mf", "batch-manifest.json"]);
+      api.platform.batches.maxArchiveBytes = 10_000;
+      expect((await run()).message).toContain("teile die Serie auf");
+    } finally {
+      api.platform.batches.maxArchiveBytes = before;
+    }
   }, 60_000);
 
   it("lässt Serien ohne Druckplatten, wie sie waren", async () => {

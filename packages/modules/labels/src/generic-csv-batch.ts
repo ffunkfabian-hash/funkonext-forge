@@ -39,6 +39,8 @@ export interface GenericCsvPreviewResult {
   validCount: number;
   invalidCount: number;
   rows: GenericCsvPreviewRow[];
+  /** Remarks on the table as a whole. */
+  notes: string[];
   spreadsheetSafeCsv: string;
 }
 
@@ -132,7 +134,7 @@ export function previewGenericCsvBatch(input: {
   const usedNames = new Set<string>();
   const rows: GenericCsvPreviewRow[] = [];
   const checked = newContentCheckRun();
-  const tagRow = input.moduleId === "keychain-tags" ? prepareTagSeries(input.baseParameters) : null;
+  const tagRow = input.moduleId === "keychain-tags" ? prepareTagSeries(input.baseParameters, parsed.headers, detectedMapping) : null;
 
   for (let idx = 0; idx < parsed.rows.length; idx++) {
     const rawRow = parsed.rows[idx]!;
@@ -251,11 +253,11 @@ export function previewGenericCsvBatch(input: {
     }
 
     if (tagRow) {
-      const made = tagRow(cells, detectedMapping);
+      const made = tagRow.row(cells);
       nextParams = made.parameters;
       issues.push(...made.issues);
       labelPreview = made.label;
-      if (!hasExplicitFilename && made.label) labelHint = made.label;
+      if (!hasExplicitFilename && made.filename) labelHint = made.filename;
     } else if (input.moduleId === "organizer-systems") {
       const normalized = normalizeOrganizerParams(nextParams);
       const fam = normalized.organizerFamily;
@@ -316,6 +318,7 @@ export function previewGenericCsvBatch(input: {
     validCount: rows.filter((r) => r.status === "valid").length,
     invalidCount: rows.filter((r) => r.status === "invalid").length,
     rows,
+    notes: tagRow?.notes ?? [],
     spreadsheetSafeCsv: safeLines.join("\n"),
   };
 }
@@ -388,10 +391,15 @@ export async function runGenericCsvBatch(
       validRows: preview.validCount,
       invalidRows: preview.invalidCount,
       generatedFiles: variants.length,
+      notes: preview.notes,
     },
     invalidRowReports: preview.rows
       .filter((r) => r.status === "invalid")
       .map((r) => ({ rowIndex: r.rowIndex, rowKey: r.rowKey, filename: r.filename, issues: r.issues })),
+    /** Printed, but not as the table may have meant it; remarks on the model itself are with the items. */
+    rowRemarks: validRows
+      .map((r) => ({ rowIndex: r.rowIndex, rowKey: r.rowKey, issues: r.issues.filter((i) => i.severity === "warning" && i.code.startsWith("TAG.SERIES_")) }))
+      .filter((r) => r.issues.length > 0),
     spreadsheetSafeCsv: preview.spreadsheetSafeCsv,
   };
 }

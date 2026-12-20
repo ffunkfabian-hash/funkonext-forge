@@ -3,8 +3,8 @@ import { exportPlate3mf, printableParts } from "./exporters.js";
 
 /** Room between two objects, enough to take them off one by one. */
 const GAP = 3;
-/** A slicer has to open the file, and the server has to hold one plate in memory. */
-const MAX_PLATE_TRIANGLES = 400_000;
+/** A slicer has to open the file, and the server has to hold one plate in memory. Enough for 60 names in script on a large bed. */
+const MAX_PLATE_TRIANGLES = 1_600_000;
 
 /** One model as it lies on a plate. */
 export interface PlateItem {

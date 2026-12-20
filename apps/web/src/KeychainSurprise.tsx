@@ -39,11 +39,19 @@ export function KeychainSurpriseFields({ params, onChange }: { params: Params; o
   const latest = React.useRef({ params, onChange });
   latest.current = { params, onChange };
   const run = React.useRef(0);
-  React.useEffect(() => () => void run.current++, []);
+  const typing = React.useRef<number | undefined>(undefined);
+  /** Entered number that no design was made for yet. */
+  const entered = React.useRef<number | null>(null);
+  const [refused, setRefused] = React.useState(0);
+  React.useEffect(() => () => {
+    run.current++;
+    window.clearTimeout(typing.current);
+  }, []);
 
   const roll = async (nextSeed: number, nextOptions: SurpriseOptions) => {
     const mine = ++run.current;
-    setSeed(nextSeed);
+    window.clearTimeout(typing.current);
+    entered.current = null;
     setBusy(true);
     setMessage("");
     try {
@@ -53,10 +61,14 @@ export function KeychainSurpriseFields({ params, onChange }: { params: Params; o
       setBefore((list) => [...list.slice(-19), current]);
       // Printer and material stay as they are
       change({ ...current, ...next.parameters });
+      setSeed(nextSeed);
       setMade(next.choices);
       setMessage(next.notes.join(" "));
     } catch (err: any) {
-      if (mine === run.current) setMessage(err.message);
+      if (mine !== run.current) return;
+      setMessage(err.message);
+      // The field shows the number of the design on screen again
+      setRefused((n) => n + 1);
     } finally {
       if (mine === run.current) setBusy(false);
     }
@@ -66,10 +78,12 @@ export function KeychainSurpriseFields({ params, onChange }: { params: Params; o
     const next = (value === "" ? rest : { ...rest, [key]: key === "holes" ? Number(value) : value }) as SurpriseOptions;
     setOptions(next);
     // Same seed: only the chosen property changes
-    if (seed !== null) void roll(seed, next);
+    if (seed !== null) void roll(entered.current ?? seed, next);
   };
   const back = () => {
     run.current++;
+    window.clearTimeout(typing.current);
+    entered.current = null;
     setBusy(false);
     setMessage("");
     const last = before.at(-1);
@@ -107,7 +121,15 @@ export function KeychainSurpriseFields({ params, onChange }: { params: Params; o
         </div>
         {seed !== null && (
           <ParameterField id="surprise-seed" label="Nummer des Entwurfs" hint="Dieselbe Nummer mit derselben Auswahl ergibt immer denselben Anhänger.">
-            <NumberField id="surprise-seed" min={0} max={MAX_SURPRISE_SEED} step={1} value={seed} onValue={(v) => void roll(v, options)} />
+            <NumberField
+              key={refused} id="surprise-seed" min={0} max={MAX_SURPRISE_SEED} step={1} integer value={seed}
+              onValue={(v) => {
+                // Not a design for every digit that is typed
+                window.clearTimeout(typing.current);
+                entered.current = v;
+                typing.current = window.setTimeout(() => void roll(v, options), 700);
+              }}
+            />
           </ParameterField>
         )}
       </div>

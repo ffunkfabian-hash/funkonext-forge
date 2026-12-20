@@ -14,6 +14,18 @@ export interface ParsedCsvResult {
 /** Upper limit for one batch, counted in finished files (rows times quantity). */
 export const MAX_BATCH_FILES = 500;
 const MAX_CSV_CHARS = 1_000_000;
+/** Every row holds a cell for every column, so a wide table grows with the product of both. */
+const MAX_CSV_COLUMNS = 100;
+const MAX_CSV_HEADER_CHARS = 200;
+
+function assertHeaderSize(headers: string[]): void {
+  if (headers.length > MAX_CSV_COLUMNS) {
+    throw new Error(`CORE.BATCH_TOO_LARGE: Die Tabelle hat ${headers.length} Spalten, höchstens ${MAX_CSV_COLUMNS} sind möglich.`);
+  }
+  if (headers.some((h) => h.length > MAX_CSV_HEADER_CHARS)) {
+    throw new Error(`CORE.BATCH_TOO_LARGE: Eine Spaltenüberschrift ist länger als ${MAX_CSV_HEADER_CHARS} Zeichen. Steht in der ersten Zeile die Überschrift?`);
+  }
+}
 
 export function assertBatchSize(fileCount: number): void {
   if (fileCount <= MAX_BATCH_FILES) return;
@@ -30,7 +42,7 @@ export function parseBatchCsv(rawText: string): ParsedCsvResult {
   if (text.length > MAX_CSV_CHARS) {
     throw new Error("CORE.BATCH_TOO_LARGE: Die CSV-Datei ist größer als 1 MB. Bitte teile sie auf.");
   }
-  const parsed = parseCsvTable(text);
+  const parsed = parseCsvTable(text, undefined, assertHeaderSize);
   assertBatchSize(parsed.rows.length);
   return parsed;
 }
@@ -39,7 +51,11 @@ export function parseBatchCsv(rawText: string): ParsedCsvResult {
  * RFC-4180 compliant CSV parser supporting UTF-8 BOM, auto delimiter detection (comma/semicolon/tab),
  * quoted fields, escaped quotes, embedded delimiters, and embedded newlines (Section 20, Abnahme #15).
  */
-export function parseCsvTable(rawText: string, explicitDelimiter?: "," | ";" | "\t"): ParsedCsvResult {
+export function parseCsvTable(
+  rawText: string,
+  explicitDelimiter?: "," | ";" | "\t",
+  checkHeaders?: (headers: string[]) => void
+): ParsedCsvResult {
   const hasBom = rawText.charCodeAt(0) === 0xfeff;
   const text = hasBom ? rawText.slice(1) : rawText;
 
@@ -107,6 +123,7 @@ export function parseCsvTable(rawText: string, explicitDelimiter?: "," | ";" | "
   }
 
   const headers = nonEmpty[0]!.map((h, idx) => h.trim() || `spalte_${idx + 1}`);
+  checkHeaders?.(headers);
   const rows: ParsedCsvRow[] = nonEmpty.slice(1).map((vals, idx) => {
     const cells: Record<string, string> = {};
     for (let c = 0; c < headers.length; c++) {

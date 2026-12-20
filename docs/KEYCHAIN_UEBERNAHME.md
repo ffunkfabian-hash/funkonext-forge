@@ -80,9 +80,9 @@ Bewusst anders als im Original:
 
 Wer an den Maßen oder der Reihenfolge der Zufallszahlen etwas ändert, ändert auch, was hinter den Nummern steckt. Gespeicherte Projekte betrifft das nicht, sie enthalten die fertigen Ebenen.
 
-**Namensserien** (`packages/modules/labels/src/keychain-series.ts`) laufen über die vorhandenen CSV-Serien. „Name“ ersetzt den ersten Text, „QR“ den ersten Code. Jede weitere Spalte lässt sich als Platzhalter in einen Text oder Code schreiben, zum Beispiel `{Nummer}`. Fehlt eine Spalte oder ist ein Text zu lang, wird die Zeile nicht gedruckt und der Grund genannt.
+**Namensserien** (`packages/modules/labels/src/keychain-series.ts`) laufen über die vorhandenen CSV-Serien. „Name“ ersetzt den ersten Text, „QR“ den ersten Code. Gibt es keine Spalte „Name“, zählen „Text“, „Beschriftung“, „Vorname“ und „Titel“. Jede weitere Spalte lässt sich als Platzhalter in einen Text oder Code schreiben, zum Beispiel `{Nummer}`. Nicht genutzte Spalten nennt die Oberfläche. Fehlt eine Spalte, ein Schriftzeichen oder ist ein Text zu lang, wird die Zeile nicht gedruckt und der Grund genannt. Ist eine Zelle leer, entfällt der Text oder der QR-Code, der nur aus ihr besteht. Tabellen dürfen höchstens 100 Spalten haben.
 
-**Druckplatten** (`packages/geometry/src/print-plates.ts`) sind im Serien-ZIP zusätzliche 3MF-Dateien, passend zum Drucker des Projekts. Gleiche Stücke sind darin nur einmal gespeichert, gleiche Farben teilen sich ein Material.
+**Druckplatten** (`packages/geometry/src/print-plates.ts`) sind im Serien-ZIP zusätzliche 3MF-Dateien, passend zum Drucker des Projekts. Gleiche Stücke sind darin nur einmal gespeichert, gleiche Farben teilen sich ein Material. Das Archiv fasst 60 MB. Passt nicht alles hinein, bleiben die Druckplatten und die Einzeldateien entfallen (`singleFiles: false` im `batch-manifest.json`). Dort stehen jetzt auch Warnungen zu gedruckten Stücken, bei allen Serien.
 
 ## Schrank Forge
 

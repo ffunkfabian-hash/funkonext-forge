@@ -117,6 +117,9 @@ function findMissingCharacters(text: string, chosen: LoadedFont = currentTextFon
   return [...missing];
 }
 
+/** Characters that a text in this font of the catalogue could not be printed with. */
+export const missingTextCharacters = (text: string, fontId: string): string[] => findMissingCharacters(text, currentTextFont(fontId));
+
 function missingGlyphsIssue(missing: string[], fieldPath: string): StructuredIssue {
   const chars = missing.join(", ");
   return {
