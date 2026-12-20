@@ -1,10 +1,12 @@
 import React from "react";
 import {
-  MAX_TAG_TEXT, TAG_BODY_PROFILES, TAG_BOUNDS, TAG_WORD_BOUNDS, hasFixedBody, isTagText, normalizeTagLayers, normalizeTagWord, scaleTagLayers, type TagLayer,
+  MAX_TAG_TEXT, TAG_BODY_PROFILES, TAG_BOUNDS, TAG_WORD_BOUNDS, dockTagMounts, hasFixedBody, isTagText, normalizeTagEdges, normalizeTagLayers, normalizeTagWord, scaleTagEdges, scaleTagLayers, type TagLayer,
 } from "@funkonext/contracts";
 import { Badge, Button, Card, NumberField, ParameterField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import { FontPicker } from "./FontPicker.js";
 import { KeychainDesigner, LayerContent, TAG_COLOR_LABELS, type TagGeometry } from "./KeychainDesigner.js";
+import { KeychainEdgeFields } from "./KeychainEdges.js";
+import { KeychainMountFields, withoutMounts } from "./KeychainMount.js";
 import { KeychainRearFields } from "./KeychainRear.js";
 import { PrinterMaterialPicker } from "./PrinterMaterialPicker.js";
 import { apiRequest } from "./api.js";
@@ -102,6 +104,7 @@ export function KeychainParameterPanel({ params: stored, geometry, onChange }: {
     family: stored.family === "design" ? "design" : "word",
     layers: normalizeTagLayers(stored.layers),
     word: normalizeTagWord(stored.word),
+    edges: normalizeTagEdges(stored.edges),
     colors: ["#26364E", "#77C8BF", "#FFF1D5"].map((hex, i) => (Array.isArray(stored.colors) && typeof stored.colors[i] === "string" ? stored.colors[i] : hex)),
   }), [stored]);
   const set = (changes: Params) => onChange({ ...params, ...changes });
@@ -138,7 +141,7 @@ export function KeychainParameterPanel({ params: stored, geometry, onChange }: {
   const shown = layers.filter((l) => !l.hidden);
   const content = shown.filter((l) => isTagText(l) || l.qr !== undefined);
   const ring = isWord ? undefined : shown.find((l) => l.op === "cut" && l.role === "bore" && Math.abs(l.w - l.h) < 0.01);
-  const body = tagBodyBounds(layers);
+  const body = tagBodyBounds(withoutMounts(layers));
   const width = Math.round((body.x1 - body.x0) * 10) / 10;
   const ownColors = [...new Set(shown.flatMap((l) => [l.color, l.qr !== undefined ? l.ink : undefined]).filter((c): c is string => Boolean(c)))];
 
@@ -178,7 +181,7 @@ export function KeychainParameterPanel({ params: stored, geometry, onChange }: {
       <div className="fnx-grid fnx-grid-2">
         {!isWord && width > 0 && !hasFixedBody(layers) && (
           <ParameterField id="tag-width" label="Breite" hint="Öse, Bohrungen und Skalen behalten ihr Maß.">
-            <NumberField id="tag-width" min={15} max={180} step={1} unit="mm" value={width} onValue={(v) => set({ layers: scaleTagLayers(layers, v / width) })} />
+            <NumberField id="tag-width" min={15} max={180} step={1} unit="mm" value={width} onValue={(v) => set({ layers: dockTagMounts(layers, scaleTagLayers(layers, v / width)), edges: scaleTagEdges(params.edges, v / width) })} />
           </ParameterField>
         )}
         {ring && (
@@ -196,6 +199,8 @@ export function KeychainParameterPanel({ params: stored, geometry, onChange }: {
         {!isWord && number("eyeClearanceMm", "Freier Ring um die Öse")}
       </div>
 
+      <KeychainEdgeFields params={params} geometry={geometry ?? null} onChange={onChange} />
+      <KeychainMountFields params={params} onChange={onChange} />
       <KeychainRearFields params={params} geometry={geometry ?? null} onChange={onChange} />
 
       <div className="fnx-grid fnx-grid-2">

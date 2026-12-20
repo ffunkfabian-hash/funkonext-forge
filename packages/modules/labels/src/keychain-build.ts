@@ -6,7 +6,12 @@ import {
   MAX_TAG_TOTAL_POINTS,
   getPrinterProfile,
   mmText,
+  resolveTagEdges,
+  tagEdgeLimit,
+  tagEdgeRuns,
   tagLayerLoops,
+  tagMountPose,
+  tagMountType,
   tagWordHeight,
   type KeychainTagParameters,
   type StructuredIssue,
@@ -124,6 +129,18 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
     const outer = polygonsOf(s).filter((loop) => signedArea(loop) > 0);
     return outer.length ? CrossSection.nonZero(outer) : none();
   };
+  /** A run of the outline as a paper-thin area that can be widened. */
+  const lineOf = (points: TagPoint[], closed: boolean) => {
+    const half = 0.002;
+    const ring = closed ? [...points, points[0]!] : points;
+    return CrossSection.union(ring.slice(1).map(([bx, by], i) => {
+      const [ax, ay] = ring[i]!;
+      const length = Math.hypot(bx - ax, by - ay) || 1;
+      const [nx, ny] = [(-(by - ay) / length) * half, ((bx - ax) / length) * half];
+      const [tx, ty] = [((bx - ax) / length) * half, ((by - ay) / length) * half];
+      return CrossSection.nonZero([[[ax - tx - nx, ay - ty - ny], [bx + tx - nx, by + ty - ny], [bx + tx + nx, by + ty + ny], [ax - tx + nx, ay - ty + ny]]]);
+    }));
+  };
   const covers = (outer: any, inner: any, slack = 0.003) => inner.subtract(outer).area() < slack;
   const drawn: TagBuild["drawn"] = [];
   const generated: TagBuild["generated"] = [];
@@ -194,6 +211,9 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
   const bores: any[] = [];
   const joints: any[] = [];
   const bolts: any[] = [];
+  const lugs: Array<{ name: string; section: any }> = [];
+  /** Outline of a "word" tag without gaps between the letters. Only here it is known, so fastenings find their place here. */
+  let wordEdge: any = null;
   const decoration: Array<{ name: string; section: any; points: number }> = [];
   const thickness = p.thicknessMm;
 
@@ -253,6 +273,7 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
       generated.push({ id: "word-eye", loops: polygonsOf(hole), tone: "cut" });
     }
     groups.add.push({ section: body, depth: 0, material: 0 });
+    if (p.layers.some((l) => l.mount && !l.hidden)) wordEdge = filled(grow(grow(body, 12), -12));
     if (w.border) {
       const line = grow(body, -0.28).subtract(grow(body, -Math.min(1.34, w.marginMm * 0.82)));
       groups.inset.push({ section: line, depth: Math.min(0.6, thickness - 0.6), material: 1 });
@@ -267,7 +288,13 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
 
   /* ---- Sorting the layers by what they do ---- */
 
-  p.layers.forEach((layer, i) => {
+  const placed = p.layers.map((layer, i): TagLayer => {
+    if (!wordEdge || !layer.mount || layer.hidden) return layer;
+    const before = p.layers.slice(0, i).filter((l) => l.mount && !l.hidden && l.mount.place === layer.mount!.place).length;
+    const pose = tagMountPose(polygonsOf(wordEdge), layer, layer.mount, before, p.word.base === "contour");
+    return pose ? { ...layer, ...pose } : layer;
+  });
+  placed.forEach((layer, i) => {
     if (layer.hidden || corners > MAX_CORNERS) return;
     const made = layerSection(layer, `layers/${i}`);
     if (!made || isEmpty(made.section)) return;
@@ -280,6 +307,14 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
     const floor = wall ? 0.8 : 0.4;
     if (op === "cut" && (role === "bore" || role === "attachment" || role === "fastener")) bores.push(section);
     if (op === "cut" && role === "module-screw") bolts.push(section);
+    if (op === "add" && role === "fastener") {
+      lugs.push({ name: layer.name, section });
+      // Between two letters the edge can lie further in than the lug reaches
+      if (wordEdge && layer.mount && tagMountType(layer.mount.kind).type === "lug") {
+        const root = CrossSection.square([10, layer.h]).translate([-layer.w / 2 - 8, -layer.h / 2]).rotate(layer.angle).translate([layer.x, layer.y]);
+        groups.add.push({ section: wordEdge.intersect(root), depth: 0, material: 0 });
+      }
+    }
     if (op === "add" && layer.joint) {
       const [left, right] = [-layer.w / 2, -layer.w / 2 + Math.min(4.4, layer.w * 0.3)];
       const height = layer.h / 2 + 1.8;
@@ -339,6 +374,12 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
     base = base.add(closed.subtract(base).intersect(join(joints)));
   }
   for (const s of groups.intersect) base = base.intersect(s.section);
+  for (const { name, section } of lugs) {
+    const opening = CrossSection.hull([section]).subtract(section);
+    if (opening.intersect(base).area() > 0.1) {
+      add("MOUNT_COVERED", "warning", "layers", `Die Öffnung von „${name}“ ist teilweise verdeckt.`, "Eine andere Position wählen oder die Befestigung am Rand verschieben.");
+    }
+  }
   const cuts = join(groups.cut.map((s) => s.section));
   const body = base.subtract(cuts).simplify(p.family === "word" ? SMOOTH : 0.0005);
   const bodyPieces = pieces(body);
@@ -372,6 +413,53 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
     return bevel > 0.05 ? Math.max(0, bevel - Math.min(z, thickness - z)) : 0;
   };
 
+  /* ---- Single edges with a radius or a chamfer ---- */
+
+  const round = (v: number) => Math.round(v * 1000) / 1000;
+  const tidy = (loops: Loops): Loops => loops.map((loop) => loop.map(([x, y]): TagPoint => [round(x), round(y)]));
+  const outline = tidy(polygonsOf(body));
+  const cutEdges: Array<{ side: "top" | "bottom"; kind: "round" | "chamfer"; size: number; line: any }> = [];
+  if (p.edges.length) {
+    const edgeRuns = tagEdgeRuns(outline);
+    const [top, bottom] = [resolveTagEdges(edgeRuns, p.edges, "top"), resolveTagEdges(edgeRuns, p.edges, "bottom")];
+    if (top.lost + bottom.lost > 0) {
+      add("EDGE_GONE", "info", "edges", "Eine bearbeitete Kante gibt es nach der letzten Änderung nicht mehr.", "Die Kante unter „Einzelne Kanten“ neu auswählen.");
+    }
+    let shortened = false;
+    edgeRuns.forEach((run, i) => {
+      // Both sides together have to leave something of the wall between them
+      const shared = top.treatments[i] && bottom.treatments[i] ? thickness * 0.45 : Infinity;
+      const line = lineOf(run.points, run.closed);
+      for (const [side, t] of [["top", top.treatments[i]], ["bottom", bottom.treatments[i]]] as const) {
+        if (!t) continue;
+        const limit = Math.min(shared, tagEdgeLimit(run, thickness, t.whole));
+        if (t.sizeMm > limit + 0.051) shortened = true;
+        const size = Math.min(t.sizeMm, limit);
+        if (size >= 0.1) cutEdges.push({ side, kind: t.kind, size, line });
+      }
+    });
+    // Where two edges meet in a narrow place nothing would be left of the face between them
+    for (const side of ["top", "bottom"] as const) {
+      const own = cutEdges.filter((e) => e.side === side);
+      for (let tries = 0; own.length && tries < 12; tries++) {
+        const face = body.subtract(join(own.map((e) => grow(e.line, e.size))));
+        if (face.area() > body.area() * 0.2 && pieces(face).length <= bodyPieces.length) break;
+        shortened = true;
+        for (const e of own) e.size *= 0.75;
+      }
+    }
+    if (shortened) add("EDGE_REDUCED", "info", "edges", "Ein Radius oder eine Fase ist größer als der Platz an der Kante und wird deshalb kleiner.", "Ein kleineres Maß wählen oder den Anhänger dicker machen.");
+  }
+  /** Width that is taken away beside an edge, `d` mm below the face. */
+  const edgeWidth = (e: (typeof cutEdges)[number], d: number) =>
+    d >= e.size ? 0 : e.kind === "chamfer" ? e.size - d : e.size - Math.sqrt(Math.max(0, e.size ** 2 - (e.size - d) ** 2));
+  const edgeStrips = (z: number, side?: "top" | "bottom") =>
+    cutEdges.filter((e) => !side || e.side === side).map((e) => ({ line: e.line, width: edgeWidth(e, e.side === "top" ? thickness - z : z) })).filter((e) => e.width > 0.01).map((e) => grow(e.line, e.width));
+  const treated = (section: any, z: number, side?: "top" | "bottom") => {
+    const strips = edgeStrips(z, side);
+    return strips.length ? section.subtract(join(strips)) : section;
+  };
+
   /* ---- Free ring around the openings ---- */
 
   let keepout: any = null;
@@ -379,7 +467,7 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
     const openings = join([filled(body).subtract(body), ...bores]);
     if (!isEmpty(openings)) keepout = grow(openings, p.eyeClearanceMm + bevel);
   }
-  const safety = grow(base, -Math.max(0.15, bevel, insetAt(thickness))).subtract(cuts);
+  const safety = treated(grow(base, -Math.max(0.15, bevel, insetAt(thickness))).subtract(cuts), thickness, "top");
   const motifSpace = keepout ? safety.subtract(keepout) : safety;
   for (const op of ["inset", "engrave", "relief"] as const) {
     groups[op] = groups[op].map((s) => ({ ...s, section: s.section.intersect(motifSpace) })).filter((s) => !isEmpty(s.section));
@@ -389,7 +477,7 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
 
   const usedPockets = pockets.filter((pocket) => {
     const edge = Math.max(0.15, bevel, TAG_PRINT.edge);
-    const room = grow(pocket.head ? body.add(join(bolts).intersect(base)) : body, -edge);
+    const room = grow(treated(pocket.head ? body.add(join(bolts).intersect(base)) : body, 0, "bottom"), -edge);
     const others = pockets.filter((o) => o !== pocket).map((o) => polygonsOf(o.section));
     const outline = polygonsOf(pocket.section);
     const tight = pocket.wall > 0 && (closestPoints(outline, polygonsOf(body)).distance < pocket.wall || others.some((o) => closestPoints(outline, o).distance < pocket.wall));
@@ -415,7 +503,6 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
     return { ...s, section: keepout ? section.subtract(keepout) : section };
   };
   const areas = [...(groups.add.some((s) => s.material) ? groups.add : []), ...groups.region].map(free);
-  const round = (v: number) => Math.round(v * 1000) / 1000;
   const levels = new Set<number>([0, thickness]);
   if (shaped && maxInset) for (let i = 1; i < 8; i++) levels.add(round((thickness * i) / 8));
   else if (bevel > 0.05) {
@@ -427,6 +514,10 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
   }
   for (const op of ["inset", "engrave"] as const) for (const s of groups[op]) levels.add(round(thickness - s.depth));
   for (const pocket of usedPockets) levels.add(round(pocket.depth));
+  for (const { side, size } of cutEdges) {
+    const steps = Math.min(15, Math.max(2, Math.ceil(size / TAG_PRINT.layer)));
+    for (let i = 1; i <= steps; i++) levels.add(round(side === "top" ? thickness - (i * size) / steps : (i * size) / steps));
+  }
   for (const s of groups.relief) levels.add(round(thickness + s.depth));
   const heights = [...levels].sort((a, b) => a - b);
   if (corners * heights.length > MAX_CORNERS_ON_LEVELS) {
@@ -461,6 +552,7 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
     if (z < thickness) {
       const inset = insetAt(z);
       let whole = inset > 0.02 ? grow(base, -inset, sharp && shaped).subtract(cuts) : body;
+      whole = treated(whole, z);
       const taken = [...groups.engrave.filter((s) => thickness - s.depth < z), ...usedPockets.filter((s) => z < s.depth)];
       if (taken.length) whole = whole.subtract(join(taken.map((s) => s.section)));
       parts = divide(whole, [...areas, ...groups.inset.filter((s) => thickness - s.depth < z)], true);
@@ -543,10 +635,9 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
     add("DETAIL_FINE", "info", "layers", `Feine Linien in ${fine.slice(0, 3).map((f) => `„${f.name}“`).join(", ")} sind schmaler als die Düse und können im Druck fehlen.`, "Motiv vergrößern oder mit einer feineren Düse drucken.");
   }
 
-  const tidy = (loops: Loops): Loops => loops.map((loop) => loop.map(([x, y]): TagPoint => [round(x), round(y)]));
   return {
     solids: [...solids].filter(([, s]) => !s.isEmpty() && s.volume() > 1e-3).sort(([a], [b]) => a - b).map(([index, solid]) => ({ index, hex: colors[index]!, solid })),
-    outline: tidy(polygonsOf(body)),
+    outline,
     bores: bores.flatMap(polygonsOf),
     drawn: drawn.map((d) => ({ ...d, loops: tidy(d.loops) })),
     generated: generated.map((g) => ({ ...g, loops: tidy(g.loops) })),

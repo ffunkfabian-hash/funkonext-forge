@@ -746,7 +746,30 @@ try {
   if (!(await waitFor(`Boolean(document.getElementById("tag-rear-part") && document.getElementById("tag-rear-play"))`, 5000))) throw new Error("Aufnahme auf der Rückseite fehlt");
   await choose("tag-rear-part", "hanger");
   if (!(await waitFor(`/3 Körper/.test(document.body.innerText)`, 10000))) throw new Error("Teil für die Rückseite fehlt im Modell");
-  console.log("6m-2c. ANHÄNGER-EDITOR:", tagStarts, "Vorlagen, Form eingefügt, Rückseite mit Teil, Modell neu berechnet");
+  await choose("tag-rear", "none");
+  const sizeOf = `(document.body.innerText.match(/[\\d.,]+ × [\\d.,]+ × [\\d.,]+ mm/) || [""])[0]`;
+  const sizeBefore = await evalJs(sizeOf);
+  await choose("tag-mount", "ring");
+  if (!(await waitFor(`Boolean(document.getElementById("tag-mount-place")) && ${sizeOf} !== ${JSON.stringify(sizeBefore)}`, 10000))) throw new Error("Außenöse fehlt am Modell");
+  await evalJs(`[...document.querySelectorAll("summary")].find((s) => s.textContent.startsWith("Einzelne Kanten")).click()`);
+  await evalJs(`[...document.querySelectorAll("button")].find((b) => b.textContent === "Außenrand").click()`);
+  if (!(await waitFor(`Boolean(document.getElementById("tag-edge-kind"))`, 4000))) throw new Error("Kantenauswahl fehlt");
+  await choose("tag-edge-kind", "round");
+  if (!(await waitFor(`Boolean(document.getElementById("tag-edge-size")) && document.querySelectorAll('.fnx-tag-edges g[data-treated="true"]').length > 0`, 5000))) throw new Error("Radius wird nicht übernommen");
+  await evalJs(`document.querySelector(".fnx-design-open").click()`);
+  if (!(await waitFor(`Boolean(document.querySelector(".fnx-design-shape"))`, 5000))) throw new Error("Gestaltungsfenster öffnet nicht erneut");
+  const symbolField = await evalJs(`(() => {
+    const el = document.querySelector('.fnx-design input[type="search"]');
+    if (!el) return false;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "schildkröte");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    return true;
+  })()`);
+  if (!symbolField || !(await waitFor(`[...document.querySelectorAll(".fnx-design-shape")].some((b) => /Schildkröte/.test(b.getAttribute("aria-label")))`, 6000))) throw new Error("Symbolsuche findet die Schildkröte nicht");
+  await evalJs(`[...document.querySelectorAll(".fnx-design-shape")].find((b) => /Schildkröte/.test(b.getAttribute("aria-label"))).click()`);
+  if (!(await waitFor(`(${layerLabels}).includes("Schildkröte")`, 4000))) throw new Error("Symbol fehlt auf dem Anhänger");
+  await evalJs(`document.querySelector(".fnx-design-done").click()`);
+  console.log("6m-2c. ANHÄNGER-EDITOR:", tagStarts, "Vorlagen, Form, Rückseite mit Teil, Außenöse, Radius und Symbol eingefügt");
 
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/organizer` }, sessionId);
   const orgCards = await waitFor(`(() => {

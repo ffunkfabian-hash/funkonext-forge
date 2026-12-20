@@ -14,3 +14,5 @@ export * from "./symbol-groups.js";
 export * from "./keychain-tags.js";
 export * from "./gadget-bodies.js";
 export * from "./tag-rear.js";
+export * from "./tag-mounts.js";
+export * from "./tag-edges.js";

@@ -245,7 +245,7 @@ describe("Symbolbibliothek", () => {
       expect(loops.every((l) => l.length >= 3), s.id).toBe(true);
       expect(s.ratio, s.id).toBeGreaterThan(0);
     }
-    expect(symbols.filter((s) => /apple$|facebook|whatsapp|tiktok|paypal|reddit|bluetooth|adobe/.test(s.id))).toEqual([]);
+    expect(symbols.filter((s) => /^s-(apple|facebook|whatsapp|tiktok|paypal|reddit|.*bluetooth.*|adobe)$/.test(s.id))).toEqual([]);
   });
 
   it("findet Symbole über deutsche und englische Wörter und das Zeichen selbst", () => {

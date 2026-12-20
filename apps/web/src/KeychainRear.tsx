@@ -1,6 +1,6 @@
 import React from "react";
 import {
-  MAX_TAG_LAYERS, PRESS_CLEARANCE, REAR_MODULES, TAG_FASTENINGS, applyTagSocket, canAddTagSocket, getPrinterProfile, tagFastening, tagPressClearance,
+  MAX_TAG_LAYERS, PRESS_CLEARANCE, REAR_MODULES, TAG_FASTENINGS, applyTagSocket, canAddTagSocket, getPrinterProfile, hasTagPocket, tagFastening, tagPressClearance,
   type TagFastening, type TagLayer, type TagRearState,
 } from "@funkonext/contracts";
 import { NumberField, ParameterField } from "@funkonext/ui/primitives";
@@ -31,7 +31,7 @@ export function KeychainRearFields({ params, geometry, onChange }: { params: Par
   const full = !canAddTagSocket(layers, "screw") && !fastening;
   return (
       <div className="fnx-grid fnx-grid-2">
-        <ParameterField id="tag-rear" label="Aufnahme auf der Rückseite" hint={full ? `Dafür sind zu viele Ebenen belegt, möglich sind höchstens ${MAX_TAG_LAYERS}. Lösche oder verbinde einige im Gestaltungsfenster.` : active?.hint}>
+        <ParameterField id="tag-rear" label="Aufnahme auf der Rückseite" hint={hasTagPocket(layers) && !fastening ? "Dort sitzt schon eine Tasche für einen Magneten oder ein Klebepad. Wähle sie unter „Befestigung“ ab." : full ? `Dafür sind zu viele Ebenen belegt, möglich sind höchstens ${MAX_TAG_LAYERS}. Lösche oder verbinde einige im Gestaltungsfenster.` : active?.hint}>
           <select id="tag-rear" className="fnx-select" value={fastening ?? "none"} onChange={(e) => apply(e.target.value === "none" ? null : (e.target.value as TagFastening))}>
             <option value="none">Ohne</option>
             {TAG_FASTENINGS.map((f) => <option key={f.id} value={f.id} disabled={!canAddTagSocket(layers, f.id)}>{f.label}</option>)}

@@ -53,7 +53,7 @@ export function tagBodyBounds(layers: readonly TagLayer[]): Bounds {
 
 /** Gives a layer another job; its colour and depth follow unless they still fit. */
 function toned<L extends Omit<TagLayer, "id">>(layer: L, tone: string): L {
-  const { back: _b, material, solid, role, joint, ...rest } = layer;
+  const { back: _b, material, solid, role, joint, mount, ...rest } = layer;
   const op = (tone === "back" ? "engrave" : tone) as TagLayer["op"];
   const same = op === layer.op;
   return {
@@ -64,6 +64,7 @@ function toned<L extends Omit<TagLayer, "id">>(layer: L, tone: string): L {
     ...(op === "relief" && solid ? { solid } : {}),
     ...(same && role ? { role } : {}),
     ...(same && joint ? { joint } : {}),
+    ...(same && mount ? { mount } : {}),
     depth: same ? layer.depth : DEFAULT_DEPTH[tone] ?? 0.8,
   } as L;
 }
@@ -121,7 +122,8 @@ export function tagAdapter(drawn: DrawnItems): DesignAdapter<Params> {
   return {
     tones: TAG_TONES,
     maxElements: MAX_TAG_LAYERS,
-    elements: (value) => layersOf(value).filter((l) => !l.hidden).map((l) => element(l, value.colors)),
+    // Fastenings of a tag that follows its text are placed by the generator, like the eye
+    elements: (value) => layersOf(value).filter((l) => !l.hidden && !(l.mount && value.family === "word")).map((l) => element(l, value.colors)),
     setFrames: (value, frames) => edit(value, (l) => (frames.has(l.id) ? withFrame(l, frames.get(l.id)!) : l)),
     copy: (value, source, ids, placements) => {
       let next = value;
