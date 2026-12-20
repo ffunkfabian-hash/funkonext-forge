@@ -27,7 +27,7 @@ Alles aus dem Vorgängerprojekt **Keychain Forge 1.44** (`G:\FORGE_ThreeJS\FORGE
 | Einkaufschip-Halter mit Rastschienen | 12 | 2 | übernommen, Familie `coin_slide` in `gadgets-3d` |
 | Rückseitenmodule: Kabelbinder, Gurt, Clip, Magnet, Wand | 5 × 3 | 2 | übernommen, geklebt, verschraubt oder gesteckt |
 | 3D-Körper und Gadgets | 40 | 2 | 29 übernommen, 11 gab es schon, siehe unten |
-| Symbolbibliothek: Fluent Emoji (MIT), Material Icons (Apache 2.0) | 3.692 | 3 | 3.503 übernommen, siehe unten |
+| Symbolbibliothek: Fluent Emoji (MIT), Material Icons (Apache 2.0) | 3.692 | 3 | 3.497 übernommen, siehe unten |
 | 28 Schriftfamilien samt fett und kursiv | | 3 | übernommen, jetzt 44 Familien in allen Generatoren |
 | Befestigungen im Editor: Laschen, Bandstege, Schrauben, Magnete | 12 Arten, 14 Positionen | 3 | übernommen, auch für Schriftzüge |
 | Kanten mit Radius und Fase | | 3 | übernommen, Vorder- und Rückseite getrennt |
@@ -58,18 +58,18 @@ Bewusst anders als im Original:
 
 ## Etappe 3 im Einzelnen
 
-**Symbole.** Die Bibliothek liegt gepackt in `packages/geometry/src/symbols/symbol-library.json.gz`, die Suche läuft auf dem Server (`/api/v1/public/symbols`) und versteht Deutsch und Englisch. Weggelassen sind Firmenlogos und Markenzeichen sowie doppelte Zeichnungen, zusammen 189. Ein Teil der Piktogramme trägt noch englische Namen.
+**Symbole.** Die Bibliothek liegt gepackt in `packages/geometry/src/symbols/symbol-library.json.gz`, die Suche läuft auf dem Server (`/api/v1/public/symbols`) und versteht Deutsch und Englisch. Weggelassen sind Firmenlogos und Markenzeichen sowie doppelte Zeichnungen, zusammen 195. Ein Teil der Piktogramme trägt noch englische Namen.
 
-**Schriften.** Jede Familie hat die Schnitte, die ihre Lizenzdatei mitbringt. Die bisherigen Kennungen sind unverändert, alte Projekte sehen also gleich aus. Neue Schrift: Paket in `packages/geometry/package.json`, Eintrag in `FONT_FAMILIES`, danach `npm run font-samples` und das Lizenzskript.
+**Schriften.** Fett und Kursiv gibt es bei jeder Familie, deren Schriftpaket diese Schnitte enthält. Die bisherigen Kennungen sind unverändert, alte Projekte sehen also gleich aus. Neue Schrift: Paket in `packages/geometry/package.json`, Eintrag in `FONT_FAMILIES`, danach `npm run font-samples` und das Lizenzskript.
 
-**Befestigungen** (`packages/contracts/src/tag-mounts.ts`) sind normale Ebenen mit der Rolle `fastener`. `mount` merkt sich Art und Position, dadurch wandern sie beim Ändern der Breite mit. Bei Schriftzügen sucht der Rechenkern die Stelle, weil nur er den Umriss kennt. Anders als im Original:
+**Befestigungen** (`packages/contracts/src/tag-mounts.ts`) sind normale Ebenen mit der Rolle `fastener`. `mount` merkt sich Art und Position, dadurch wandern sie beim Ändern der Breite mit. Bei übernommenen Vorlagen ohne `mount` erkennt der Editor beides aus Name und Lage. Bei Schriftzügen sucht der Rechenkern die Stelle, weil nur er den Umriss kennt. Anders als im Original:
 
 - Neue Schraubenlöcher halten 2,6 statt 2,4 mm Abstand zum Rand, sonst warnt die Druckprüfung.
 - Motive rücken nicht von selbst in die Mitte, wenn die Öse einer Befestigung weicht.
 - Löcher und Taschen an einem Schriftzug, der den Buchstaben folgt, stellen die Grundform auf Kapsel um. Zwischen den Buchstaben ist dafür kein Platz.
 - Tasche und Aufnahme für Rückseitenmodule gibt es nur einzeln, beide brauchen die Mitte der Rückseite.
 
-**Kanten** (`packages/contracts/src/tag-edges.ts`) liegen im Parameter `edges`. Ganze Ränder sind als solche gespeichert und überstehen jede Formänderung. Einzelne Kanten hängen an ihrem Mittelpunkt; gibt es ihn nicht mehr, steht ein Hinweis im Editor. Radien entstehen in Stufen von 0,2 mm, also einer Druckschicht. Zu große Maße verkleinert der Rechenkern und sagt es.
+**Kanten** (`packages/contracts/src/tag-edges.ts`) liegen im Parameter `edges`. Ganze Ränder sind als solche gespeichert und überstehen jede Formänderung. Einzelne Kanten hängen an ihrem Mittelpunkt; gibt es ihn nicht mehr, steht ein Hinweis im Editor. Radien entstehen in Stufen von 0,2 mm, also einer Druckschicht. Sie beginnen dort, wo Profil oder Fase des ganzen Körpers enden. Zu große Maße verkleinert der Rechenkern und sagt es, ebenso wenn eine Kante ein Motiv am Rand abschneidet.
 
 ## Schrank Forge
 

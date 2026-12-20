@@ -769,6 +769,17 @@ try {
   await evalJs(`[...document.querySelectorAll(".fnx-design-shape")].find((b) => /Schildkröte/.test(b.getAttribute("aria-label"))).click()`);
   if (!(await waitFor(`(${layerLabels}).includes("Schildkröte")`, 4000))) throw new Error("Symbol fehlt auf dem Anhänger");
   await evalJs(`document.querySelector(".fnx-design-done").click()`);
+  // A name along its letters: the pocket needs a full back, taking it off brings back letters and eye
+  await cdp("Page.navigate", { url: `${baseUrl}/app/create/keychains` }, sessionId);
+  if (!(await waitFor(`[...document.querySelectorAll("button")].some((b) => b.textContent.includes("Loslegen"))`, 10000))) throw new Error("Anhänger-Vorlagen fehlen beim zweiten Aufruf");
+  await evalJs(`[...document.querySelectorAll("button")].filter((b) => b.textContent.includes("Loslegen"))[0].click()`);
+  if (!(await waitFor(`Boolean(document.getElementById("tag-word") && document.getElementById("tag-mount"))`, 12000))) throw new Error("Schriftzug-Editor fehlt");
+  const wordShape = `[document.getElementById("tag-base").value, document.getElementById("tag-eye").value].join()`;
+  const shapeBefore = await evalJs(wordShape);
+  await choose("tag-mount", "magnet8");
+  if (!(await waitFor(`${wordShape} === "capsule,none"`, 4000))) throw new Error("Magnettasche ändert Grundform und Öse nicht");
+  await choose("tag-mount", "none");
+  if (!(await waitFor(`${wordShape} === ${JSON.stringify(shapeBefore)}`, 4000))) throw new Error("Grundform und Öse kommen nicht zurück");
   console.log("6m-2c. ANHÄNGER-EDITOR:", tagStarts, "Vorlagen, Form, Rückseite mit Teil, Außenöse, Radius und Symbol eingefügt");
 
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/organizer` }, sessionId);

@@ -29,6 +29,8 @@ const MIN_WEB = 1.2;
 /** A crowded template has 1,300 corners on 11 levels. Far beyond that a build would block a small server for minutes. */
 const MAX_CORNERS = 10_000;
 const MAX_CORNERS_ON_LEVELS = 60_000;
+/** Points of all treated edges times the steps they are made of: room for a long name along its letters. */
+const MAX_EDGE_WORK = 36_000;
 const MAX_FITTED_HOLES = 16;
 /** One layer can hold hundreds of outlines, and every fitted hole is measured against all the others. */
 const MAX_BORE_OUTLINES = 32;
@@ -129,17 +131,16 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
     const outer = polygonsOf(s).filter((loop) => signedArea(loop) > 0);
     return outer.length ? CrossSection.nonZero(outer) : none();
   };
-  /** A run of the outline as a paper-thin area that can be widened. */
-  const lineOf = (points: TagPoint[], closed: boolean) => {
+  /** Runs of the outline as a paper-thin area that can be widened. */
+  const linesOf = (lines: TagPoint[][]) => {
     const half = 0.002;
-    const ring = closed ? [...points, points[0]!] : points;
-    return CrossSection.union(ring.slice(1).map(([bx, by], i) => {
-      const [ax, ay] = ring[i]!;
+    return CrossSection.nonZero(lines.flatMap((line) => line.slice(1).map(([bx, by], i): TagPoint[] => {
+      const [ax, ay] = line[i]!;
       const length = Math.hypot(bx - ax, by - ay) || 1;
-      const [nx, ny] = [(-(by - ay) / length) * half, ((bx - ax) / length) * half];
       const [tx, ty] = [((bx - ax) / length) * half, ((by - ay) / length) * half];
-      return CrossSection.nonZero([[[ax - tx - nx, ay - ty - ny], [bx + tx - nx, by + ty - ny], [bx + tx + nx, by + ty + ny], [ax - tx + nx, ay - ty + ny]]]);
-    }));
+      const [nx, ny] = [-ty, tx];
+      return [[ax - tx - nx, ay - ty - ny], [bx + tx - nx, by + ty - ny], [bx + tx + nx, by + ty + ny], [ax - tx + nx, ay - ty + ny]];
+    })));
   };
   const covers = (outer: any, inner: any, slack = 0.003) => inner.subtract(outer).area() < slack;
   const drawn: TagBuild["drawn"] = [];
@@ -214,6 +215,8 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
   const lugs: Array<{ name: string; section: any }> = [];
   /** Outline of a "word" tag without gaps between the letters. Only here it is known, so fastenings find their place here. */
   let wordEdge: any = null;
+  /** The same without the eye: holes and pockets belong to the middle of the body itself. */
+  let wordBody: any = null;
   const decoration: Array<{ name: string; section: any; points: number }> = [];
   const thickness = p.thicknessMm;
 
@@ -259,6 +262,8 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
         body = filled(body.add(CrossSection.hull([dot.translate(way.from), dot.translate(way.to)])));
       }
     }
+    const mounted = p.layers.some((l) => l.mount && !l.hidden);
+    if (mounted) wordBody = filled(grow(grow(body, 12), -12));
     let hole: any = null;
     if (w.eye !== "none") {
       const radius = w.eyeMm / 2 + 2.6;
@@ -273,7 +278,7 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
       generated.push({ id: "word-eye", loops: polygonsOf(hole), tone: "cut" });
     }
     groups.add.push({ section: body, depth: 0, material: 0 });
-    if (p.layers.some((l) => l.mount && !l.hidden)) wordEdge = filled(grow(grow(body, 12), -12));
+    if (mounted) wordEdge = filled(grow(grow(body, 12), -12));
     if (w.border) {
       const line = grow(body, -0.28).subtract(grow(body, -Math.min(1.34, w.marginMm * 0.82)));
       groups.inset.push({ section: line, depth: Math.min(0.6, thickness - 0.6), material: 1 });
@@ -291,7 +296,7 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
   const placed = p.layers.map((layer, i): TagLayer => {
     if (!wordEdge || !layer.mount || layer.hidden) return layer;
     const before = p.layers.slice(0, i).filter((l) => l.mount && !l.hidden && l.mount.place === layer.mount!.place).length;
-    const pose = tagMountPose(polygonsOf(wordEdge), layer, layer.mount, before, p.word.base === "contour");
+    const pose = tagMountPose(polygonsOf(tagMountType(layer.mount.kind).type === "lug" ? wordEdge : wordBody), layer, layer.mount, before, p.word.base === "contour");
     return pose ? { ...layer, ...pose } : layer;
   });
   placed.forEach((layer, i) => {
@@ -418,7 +423,28 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
   const round = (v: number) => Math.round(v * 1000) / 1000;
   const tidy = (loops: Loops): Loops => loops.map((loop) => loop.map(([x, y]): TagPoint => [round(x), round(y)]));
   const outline = tidy(polygonsOf(body));
-  const cutEdges: Array<{ side: "top" | "bottom"; kind: "round" | "chamfer"; size: number; line: any }> = [];
+  /** Edges of one side with the same treatment. Whole outlines are widened as areas, the rest as lines: both take one step each. */
+  interface EdgeGroup { side: "top" | "bottom"; kind: "round" | "chamfer"; size: number; profiled: boolean; outer: any; holes: any; line: any }
+  const edgeGroups: EdgeGroup[] = [];
+  const edgeSteps = (size: number) => Math.min(15, Math.max(2, Math.ceil(size / TAG_PRINT.layer)));
+  /** Width that is taken away beside an edge, `d` mm below the face. */
+  const edgeWidth = (e: EdgeGroup, d: number) =>
+    d >= e.size ? 0 : e.kind === "chamfer" ? e.size - d : e.size - Math.sqrt(Math.max(0, e.size ** 2 - (e.size - d) ** 2));
+  /** Takes the edges away from a section at the height z. They start where the profile of the whole body ends. */
+  const treated = (section: any, z: number, side?: "top" | "bottom") => {
+    const strips = edgeGroups.flatMap((e) => {
+      const cut = side && e.side !== side ? 0 : edgeWidth(e, e.side === "top" ? thickness - z : z);
+      if (cut <= 0.01) return [];
+      const width = cut + (e.profiled ? insetAt(z) : 0);
+      return [
+        ...(e.outer ? [grow(e.outer, 0.01).subtract(grow(e.outer, -width))] : []),
+        ...(e.holes ? [grow(e.holes, width)] : []),
+        ...(e.line ? [grow(e.line, width)] : []),
+      ];
+    });
+    // Every step becomes a slab of its own, so it gets only the points a printer can show
+    return strips.length ? section.subtract(join(strips)).simplify(0.03) : section;
+  };
   if (p.edges.length) {
     const edgeRuns = tagEdgeRuns(outline);
     const [top, bottom] = [resolveTagEdges(edgeRuns, p.edges, "top"), resolveTagEdges(edgeRuns, p.edges, "bottom")];
@@ -426,39 +452,59 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
       add("EDGE_GONE", "info", "edges", "Eine bearbeitete Kante gibt es nach der letzten Änderung nicht mehr.", "Die Kante unter „Einzelne Kanten“ neu auswählen.");
     }
     let shortened = false;
+    const sorted = new Map<string, { side: "top" | "bottom"; kind: "round" | "chamfer"; size: number; profiled: boolean; runs: typeof edgeRuns }>();
     edgeRuns.forEach((run, i) => {
+      if (!top.treatments[i] && !bottom.treatments[i]) return;
       // Both sides together have to leave something of the wall between them
       const shared = top.treatments[i] && bottom.treatments[i] ? thickness * 0.45 : Infinity;
-      const line = lineOf(run.points, run.closed);
+      // Only the rim of the body has the profile, cut-outs go straight through
+      const half = run.points[Math.floor(run.points.length / 2)]!;
+      const before = run.points[Math.floor(run.points.length / 2) - 1]!;
+      const spot = CrossSection.square([0.02, 0.02], true).translate([(half[0] + before[0]) / 2, (half[1] + before[1]) / 2]);
+      const profiled = isEmpty(cuts) || spot.intersect(cuts).area() < 1e-6;
       for (const [side, t] of [["top", top.treatments[i]], ["bottom", bottom.treatments[i]]] as const) {
         if (!t) continue;
         const limit = Math.min(shared, tagEdgeLimit(run, thickness, t.whole));
         if (t.sizeMm > limit + 0.051) shortened = true;
-        const size = Math.min(t.sizeMm, limit);
-        if (size >= 0.1) cutEdges.push({ side, kind: t.kind, size, line });
+        const size = round(Math.min(t.sizeMm, limit));
+        if (size < 0.1) continue;
+        const key = [side, t.kind, size, profiled].join();
+        const group = sorted.get(key) ?? { side, kind: t.kind, size, profiled, runs: [] };
+        group.runs.push(run);
+        sorted.set(key, group);
       }
     });
+    const work = [...sorted.values()].reduce((sum, g) => sum + (g.runs.reduce((n, r) => n + r.points.length, 0) + 20) * edgeSteps(g.size), 0);
+    if (work > MAX_EDGE_WORK) {
+      tooMuch();
+      return null;
+    }
+    for (const { runs, ...group } of sorted.values()) {
+      const whole = (rim: "outer" | "holes") => runs.filter((r) => r.rim === rim && runs.filter((o) => o.loop === r.loop).length === edgeRuns.filter((o) => o.loop === r.loop).length);
+      const area = (rim: "outer" | "holes") => {
+        const loops = new Map<number, TagPoint[]>();
+        for (const r of whole(rim)) loops.set(r.loop, [...(loops.get(r.loop) ?? []), ...(r.closed ? r.points : r.points.slice(0, -1))]);
+        return loops.size ? CrossSection.nonZero([...loops.values()].map((l) => (signedArea(l) < 0 ? [...l].reverse() : l))) : null;
+      };
+      const complete = new Set([...whole("outer"), ...whole("holes")]);
+      const lines = runs.filter((r) => !complete.has(r)).map((r) => r.points);
+      edgeGroups.push({ ...group, outer: area("outer"), holes: area("holes"), line: lines.length ? linesOf(lines) : null });
+    }
     // Where two edges meet in a narrow place nothing would be left of the face between them
     for (const side of ["top", "bottom"] as const) {
-      const own = cutEdges.filter((e) => e.side === side);
+      const own = edgeGroups.filter((e) => e.side === side);
+      const z = side === "top" ? thickness : 0;
+      const inset = insetAt(z);
+      const face = inset > 0.02 ? grow(base, -inset, sharp && shaped).subtract(cuts) : body;
       for (let tries = 0; own.length && tries < 12; tries++) {
-        const face = body.subtract(join(own.map((e) => grow(e.line, e.size))));
-        if (face.area() > body.area() * 0.2 && pieces(face).length <= bodyPieces.length) break;
+        const left = treated(face, z, side);
+        if (left.area() > face.area() * 0.2 && pieces(left).length <= pieces(face).length) break;
         shortened = true;
         for (const e of own) e.size *= 0.75;
       }
     }
     if (shortened) add("EDGE_REDUCED", "info", "edges", "Ein Radius oder eine Fase ist größer als der Platz an der Kante und wird deshalb kleiner.", "Ein kleineres Maß wählen oder den Anhänger dicker machen.");
   }
-  /** Width that is taken away beside an edge, `d` mm below the face. */
-  const edgeWidth = (e: (typeof cutEdges)[number], d: number) =>
-    d >= e.size ? 0 : e.kind === "chamfer" ? e.size - d : e.size - Math.sqrt(Math.max(0, e.size ** 2 - (e.size - d) ** 2));
-  const edgeStrips = (z: number, side?: "top" | "bottom") =>
-    cutEdges.filter((e) => !side || e.side === side).map((e) => ({ line: e.line, width: edgeWidth(e, e.side === "top" ? thickness - z : z) })).filter((e) => e.width > 0.01).map((e) => grow(e.line, e.width));
-  const treated = (section: any, z: number, side?: "top" | "bottom") => {
-    const strips = edgeStrips(z, side);
-    return strips.length ? section.subtract(join(strips)) : section;
-  };
 
   /* ---- Free ring around the openings ---- */
 
@@ -467,8 +513,15 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
     const openings = join([filled(body).subtract(body), ...bores]);
     if (!isEmpty(openings)) keepout = grow(openings, p.eyeClearanceMm + bevel);
   }
-  const safety = treated(grow(base, -Math.max(0.15, bevel, insetAt(thickness))).subtract(cuts), thickness, "top");
+  const plainSafety = grow(base, -Math.max(0.15, bevel, insetAt(thickness))).subtract(cuts);
+  const safety = treated(plainSafety, thickness, "top");
   const motifSpace = keepout ? safety.subtract(keepout) : safety;
+  if (safety !== plainSafety && [...groups.inset, ...groups.engrave, ...groups.relief].some(({ section }) => {
+    const before = section.intersect(plainSafety).area();
+    return before > EMPTY_AREA && section.intersect(safety).area() < before * 0.5;
+  })) {
+    add("EDGE_MOTIF", "info", "edges", "Eine bearbeitete Kante schneidet ein Motiv am Rand ganz oder zum größten Teil weg.", "Ein kleineres Maß wählen oder das Motiv weiter in die Mitte schieben.");
+  }
   for (const op of ["inset", "engrave", "relief"] as const) {
     groups[op] = groups[op].map((s) => ({ ...s, section: s.section.intersect(motifSpace) })).filter((s) => !isEmpty(s.section));
   }
@@ -476,8 +529,9 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
   /* ---- Pockets on the back ---- */
 
   const usedPockets = pockets.filter((pocket) => {
-    const edge = Math.max(0.15, bevel, TAG_PRINT.edge);
-    const room = grow(treated(pocket.head ? body.add(join(bolts).intersect(base)) : body, 0, "bottom"), -edge);
+    const around = pocket.head ? body.add(join(bolts).intersect(base)) : body;
+    const plainRoom = grow(around, -Math.max(0.15, bevel, TAG_PRINT.edge));
+    const room = edgeGroups.some((e) => e.side === "bottom") ? plainRoom.intersect(grow(treated(around, 0, "bottom"), -TAG_PRINT.edge)) : plainRoom;
     const others = pockets.filter((o) => o !== pocket).map((o) => polygonsOf(o.section));
     const outline = polygonsOf(pocket.section);
     const tight = pocket.wall > 0 && (closestPoints(outline, polygonsOf(body)).distance < pocket.wall || others.some((o) => closestPoints(outline, o).distance < pocket.wall));
@@ -514,8 +568,8 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
   }
   for (const op of ["inset", "engrave"] as const) for (const s of groups[op]) levels.add(round(thickness - s.depth));
   for (const pocket of usedPockets) levels.add(round(pocket.depth));
-  for (const { side, size } of cutEdges) {
-    const steps = Math.min(15, Math.max(2, Math.ceil(size / TAG_PRINT.layer)));
+  for (const { side, size } of edgeGroups) {
+    const steps = edgeSteps(size);
     for (let i = 1; i <= steps; i++) levels.add(round(side === "top" ? thickness - (i * size) / steps : (i * size) / steps));
   }
   for (const s of groups.relief) levels.add(round(thickness + s.depth));

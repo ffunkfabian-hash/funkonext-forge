@@ -235,7 +235,7 @@ export function tagLayerOutline(l: TagLayer): TagPoint[][] {
   }));
 }
 
-/** All points of one kind of fastening. Several tags of the former Keychain Forge carry them without `mount`. */
+/** All points of one kind of fastening. Several tags of the former Keychain Forge carry them without `mount`; it is added when their place is found. */
 export interface TagMountState {
   kind: TagMountKind;
   /** Null when its layers were moved by hand or do not say where they belong. */
@@ -258,7 +258,9 @@ export function tagMountState(layers: readonly TagLayer[], word = false): TagMou
     return Boolean(pose) && Math.hypot(pose!.x - l.x, pose!.y - l.y) < 0.02 && Math.abs(((pose!.angle - l.angle + 540) % 360) - 180) < 0.05;
   });
   const known = mounts[0]!.mount?.place;
-  return { kind, place: known ? (sitsAt(known) ? known : null) : TAG_MOUNT_PLACES.find((p) => sitsAt(p.id))?.id ?? null, layers: mounts };
+  const place = known ? (sitsAt(known) ? known : null) : TAG_MOUNT_PLACES.find((p) => sitsAt(p.id))?.id ?? null;
+  const margin = tagMountType(kind).type === "hole" ? { marginMm: OLD_HOLE_MARGIN } : {};
+  return { kind, place, layers: place ? mounts.map((l) => (l.mount ? l : { ...l, mount: { kind, place, ...margin } })) : mounts };
 }
 
 export interface TagMountSettings {
@@ -275,6 +277,12 @@ export interface TagMountSettings {
   turns?: readonly number[];
 }
 
+const showEye = (layers: readonly TagLayer[], shown: boolean) => layers.map((l) => {
+  if (l.role !== "bore") return l;
+  const { hidden: _h, ...rest } = l;
+  return shown ? rest : { ...rest, hidden: true };
+});
+
 /** A pocket and a socket for a part on the back would take each other's room. */
 export const canUseTagMount = (layers: readonly TagLayer[], kind: TagMountKind) => !isPocket(kind) || !tagSocket(layers);
 
@@ -286,12 +294,7 @@ export const canUseTagMount = (layers: readonly TagLayer[], kind: TagMountKind) 
 export function setTagMount(layers: readonly TagLayer[], settings: TagMountSettings | null, word = false): TagLayer[] | null {
   const old = tagMountState(layers, word);
   const rest = layers.filter((l) => !isTagMount(l));
-  const eye = (hidden: boolean) => rest.map((l) => {
-    if (l.role !== "bore") return l;
-    const { hidden: _h, ...shown } = l;
-    return hidden ? { ...shown, hidden: true } : shown;
-  });
-  if (!settings) return eye(false);
+  if (!settings) return showEye(rest, true);
   const base = mountBase(layers);
   if ((!base && !word) || !canUseTagMount(layers, settings.kind)) return null;
   const { kind, place = "left" } = settings;
@@ -318,7 +321,7 @@ export function setTagMount(layers: readonly TagLayer[], settings: TagMountSetti
   });
   // Choosing the first fastening closes the ring opening. Whoever opened it again keeps it
   const first = !old && rest.some((l) => l.role === "bore" && !l.hidden);
-  const others = first ? eye(true) : rest;
+  const others = first ? showEye(rest, false) : rest;
   const used = new Set(others.map((l) => l.id));
   for (const l of made) for (let n = 2; used.has(l.id); n++) l.id = `${l.id.replace(/-x\d+$/, "")}-x${n}`;
   return [...others, ...made];
@@ -333,9 +336,16 @@ export function dockTagMounts(before: readonly TagLayer[], after: readonly TagLa
   const order = new Map(state.layers.map((l, i) => [l.id, i]));
   return after.map((l) => {
     const i = order.get(l.id);
-    const pose = i === undefined || !l.mount ? null : tagMountPose(outline, l, l.mount, i);
-    return pose ? { ...l, ...pose } : l;
+    const mount = i === undefined ? undefined : state.layers[i]!.mount;
+    const pose = mount && tagMountPose(outline, l, mount, i!);
+    return pose ? { ...l, mount, ...pose } : l;
   });
+}
+
+/** Opens the ring opening again when the last fastening that had taken its place was deleted. */
+export function freeTagEye(before: readonly TagLayer[], after: readonly TagLayer[]): TagLayer[] {
+  const gone = before.some(isTagMount) && !after.some(isTagMount) && !after.some((l) => l.role === "bore" && !l.hidden);
+  return gone ? showEye(after, true) : [...after];
 }
 
 /** Thickness a pocket on the back needs, including everything that is let into the front. */

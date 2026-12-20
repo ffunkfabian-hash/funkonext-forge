@@ -171,6 +171,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   const limits = {
     preview: new RateLimiter(120, minute, "CORE.RATE_LIMIT", "Zu viele Vorschauen in kurzer Zeit. Bitte warte einen Moment."),
     design: new RateLimiter(120, minute, "CORE.RATE_LIMIT", "Zu viele Änderungen in kurzer Zeit. Bitte warte einen Moment."),
+    symbols: new RateLimiter(240, minute, "CORE.RATE_LIMIT", "Zu viele Suchen in kurzer Zeit. Bitte warte einen Moment."),
     combine: new RateLimiter(40, minute, "CORE.RATE_LIMIT", "Zu viele Änderungen in kurzer Zeit. Bitte warte einen Moment."),
     export: new RateLimiter(30, minute, "CORE.RATE_LIMIT", "Zu viele Exporte in kurzer Zeit. Bitte warte einen Moment."),
     login: new RateLimiter(60, 5 * minute, "CORE.RATE_LIMIT_LOGIN"),
@@ -701,6 +702,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
 
   /** One page of the symbol library for the design window. */
   app.get("/api/v1/public/symbols", async (req, reply) => {
+    limits.symbols.hit(req.clientIp);
     const { q, group, offset } = req.query as Record<string, unknown>;
     const text = (v: unknown) => (typeof v === "string" ? v.slice(0, 60) : "");
     reply.header("Cache-Control", "public, max-age=3600");

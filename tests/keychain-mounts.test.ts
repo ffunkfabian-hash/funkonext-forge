@@ -84,6 +84,34 @@ describe("Befestigungen am Anhänger", () => {
     expect(dockTagMounts(moved, moved)).toEqual(moved);
   });
 
+  it("öffnet die Öse wieder, wenn die letzte Befestigung im Gestaltungsfenster gelöscht wird", () => {
+    const adapter = tagAdapter([]);
+    const value = { ...DEFAULT_TAG_PARAMS, family: "design", layers: setTagMount([plate, eye], { kind: "ring", place: "both" })! } as never;
+    const ids = fastenings((value as { layers: TagLayer[] }).layers).map((l) => l.id);
+    const one = adapter.remove(value, [ids[0]!]) as { layers: TagLayer[] };
+    expect(one.layers.find((l) => l.id === "eye")?.hidden).toBe(true);
+    expect((adapter.remove(one as never, [ids[1]!]) as { layers: TagLayer[] }).layers).toEqual([plate, eye]);
+  });
+
+  it("übernommene Vorlagen ohne gemerkte Position behalten beim Ändern der Breite ihren Randabstand", async () => {
+    for (const slug of ["anhaenger-schraubschild-m4-beidseitig", "anhaenger-doppellasche-links-und-rechts", "anhaenger-vierpunkt-schild-m3"]) {
+      const params = listKeychainDesigns().find((d) => d.slug === slug)!.parameters() as { layers: TagLayer[] };
+      const layers = dockTagMounts(params.layers, scaleTagLayers(params.layers, 0.75));
+      const state = tagMountState(layers)!;
+      expect(state.place, slug).toBe(tagMountState(params.layers)!.place);
+      expect(codes(await build({ ...params, layers })).filter((c) => /^EYE|THIN|COVERED/.test(c)), slug).toEqual(codes(await build(params)).filter((c) => /^EYE|THIN|COVERED/.test(c)));
+    }
+  });
+
+  it("Taschen sitzen am Schriftzug mittig, egal wo die Öse ist", async () => {
+    for (const side of ["none", "left", "top"]) {
+      for (const kind of ["magnet8", "adhesive"] as const) {
+        const word = { ...DEFAULT_TAG_WORD, text: "Fabelhaft", base: "capsule", eye: side };
+        expect(codes(await build({ family: "word", word, thicknessMm: 5, layers: setTagMount([], { kind }, true)! })).filter((c) => c.startsWith("POCKET")), `${kind} ${side}`).toEqual([]);
+      }
+    }
+  });
+
   it("hält bei Schraubenlöchern Randabstand und Mittenabstand ein", () => {
     const at = (settings: object) => fastenings(setTagMount([plate], { kind: "holes", place: "both", widthMm: 3.4, ...settings })!).map((l) => l.x);
     expect(at({ marginMm: 3 })).toEqual([-25.3, 25.3]);
@@ -148,6 +176,45 @@ describe("Einzelne Kanten des Anhängers", () => {
     const wide = { ...flat, layers: scaleTagLayers(flat.layers, 1.5) };
     expect(codes(await build({ ...wide, edges: scaleTagEdges(edges, 1.5) }))).not.toContain("EDGE_GONE");
     expect(codes(await build({ ...wide, edges }))).toContain("EDGE_GONE");
+  });
+
+  it("unterscheidet eine Öffnung in der Mitte vom Außenrand", async () => {
+    const disc = { ...flat, layers: [layer("disc", "add", 40, 40, { role: "base", path: encodeTagPath([round]) }), { ...eye, x: 0, w: 8, h: 8 }] };
+    const plain = await build(disc);
+    const runs = tagEdgeRuns(outlineOf(plain));
+    const hole = runs.findIndex((r) => r.rim === "holes");
+    expect(runs.map((r) => r.at)).toEqual([[0, 0], [0, 0]]);
+    const edges: TagEdge[] = [{ on: runs[hole]!.at, rim: "holes", side: "top", kind: "chamfer", sizeMm: 1 }];
+    expect(resolveTagEdges(runs, edges, "top").treatments.map(Boolean)).toEqual(runs.map((r) => r.rim === "holes"));
+    // Ring of a triangle around the hole: 2π · (4 + 1/3) / 2
+    expect(Math.abs((volume(plain) - volume(await build({ ...disc, edges }))) / 13.6 - 1)).toBeLessThan(0.05);
+  });
+
+  it("wirkt auch zusätzlich zu Profil und Fase des ganzen Körpers", async () => {
+    const edges: TagEdge[] = [{ on: "outer", side: "top", kind: "round", sizeMm: 2 }];
+    for (const change of [{ bevelMm: 0.6 }, { bodyProfile: "stepped" }, { bodyProfile: "faceted" }, { bodyProfile: "chamfer" }, { bodyProfile: "dome" }]) {
+      const plate60 = { ...flat, ...change, layers: [plate] };
+      expect(volume(await build(plate60)) - volume(await build({ ...plate60, edges })), JSON.stringify(change)).toBeGreaterThan(80);
+    }
+  });
+
+  it("sagt, wenn eine Kante ein Motiv am Rand abschneidet", async () => {
+    const line = layer("line", "relief", 39, 0.6, { y: 9 });
+    const edges: TagEdge[] = [{ on: "outer", side: "top", kind: "round", sizeMm: 1.5 }];
+    expect(codes(await build({ ...flat, layers: [...flat.layers, line], edges }))).toContain("EDGE_MOTIF");
+    expect(codes(await build({ ...flat, layers: [...flat.layers, { ...line, y: 0 }], edges }))).not.toContain("EDGE_MOTIF");
+  });
+
+  it("begrenzt den Aufwand für verschlungene Umrisse", async () => {
+    const star = (n: number) => layer("star", "add", 60, 60, { role: "base", path: encodeTagPath([Array.from({ length: n }, (_, i): TagPoint => {
+      const [a, r] = [(i * 2 * Math.PI) / n, i % 2 ? 0.8 : 1];
+      return [r * Math.cos(a), r * Math.sin(a)];
+    })]) });
+    const edges = (["top", "bottom"] as const).map((side): TagEdge => ({ on: "outer", side, kind: "round", sizeMm: 3 }));
+    expect(codes(await build({ ...flat, thicknessMm: 8, layers: [star(1000)] }))).toEqual([]);
+    const start = performance.now();
+    expect(codes(await build({ ...flat, thicknessMm: 8, layers: [star(1000)], edges }))).toContain("TOO_INTRICATE");
+    expect(performance.now() - start).toBeLessThan(2000);
   });
 
   it("verkleinert zu große Maße, der Körper bleibt ganz", async () => {

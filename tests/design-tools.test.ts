@@ -245,7 +245,8 @@ describe("Symbolbibliothek", () => {
       expect(loops.every((l) => l.length >= 3), s.id).toBe(true);
       expect(s.ratio, s.id).toBeGreaterThan(0);
     }
-    expect(symbols.filter((s) => /^s-(apple|facebook|whatsapp|tiktok|paypal|reddit|.*bluetooth.*|adobe)$/.test(s.id))).toEqual([]);
+    expect(symbols.filter((s) => /\b(chrome(book)?|youtube|android|google)\b/i.test(`${s.label} ${s.words.join(" ")}`)).map((s) => s.id)).toEqual([]);
+    expect(symbols.filter((s) => /^s-(apple|facebook|whatsapp|tiktok|paypal|reddit|.*bluetooth.*|adobe|usb.*|duo|g-translate|polymer|flutter-dash)$/.test(s.id))).toEqual([]);
   });
 
   it("findet Symbole über deutsche und englische Wörter und das Zeichen selbst", () => {
@@ -254,7 +255,8 @@ describe("Symbolbibliothek", () => {
     expect(searchSymbols({ query: "dog" }).items.map((s) => s.label)).toContain("Hund");
     expect(first("🚀")).toBe("Rakete");
     expect(first("❤️")).toMatch(/Herz/);
-    expect(searchSymbols({ query: "schluss" }).total).toBeGreaterThan(0);
+    expect(first("schluessel")).toBe(first("schlüssel"));
+    expect(first("maedchen")).toBe(first("mädchen"));
     expect(searchSymbols({ query: "qqqq" })).toEqual({ total: 0, items: [] });
     expect(searchSymbols({ query: "!" }).total).toBe(0);
     const group = { group: "Emojis: Tiere & Natur" };

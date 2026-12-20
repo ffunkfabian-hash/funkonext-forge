@@ -34,13 +34,16 @@ export const SYMBOLS_PER_PAGE = 60;
 
 /** One page of the library: everything that fits the words, or one group. */
 export function searchSymbols({ query = "", group = "", offset = 0 }: { query?: string; group?: string; offset?: number }): { total: number; items: SymbolEntry[] } {
-  const wanted = plain(query.trim());
-  const terms = wordsOf(query).slice(0, 8);
-  const found = wanted
-    ? listSymbols()
-        .flatMap((s) => { const r = rank(s, wanted, terms); return r === null ? [] : [{ s, r }]; })
-        .sort((a, b) => a.r - b.r || a.s.name.length - b.s.name.length)
-        .map(({ s }) => s)
-    : listSymbols().filter((s) => s.group === group);
+  const search = (text: string) => {
+    const wanted = plain(text.trim());
+    const terms = wordsOf(text).slice(0, 8);
+    return listSymbols()
+      .flatMap((s) => { const r = rank(s, wanted, terms); return r === null ? [] : [{ s, r }]; })
+      .sort((a, b) => a.r - b.r || a.s.name.length - b.s.name.length)
+      .map(({ s }) => s);
+  };
+  let found = query.trim() ? search(query) : listSymbols().filter((s) => s.group === group);
+  // "Schluessel" typed without umlauts
+  if (!found.length && /[aou]e/i.test(query)) found = search(query.replace(/([aou])e/gi, "$1"));
   return { total: found.length, items: found.slice(offset, offset + SYMBOLS_PER_PAGE).map(({ id, label, ratio, path }) => ({ id, label, ratio, path })) };
 }

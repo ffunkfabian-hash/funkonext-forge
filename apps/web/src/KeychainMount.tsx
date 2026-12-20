@@ -16,6 +16,8 @@ export function KeychainMountFields({ params, onChange }: { params: Params; onCh
   const [failed, setFailed] = React.useState(false);
   const eyes = layers.filter((l) => l.role === "bore" && l.op === "cut");
   const mount = state?.layers[0]?.mount;
+  // What a text tag looked like before its first fastening
+  const plain = React.useRef<{ eye: string; base: string } | null>(null);
 
   const current: TagMountSettings | null = state && {
     kind: state.kind,
@@ -28,6 +30,8 @@ export function KeychainMountFields({ params, onChange }: { params: Params; onCh
     const changed = setTagMount(layers, next, word);
     setFailed(!changed);
     if (!changed) return;
+    if (word && next && !state) plain.current = { eye: params.word.eye, base: params.word.base };
+    const before = plain.current ?? { eye: "left", base: params.word?.base };
     onChange({
       ...params,
       layers: changed,
@@ -39,7 +43,9 @@ export function KeychainMountFields({ params, onChange }: { params: Params; onCh
         ...(state ? {} : { eye: "none" }),
         ...(params.word.base === "contour" && tagMountType(next.kind).type !== "lug" ? { base: "capsule" } : {}),
       } } : {}),
+      ...(word && !next ? { word: { ...params.word, base: before.base, eye: params.word.eye === "none" ? before.eye : params.word.eye } } : {}),
     });
+    if (!next) plain.current = null;
   };
   const change = (changes: Partial<TagMountSettings>) => current && apply({ ...current, ...changes });
   const choose = (kind: TagMountKind) => {
@@ -61,7 +67,7 @@ export function KeychainMountFields({ params, onChange }: { params: Params; onCh
       <div className="fnx-grid fnx-grid-2">
         <ParameterField id="tag-mount" label="Befestigung" hint={failed ? "Dafür fehlt ein Grundkörper oder eine freie Ebene." : type?.hint}>
           <select id="tag-mount" className="fnx-select" value={state?.kind ?? "none"} onChange={(e) => (e.target.value === "none" ? apply(null) : choose(e.target.value as TagMountKind))}>
-            <option value="none">{word || eyes.length ? "Nur die Öse" : "Ohne"}</option>
+            <option value="none">{word || eyes.length ? "Keine weitere" : "Ohne"}</option>
             {([["lug", "Am Rand"], ["hole", "Durch den Anhänger"], ["pocket", "Auf der Rückseite"]] as const).map(([group, label]) => (
               <optgroup key={group} label={label}>
                 {TAG_MOUNTS.filter((m) => m.type === group).map((m) => <option key={m.id} value={m.id} disabled={!canUseTagMount(layers, m.id)}>{m.label}</option>)}
@@ -100,7 +106,7 @@ export function KeychainMountFields({ params, onChange }: { params: Params; onCh
           </>
         )}
       </div>
-      {state && eyes.length > 0 && !word && (
+      {(state || eyes.some((l) => l.hidden)) && eyes.length > 0 && !word && (
         <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 14, cursor: "pointer" }}>
           <input
             type="checkbox" checked={eyes.some((l) => !l.hidden)}

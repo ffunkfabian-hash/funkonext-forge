@@ -9,6 +9,8 @@ export type TagEdgeKind = "round" | "chamfer";
 export interface TagEdge {
   /** All outer rims, all openings, or the middle of one single run in mm. */
   on: "outer" | "holes" | TagPoint;
+  /** Rim of a single run: an opening in the middle of a round tag shares its middle with the outer rim. */
+  rim?: "outer" | "holes";
   side: TagEdgeSide;
   /** "none" leaves out one run of a rim that is treated as a whole. */
   kind: TagEdgeKind | "none";
@@ -20,6 +22,8 @@ export const MAX_TAG_EDGES = 160;
 /** One stretch of the outline. */
 export interface TagEdgeRun {
   rim: "outer" | "holes";
+  /** Runs with the same number form one closed outline. */
+  loop: number;
   label: string;
   points: TagPoint[];
   closed: boolean;
@@ -91,7 +95,7 @@ const along = (points: readonly TagPoint[], share: number): TagPoint => {
 export function tagEdgeRuns(outline: readonly TagPoint[][]): TagEdgeRun[] {
   const sorted = [...outline].filter((l) => l.length >= 3).sort((a, b) => Math.sign(areaOf(b)) - Math.sign(areaOf(a)));
   let holes = 0;
-  return sorted.flatMap((loop): TagEdgeRun[] => {
+  return sorted.flatMap((loop, number): TagEdgeRun[] => {
     const rim = areaOf(loop) > 0 ? "outer" as const : "holes" as const;
     const name = rim === "outer" ? "Außenrand" : `Öffnung ${++holes}`;
     const points = thinned(loop);
@@ -101,14 +105,14 @@ export function tagEdgeRuns(outline: readonly TagPoint[][]): TagEdgeRun[] {
       const middle = (v: number[]) => (Math.min(...v) + Math.max(...v)) / 2;
       const closed = [...points, points[0]!];
       const lengthMm = closed.slice(1).reduce((sum, p, i) => sum + distance(closed[i]!, p), 0);
-      return [{ rim, label: `${name}, umlaufend`, points, closed: true, lengthMm, at: [r2(middle(xs)), r2(middle(ys))] as TagPoint }];
+      return [{ rim, loop: number, label: `${name}, umlaufend`, points, closed: true, lengthMm, at: [r2(middle(xs)), r2(middle(ys))] as TagPoint }];
     }
     return breaks.map((from, i) => {
       const to = i + 1 < breaks.length ? breaks[i + 1]! : breaks[0]! + points.length;
       const part = Array.from({ length: to - from + 1 }, (_, k) => points[(from + k) % points.length]!);
       const [x, y] = along(part, 0.5);
       const lengthMm = part.slice(1).reduce((sum, p, k) => sum + distance(part[k]!, p), 0);
-      return { rim, label: `${name}, ${part.length > 2 ? "Rundung" : "Kante"} ${i + 1}`, points: part, closed: false, lengthMm, at: [r2(x), r2(y)] as TagPoint };
+      return { rim, loop: number, label: `${name}, ${part.length > 2 ? "Rundung" : "Kante"} ${i + 1}`, points: part, closed: false, lengthMm, at: [r2(x), r2(y)] as TagPoint };
     });
   });
 }
@@ -126,15 +130,16 @@ export function normalizeTagEdges(raw: unknown): TagEdge[] {
     const on = v.on === "outer" || v.on === "holes" ? v.on : at;
     if (!on || (v.side !== "top" && v.side !== "bottom") || (v.kind !== "round" && v.kind !== "chamfer" && !(v.kind === "none" && at))) continue;
     const size = typeof v.sizeMm === "number" && Number.isFinite(v.sizeMm) ? v.sizeMm : 1;
-    edges.push({ on, side: v.side, kind: v.kind, sizeMm: r2(Math.min(TAG_EDGE_BOUNDS.max, Math.max(TAG_EDGE_BOUNDS.min, size))) });
+    edges.push({ on, ...(at && (v.rim === "outer" || v.rim === "holes") ? { rim: v.rim } : {}), side: v.side, kind: v.kind, sizeMm: r2(Math.min(TAG_EDGE_BOUNDS.max, Math.max(TAG_EDGE_BOUNDS.min, size))) });
   }
   return edges;
 }
 
 /** The run a single edge was chosen on; it may have moved a little since then. */
-function runAt(runs: readonly TagEdgeRun[], at: TagPoint): number {
+function runAt(runs: readonly TagEdgeRun[], at: TagPoint, rim?: TagEdgeRun["rim"]): number {
   let [best, nearest] = [-1, Infinity];
   runs.forEach((run, i) => {
+    if (rim && run.rim !== rim) return;
     const d = distance(run.at, at);
     if (d < nearest && d <= Math.max(0.6, Math.min(2.5, run.lengthMm * 0.12))) [best, nearest] = [i, d];
   });
@@ -152,7 +157,7 @@ export function resolveTagEdges(runs: readonly TagEdgeRun[], edges: readonly Tag
   for (const e of here) if (typeof e.on === "string") runs.forEach((run, i) => { if (run.rim === e.on) set(i, e); });
   for (const e of here) {
     if (typeof e.on === "string") continue;
-    const i = runAt(runs, e.on);
+    const i = runAt(runs, e.on, e.rim);
     if (i >= 0) set(i, e);
     else lost++;
   }
@@ -166,7 +171,7 @@ export function setTagEdges(runs: readonly TagEdgeRun[], edges: readonly TagEdge
   const rest = edges.filter((e) => {
     if (e.side !== side) return true;
     if (typeof e.on === "string") return !isWhole(e.on);
-    const i = runAt(runs, e.on);
+    const i = runAt(runs, e.on, e.rim);
     // Edges that are gone are dropped with the next change
     return i >= 0 && !chosen.has(i) && !isWhole(runs[i]!.rim);
   });
@@ -174,7 +179,7 @@ export function setTagEdges(runs: readonly TagEdgeRun[], edges: readonly TagEdge
   return [
     ...rest,
     ...(kind === "none" ? [] : whole.map((on): TagEdge => ({ on, side, kind, sizeMm }))),
-    ...single.map((i): TagEdge => ({ on: runs[i]!.at, side, kind, sizeMm })),
+    ...single.map((i): TagEdge => ({ on: runs[i]!.at, rim: runs[i]!.rim, side, kind, sizeMm })),
   ].slice(0, MAX_TAG_EDGES);
 }
 

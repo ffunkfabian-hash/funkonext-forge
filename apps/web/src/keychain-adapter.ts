@@ -1,5 +1,5 @@
 import {
-  MAX_LAYER_LOOPS, MAX_LAYER_POINTS, MAX_TAG_LAYERS, MAX_TAG_TOTAL_POINTS, decodeTagPath, encodeTagPath, isTagText, tagLayerLoops, tagPathPoints, type TagLayer,
+  MAX_LAYER_LOOPS, MAX_LAYER_POINTS, MAX_TAG_LAYERS, MAX_TAG_TOTAL_POINTS, decodeTagPath, encodeTagPath, freeTagEye, isTagText, tagLayerLoops, tagPathPoints, type TagLayer,
 } from "@funkonext/contracts";
 import {
   boundsOf, fitFrame, frameBounds, mapLoops, moveInList, normalAngle, placeShape, round2,
@@ -143,7 +143,10 @@ export function tagAdapter(drawn: DrawnItems): DesignAdapter<Params> {
       }
       return { value: next, ids: made };
     },
-    remove: (value, ids) => edit(value, (l) => (ids.includes(l.id) ? null : l)),
+    remove: (value, ids) => {
+      const next = edit(value, (l) => (ids.includes(l.id) ? null : l));
+      return { ...next, layers: freeTagEye(layersOf(value), layersOf(next)) };
+    },
     addShape: (value, shape, frame, tone = "relief") => {
       const layer = shapeLayer(shape.name, shape.loops, frame, tone, shape.smooth === true);
       return layer && push(value, layer);
