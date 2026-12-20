@@ -1683,6 +1683,13 @@ h1, h2, h3 { overflow-wrap: break-word; hyphens: auto; }
 .fnx-design-stage > svg:focus-visible { border-color: var(--fnx-accent); }
 .fnx-design-status { min-height: 38px; font-size: 13px; line-height: 1.45; color: var(--fnx-text-muted); }
 .fnx-design-status strong { color: var(--fnx-text); }
+.fnx-design-fixes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; color: var(--fnx-text-muted); }
+.fnx-design-fixes .fnx-btn { min-height: 44px; }
+.fnx-tag-probe { display: grid; gap: 6px; padding: 12px; border-radius: 12px; border: 1px solid var(--fnx-border); background: var(--fnx-surface-muted); }
+.fnx-tag-probe .fnx-design-note { margin: 0; }
+.fnx-tag-probe-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; }
+.fnx-tag-probe-row > .fnx-field { flex: 0 1 140px; }
+.fnx-tag-probe-row .fnx-btn { min-height: 44px; }
 .fnx-design-shapes { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; }
 .fnx-design-shape { aspect-ratio: 1; padding: 8px; border-radius: 10px; border: 1px solid var(--fnx-border); background: var(--fnx-surface); color: var(--fnx-text); cursor: pointer; }
 .fnx-design-shape svg { display: block; width: 100%; height: 100%; }

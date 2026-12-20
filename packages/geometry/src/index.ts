@@ -13,3 +13,4 @@ export * from "./outline-ops.js";
 export * from "./symbols.js";
 export * from "./print-plates.js";
 export * from "./image-trace.js";
+export * from "./shape-guard.js";

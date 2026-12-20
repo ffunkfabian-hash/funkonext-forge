@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type {
+  TagLayer,
   GeometryPart,
   GeometryRequest,
   GeometryResult,
@@ -36,7 +37,7 @@ import {
   tagLayerLoops,
   tagSocket,
 } from "@funkonext/contracts";
-import type { RegisteredModuleImplementation } from "@funkonext/core";
+import { evaluateContentSafety, type RegisteredModuleImplementation } from "@funkonext/core";
 import { GEOMETRY_ENGINE_VERSION, buildGeometryPart, extractSolidFromManifold, validateGeometryParts, withManifoldScope } from "@funkonext/geometry";
 import { TAG_PRINT, buildKeychainTag, type TagBuild, type TagIssue } from "./keychain-build.js";
 
@@ -78,6 +79,17 @@ export function normalizeKeychainTagParameters(raw: Record<string, unknown>): Ke
     rearModule: isRearModule(raw.rearModule) ? raw.rearModule : "none",
     edges: normalizeTagEdges(raw.edges),
   };
+}
+
+/** Texts that stand side by side on one line, read together: two harmless words can form a forbidden phrase. */
+export function tagTextRows(layers: readonly TagLayer[]): string[] {
+  const texts = layers.filter((l) => !l.hidden && l.text?.trim()).map((l) => ({ x: l.x, y: l.y, h: l.h, text: l.text!.trim() }));
+  const rows = new Set<string>();
+  for (const t of texts) {
+    const row = texts.filter((o) => Math.abs(o.y - t.y) <= Math.min(o.h, t.h) * 0.45).sort((a, b) => a.x - b.x);
+    if (row.length > 1) rows.add(row.map((o) => o.text).join(" "));
+  }
+  return [...rows];
 }
 
 export function validateKeychainTagParameters(raw: Record<string, unknown>): StructuredIssue[] {
@@ -160,6 +172,8 @@ export async function executeKeychainTagGeometry(request: GeometryRequest): Prom
       const known = issues.some((i) => i.code === `TAG.${code}` && i.messageKey === messageKey);
       if (!known) issues.push({ code: `TAG.${code}`, severity, fieldPaths: [`/parameters/${field}`], messageKey, ...(suggestedAction ? { suggestedAction } : {}) });
     };
+    // Every text alone is checked when it is saved; here those that stand on one line are read together
+    issues.push(...evaluateContentSafety(tagTextRows(p.layers)).issues.filter((i) => i.severity === "blocker"));
     const built = issues.some((i) => i.severity === "blocker") ? null : buildKeychainTag(wasm, p, add);
     const parts: GeometryPart[] = (built?.solids ?? []).map(({ index, hex, solid }) => {
       const id = `tag_color_${index + 1}`;
@@ -199,6 +213,7 @@ export async function executeKeychainTagGeometry(request: GeometryRequest): Prom
         family: p.family,
         ...(built ? { designOutline: built.outline, designItems: built.drawn, designGenerated: built.generated } : {}),
         ...(built?.webMm != null ? { eyeWebMm: Math.round(built.webMm * 100) / 100 } : {}),
+        ...(built?.fixes.length ? { printFixes: built.fixes } : {}),
         qualityGates: g2.gate,
         riskNotice: RISK_CLASS_NOTICES.general,
       },

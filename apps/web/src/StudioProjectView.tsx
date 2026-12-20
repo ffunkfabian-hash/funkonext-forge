@@ -456,7 +456,7 @@ export function StudioProjectView({
           ) : project.moduleId === "tabletop-games" ? (
             <GamesParameterPanel params={params} geometry={geometry} onChange={replaceParams} />
           ) : project.moduleId === "keychain-tags" ? (
-            <KeychainParameterPanel params={params} geometry={geometry} onChange={replaceParams} />
+            <KeychainParameterPanel params={params} geometry={geometry} onChange={replaceParams} onOpenProject={onOpenProject} />
           ) : project.moduleId === "din-signs" ? (
             <DinSignsParameterPanel params={params} geometry={geometry} onChange={replaceParams} />
           ) : project.moduleId === "organizer-systems" ? (
