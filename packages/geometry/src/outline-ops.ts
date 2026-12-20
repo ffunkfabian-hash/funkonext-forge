@@ -1,5 +1,6 @@
 import { withManifoldScope } from "./kernel.js";
 import { listCuratedFonts } from "./fonts.js";
+import { readFileSync } from "node:fs";
 import { buildTextContoursMm } from "./text.js";
 
 type Point = [number, number];
@@ -178,22 +179,40 @@ export function textOutlines(text: string, fontId: string, curveSteps = 4): { lo
   };
 }
 
-let choices: Array<{ fontAssetId: string; label: string; category: string; sample: { d: string; ratio: number } }> | null = null;
+export interface FontSample { d: string; ratio: number }
+export const FONT_SAMPLE_FILE = new URL("./font-samples.json", import.meta.url);
 
-/** The catalogue fonts with a drawn sample, so that a picker looks the same on every device. */
-export function listFontChoices() {
-  choices ??= listCuratedFonts().map((f) => {
-    const sample = textOutlines("Grüße 123", f.fontAssetId, 3)!;
-    return {
-      fontAssetId: f.fontAssetId,
-      label: f.style === "Regular" ? f.family : `${f.family} ${f.style}`,
-      category: f.category,
-      sample: {
-        ratio: sample.ratio,
-        // Drawn on a sheet of ratio × 100 units with y downwards
-        d: sample.loops.map((l) => `M${l.map(([x, y]) => `${(x * sample.ratio).toFixed(1)} ${(100 - y).toFixed(1)}`).join("L")}Z`).join(""),
-      },
-    };
+/** One drawn sample for every family. It loads all of them, so the result is kept in a file. */
+export function drawFontSamples(): Record<string, FontSample> {
+  const families = new Map(listCuratedFonts().reverse().map((f) => [f.family, f]));
+  return Object.fromEntries([...families].reverse().map(([family, f]) => {
+    const sample = textOutlines("Grüße 123", f.fontAssetId, 2)!;
+    // Drawn on a sheet of ratio × 100 units with y downwards
+    const d = sample.loops.map((l) => `M${l.map(([x, y]) => `${Math.round(x * sample.ratio)} ${Math.round(100 - y)}`).join("L")}Z`).join("");
+    return [family, { ratio: sample.ratio, d }];
+  }));
+}
+
+export interface FontChoice {
+  fontAssetId: string;
+  family: string;
+  category: string;
+  bold: boolean;
+  italic: boolean;
+  /** The family in its first style, the same on every device. Only the first style of a family carries it. */
+  sample?: FontSample;
+}
+let choices: FontChoice[] | null = null;
+
+/** All styles of the catalogue fonts, the style a family is offered in comes first. */
+export function listFontChoices(): FontChoice[] {
+  if (choices) return choices;
+  const samples = JSON.parse(readFileSync(FONT_SAMPLE_FILE, "utf8")) as Record<string, FontSample>;
+  const seen = new Set<string>();
+  choices = listCuratedFonts().map(({ fontAssetId, family, category, bold, italic }) => {
+    const first = !seen.has(family);
+    seen.add(family);
+    return { fontAssetId, family, category, bold, italic, ...(first ? { sample: samples[family]! } : {}) };
   });
   return choices;
 }

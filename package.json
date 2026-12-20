@@ -22,6 +22,7 @@
     "typecheck": "tsc -p tsconfig.typecheck.json --noEmit",
     "build": "npm run check:boundaries && npm run build --workspace=@funkonext/web",
     "licenses": "tsx scripts/generate-licenses.ts",
+    "font-samples": "tsx scripts/generate-font-samples.ts",
     "test": "vitest run",
     "test:geometry-poc": "tsx scripts/verify-geometry-poc.ts",
     "dev:api": "tsx apps/api/src/server.ts",

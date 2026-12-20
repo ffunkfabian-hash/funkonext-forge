@@ -73,7 +73,7 @@ describe("Berechnung im eigenen Thread", () => {
   });
 
   it("zeigt dieselben Schriftmuster, auch wenn der Server selbst noch kein Modell berechnet hat", async () => {
-    // Samples are drawn once per process, hence a process of its own
+    // The list is read once per process, hence a process of its own
     const script = join(dir, "schriften.mts");
     const load = (file: string) => JSON.stringify(pathToFileURL(resolve(file)).href);
     writeFileSync(
@@ -84,8 +84,8 @@ describe("Berechnung im eigenen Thread", () => {
        const first = (await app.inject({ url: "/api/v1/public/fonts" })).json().items;
        await app.close();
        await getManifoldWasm();
-       const wrong = first.filter((f) => f.sample.d.split("M").length - 1 !== textOutlines("Grüße 123", f.fontAssetId, 3).loops.length);
-       console.log(JSON.stringify({ fonts: first.length, wrong: wrong.map((f) => f.label) }));`
+       const wrong = first.filter((f) => f.sample && f.sample.d.split("M").length - 1 !== textOutlines("Grüße 123", f.fontAssetId, 2).loops.length);
+       console.log(JSON.stringify({ fonts: first.length, wrong: wrong.map((f) => f.family) }));`
     );
     const { stdout } = await promisify(execFile)(process.execPath, ["--import", "tsx", script], { cwd: resolve(".") });
     expect(JSON.parse(stdout.trim().split("\n").at(-1)!)).toEqual({ fonts: expect.any(Number), wrong: [] });

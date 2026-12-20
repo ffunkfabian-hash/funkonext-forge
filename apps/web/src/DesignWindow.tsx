@@ -1,8 +1,9 @@
 import React from "react";
-import { SHAPE_CATEGORIES, SHAPE_LIBRARY, SPECIAL_CHARACTERS, drawingOutline, mmText, type LibraryShape } from "@funkonext/contracts";
+import { SHAPE_CATEGORIES, SHAPE_LIBRARY, SPECIAL_CHARACTERS, SYMBOL_GROUPS, drawingOutline, mmText } from "@funkonext/contracts";
 import { Button, Dialog, ParameterField, clampNumber, evaluateNumberInput, formatNumberInput } from "@funkonext/ui/primitives";
 import { apiRequest } from "./api.js";
 import { DEFAULT_FONT_ID, FontPicker } from "./FontPicker.js";
+import { ShapeButton, SymbolResults, type PickedShape } from "./SymbolResults.js";
 import { HistoryButtons, isTyping, useHistoryControls } from "./history.js";
 import {
   alignFrames,
@@ -107,7 +108,6 @@ const ToolIcon = ({ d }: { d: string }) => (
 );
 const mirrored = (loops: Point[][], x: number) => loops.map((l) => l.map(([px, y]): Point => [2 * x - px, y]));
 const pathOf = (loops: Point[][]) => loops.map((l) => `M${l.map(([x, y]) => `${x.toFixed(2)} ${(-y).toFixed(2)}`).join("L")}Z`).join("");
-const shapePath = (shape: LibraryShape) => shape.loops.map((l) => `M${l.map(([x, y]) => `${(x * shape.ratio).toFixed(1)} ${100 - y}`).join("L")}Z`).join("");
 const distance = (a: Point, b: Point) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const num = (v: number) => mmText(Math.round(v * 10) / 10);
 
@@ -186,16 +186,6 @@ export function DesignPreview({ elements, sheet }: { elements: DesignElement[]; 
       {sheet.border?.filter((b) => !b.under).map((b, i) => <path key={i} d={pathOf(b.loops)} fill={b.fill} fillRule="evenodd" />)}
       {sheet.holes.filter((hole) => !hole.back).map((hole, i) => <circle key={i} cx={hole.x} cy={-hole.y} r={hole.r} fill="var(--fnx-surface)" />)}
     </svg>
-  );
-}
-
-function ShapeButton({ shape, onPick }: { shape: LibraryShape; onPick: (shape: LibraryShape) => void }) {
-  return (
-    <button type="button" className="fnx-design-shape" title={shape.label} aria-label={shape.label} onClick={() => onPick(shape)}>
-      <svg viewBox={shape.ratio >= 1 ? `0 ${50 - 50 * shape.ratio} ${100 * shape.ratio} ${100 * shape.ratio}` : `${50 * shape.ratio - 50} 0 100 100`} aria-hidden="true">
-        <path d={shapePath(shape)} fill="currentColor" fillRule="evenodd" />
-      </svg>
-    </button>
   );
 }
 
@@ -578,7 +568,7 @@ export function DesignWindow<V>({
     const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
     return { x: clamp(centre[0], bounds.x0 + width / 2, bounds.x1 - width / 2), y: clamp(centre[1], bounds.y0 + height / 2, bounds.y1 - height / 2), width, height, rotation: 0 };
   };
-  const pickShape = (shape: LibraryShape) => {
+  const pickShape = (shape: PickedShape) => {
     setTool("select");
     place({ name: shape.label, loops: shape.loops }, inView(shape.ratio, 0.4));
   };
@@ -945,16 +935,21 @@ export function DesignWindow<V>({
             <Num label="Strichstärke" unit={sheet.unit} min={sheet.unit ? 0.4 : 1} max={sheet.unit ? 20 : 30} step={sheet.unit ? 0.2 : 1} value={lineWidth} onValue={setLineWidth} />
           )}
           <h3>Formen und Symbole</h3>
-          <input className="fnx-input" type="search" placeholder="Suchen, z. B. Pfeil" aria-label="Formen suchen" value={search} onChange={(e) => setSearch(e.target.value)} />
+          <input className="fnx-input" type="search" placeholder="Suchen, z. B. Hund" aria-label="Formen suchen" value={search} onChange={(e) => setSearch(e.target.value)} />
           {!search.trim() && (
             <select className="fnx-select" aria-label="Gruppe" value={category} onChange={(e) => setCategory(e.target.value)}>
-              {SHAPE_CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+              <optgroup label="Formen">{SHAPE_CATEGORIES.map((c) => <option key={c}>{c}</option>)}</optgroup>
+              {SYMBOL_GROUPS.map(({ label, groups }) => (
+                <optgroup key={label} label={label}>{groups.map((g) => <option key={g} value={`${label}: ${g}`}>{g}</option>)}</optgroup>
+              ))}
             </select>
           )}
-          <div className="fnx-design-shapes">
-            {found.map((s) => <ShapeButton key={s.id} shape={s} onPick={pickShape} />)}
-            {found.length === 0 && <p className="fnx-design-note">Nichts gefunden.</p>}
-          </div>
+          {found.length > 0 && (
+            <div className="fnx-design-shapes">{found.map((s) => <ShapeButton key={s.id} shape={s} onPick={pickShape} />)}</div>
+          )}
+          {(search.trim() || category.includes(": ")) && (
+            <SymbolResults query={search.trim()} group={category} othersFound={found.length > 0} onPick={pickShape} />
+          )}
           <h3>Text</h3>
           <input className="fnx-input" maxLength={60} aria-label="Neuer Text" value={newText} onChange={(e) => setNewText(e.target.value)} />
           <FontPicker id="dw-font" value={newFont} onChange={setNewFont} />
