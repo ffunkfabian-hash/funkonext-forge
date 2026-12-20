@@ -1,8 +1,8 @@
 import { Worker } from "node:worker_threads";
 import type { GeometryRequest, GeometryResult } from "@funkonext/contracts";
 import type { ForgePlatform, PrivateGeometryData } from "@funkonext/core";
-import { combineOutlines, renderMeshStudioThumbnailPng } from "@funkonext/geometry";
-import { surpriseTag } from "@funkonext/module-labels";
+import { combineOutlines, renderMeshStudioThumbnailPng, tracePicture, traceSvg } from "@funkonext/geometry";
+import { ForgeFileError, readForgeFile, surpriseTag } from "@funkonext/module-labels";
 
 export interface ThumbnailSize {
   width: number;
@@ -24,6 +24,17 @@ export function createComputeTasks(platform: ForgePlatform) {
     },
     surprise: (...args: Parameters<typeof surpriseTag>) => surpriseTag(...args),
     combine: (...args: Parameters<typeof combineOutlines>) => combineOutlines(...args),
+    tracePicture: (...args: Parameters<typeof tracePicture>) => tracePicture(...args),
+    traceSvg: (...args: Parameters<typeof traceSvg>) => traceSvg(...args),
+    /** A project file of the Keychain Forge; what is wrong with it comes back as a sentence. */
+    async forgeFile(raw: string): Promise<{ file: Awaited<ReturnType<typeof readForgeFile>> } | { error: string }> {
+      try {
+        return { file: await readForgeFile(raw) };
+      } catch (err) {
+        if (err instanceof ForgeFileError) return { error: err.message };
+        throw err;
+      }
+    },
   };
 }
 

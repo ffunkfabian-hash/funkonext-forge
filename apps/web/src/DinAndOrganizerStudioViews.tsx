@@ -6,6 +6,7 @@ import { Badge, Button, Card, DataTable, ParameterField } from "@funkonext/ui/pr
 import { FontPicker, TextFontField } from "./FontPicker.js";
 import { apiRequest } from "./api.js";
 import { PrinterMaterialPicker } from "./PrinterMaterialPicker.js";
+import { clearPendingSeriesCsv, pendingSeriesCsv } from "./ForgeFileImport.js";
 import { SvgUploadControl } from "./SvgUploadControl.js";
 
 const DIN_KIND_LABELS: Record<string, string> = {
@@ -1006,7 +1007,9 @@ export function ModuleCsvBatchPanel({
       ? DIN_CSV_PRESETS[1]!.csv
       : DIN_CSV_PRESETS[0]!.csv;
 
-  const [typedCsv, setCsvText] = React.useState<string | null>(null);
+  // Names that came with an opened project file of the Keychain Forge
+  const [typedCsv, setCsvText] = React.useState<string | null>(() => (isTag ? pendingSeriesCsv(projectId) : null));
+  React.useEffect(() => clearPendingSeriesCsv(projectId), [projectId]);
   // Until it is changed, the sample follows the texts of the tag
   const csvText = typedCsv ?? defaultCsv;
   const fields = isTag ? tagSeriesFields(params) : null;

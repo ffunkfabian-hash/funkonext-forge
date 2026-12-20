@@ -1660,6 +1660,12 @@ h1, h2, h3 { overflow-wrap: break-word; hyphens: auto; }
 .fnx-design-tabs { display: none; }
 .fnx-design-tools { grid-area: tools; display: flex; flex-direction: column; gap: 4px; overflow: auto; scrollbar-width: none; }
 .fnx-design-insert { grid-area: insert; }
+.fnx-trace { display: grid; gap: 8px; }
+.fnx-trace .fnx-design-check { align-items: flex-start; min-height: 44px; }
+.fnx-trace-slider { display: grid; gap: 4px; font-size: 13px; }
+.fnx-trace-slider input { width: 100%; }
+.fnx-trace-note { margin: 0; font-size: 13px; color: var(--fnx-text-muted); }
+.fnx-trace-preview { width: 100%; max-height: 160px; aspect-ratio: 1; color: var(--fnx-text); background: var(--fnx-surface-2, transparent); border: 1px solid var(--fnx-border); border-radius: 8px; }
 .fnx-design-edit { grid-area: edit; }
 .fnx-design-body > .fnx-design-layers { grid-area: layers; border-top: 1px solid var(--fnx-border); padding-top: 10px; }
 .fnx-design-tool {
