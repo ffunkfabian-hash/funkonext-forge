@@ -201,6 +201,7 @@ export function DesignWindow<V>({
   sheet,
   notes,
   hints = [],
+  fixes = [],
   onChange,
   onClose,
   sheetPanel,
@@ -214,6 +215,8 @@ export function DesignWindow<V>({
   notes: string[];
   /** What can be printed but will probably disappoint. */
   hints?: string[];
+  /** Changes that remove such a problem with one click. */
+  fixes?: Array<{ key?: string; label: string; apply: () => void }>;
   onChange: (value: V) => void;
   onClose: () => void;
   /** Settings of the whole sheet, shown while nothing is selected. */
@@ -923,6 +926,11 @@ export function DesignWindow<V>({
               : editing && !showPoints ? "Diese Form hat zu viele Punkte zum Bearbeiten von Hand."
               : coarse ? (activeTool.touchHint ?? activeTool.hint) : activeTool.hint}
           </div>
+          {fixes.length > 0 && (
+            <div className="fnx-design-fixes" role="group" aria-label="Für den Druck beheben">
+              {fixes.map((f) => <Button key={f.key ?? f.label} size="sm" onClick={f.apply}>{f.label}</Button>)}
+            </div>
+          )}
         </div>
 
         <div className="fnx-design-tabs" role="group" aria-label="Bereich">

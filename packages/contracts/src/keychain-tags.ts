@@ -276,3 +276,71 @@ export function scaleTagLayers(layers: readonly TagLayer[], factor: number): Tag
     return { ...l, x: r(l.x * factor), y: r(l.y * factor), ...(keeps ? {} : { w: r(l.w * factor), h: r(l.h * factor) }) };
   });
 }
+
+/** A change to one layer that removes a problem for the printer; the editor offers it as a button. */
+export interface TagFix {
+  /** Code of the issue it removes, without the prefix. */
+  code: string;
+  layerId: string;
+  label: string;
+  change: Partial<Pick<TagLayer, "hidden" | "x" | "y" | "path" | "w" | "h" | "merge" | "smooth">>;
+  /** What it replaces, a path by its stamp: once the layer was changed otherwise, the fix belongs to an earlier state. */
+  was: Partial<Record<keyof TagFix["change"], string | number | boolean>>;
+}
+
+/** A short fingerprint of a path. */
+export function tagPathStamp(path: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < path.length; i++) hash = Math.imul(hash ^ path.charCodeAt(i), 0x01000193);
+  return `${path.length}:${(hash >>> 0).toString(36)}`;
+}
+const fixValue = (layer: TagLayer, key: string) => (key === "path" ? tagPathStamp(layer.path ?? "") : (layer as unknown as Record<string, string | number | boolean | undefined>)[key]);
+/** The values of a layer that a change replaces. */
+export function tagFixBasis(layer: TagLayer, change: TagFix["change"]): TagFix["was"] {
+  return Object.fromEntries(Object.keys(change).map((key) => [key, fixValue(layer, key)]).filter(([, value]) => value !== undefined));
+}
+/** Whether a fix was found for the layer as it is now. */
+export const tagFixFits = (layer: TagLayer | undefined, fix: TagFix): boolean =>
+  Boolean(layer) && Object.entries(fix.was ?? {}).every(([key, value]) => fixValue(layer!, key) === value);
+
+/** Steps by which the openings of a fit test grow, in mm. */
+export const TAG_PROBE_STEPS = [0.1, 0.2, 0.3] as const;
+
+/**
+ * A strip with the opening of the eye three times: as set and twice a step larger, each marked with its size. Printed
+ * on the same printer, it shows which size a key ring really goes through. Null if the tag has no eye.
+ */
+export function tagEyeProbe(p: Pick<KeychainTagParameters, "family" | "word" | "layers" | "thicknessMm" | "colors" | "printerProfileId" | "materialId" | "name">, step: number): Partial<KeychainTagParameters> | null {
+  const bore = p.family === "word"
+    ? (p.word.eye === "none" ? null : { path: tagCirclePath(), w: p.word.eyeMm, h: p.word.eyeMm, angle: 0, smooth: false })
+    : p.layers.find((l) => !l.hidden && l.op === "cut" && l.role === "bore" && l.path);
+  if (!bore || !(step > 0)) return null;
+  const r = (v: number) => Math.round(v * 100) / 100;
+  // Room for the largest opening; a turned one takes the room of its diagonal
+  const quarter = Math.round(bore.angle / 90);
+  const [w, h] = Math.abs(bore.angle - quarter * 90) > 1e-6 ? Array(2).fill(Math.hypot(bore.w, bore.h) + 2 * step)
+    : quarter % 2 ? [bore.h + 2 * step, bore.w + 2 * step] : [bore.w + 2 * step, bore.h + 2 * step];
+  const web = 3;
+  const cell = Math.max(w + 2 * web, 12);
+  const [width, height] = [r(3 * cell), r(web + h + 2 + 4 + web)];
+  const corner = Math.min(3, height / 3);
+  const plate = encodeTagPath([([[1, 1], [-1, 1], [-1, -1], [1, -1]] as const).flatMap(([sx, sy], at) =>
+    Array.from({ length: 9 }, (_, i): TagPoint => {
+      const a = ((at + i / 8) * Math.PI) / 2;
+      return [sx * (1 - (2 * corner) / width) + (Math.cos(a) * 2 * corner) / width, sy * (1 - (2 * corner) / height) + (Math.sin(a) * 2 * corner) / height];
+    }))]);
+  const layers: TagLayer[] = [{ id: "probe-plate", name: "Passprobe", op: "add", role: "base", path: plate, w: width, h: height, x: 0, y: 0, angle: 0, depth: 0.8 }];
+  [0, 1, 2].forEach((i) => {
+    const x = r((i - 1) * cell);
+    const grown = r(i * step);
+    const size = grown ? `+${String(grown).replace(".", ",")}` : "0";
+    layers.push(
+      { id: `probe-hole-${i + 1}`, name: grown ? `Öffnung ${size} mm` : "Öffnung wie eingestellt", op: "cut", role: "bore", path: bore.path!, ...(bore.smooth ? { smooth: true } : {}), w: r(bore.w + grown), h: r(bore.h + grown), x, y: r(height / 2 - web - h / 2), angle: bore.angle, depth: 0.8 },
+      { id: `probe-size-${i + 1}`, name: `Größe ${size}`, op: "engrave", text: size, w: r(cell - 4), h: 4, x, y: r(-height / 2 + web + 2), angle: 0, depth: 0.6 },
+    );
+  });
+  return {
+    printerProfileId: p.printerProfileId, materialId: p.materialId, family: "design", name: `Passprobe für ${p.name}`.slice(0, 80),
+    thicknessMm: p.thicknessMm, bevelMm: 0.4, bodyProfile: "flat", eyeClearanceMm: 0, colors: p.colors, layers, rearModule: "none", edges: [],
+  };
+}

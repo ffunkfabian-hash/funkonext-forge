@@ -1,6 +1,6 @@
 import React from "react";
 import {
-  MAX_TAG_TEXT, TAG_BODY_PROFILES, TAG_BOUNDS, TAG_WORD_BOUNDS, dockTagMounts, hasFixedBody, isTagText, normalizeTagEdges, normalizeTagLayers, normalizeTagWord, scaleTagEdges, scaleTagLayers, type TagLayer,
+  MAX_TAG_TEXT, TAG_BODY_PROFILES, TAG_BOUNDS, TAG_PROBE_STEPS, tagEyeProbe, TAG_WORD_BOUNDS, dockTagMounts, hasFixedBody, isTagText, normalizeTagEdges, normalizeTagLayers, normalizeTagWord, scaleTagEdges, scaleTagLayers, type TagLayer,
 } from "@funkonext/contracts";
 import { Badge, Button, Card, NumberField, ParameterField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import { FontPicker } from "./FontPicker.js";
@@ -123,8 +123,48 @@ const ColorField = ({ id, label, value, onChange }: { id: string; label: string;
   </ParameterField>
 );
 
-/** All settings of a key tag, for members and guests alike. */
-export function KeychainParameterPanel({ params: stored, geometry, onChange }: { params: Params; geometry?: TagGeometry; onChange: (next: Params) => void }) {
+/** A strip to try the key ring on before the tag itself is printed. It becomes a project of its own. */
+function KeychainEyeProbe({ params, onOpenProject }: { params: Params; onOpenProject: (projectId: string) => void }) {
+  const [step, setStep] = React.useState<number>(TAG_PROBE_STEPS[1]);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState("");
+  const probe = tagEyeProbe(params as any, step);
+  if (!probe) return null;
+  const create = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const created = await apiRequest("/projects", { method: "POST", body: JSON.stringify({ title: probe.name, moduleId: "keychain-tags", parameters: probe }) });
+      onOpenProject(created.projectId);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const mm = (v: number) => String(v).replace(".", ",");
+  return (
+    <div className="fnx-tag-probe">
+      <strong>Passprobe für die Öse</strong>
+      <p className="fnx-design-note">
+        Ein kleiner Streifen mit der Öse in drei Größen: wie eingestellt, {mm(step)} mm und {mm(Math.round(step * 20) / 10)} mm größer.
+        Druck ihn mit denselben Einstellungen, probier deinen Ring und stell danach die Größe ein, die passt.
+      </p>
+      <div className="fnx-tag-probe-row">
+        <ParameterField id="tag-probe-step" label="Schritt">
+          <select id="tag-probe-step" className="fnx-select" value={step} onChange={(e) => setStep(Number(e.target.value))}>
+            {TAG_PROBE_STEPS.map((s) => <option key={s} value={s}>{mm(s)} mm</option>)}
+          </select>
+        </ParameterField>
+        <Button disabled={busy} onClick={() => void create()}>{busy ? "Wird angelegt …" : "Passprobe anlegen"}</Button>
+      </div>
+      {error && <p role="alert" className="fnx-design-note">{error}</p>}
+    </div>
+  );
+}
+
+/** All settings of a key tag, for members and guests alike; only members get `onOpenProject` and with it a fit test. */
+export function KeychainParameterPanel({ params: stored, geometry, onChange, onOpenProject }: { params: Params; geometry?: TagGeometry; onChange: (next: Params) => void; onOpenProject?: (projectId: string) => void }) {
   // Projects can also be created through the interface for programs, with anything in them
   const params = React.useMemo<Params>(() => ({
     ...stored,
@@ -226,6 +266,8 @@ export function KeychainParameterPanel({ params: stored, geometry, onChange }: {
         {params.bodyProfile === "flat" && number("bevelMm", "Fase an den Kanten")}
         {!isWord && number("eyeClearanceMm", "Freier Ring um die Öse")}
       </div>
+
+      {onOpenProject && <KeychainEyeProbe params={params} onOpenProject={onOpenProject} />}
 
       <KeychainEdgeFields params={params} geometry={geometry ?? null} onChange={onChange} />
       <KeychainMountFields params={params} onChange={onChange} />

@@ -1,7 +1,7 @@
 import React from "react";
 import {
-  MAX_TAG_LAYERS, MAX_TAG_TEXT, TAG_DEPTH_BOUNDS, isTagText, issueUserText,
-  type TagLayer, type TagSolidProfile,
+  MAX_TAG_LAYERS, MAX_TAG_TEXT, TAG_DEPTH_BOUNDS, isTagText, issueUserText, tagFixFits,
+  type TagFix, type TagLayer, type TagSolidProfile,
 } from "@funkonext/contracts";
 import { Button, ParameterField } from "@funkonext/ui/primitives";
 import { DesignPreview, DesignWindow, Num, type DesignSheet } from "./DesignWindow.js";
@@ -137,6 +137,12 @@ export function KeychainDesigner({ params, geometry, onChange }: { params: Param
     );
   };
 
+  // Only for the layers as they are now: the answer can belong to an earlier state
+  const fixesLabel = React.useId();
+  const fixes = ((geometry?.metadata?.printFixes as TagFix[] | undefined) ?? [])
+    .filter((f) => tagFixFits(layers.find((l) => l.id === f.layerId), f))
+    .map((f) => ({ key: `${f.code} ${f.layerId}`, label: f.label, apply: () => onChange({ ...params, layers: layers.map((l) => (l.id === f.layerId ? { ...l, ...f.change } : l)) }) }));
+
   const addQr = () => {
     const added = addTagCode(params, body);
     const made = adapter.copy(params, added, added.layers.map((l) => l.id), [(f) => f]);
@@ -150,6 +156,12 @@ export function KeychainDesigner({ params, geometry, onChange }: { params: Param
         <DesignPreview elements={adapter.elements(params).filter((e) => e.tone !== "back")} sheet={sheet} />
         <span>Frei gestalten</span>
       </button>
+      {fixes.length > 0 && (
+        <div className="fnx-design-fixes" role="group" aria-labelledby={fixesLabel}>
+          <span id={fixesLabel}>Für den Druck beheben:</span>
+          {fixes.map((f) => <Button key={f.key} size="sm" onClick={f.apply}>{f.label}</Button>)}
+        </div>
+      )}
       {open && (
         <DesignWindow
           title="Anhänger gestalten"
@@ -158,6 +170,7 @@ export function KeychainDesigner({ params, geometry, onChange }: { params: Param
           sheet={sheet}
           notes={texts("blocker")}
           hints={texts("warning")}
+          fixes={fixes}
           onChange={onChange}
           onClose={() => setOpen(false)}
           elementPanel={elementPanel}
