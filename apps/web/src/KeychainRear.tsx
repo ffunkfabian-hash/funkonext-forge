@@ -1,6 +1,6 @@
 import React from "react";
 import {
-  MAX_TAG_LAYERS, PRESS_CLEARANCE, REAR_MODULES, TAG_FASTENINGS, applyTagSocket, canAddTagSocket, getPrinterProfile, hasTagPocket, tagFastening, tagPressClearance,
+  MAX_TAG_LAYERS, PRESS_CLEARANCE, PRESS_GAUGE_CLEARANCES, REAR_MODULES, TAG_FASTENINGS, applyTagSocket, canAddTagSocket, getPrinterProfile, hasTagPocket, tagFastening, tagPressClearance,
   type TagFastening, type TagLayer, type TagRearState,
 } from "@funkonext/contracts";
 import { NumberField, ParameterField } from "@funkonext/ui/primitives";
@@ -49,6 +49,13 @@ export function KeychainRearFields({ params, geometry, onChange }: { params: Par
           <ParameterField id="tag-rear-play" label="Spiel der Zapfen" hint="Weniger hält fester, mehr steckt sich leichter.">
             <NumberField id="tag-rear-play" min={PRESS_CLEARANCE.min} max={PRESS_CLEARANCE.max} step={PRESS_CLEARANCE.step} unit="mm" value={tagPressClearance(layers)} onValue={(v) => apply("press", v)} />
           </ParameterField>
+        )}
+        {fastening === "press" && (
+          <p className="fnx-field" style={{ margin: 0, color: "var(--fnx-text-muted)", fontSize: 13 }}>
+            Welches Spiel passt, zeigt eine Steckpassprobe:{" "}
+            <a href="/collections/anhaenger-steckpassprobe-leiste" target="_blank" rel="noopener">Passleiste</a> und{" "}
+            <a href="/collections/anhaenger-steckpassprobe-stecker" target="_blank" rel="noopener">Prüfstecker</a> drucken. Die Lochpaare 1 bis 5 haben {PRESS_GAUGE_CLEARANCES.map((c) => `${c > 0 ? "+" : ""}${String(c).replace(".", ",")}`).join(" / ")} mm Spiel; stell den Wert des Paars ein, in dem der Stecker fest sitzt und sich noch von Hand lösen lässt.
+          </p>
         )}
       </div>
   );

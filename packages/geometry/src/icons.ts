@@ -1,4 +1,4 @@
-import { fontForCharacter } from "./fonts.js";
+import { fontForCharacter, stripVariationSelectors } from "./fonts.js";
 import { mergeOverlappingOutlines } from "./kernel.js";
 import { currentTextFont } from "./text.js";
 
@@ -16,7 +16,7 @@ export function buildArcTextPolygonsMm(input: {
   mirrorX?: boolean;
   letterSpacingMm?: number;
 }): Array<Array<[number, number]>> {
-  const clean = input.text.normalize("NFC").trim();
+  const clean = stripVariationSelectors(input.text.normalize("NFC")).trim();
   if (!clean || input.radiusMm < 3 || input.fontSizeMm < 1.5) return [];
 
   const chosen = currentTextFont();

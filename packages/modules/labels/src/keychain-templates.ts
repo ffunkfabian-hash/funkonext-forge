@@ -1,4 +1,4 @@
-import { REAR_MODULES, TAG_FASTENINGS, encodeTagPath, rearModuleModel, setTagSocket, tagCirclePath, type KeychainTagParameters, type TagLayer, type TagPoint, type TagWord } from "@funkonext/contracts";
+import { PRESS_GAUGE_CLEARANCES, REAR_MODULES, TAG_FASTENINGS, encodeTagPath, pressGaugeModels, rearModuleModel, setTagSocket, tagCirclePath, type KeychainTagParameters, type TagLayer, type TagPoint, type TagWord } from "@funkonext/contracts";
 import { REFRESH_BUILTIN_CATALOG_ENTRY_SQL } from "@funkonext/core";
 import type { ForgePlatform, VirtualCatalogEntry } from "@funkonext/core";
 import { listKeychainDesigns } from "./keychain-designs.js";
@@ -107,6 +107,18 @@ const REAR_TEMPLATES: CuratedKeychainTemplate[] = REAR_MODULES.flatMap((m) => TA
     "Kabel, Werkstatt, Regal, Wand", { family: "design", colors: REAR_COLORS, ...rearModuleModel(m.id, f.id, 30) }),
   subcategory: "Montage und Module",
 })));
+/** Fit test for parts that are plugged in: a bar with five hole pairs and a plug to try in them. */
+const plays = PRESS_GAUGE_CLEARANCES.map((c, i) => `${i + 1}: ${c > 0 ? "+" : ""}${String(c).replace(".", ",")} mm`).join(", ");
+const GAUGE_TEMPLATES: CuratedKeychainTemplate[] = (["gauge", "plug"] as const).map((part) => ({
+  ...(part === "gauge"
+    ? template("steckpassprobe-leiste", "Steckpassprobe, Passleiste", "52 × 29 × 4,4 mm",
+      `Fünf nummerierte Lochpaare mit abgestuftem Spiel (${plays}). Drucke sie mit dem Prüfstecker im selben Material und mit denselben Einstellungen wie den Anhänger. Das Lochpaar, in dem der Stecker fest sitzt und sich noch von Hand lösen lässt, nennt das Spiel für „Gesteckt, ohne Werkzeug“.`,
+      "Probedruck vor dem Anhänger", { family: "design", colors: REAR_COLORS, ...pressGaugeModels().gauge })
+    : template("steckpassprobe-stecker", "Steckpassprobe, Prüfstecker", "12 × 29 × 7,2 mm",
+      "Griffplatte mit denselben zwei Federzapfen wie die gesteckten Rückseitenteile. Gehört zur Passleiste der Steckpassprobe.",
+      "Probedruck vor dem Anhänger", { family: "design", colors: REAR_COLORS, ...pressGaugeModels().plug })),
+  subcategory: "Montage und Module",
+}));
 
 const libraryEntry = ({ publishToPublicCatalog: _p, parameters, ...tpl }: CuratedKeychainTemplate): VirtualCatalogEntry => ({
   ...tpl, moduleId: KEYCHAIN_TAGS_MODULE_ID, moduleVersion: KEYCHAIN_TAGS_MODULE_VERSION, license: "CC-BY-4.0",
@@ -133,7 +145,7 @@ export function buildKeychainCatalog(): VirtualCatalogEntry[] {
       parameters: d.parameters() as unknown as Record<string, unknown>,
       publishedAt: "2026-12-18T00:00:00.000Z",
     };
-  }), ...REAR_TEMPLATES.map(libraryEntry)];
+  }), ...REAR_TEMPLATES.map(libraryEntry), ...GAUGE_TEMPLATES.map(libraryEntry)];
 }
 
 export function registerKeychainTagsModule(platform: ForgePlatform): void {
