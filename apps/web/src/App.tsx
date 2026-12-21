@@ -47,6 +47,7 @@ import {
   SunIcon,
   UserIcon,
   UsersIcon,
+  WrenchIcon,
 } from "./Icons.js";
 import { MeshBackground } from "./MeshBackground.js";
 import {
@@ -134,6 +135,9 @@ const AdminWorkspace = React.lazy(() =>
 );
 const LegalPageView = React.lazy(() =>
   import("./LegalPages.js").then((m) => ({ default: m.LegalPageView }))
+);
+const ParacordView = React.lazy(() =>
+  import("./paracord/ParacordView.js").then((m) => ({ default: m.ParacordView }))
 );
 
 function applyTheme(mode: ThemeMode) {
@@ -405,6 +409,17 @@ export function App() {
                 })),
               }
             : null,
+      });
+      return;
+    }
+    if (route === "/paracord") {
+      applyClientSeo({
+        locale,
+        title: "Paracord-Werkstatt · Knoten und Flechtmuster in 3D · Funkonext Forge",
+        description:
+          "13 Paracord-Techniken Schritt für Schritt in 3D, Übungsbrett, freies Flechten und Schnurrechner für Zuschnitt und Musterzettel. Kostenlos und ohne Anmeldung.",
+        canonicalPath: "/paracord",
+        jsonLd: null,
       });
       return;
     }
@@ -823,6 +838,8 @@ export function App() {
                 <>
                   <div className="fnx-sidebar-section">Neu erstellen</div>
                   {GENERATORS.map((g) => sideLink(g.path, g.label, <g.Icon />))}
+                  <div className="fnx-sidebar-section">Werkzeuge</div>
+                  {sideLink("/paracord", "Paracord-Werkstatt", <WrenchIcon />)}
                 </>
               )}
             </nav>
@@ -1789,6 +1806,7 @@ export function App() {
           {(route === "/imprint" || route === "/privacy" || route === "/terms" || route === "/licenses" || route === "/report-abuse") && (
             <LegalPageView route={route} onNavigate={navigate} />
           )}
+          {route === "/paracord" && <ParacordView />}
         </React.Suspense>
         </>
         )}
@@ -1800,6 +1818,7 @@ export function App() {
               <span><strong>{t("brand.name")}</strong> · {t("brand.tagline")} · Core 1.0.0</span>
               <nav className="fnx-footer-links" aria-label="Rechtliches und Hilfe">
                 <a href="/faq" onClick={(e) => { e.preventDefault(); navigate("/faq"); }}>{t("nav.faq")}</a>
+                <a href="/paracord" onClick={(e) => { e.preventDefault(); navigate("/paracord"); }}>Paracord-Werkstatt</a>
                 <a href="/imprint" onClick={(e) => { e.preventDefault(); navigate("/imprint"); }}>{t("footer.imprint")}</a>
                 <a href="/privacy" onClick={(e) => { e.preventDefault(); navigate("/privacy"); }}>{t("footer.privacy")}</a>
                 <a href="/terms" onClick={(e) => { e.preventDefault(); navigate("/terms"); }}>Nutzungsbedingungen</a>

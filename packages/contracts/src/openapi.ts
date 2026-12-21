@@ -18,6 +18,7 @@ export const OPENAPI_SPEC = {
     "/public/symbols": { get: { summary: "Symbole für das Zeichenfenster suchen (q, group, offset), je Seite 60 mit Umriss" } },
     "/public/keychain-tags/surprise": { get: { summary: "Schlüsselanhänger aus einem Startwert (seed) mit festen oder zufälligen Eigenschaften (shape, contour, pattern, palette, holes, eye)" } },
     "/public/design/text": { post: { summary: "Umrisse eines Textes für das Zeichenfenster (bis 60 Zeichen)" } },
+    "/public/text-check": { post: { summary: "Einen Namen aus der Paracord-Werkstatt vor dem Speichern im Browser auf gesperrte Inhalte prüfen (bis 80 Zeichen)" } },
     "/public/design/combine": { post: { summary: "Formen vereinen, abziehen, schneiden, trennen, vergrößern, runden oder umranden" } },
     "/public/design/trace": { post: { summary: "Umrisse eines Bildes (1 Bit je Pixel, höchstens 320 Pixel) oder einer SVG-Datei nachzeichnen" } },
     "/public/services": { get: { summary: "Eingesetzte Dienstleister für die Datenschutzerklärung" } },
