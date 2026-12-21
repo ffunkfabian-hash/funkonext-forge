@@ -504,3 +504,8 @@ export function exportStlZip(
   }
   return zipSync(files, { level: 6 });
 }
+
+/** Packs finished files into one ZIP, e.g. the print kit of the cabinet planner. */
+export function zipFiles(files: Record<string, Uint8Array>): Uint8Array {
+  return zipSync(files, { level: 6 });
+}

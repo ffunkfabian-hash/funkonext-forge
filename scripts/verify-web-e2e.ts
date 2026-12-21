@@ -826,6 +826,94 @@ try {
   if (smallTargets.length) throw new Error("Paracord-Werkstatt hat bei 390 px zu kleine Schaltflächen: " + JSON.stringify(smallTargets));
   console.log("6m-2d. PARACORD-WERKSTATT:", JSON.stringify({ title: cordPage, webgl: cordWebgl }), "Öse übernommen, Anleitung, Übungsbrett, freie Werkbank, 390 px ohne Überlauf");
 
+  // 6m-2e. Schrank Forge: plan with 8 modules, drag and keys, undo, checks with partial package, floor liner, broken file, 390 px
+  if (!(await evalJs(`[...document.querySelectorAll(".fnx-nav-link")].some((a) => a.textContent.trim() === "Schrank Forge")`))) throw new Error("Schrank Forge fehlt in der Mitglieder-Navigation");
+  await evalJs(`localStorage.removeItem("fnx-draft:guest:schrank")`);
+  await cdp("Page.navigate", { url: `${baseUrl}/schrank` }, sessionId);
+  const cabPage = await waitFor(`document.querySelector("h1")?.textContent === "Schrank Forge" && document.querySelectorAll("[data-part]").length === 8 && document.body.innerText.includes("456 × 356 mm") ? document.title : null`, 12000);
+  if (!cabPage) {
+    const seen = await evalJs(`JSON.stringify({ path: location.pathname, h1: document.querySelector("h1")?.textContent, parts: document.querySelectorAll("[data-part]").length, text: document.body.innerText.slice(0, 500) })`);
+    throw new Error("Schrank Forge lädt nicht mit 8 Modulen: " + seen + " " + JSON.stringify(exceptions.slice(-3)));
+  }
+  if (!(await evalJs(`document.body.innerText.includes("Bereit") && document.querySelectorAll(".fnx-cab-modules button[data-module]").length === 10`))) throw new Error("Schrank Forge: Bibliothek oder Druckprüfung fehlt");
+  const cabPos = (id: number) => evalJs(`document.querySelector('[data-part="${id}"]')?.getAttribute("transform")`);
+  // Keyboard: arrow moves by the grid
+  await evalJs(`document.querySelector('[data-part="3"]').focus()`);
+  await evalJs(`document.querySelector('[data-part="3"]').dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }))`);
+  if ((await cabPos(3)) !== "translate(330 30)") throw new Error("Schrank Forge: Pfeiltaste verschiebt nicht im Raster: " + (await cabPos(3)));
+  // Drag with the mouse (pointer events, as with touch)
+  const cabMouse = (type: string, x: number, y: number) => cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 }, sessionId);
+  const cabGrab = await evalJs(`(() => { const r = document.querySelector('[data-part="5"] rect').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, scale: r.width / 160 }; })()`);
+  await cabMouse("mousePressed", cabGrab.x, cabGrab.y);
+  await cabMouse("mouseMoved", cabGrab.x + 5 * cabGrab.scale, cabGrab.y);
+  await cabMouse("mouseMoved", cabGrab.x + 10 * cabGrab.scale, cabGrab.y - 10 * cabGrab.scale);
+  await cabMouse("mouseReleased", cabGrab.x + 10 * cabGrab.scale, cabGrab.y - 10 * cabGrab.scale);
+  if (!(await waitFor(`document.querySelector('[data-part="5"]').getAttribute("transform") === "translate(130 150)"`, 3000))) throw new Error("Schrank Forge: Ziehen setzt das Modul nicht im Raster ab: " + (await cabPos(5)));
+  await evalJs(`[...document.querySelectorAll(".fnx-cab-toolbar button")].find((b) => b.textContent.includes("Rückgängig")).click()`);
+  if (!(await waitFor(`document.querySelector('[data-part="5"]').getAttribute("transform") === "translate(120 160)"`, 3000))) throw new Error("Schrank Forge: Rückgängig holt die Lage nicht zurück");
+  await evalJs(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "y", ctrlKey: true, bubbles: true, cancelable: true }))`);
+  if (!(await waitFor(`document.querySelector('[data-part="5"]').getAttribute("transform") === "translate(130 150)"`, 3000))) throw new Error("Schrank Forge: Strg+Y wiederholt nicht");
+  // Too wide: two modules overlap, the print dialog names them, a partial package needs a tick
+  await evalJs(`document.querySelector('[data-part-row="1"]').click()`);
+  await evalJs(`(() => {
+    const field = document.querySelector("#fnx-cab-w");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, "171");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  if (!(await waitFor(`document.querySelector('[data-part="1"]').classList.contains("is-bad") && document.body.innerText.includes("Überlappt Vorrat")`, 3000))) throw new Error("Schrank Forge meldet die Überlappung nicht");
+  await evalJs(`document.querySelector('[data-action="print"]').click()`);
+  if (!(await waitFor(`document.body.innerText.includes("2 von 8 Modulen fehlen im Export.") && document.querySelector('[data-action="package"]')?.disabled === true`, 4000))) throw new Error("Druckdialog nennt fehlende Module nicht oder exportiert ohne Bestätigung");
+  await evalJs(`document.querySelector("[data-partial]").click()`);
+  if (!(await waitFor(`document.querySelector('[data-action="package"]')?.disabled === false && document.querySelector('[data-action="package"]').textContent.includes("Teilpaket")`, 3000))) throw new Error("Teilpaket lässt sich nach Bestätigung nicht exportieren");
+  await evalJs(`document.querySelector('[data-action="package"]').click()`);
+  if (!(await waitFor(`/Teilpaket\\.zip heruntergeladen/.test(document.querySelector(".fnx-cab-print")?.innerText ?? "")`, 15000))) throw new Error("Teilpaket kommt nicht vom Server: " + (await evalJs(`document.querySelector(".fnx-cab-print")?.innerText.slice(-300)`)));
+  await evalJs(`[...document.querySelectorAll(".fnx-cab-warn button")].find((b) => b.textContent.includes("Kleinteile · 1 bearbeiten")).click()`);
+  if (!(await waitFor(`!document.querySelector(".fnx-cab-print") && document.activeElement?.getAttribute("data-part") === "1"`, 3000))) throw new Error("„bearbeiten“ führt nicht zum Modul");
+  // Lay the floor: a liner over the whole interior
+  await evalJs(`[...document.querySelectorAll(".fnx-cab-toolbar button")].find((b) => b.textContent === "Schrankmaße").click()`);
+  await waitFor(`Boolean(document.querySelector('[data-action="line-room"]'))`, 3000);
+  await evalJs(`document.querySelector('[data-action="line-room"]').click()`);
+  if (!(await waitFor(`document.querySelectorAll("[data-part]").length === 9 && document.body.innerText.includes("Boden ausgelegt")`, 3000))) throw new Error("Boden auslegen legt keine Bodenmatte");
+  // A broken file leaves the plan as it is
+  await evalJs(`(() => {
+    const input = document.querySelector("[data-cabinet-file]");
+    const dt = new DataTransfer();
+    dt.items.add(new File(['{"schema":1,"__proto__":{"x":1},"name":"Kaputt"}'], "kaputt.schrank.json", { type: "application/json" }));
+    input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  if (!(await waitFor(`document.body.innerText.includes("Der bisherige Plan bleibt unverändert") && document.querySelectorAll("[data-part]").length === 9`, 3000))) throw new Error("Kaputte Schrankdatei verändert den Plan");
+  // Too many triangles: eleven holders with 96 hollows each; the sentence names the limit, the plan stays
+  if (!(await evalJs(`/\\d+ % der Dreiecksgrenze/.test(document.body.innerText)`))) throw new Error("Schrank Forge zeigt den Anteil an der Dreiecksgrenze nicht");
+  await evalJs(`(() => {
+    const items = Array.from({ length: 11 }, (_, i) => ({ id: i + 1, type: "bottles", name: "Rundhalter", w: 240, d: 240, h: 80, x: (i % 4) * 245, y: Math.floor(i / 4) * 245, cols: 12, rows: 8, hole: 15 }));
+    const plan = { schema: 1, name: "Zu fein", room: { w: 1000, d: 1000, h: 200 }, printer: "generic-256", items };
+    const input = document.querySelector("[data-cabinet-file]");
+    const dt = new DataTransfer();
+    dt.items.add(new File([JSON.stringify(plan)], "zu-fein.schrank.json", { type: "application/json" }));
+    input.files = dt.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  if (!(await waitFor(`document.body.innerText.includes("153.252 Dreiecke, für 3D-Montage und Druckpaket sind höchstens 150.000 erlaubt") && document.body.innerText.includes("Der bisherige Plan bleibt unverändert") && document.querySelectorAll("[data-part]").length === 9`, 3000))) throw new Error("Plan über der Dreiecksgrenze wird nicht mit Satz abgelehnt oder verändert den Plan: " + (await evalJs(`document.querySelector(".fnx-cab-message.is-error")?.innerText`)));
+  // 3D assembly where WebGL exists; without it the 2D plan and export stay
+  const cabWebgl = await evalJs(`!document.querySelector('.fnx-cab-stage [role="tab"]:nth-child(2)').disabled`);
+  if (cabWebgl) {
+    await evalJs(`document.querySelector('.fnx-cab-stage [role="tab"]:nth-child(2)').click()`);
+    if (!(await waitFor(`Boolean(document.querySelector(".fnx-cab-3d canvas")) && /Körper/.test(document.querySelector(".fnx-cab-3d").innerText)`, 15000))) throw new Error("3D-Montage erscheint nicht: " + (await evalJs(`document.querySelector(".fnx-cab-3d")?.innerText`)));
+    await evalJs(`document.querySelector('[data-part-row="2"] + .fnx-cab-isolate').click()`);
+    if (!(await waitFor(`/Isoliert: Vorrat/.test(document.querySelector(".fnx-cab-3d").innerText) || document.querySelector(".fnx-cab-3d canvas")?.getAttribute("aria-label")?.includes("Isoliert: Vorrat")`, 5000))) throw new Error("Isolation in der 3D-Montage greift nicht");
+    await evalJs(`[...document.querySelectorAll(".fnx-cab-stage [role=tab]")][0].click()`);
+  }
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+  await new Promise((r) => setTimeout(r, 400));
+  const cabOverflow = await evalJs(`document.documentElement.scrollWidth - window.innerWidth`);
+  const cabSmall = await evalJs(`[...document.querySelectorAll(".fnx-cab-page button, .fnx-cab-page input:not([type=radio]):not([type=checkbox]), .fnx-cab-page select")]
+    .filter((b) => b.offsetParent && b.getBoundingClientRect().height < 43.5).map((b) => b.textContent || b.getAttribute("aria-label") || b.id)`);
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+  if (cabOverflow > 1) throw new Error("Schrank Forge läuft bei 390 px seitlich über: " + cabOverflow + " px");
+  if (cabSmall.length) throw new Error("Schrank Forge hat bei 390 px zu kleine Bedienelemente: " + JSON.stringify(cabSmall));
+  console.log("6m-2e. SCHRANK FORGE:", JSON.stringify({ title: cabPage, webgl: cabWebgl }), "8 Module, Pfeiltaste, Ziehen, Rückgängig/Wiederholen, Überlappung → Teilpaket nach Bestätigung, Boden ausgelegt, kaputte Datei abgelehnt, Plan über der Dreiecksgrenze abgelehnt, 390 px ohne Überlauf");
+
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/organizer` }, sessionId);
   const orgCards = await waitFor(`(() => {
     const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Vorlage anpassen"));

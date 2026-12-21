@@ -1,0 +1,100 @@
+/**
+ * Erzeugt von scripts/generate-cabinet-label-costs.ts (`npm run cabinet-label-costs`), nicht von Hand ändern.
+ * Konturpunkte je Zeichen in der Schrift der Schrank-Schilder (space-mono mit ihren Ersatzschriften), 5817 Zeichen.
+ * Folgen aufeinanderfolgender Zeichen: „<erstes Zeichen>:<Punkte>,<Punkte>,…“, alle Zahlen zur Basis 36.
+ */
+/** Zeichen ohne Glyphe zeichnet die Schrift als Kästchen. */
+export const CABINET_LABEL_NOTDEF_POINTS = 10;
+export const CABINET_LABEL_POINT_RUNS =
+  "w:0,c,a,y,75,95,81,5,2b,2b,j,d,7,5,5,5,4i,c,3k,6u,g,4n,6r,8,8z,6r,a,c,8,a,8,4s,dk,d,4s,4j,3k,d,b,4n,d,5,1b,c,7,e,b,4i,2i,4m,3p,6t,9,2f,8,e,d,a,b,9,5,9,8,5,5,5u,4n,4j,4n,4m,1j,6v,32," +
+  "a,1g,c,5,5c,32,4i,4n,4n,2f,6t,1j,3l,8,e,d,1f,b,4u,5,4u,4j;4g:0,c,4u,2p,72,q,a,b8,a,dh,5z,g,7,5,cn,5,5m,i,3k,6u,5,4q,1d,5,3f,c,4n,g,x,41,7f,4s,i,i,l,63,n,4t,m,7y,i,i,l,n,a,a,d,f,3s," +
+  "61,4n,4n,4q,a8,4s,d,6z,2k,2k,2n,2p,f,2k,80,5z,5z,62,ah,64,ac,ac,7y,4r,4r,4u,4w,a,a,d,f,5x,7p,4n,4n,4q,95,4s,f,6z,3q,3q,3t,3v,1k,4n,1p,i,5z,2o,85,3s,99,4o,4o,4r,4r,4o,4o,4r,4r,3s,4s," +
+  "3s,4v,i,4r,2o,6x,i,4r,3s,81,l,4u,4v,73,6y,96,4s,70,4s,70,l,3a,q,3a,5v,4s,a,a,2g,2g,3k,3p,a,5,1g,1q,1j,1j,h,h,c,c,a,c,a,c,a,c,a,f,d,g,37,g,37,j,3a,39,3n,47,4n,4n,6t,6t,4s,4s,3s,93," +
+  "3u,2k,3u,2k,3x,2n,6y,6y,71,71,a8,a8,71,71,3o,4y,h,1o,h,1r,85,88,2k,3q,4q,5w,6x,83,2p,3v,5u,70,m,m,i,1n,k,g,g,g,g,j,j,1f,4v,60,2k,4p,2j,4o,4j,5g,56,3s,4s,2k,4p,6h,d,4l,6u,1h,2p,5k," +
+  "6c,6p,1b,d,22,1i,d,h,5c,1h,32,4l,7x,7x,4o,4o,3q,5t,3r,6t,6t,d,3z,2p,1f,2p,1f,5u,70,4p,3k,20,49,j,j,3w,3w,3w,64,3q,3x,3w,3q,2q,5,a,l,c,43,43,56,1i,1n,1l,1m,1r,4i,l,62,d,d,4q,4q,2n," +
+  "3t,2u,40,2u,40,2x,43,2u,40,4m,s,69,n,64,r,ah,4v,7b,4v,73,k,k,7x,7x,82,82,44,44,1j,3v,3v,4y,4s,70,2n,2q,g,37,4y,ah,r,ah,74,74,n,64,2o,85,n,4w,2o,6x,f,f,2g,2g,4s,4s,6t,6t,3z,2p,60,4q," +
+  "2p,3v,4q,5w,6y,6y,e,1o,9w,9c,l,3a,2h,8a,90,7w,1i,1i,i,5z,3s,81,4x,4x,ad,ad,4n,4n,4s,4s,f,1k,3t,6o,4b,1b,98,98,r,53,52,f,l,79,1h,4q,2y,50,2s,8,v,5k,1j,1o,5t,5t,3t,2m,n,1s,5u,4n,4n," +
+  "5t,4j,5p,5t,5t,4m,4m,67,6u,6u,7w,6t,1j,81,5t,4n,4o,2g,3l,48,5h,i,1b,d,2j,2b,1b,40,5c,5c,5y,48,3x,b,4l,3s,5y,49,2f,2f,3l,2f,3l,1f,1f,3p,3p,7s,2h,2t,2h,3z,1j,1j,31,4p,3t,8,e,1f,a,1s," +
+  "2o,3w,4w,3i,3i,3i,4l,6r,4s,6t,5k,d,37,c,7,5u,3q,3q,4y,8i,7j,7g,3z,81,5p,5t,g,s,i,47,5d,32,48,1g,2f,2f,3l,3p,e,1f,5,a,7,7,7,2b,2k,3i,3i,8,8,8,8,8,8,5,5,5,5,5,5,5,5,8,4,2b,2k,9,9,d,5," +
+  "2b,5,4i,3f,4n,a,1d,d,2g,5,6t,d,3i,7,9,9,9,7;ks:8,a,e;kz:4i;l3:4n;lc:5,5,8,4n,5,5,2b,5,a,4n,4i,a,8,5,a,a,2g,2b,5,q,q,5,5,5,9,9,7,3f,2k,9,9,d,5,1b,1b,5,a,4i,5,3f,3f,5,9,3g,8,8,2b,2b," +
+  "4n,5,5,a,4j,5,5,5,5,2b,9,a,3g,d,4n,a;n6:4n;n9:r,9,a,a,7,5k,60,bg,f,a,0;nl:2f,2g,d;nr:2f,5;nu:7v;nw:2b,2b,5,5,4l,2b,a;og:9,9,d,d;ol:5,b,b;oq:r,4j,4o,4o;ov:1b;p0:5,f,i;p4:i,i,a;p8:4n;" +
+  "pa:f,4a,2i,d,4s,7,9,d,b,d,4n,5,c,8,e,b,f,4i,9,2i;pv:d,9,a,4r,d,2l,45,f,k,4w,6z,37,28,3w,4r,75,1g,6h,6u,3i,32,4l,23,d,1f,4q,24,4n,4i,2b,55,53,4b,27,3h,44,2p,1h,3g,2d,3r,4n,3m,3l,e," +
+  "53,53,3h,3m,3r,49,3l,7x,4l,4l,4l,4l,b,4p,2h,9,3v,28,7z,4v,3j,3j,4n,ae,4j,4j,4y,4y,71,71,h,h,6j,57,4j,1g,4l,4d,4d,2k,4n,4j,e,e,4t,4j,4o,4o,i,n,39,c,3i,6t,5,f,1b,3q,2q,24,i,g,3p,d,d," +
+  "2k,4s,7,1c,d,l,6u,b,2m,d,1d,e,d,4i,9,2i,4j,9,1e,4r,d,d,1f,d,h,2k,2n,2i,3i,4p,2l,5u,6s,4s,7,1c,4m,l,4m,b,2m,d,1d,e,d,4i,9,4n,4j,9,1f,6z,d,d,1f,d,h,2k,2n,2i,3i,4p,2l,4r,4w,3h,c,3i,6t," +
+  "a,f,1g,3q,2q,2p,i,g,3q,d,6u,3g,2q,2q,4t,4t,h,h,p,p,2l,2l,2s,2j,ab,b5,1w,1w,4l,4l,1w,1n,26,1x,7t,6y,9f,a5,9s,9j,77,3t,3j,3i,l,6r,1r,z,q,1r,ig,1k,2r,2r,2q,2q,2o,53,9,9,f,f,37,2n,q,q," +
+  "a9,81,i,i,k,l,l,l,g,g,h,h,f,f,39,2p,hw,gi,7y,7y,d,d,a,j,i,i,h,h,h,h,24,24,28,27,20,32,5s,5t,5v,5w,5,2w,2w,38,2o,1i,1i,1j,1j,i,i,24,24,j,j,5,2o,85,n,64,m,ac,2o,6x,4l,4m,4v,4w,v,v,74," +
+  "4w,3w,3w,g,g,l,l,4s,4s,4l,4l,4v,4v,3s,3s,1j,1k,1o,1p,1o,1p,1p,1p,b,b,2x,2x,1o,1p,z,21,j,j,2i,2r,5v,5v,6w,6w,4s,4s,3n,3n,2n,2n,3r,3h,2j,2j,6u,6u,2j,2j,1l,1l,2e,49,2t,6t,4m,4n,e,e,m," +
+  "m,4d,3t,3d,2t,d,d;10x:95,3n,70,3n,47,7i,b,3l,c0,70,3l,7,4t,bc,45,3w,em,3l,6f,3l,c4,45,8n,3j,7i,5u,cg,3n,2f,47,cv,3j,dt,9,97,8p,4i,bd;121:4j,7,5,4j,5,7v,7;129:5m,3z,5v,49,3p,5t,b,47," +
+  "bg,5c,45,7,85,83,45,45,bx,47,ak,47,1v,47,9v,45,92,5m,f5,5u,45,47,7l,45,6v,7,7l,5z,4i,d6,3x;13d:a,1r;14g:a,p,f,j,5,a,f,5,9,5,5,f,5,5,5,5,5,5,5,a;152:1m,9;15c:49,33,4c,9,20,5,1x,1d," +
+  "41,5,1v,43,a,1e,50,5,1d,3i,2i,31,4f,2i,1g,d,25,4o,33;168:a,a,a,5,a;16u:57,60;16x:k,p;170:7;179:32;17f:c;17j:4s;17l:40,2i,34,97,34,a0,5,3k,4s,3p,3u,45,40,45,2b,2g,2b,2g,81,8g,88,8d," +
+  "3m,3r,5e,5j;18g:5,80,85,80,2x,60,44,4i,68,71,7b,a,6m,a,5,60,5,5e,4i,2d,2z,2z;193:60;196:8;19c:5,17,36,4v,5o,4i,2b,2c,2c,4u,f,2b,7,b,3f,7v,5;19w:2z;1a1:6h,3p,3p,87,3u,3u,3z,3z,6z,4a," +
+  "4a,4a,4f,4f,4k,5d,6t,2g,5i,2l,2l,2q,2q,2v,5d,2j,6t,2g,2j,2l,2l,2q,2v,8b,8g,8v,8i,8n,41,5t,7v,80,85,8a,8a,8f,80,8a,5r,63,a9,85,8f,8f,5w,ae,66,66,66,6b,35,32,3c,3c,49,3z,71,8m,4e,8h," +
+  "4k;1c6:6g,c8,6d;1cb:6n,71;1ce:79;1cg:7b;1cl:4i;1dc:5,17,36,4v,55,5n,4a,2c,2c,4u;1j4:4i,c,b,b,b,9,9,9,c,5p,5,4i,a,8,9,9,6x,c,3q,b,b,2i,1m,8,4s,d,l,a,9,2p,d,2m,9,9,6y,9,b,e,6w,70;" +
+  "1kb:5,2h,5,8,7,2h,7,5,a,7,7;1ko:a,f,5;2tb:54;2v5:2y,5o;2v8:3h;2vb:36,37;2ve:5x;2vh:3s;2vo:2o,4c,38,4c;2vt:2z,2w,2w,4q,3b,43,43;2w1:3a,3i,52;2w5:41;2w7:4l;2wa:5p,56;2wd:40,5x,4c,5m," +
+  "2t,22,4n,2b,2e,2k,2n,35,42;2wr:2t,3z,6c;2ww:2m,58,3a,3q,20;2x2:60;2x4:5,2c,72,d,3z,2l;2xc:4i,4u,40,6y,4b,5x,78,2y,8e,43;2xo:77,78;3a8:3t,2h,31,4d,2x,33,3m,2m,9,4g,46,3s,33,5y,2h,2i," +
+  "33,37,2k,67,4v,h,2f,1x,4h,1x,3j,3q,2p,5n,1z,g,2j,1h,5n,1h,2j,77;3bk:2d,49,5y,5y,2h,3o,4t,4j,2l,3c,6y,3u,30,3i,3k,2i,4o,2f,4o,36,7r,2j,57,31,4q,31,44,2e,50,41,2e,3g,4r,4r,3q,2n,47," +
+  "3v,4n,4b,31,5y,38,f,2q;3y9:9,4r,9,e,9,e,j;3yh:e,9,e,e,e,e,e,j,j,e,e,j,j,j,e,e,j,j,j;3z1:5,9,5,5,2f,2f,2f,4i,a,a,5,5,d,9,e,e,e,e,8,4q,8,d,8,d,i;3zr:d,8,d,d,d,d,d,i,i,d,d,i,i,d,d,i,i," +
+  "i,8,5;40c:2f,6x,2f,2k,3j,3o,3t;40k:3o,3j,3o,2k,2k,2k,2k,2p,2p,3o,3o,3t,3t,3o,3o,3t,3t,3t,3j,2k,2k,3o,3o,4b,8t,4b,4g,4b,4g,4l,4b,4g,4g,4g,4g,4g,4l,4l,4g,4g,4l,4l,4g,4g,4l,4l,4l,4b," +
+  "4b,4g,4g,4g,4g,2d,6v,2d,2i,2d,2i,2n,2d,2i,2i,2i,2i,2i,2n,2n,2i,2i,2n,2n,2i,2i,2n,2n,2n,2d,2d,7,4p,7,c,7,c,h,7,c,c,c,c,c,h,h,c,c,h,h,c,c,h,h,h,7,3j,7;43k:4b,8t,4b,4g,4b,4g,4l,4b,4g," +
+  "4g,4g,4g,4g,4l,4l,4l,4b,2f,4b,2d,6v,2d,2i,2d,2i,2n,2d,2i,2i,2i,2i,2i,2n,2n,2i,2i,2n,2n,2i,2i,2n,2n,2d;44s:f,1c,5u,1c,1h,1c,1h,1m,1c,1h,1h,1h,1h,1h,1m,1m,1h,1h,1m,1m,1h,1h,1m,1m,1m," +
+  "1c,6t,1l;45s:4l,4l,4q,7b,7g,7b,7g,4q,4q,4q,4q,4v,4v,7g,7g,7l,7l,7g,7g,7l,7l,7b,a,4s,a,f,a,f,k,a,f,f,f,f,f,k,k,f,f,k,k,f,f,k,k,p,a;474:d,d,2h,2h,2h,6z,2h,2m,2h,2m,2h,2h,2m,2h,2r,2r," +
+  "2h;47m:f,4n,8w,4e,4j,44,49,44,49,4e,4e,44,6b,6b,6b,6b,6g,6g,7e,7j,7e,7j,7o,7o,7e;48k:4e,4e,4j,4e,4j,4e,4j,4e,d,d,ba,6s,6x,6s,6x,6s,6x,6s;496:2g,2g,2g,2g,di,90,95,90,95,90,95,6n,al;" +
+  "49s:2g,2l,2g,2l,2g,2l,2g,i,i,n,i,n,i,n,i,43;4bi:3k;4bl:3k;4ee:b,t;4fi:d,6s,90,cy,d3,cy,d3,cy,d3;4g0:5,9,d,h,l,p,9,d,h,l,p,d,l,t,11,19,d,l,t,11,19,j,l,f,15,2i,a,a,a;5q8:d,m,ac,3c,4j," +
+  "3k,38,d,6u,a,2d,c,f,e,b,4i,4j,4i,4j,6z,93;5qu:2b,2b,2i,3y,3p,9,2f,3l,3v,49,8,e,b,3w;5ra:7,8,9,2i,2l,1d,d,m,4s;5rk:3k,d,d,4n,d,5,1b,c,7,e,b,b,4i,90,2i,3p,9,2f,e,5u,5u,4n,ac,4n,4n,4m," +
+  "4m,6u,6u,6v,a,c,5c,47,4i,4j,2b,2k,4n,1j,3l,3l,5c,8;5st:75,1g,6h,44,2p,a,2f,3l,8,75,1g,55,44,2p;5tj:6v,d;5tn:l;5tp:4x;5tx:1g;5uj:4n,4j,6l,5x,6u,1j,1h,5t,32,i,1b,d,l,3j,1b,15,7,5y,5c," +
+  "4b,3x,b,4n,4z,7s,2h,2p,46,4p,2f,3t,8,b,1s,2o,3w,4l;5vo:7,7,7,7,b,b;5xc:4v,ac,4x,4s,4x,4s,4x,4s,83,83,3p,4s,3p,4s,3p,4s,6z,82,3s,4v,n,9i,n,4w,l,4u,50,99,63,ac,g,1o,4s,70,i,37,i,37,n," +
+  "3c,3s,6h,2o,5d,4s,4x,k,k,h,h,h,h,h,h,c,a,h,f,c,a,f,d,j,5h,j,5h,j,5h,g,37,g,37,g,37,j,3a,ad,ad,ai,ai,4s,4s,4s,4s,2n,4s,2n,4s,3u,2k,3u,2k,3z,2p,3u,2k,6y,6y,6y,6y,73,73,76,76,73,73,e," +
+  "1o,e,1o,e,1o,h,1r,2p,3v,72,88,2n,3t,8a,9g,2u,40,5y,4v,d,d,j,j,j,j,o,o,j,j,j,j,i,i,n,n,f,1k,j,j,g,g,g,g,37,1t,4w,5x,85,1k,1n,1n,cp,6h,i,5z,50,ah,q,67,q,67,58,ap,6b,bs,q,67,2t,8a,2t," +
+  "8a,7b,cs,8e,dv,2t,8a,i,4r,50,99,63,99,q,4z,q,4z,58,9h,6b,ak,q,4z,4s,4s,a,f,4n,4n,95,95,4v,4v,4v,4v,9d,9d,ag,ag,4v,4v,82,82,82,82,ck,ck,dn,ck,82,82,2k,3q,72,88,5z,75,5z,75,ah,bn,bk," +
+  "bn,5z,75,f,1k,f,1k,4x,62,60,62,b,l;64g:5h,5h,5m,5m,5m,5m,b7,b7,13,13,18,18,18,18,6t,6t,7k,7k,7p,7p,7p,7p;654:13,13,18,18,18,18;65c:3s,3s,3x,3x,3x,3x,9i,9i,13,13,18,18,18,18,6t,6t," +
+  "2t,2t,2y,2y,2y,2y,8j,8j,v,v,10,10,10,10,6l,6l,58,58,5d,5d,5d,5d;66g:58,58,5d,5d,5d,5d;66o:47,47,4c,4c,4c,4c,9x,9x;66x:10;66z:15;671:15;673:6q,46,46,4b,4b,4b,4b,9w,9w,4v,4v,50,50,50," +
+  "50,al,al,4w;67m:6z;67o:37;67q:28;67s:4n;67u:3m;67w:3l;680:68,68,6d,6d,6d,6d,by,by,1u,1u,1z,1z,1z,1z,7k,7k,4j,4j,4o,4o,4o,4o,a9,a9,1u,1u,1z,1z,1z,1z,7k,7k,4x,4x,52,52,52,52,an,an,5m," +
+  "5m,5r,5r,5r,5r,bc,bc,72,4w,5n,5i,5n;69i:9e,a5,2o,i,i;69o:14,q;69r:q,4n,60,3y,3t,3y;69y:7p,8g,i;6a2:i;6a4:14,v,v,6g,4e,28,2i;6ae:6q,83,2g,a,a;6al:v,v,6g,5s,3m,3w;6as:5v,5v,84,9h,2l," +
+  "f,f;6b0:38,f;6b6:4c,47,4c;6ba:83,8u,4n;6be:4a;6bg:4w;6bi:q;6bm:0,0,0,0,0,0,0,0,0,0,0,0,0,0,5,5,5,5,5,5,a,a,7,7,7,7,e,e,e,e,d,l,4h,4,5,a,f,5,0,0,0,0,0,0,0,0,dn,i5,5,a,f,5,a,f,7,8,8," +
+  "x,o,43,5,2b,2b,9,1l,5,5,d,d,9k,54,54,1a,1d,2g,2g,j,c,4m,12,f,4j,2b,p,f,k,k,p,a,k,x,f,k,0,0,0,0,0,0;6ei:0,0,0,0,0,0,4i,a;6es:g,4n,6r,8,8z,6r,d,5,a,2b,2b,32,4i,c,3k,6u,g,4n,6r,8,8z," +
+  "6r,d,5,a,2b,2b;6fk:5u,4m,4i,d,4m,32,c,5,5c,32,4n,6t,1j;6g0:4v,5v,6w,j,2v,4r,13,ap,ah,1k,2q,50,73,j,p,hl,7c,48,4w,y,7b,4s;6go:e,3k,2a;6gt:2u;6hc:7,7;6hi:a,a;6hn:f,k;6ht:f;6io:ai,am," +
+  "56,a5,3q,96,89,6u,3i,5x;6iz:ex,cp,n,3l,25,7m,6u,a5,55,53,g,76,bg,8f,3a,5w,c7,b8,5f,2u,38,77,t,n,i,g,3b;6jr:4p,a8,23;6jw:c9,8a,6c,53,a4,a5,b,en,4i,60,5u,6w,55,2k,4m,11,5m,3s,c,j,k," +
+  "4n,7,7,a,4w,69,6e,f,2e;6kr:81;6ku:b;6kw:p,78,5b,7b,aj,54,8c,bm,58,78,bj,9g,fy,dr,9c,h,5,a,f,d,8,d,i,x,i,d,i,n,7,4j,3k,e,a,k,u,i,8,i,s,12,n,d,n,x,5,4j,4n,5c,6z,6z,dt,4j,4j,4b;6mh:bh;" +
+  "6mo:b,b,b,b,h,h,b,b,b,b,j,j,6f,6f,j,j,j,j,g,g,f,f,f,f,l,4r,4r,76,76,af,p,f,d,d,d,d,d,d,4p,4p,g,u,6x,6x,8,8,8,8,8,8,8,8,m,m,m,j,j,j,j,g,g,t,11,t,g,g,g,g,o,o,g,g,g,g,h,h,l,l,r,r,l,l," +
+  "l,l,f,f,g,g,g,g,q,o,p,s,r,z,o,i,i,m,89,m,r,j,j,p,r,r,x,c,c,j,d,4l,6r,d,u,7a,9,9,3m,42,2i,3m,42,2i,5,9,9,d,5,i,i,5,5,j,5m,5,c,76,s,6c,8f,7,7,2m,1n,5,d,a,l,8,8,2f,2f,3z,7y,bx,ax,em," +
+  "ib,7d,be,be,f,f,a,k,a,f,p,4t,4j,4j,7v,2b,4j,3l,3x,46,3l,4b,4m,45,92,71,87,c3,4b,2e,72,3o,f,k,k,k,k,k,2m,5w,1h,i,i,l,j,b2,5m,52,l,f,t,k,d,d,i,i,t,t,g,g,5q,2l,l,l,t,t,4r,4r,56,55,g,g," +
+  "11,11,18,18,1v,1v,5r,5r,2l,2l,2f,2f,2r,2r,2k,2k,2z,2y,2s,2r,2q,2k,2s,9,9,e,e,9,9,9b,93,9b,93,93,ek,9h,98,93,n,f,n,f,9,9,9,9,9,d,d,e,j,i,h,q,o,x,68,68,9,9,e,e,8r,8r,5g,k,9,d,d,d,2i," +
+  "a,8,8,2f,2f,a,5,b,t,f,e,e,9,9,46,18,18,9a,9a,9a,9a,2l,y,d,d,o,o,l,l,d,d,1v,1v,3t,37,u,u,m,m,3t,3t,4t,4t,m,m,u,u,f,f,f,f,3p,36,2m,3r,3r,2n,3r,36,3p,36,2m,3r,2n,d,4r,9,c,9,9,e,j,4l,7," +
+  "7,7,7,a,a,a,a,7,2a;6xk:e6,7;6xo:7,7,7,7,3z,48;6xw:j,e,r,p,1ic;6y3:r,t;703:23,55,3g;70a:4r;70d:d;70n:k;710:e;717:19,5,19,19,e,19,7,5,7,7,e,7,1b,2i,1b,5,1b,2i,1b,5;72m:k,9;737:74;" +
+  "739:a;73c:4q;74y:4v,9;76o:5y,96,cg,62,a9,cd,5u,el,cd,ag;7b4:5,5,5,5,f,f,f,f,k,k,k,k,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,9,9,b,b,9,b,b,9,9,9,b,b,9,b,b,9,9,b,b,9,9,b,b,9,9,b,b,9,9,b,b,9," +
+  "d,d,d,d,d,d,d,f,f,f,f,d,d,d,d,d,a,a,a,a,a,a,b,b,e,b,b,e,b,b,e,b,b,e,d,e,j,d,e,j,e,d,j,e,d,j,l,l,s,1b,1b,1b,1b,5,5,d,5,5,5,5,5,5,5,5,9,9,9,9,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,28,5k," +
+  "24,5,5,5,5,5,7,a,7,7,5,a,7,5,a,2i,f,u,u,3m,14,14,3y,5,a,5,a,5,a,5,a,4,8,4,8,4,8,4,8,4,8,4,8,4,8,4,8,4,8,4,8,5,a,f,6r,a,4i,9k,72,90,3d,4j,4j,4j,4j,54,40,16,16,4m,4n,2g,2g,17,17,17," +
+  "17,2b,2k,4,4,4,4,8y,a,a,9,9,f,2h,8,8,4i,h,h,h,h,5r,5r,5r,5r,8,8,8,a,5,a,5,8,4b,3o,5l,2qq,um,b,m,1n,2b,8f,cb,cb,4v,9l,vc,109,e,32,u,1a,c7,gm,f,j,9e,82,72,72,6w,6x,6w,6w,sr,48,av,fg," +
+  "xg,47,1c,2w,x,19,47,co,cs,5g,4t,a5,f,k,k,p,k,p,p,u,ca,bb,bb,92,6b,52,52,79,4t,4t,4q,3f,3i,59,3i,2o,54,8g,32,ba,an,91,4b,6e,i,7f,94,2m,ep,u6,1k,dr,be,ge,k0,bs,1a,7r,7q,7u,3p,65,14," +
+  "69,7i,2x,y,bv,ck,1f,33,2o,2n,1y,m,1z,7d,5q,e4,5m,9w,c4,5q,9x,c1,5i,5a,7d,9p,a3,aa,67,3n,70,ad,dq,h3,kg,a3,dg,6q,a3,5,a,a,f,f,k,2n,1f,15,ba,4z,b7,5q,3r,9n,br,ky,vn,mt;7mm:f,f,5e,1p," +
+  "9j,9f,9j,51,9e,9x,9e,9e,8y,4h,8y,gj,i1,hx,e,3w,4l,3f,l,x,r,4s,34;7nk:7z,ac,d1,h3;7oi:6z;7pd:kw,lf,kw,1a1;7pi:ko,j8,34,51;7po:ti,ha,ab,9r,ab,9s,57,47,47,d,d,98,bf,13,d,i,i,d,u,13,9h," +
+  "18,95,k9,m9,16h,4h,8y;7qh:m,4s,4s,53,x,x,v,q,j,q,p,h,1d,d,h,h,p,1d,kz,og,dp,r4,k2,xs,20a,dw,rd,1v,1p,1v,kd,g9,g9,ch,dt;7rh:6q;7rj:e,e,c,c;7rq:k;7rs:5,5,5,8,8,g,g;7s1:ag,7u,a2,5l,5l," +
+  "et,ap,4j,51,2b,2k,7,7,7,7,7,7,9,9,4u,4u,35,6d,9n,39,76,9k,31,bs,9k,7n,9a,dk,fs,9e,dl,fp,96,hx,fp,ds,4t,93,bb,4x,94,b8,4p,dg,b8,9b,a;7tk:8,8,8,q,7z,8,8,n,15,8,9,9,5,2g,2g,8,q,i,i,l," +
+  "l,k,k,n;7u9:n,43,20,1k,10,1k,6t,69,6t,a3,6q,et,et,4v;7ut:3z,3z;7vk:d;7vq:e,e,7,7,e,e;7w0:o,o,81,81,9l,b,b,h,g,g,o,f,f,l,l,v,0,5,5,a,5,a,a,f,5,a,a,f,a,f,f,k,5,a,a,f,a,f,f,k,a,f,f,k," +
+  "f,k,k,p,5,a,a,f,a,f,f,k,a,f,f,k,f,k,k,p,a,f,f,k,f,k,k,p,f,k,k,p,k,p,p,u,5,a,a,f,a,f,f,k,a,f,f,k,f,k,k,p,a,f,f,k,f,k,k,p,f,k,k,p,k,p,p,u,a,f,f,k,f,k,k,p,f,k,k,p,k,p,p,u,f,k,k,p,k,p," +
+  "p,u,k,p,p,u,p,u,u,z,5,a,a,f,a,f,f,k,a,f,f,k,f,k,k,p,a,f,f,k,f,k,k,p,f,k,k,p,k,p,p,u,a,f,f,k,f,k,k,p,f,k,k,p,k,p,p,u,f,k,k,p,k,p,p,u,k,p,p,u,p,u,u,z,a,f,f,k,f,k,k,p,f,k,k,p,k,p,p,u," +
+  "f,k,k,p,k,p,p,u,k,p,p,u,p,u,u,z,f,k,k,p,k,p,p,u,k,p,p,u,p,u,u,z,k,p,p,u,p,u,u,z,p,u,u,z,u,z,z,14;83q:l,l;83u:j,j;85c:8k,8k;877:6a,61;89a:i,e,e,b,b,7,a,a;8a3:5;8ai:l,t;8ao:93,9b,9b;" +
+  "8b0:fw,3p,3x,3p,9a,7z,3u,8e,7u,cb,3z,77,3v,5x,5x,44,44;8bz:d;8dm:4o,4t;8e5:d,d,i,i,i,i,i,i,9a,9a,l,l,79,79,q,q,4e,4e,4h,4h,q,q,q,q,d,d,i,i,i,i,i,i,4r,4r,51,51;8fi:3t,1d,1d,1l,1l,1i," +
+  "1i,1t,1t,aa,aa,89,89;8hl:i,i;8hs:g,g,g,g,m,8,8,8,8,8,8,8,b,b,d,d,d,d,a,a,9,9,9,9,9,9,1w;8in:6,c,e,7,7,29;8k3:6,c;8rk:o,l,2l,2q,4v,57,1q,h,36,g,g,d,d,4n,1k,d,4n,31,2d,2x,2v,9,9,42;" +
+  "8s9:3m,6r,d,1g,8,7s,1i;8w0:3n,4o,4r,56,1f,2m,3r,3p,1d,2l,3p,4u,2l,2k,1d,2o,2n,1f,3l,2n,4p,p,1d,1e,2i,1h,31,20,2m,3m,1c,3k,2l,21,2r,1h,1h,3s;8xc:7k,7d,71,g,g,j,f,8,8,d,d,f9,l,e,f,e," +
+  "6t,6z,k,a,d,g,k,c,f,d,d,5t,y,b,9,5,l,a,3i,f4,8o,8k,d,f,p,8t,8k,an,d,d,ay,l,9,9,a,4t,8,51;8z3:9;93s:43;93z:4o;942:7,7,7,7;94e:4s;9hc:a;fcw:u,1o,1e,1e,14,14,1j,1j,z,z,19,19,z,z,1j,1j," +
+  "19,19,1e,1e,19,19,1j,1j,14,14,1e,14,1e,14,19,19,14,14,1e,1e,14,14,1e,1e,19,19,z,z,1e,1e,19,19,14,14,1e,1e,19,19,19,19,14,14,19,19,14,1e,19,19;wk0:4s,2i,2i,3k,9,9,4n,c,c,2d,4j,4j,b," +
+  "b,b,e,b,7,6t,3p,3p,8,8,d,4n,2d,e,d,a,4s,d,d,d,d,5,4i,2f,2f,7,3k,5,7,a,c,c,a,a,a;wuc:6t,6t,1b,1b;wuk:7b,72;wuo:2p,2p;wus:4y,4p,l,61;wv6:1e,1e,1f,1f,g,h,4n,4n,4s,4s,85,85,ow;wwa:39," +
+  "2p,1f,1f;wwk:2l,48;wwo:7v,7v;wzs:a,a,a,a,a,a,a,a,a,a,7,9,9,9,7;x0b:b,b,c,c,c;x0i:2c,2c,17,17,1j,47,44,5b,6u,6u;x0w:b,6t,o,as,48,9e,22,7v,g,5x,l,65,1n,75,4o,4o,k,k;x1i:b,9,f,d,4r,4r;" +
+  "x1q:7v,7v,2q,4v,4u,6y;x1y:4u,4v;x2c:2s,4v,2s,4v;x34:7,5,3l,31;x3d:a,a,7,5,1f,3h;x3k:f,35;x40:57,7p,l,l,t,3m,3q,2m,6z,7j,1l;x6g:q,93,d,b,2i,e,5,h;1b7k:5,6,7,7,7,6,5,6,7,7,7,6,5,6,7," +
+  "7,7,6,5,6,7,7,7,6,5,5;1c74:2h,3k,4e,6e,2h,3o,5i,4p,2p,32,6s,3k,32,3m,3m,2g,47,2h,4s,34,7k,2j,5l,33,47,33,58,2g,47,2u,2g,2y,47,48,3k,2w,3w,3s,5b;1c88:3r,8a,2i,2n,2s,2i,2n,3k,2m,2m," +
+  "2r,3o,2q,2q,3s,3n,3s,3x,3n,4p,3b,3g,3l,3b,4d,3e;1cqt:6j;1dkw:2x,1q,1l,35,2z,3z,as;1dlf:a7,8f,8c,8i,b7;1dlq:2b;1dls:32,3p,9,3o,5r,a,2i,1v,4h,9;1dn3:1l;1dn6:3p,4m,1l,28,3u,4r,1q,2d," +
+  "3z,4w,1v,2i,3p,4m,1l,28,3z,4w,1v,2i,6h,7e,4d,50,8a,84,6o,67,8f,89,6t,6c,4a,6b,42,50,4a,6b,42,50,4f,6g,47,55,4k,6l,4c,5a,2l,3i,2l,3i,2q,3n,5d,6a,2q,3n,5d,6a,5r,64,3l,3y,5w,69,3q,43," +
+  "66,6j,40,4d,66,6j,40,4d,3z,4w,71,7y,4d,50;1dpm:8h,79,7p,5v;1dqr:8f,92,40,4d,c8,cb,6g,6j,6d,6g;1dr2:6n,6q;1dr8:7b,73,1l,28,1b,1y;1drw:71,6t,1l,28;1e74:17,17,2d,2d;1e9c:a,f,6m,1b,a;" +
+  "1e9i:5,a,60,65,5,a,5e,5j,4i,4n,40,2i,3o,34,4a,97,9a,34,4a,a0,9s,4a,4x,5,1b,3k,4h,1g,23,4s,56,3p,4m,1l,28,3u,4r,1q,2d,45,66,3x,4v,40,61,3s,4q,45,66,3x,4v,2b,38,2g,3d,2b,38,2g,3d,81," +
+  "8o,5b,5y,8g,93,5q,6d,88,95,5a,67,8d,9a,5f,6c,3m,4j,3m,4j,3r,4o,3r,4o,5e,69,3i,4n,5j,6e,3n,4s,80,7u,6e,5x,85,7z,6j,62,80,8n,3l,3y,2x,3k,1b,1y,60,6n,5z,6m,44,51,1g,23,4i,4w,7p,5v,68," +
+  "6b,71,6t,7b,73,1l,28,4t,5g,5f,62,5f,62,2g,33;1edb:0;1ek9:0,0,0,0,4x;1f5s:d,4q,7,3i,f,b,d,f,71,5,c,8,e,a,p,b7,2d,d,69,2y,b,9,9,d,4r,d,7v,2o,2x,9,2h;1f6o:5,8,d,a;2k8w:f,k,p,k,p,u,k,p," +
+  "u,p,u,z,u,z,14,p,u,z,u,z,14,z,14,19,u,z,14,z,14,19,14,19,1e,p,u,z,u,z,14,z,14,19,u,z,14,z,14,19,14,19,1e,z,14,19,14,19,1e,19,1e,1j,u,z,14,z,14,19,14,19,1e,z,14,19,14,19,1e,19,1e,1j," +
+  "14,19,1e,19,1e,1j,1e,1j,1o;2koo:i,67;2kor:3s,i,g,5a;2kow:i,2j,h,c,o;2kp2:5s;2kp6:a8,e,4b,d,o,i,h;2kpe:75,4v,56,4v,4g,2h,8q,4y,f,2e,h,28,9v,4y,5s,4v,5d,2k,ai,2r,4y,d,o,i,1u,g;2kt0:d," +
+  "4s,4j,3k,d,b,4n,d,d,1b,c,7,e,b,4i,2i,4m,3p,6t,9,2f,8,e,d,a,b,5u,4n,4j,4n,4m,1j,6v,32,a,1g,c,1b,5c,32,4i,4n,4n,2f,6t,1j,3l,8,e,d,1f,b;2l3q:d,4s,7,9,d,b,d,4n,5,c,8,e,b,f,4i,9,2i,4l,d," +
+  "9,a,4r,d,2l,45,9,4r,75,1g,6h,6u,3i,32,4l,23,d,1f,4q,24,4n,4i,2b,55,53,4b,27,3h,44,2p,1h,3g,6r,4d,53,6j,49,57,3l;2l7c:5s,h,4s,5y,l,4u,6f,d,bj,6f;2l7w:4i,c,3k,6u,g,4n,6r,8,8z,6r;" +
+  "2q0g:a,f,3s,75,ai,dv,h8,kl,3s,75,ai,dv,h8,kl,ny,75,ai,dv,h8,kl,ny,rb,ai,dv,h8,kl,ny,rb,uo,dv,h8,kl,ny,rb,uo,y1,h8,kl,ny,rb,uo,y1,11e,kl,ny,rb,uo,y1,11e,14r,a,f,3s,75,ai,dv,h8,kl,3s," +
+  "75,ai,dv,h8,kl,ny,75,ai,dv,h8,kl,ny,rb,ai,dv,h8,kl,ny,rb,uo,dv,h8,kl,ny,rb,uo,y1,h8,kl,ny,rb,uo,y1,11e,kl,ny,rb,uo,y1,11e,14r;2q3k:2n,6b,9g,cs,6e,al,cp,66,ex,cp,ao,79,ah,b3,6a;" +
+  "2q41:5q,8v,c7,5t,a0,c4,5l,ec,c4,a3,6o,9w,ai,5p;2q4h:3r,6w,a8,3u,81,a5,3m,cd,a5,84,4p,7x,8j,3q,2t;2q4x:7x,b2,ee,80,c7,eb,7s,gj,eb,ca,8v,c3,cp,7w,34;2qkx:29,3y,3f,3y,4i,3y,3o,3y;" +
+  "2qst:y6,19l;2qsx:pu;2qt1:vl;2r5s:bo,bs,io,bc,bg,d7,7a,fv,bp,9a,bf,dy,bf,cn,9r,5z,95,4x,8r,b6,99,95,9v,9e,aa,9i,9i,bg,9f,7e,bl,dw,bl,dw,d5,79;2r6t:8u,bc,bm,nl,7e,dr,7a;2r71:d0,b9,bj," +
+  "da,o7,k9,ag,ca,7h,90,5i,s1,x7,u9,ni,p0,ow,q7,jn,hr;2r7n:9a";

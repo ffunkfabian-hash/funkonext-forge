@@ -1,15 +1,18 @@
 import { Worker } from "node:worker_threads";
-import type { GeometryRequest, GeometryResult } from "@funkonext/contracts";
+import type { CabinetPlan, GeometryRequest, GeometryResult, StructuredIssue } from "@funkonext/contracts";
 import type { ForgePlatform, PrivateGeometryData } from "@funkonext/core";
 import { combineOutlines, renderMeshStudioThumbnailPng, tracePicture, traceSvg } from "@funkonext/geometry";
-import { ForgeFileError, readForgeFile, surpriseTag } from "@funkonext/module-labels";
+import { ForgeFileError, buildCabinetPackage, readForgeFile, surpriseTag, type CabinetPackageJob } from "@funkonext/module-labels";
 
 export interface ThumbnailSize {
   width: number;
   height: number;
 }
 
-/** Everything that computes for a noticeable time. Input and output must survive a structured clone. */
+/**
+ * Everything that computes for a noticeable time. Input and output must survive a structured clone. Bytes (a
+ * `Uint8Array` as the result or in its field `bytes`) are handed over instead of copied, whatever their size.
+ */
 export function createComputeTasks(platform: ForgePlatform) {
   const build = (request: GeometryRequest, privateData: PrivateGeometryData | null): Promise<GeometryResult> => {
     const impl = platform.registry.get(request.moduleId, request.moduleVersion);
@@ -22,6 +25,18 @@ export function createComputeTasks(platform: ForgePlatform) {
       const { parts, metadata } = await build(request, privateData);
       return renderMeshStudioThumbnailPng(parts, { ...size, ssaa: 2, moduleId: request.moduleId, metadata });
     },
+    /**
+     * A preview as the finished JSON answer. A large model costs the server's own thread a noticeable time twice, on
+     * arrival from the compute thread and when it is written as JSON; bytes cost it nothing. `blocked` names what
+     * keeps the model from being built, so the server need not read the answer.
+     */
+    async previewJson(request: GeometryRequest, extraIssues: StructuredIssue[]): Promise<{ bytes: Uint8Array; blocked: StructuredIssue[] }> {
+      const result = await build(request, null);
+      const body: GeometryResult = extraIssues.length > 0 ? { ...result, issues: [...extraIssues, ...result.issues] } : result;
+      return { bytes: new TextEncoder().encode(JSON.stringify(body)), blocked: result.issues.filter((i) => i.severity === "blocker") };
+    },
+    /** The print kit of a cabinet plan, or one file of it: built and packed in one go, only the bytes come back. */
+    cabinetPackage: (plan: CabinetPlan, job: CabinetPackageJob) => buildCabinetPackage(plan, job),
     surprise: (...args: Parameters<typeof surpriseTag>) => surpriseTag(...args),
     combine: (...args: Parameters<typeof combineOutlines>) => combineOutlines(...args),
     tracePicture: (...args: Parameters<typeof tracePicture>) => tracePicture(...args),

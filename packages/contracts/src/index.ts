@@ -18,3 +18,4 @@ export * from "./tag-mounts.js";
 export * from "./tag-edges.js";
 export * from "./tag-surprise.js";
 export * from "./tag-series.js";
+export * from "./cabinet-plan.js";

@@ -1,6 +1,7 @@
 import type { ForgePlatform } from "@funkonext/core";
 import {
   registerBrickBuilderModule,
+  registerCabinetModule,
   registerDinSignsModule,
   registerGadgets3dModule,
   registerHingeBoxModule,
@@ -26,4 +27,5 @@ export function registerModules(platform: ForgePlatform): void {
   registerKeychainTagsModule(platform);
   registerDinSignsModule(platform);
   registerOrganizerModule(platform);
+  registerCabinetModule(platform);
 }
