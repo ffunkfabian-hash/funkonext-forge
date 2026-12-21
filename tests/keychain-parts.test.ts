@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  GADGET_BODIES, REAR_MODULES, SLIDE_GRIPS, TAG_FASTENINGS, applyTagSocket, fitWordToSocket, normalizeTagLayers, rearModuleModel, scaleTagLayers, setTagSocket, tagBasePlace, tagFastening, tagPressClearance,
+  GADGET_BODIES, REAR_MODULES, SLIDE_GRIPS, TAG_FASTENINGS, PRESS_GAUGE_CLEARANCES, applyTagSocket, fitWordToSocket, normalizeTagLayers, pressGaugeModels, rearModuleModel, scaleTagLayers, setTagSocket, tagBasePlace, tagFastening, tagPressClearance,
   type GeometryResult, type RearModuleKind, type SlideGrip, type TagFastening, type TagLayer,
 } from "@funkonext/contracts";
 import { withManifoldScope } from "@funkonext/geometry";
@@ -308,6 +308,29 @@ describe("Rückseite der Anhänger", () => {
     expect(faults(without)).toContain("TAG.REAR_NO_SOCKET");
     expect((await tag({ rearModule: "toString" })).parts.length).toBeGreaterThan(0);
   });
+
+  it("Steckpassprobe: der Prüfstecker klemmt in den engen Lochpaaren und steckt frei in den weiten", async () => {
+    const { gauge, plug } = pressGaugeModels();
+    const g = await tag({ family: "design", ...gauge });
+    const p = await tag({ family: "design", ...plug });
+    expect(faults(g)).toEqual([]);
+    expect(faults(p)).toEqual([]);
+    expect(g.parts.map((x) => x.boundsMm.size.map((v) => Math.round(v * 10) / 10))[0]).toEqual([52, 29, 4.4]);
+    const overlaps = await withManifoldScope((wasm: any) => {
+      const solid = (r: GeometryResult) => wasm.Manifold.union(r.parts.map(({ mesh }) => new wasm.Manifold(new wasm.Mesh({ numProp: 3, vertProperties: new Float32Array(mesh!.positions), triVerts: new Uint32Array(mesh!.indices) }))));
+      const bar = solid(g);
+      // Lying on its grip plate under the bar, the pins reach into the pair at (2 - i) · 10 mm
+      return PRESS_GAUGE_CLEARANCES.map((_, i) => bar.intersect(solid(p).translate([(2 - i) * 10, 0, -plug.thicknessMm])).volume());
+    });
+    PRESS_GAUGE_CLEARANCES.forEach((c, i) => {
+      if (c < 0) expect(overlaps[i], `Spiel ${c}`).toBeGreaterThan(0.05);
+      else expect(overlaps[i], `Spiel ${c}`).toBeLessThan(0.05);
+    });
+    // The tighter the pair, the more the pins are squeezed
+    for (let i = 1; i < overlaps.length; i++) expect(overlaps[i]!).toBeLessThanOrEqual(overlaps[i - 1]!);
+    const kit = buildKeychainCatalog().filter((e) => e.slug.startsWith("anhaenger-steckpassprobe-"));
+    expect(kit.map((e) => e.title)).toEqual(["Steckpassprobe, Passleiste", "Steckpassprobe, Prüfstecker"]);
+  }, 60_000);
 
   it("15 Teile stehen im Katalog", () => {
     const rear = buildKeychainCatalog().filter((e) => e.slug.startsWith("anhaenger-rueckseite-"));

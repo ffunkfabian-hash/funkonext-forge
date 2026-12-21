@@ -14,7 +14,6 @@
 import { CABINET_LABEL_NOTDEF_POINTS, CABINET_LABEL_POINT_RUNS } from "./cabinet-label-costs.js";
 import { getPrinterProfile, resolvePrinterProfileId, type PrinterProfileId } from "./platform-foundation.js";
 
-export const CABINET_MODULE_ID = "cabinet-planner" as const;
 export const CABINET_FILE_SCHEMA = 1 as const;
 export const CABINET_FILE_EXTENSION = ".schrank.json" as const;
 /** Größte Projektdatei, die gelesen wird. Ein Plan mit allen Modulen hat rund 20 KB. */
@@ -798,7 +797,8 @@ export function cabinetModuleProblem(item: CabinetItem): string | null {
       if (item.h < 1 || item.h > 10) return "Eine Bodenmatte ist 1 bis 10 mm dick.";
       return null;
     case "label":
-      if (!item.label.trim()) return "Das Schild braucht einen Text.";
+      // Only accents, variation selectors or joiners leave nothing to print
+      if (!/[^\s\p{M}\p{Cf}]/u.test(item.label)) return "Das Schild braucht einen Text.";
       if (item.h < 1.2 || item.h > 10) return "Ein Schild ist 1,2 bis 10 mm dick.";
       if (pd < 6 || pw < 10) return "Das Schild ist zu klein für eine lesbare Schrift.";
       return null;

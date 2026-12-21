@@ -238,19 +238,48 @@ export function rearModuleModel(kind: RearModuleKind, fastening: TagFastening, s
       tagLayerFromMm("module-heads", "Senkungen für M3-Linsenköpfe", "engrave", seated(pair(BOLT.head)), { ...part("counterbore"), back: true, depth: BOLT.headDepth })
     );
   }
-  if (fastening === "press") {
-    const arc = Math.acos(PIN.gap / PIN.diameter);
-    const half = Array.from({ length: 25 }, (_, i): TagPoint => {
-      const a = arc * (i / 12 - 1);
-      return [(Math.cos(a) * PIN.diameter) / 2, (Math.sin(a) * PIN.diameter) / 2];
-    });
-    [-OFFSET, OFFSET].forEach((y, i) => {
-      for (const side of [1, -1]) {
-        layers.push(tagLayerFromMm(`module-pin-${i * 2 + (side > 0 ? 1 : 2)}`, "Steckzapfen", "relief", seated([half.map(([px, py]): TagPoint => [side * px, y + side * py])]), {
-          ...part("pin"), solid: "bevel", depth: PIN.length, material: 0,
-        }));
-      }
-    });
-  }
+  if (fastening === "press") layers.push(...pressPinLayers(seated));
   return { thicknessMm: fastening === "screw" ? BOLT.plate : 3.8, bevelMm: 0.25, layers };
+}
+
+/** The two slotted pins of a part that is plugged in, each as two halves that spring together. */
+function pressPinLayers(seated: (loops: TagPoint[][]) => TagPoint[][] = (loops) => loops): TagLayer[] {
+  const arc = Math.acos(PIN.gap / PIN.diameter);
+  const half = Array.from({ length: 25 }, (_, i): TagPoint => {
+    const a = arc * (i / 12 - 1);
+    return [(Math.cos(a) * PIN.diameter) / 2, (Math.sin(a) * PIN.diameter) / 2];
+  });
+  return [-OFFSET, OFFSET].flatMap((y, i) => [1, -1].map((side) =>
+    tagLayerFromMm(`module-pin-${i * 2 + (side > 0 ? 1 : 2)}`, "Steckzapfen", "relief", seated([half.map(([px, py]): TagPoint => [side * px, y + side * py])]), {
+      role: "module-pin", fixed: true, solid: "bevel", depth: PIN.length, material: 0,
+    })));
+}
+
+/* ---- Fit test for parts that are plugged in ---- */
+
+/** Play of the five hole pairs of the gauge, numbered 1 to 5: around the usual value, within the range that can be set. */
+export const PRESS_GAUGE_CLEARANCES = [-0.3, -0.2, -0.1, 0, 0.1] as const;
+
+/**
+ * A bar with five numbered hole pairs and a small plug with the same pins as the parts for the back. Whichever pair the
+ * plug holds in best gives the play to set, printed in the same material and settings as the tag.
+ */
+export function pressGaugeModels(): { gauge: RearModuleModel; plug: RearModuleModel } {
+  const gauge = [
+    tagLayerFromMm("gauge-body", "Passleiste", "add", [roundedBox(52, 29, 2)], { role: "base", fixed: true }),
+    ...PRESS_GAUGE_CLEARANCES.flatMap((clearance, i): TagLayer[] => {
+      const x = (2 - i) * 10;
+      const holes = pair(PIN.diameter + clearance).map((loop) => loop.map(([px, py]): TagPoint => [px + x, py]));
+      const play = `${clearance > 0 ? "+" : ""}${clearance.toFixed(1).replace(".", ",")} mm`;
+      return [
+        tagLayerFromMm(`gauge-holes-${i + 1}`, `Stecklöcher ${i + 1}, Spiel ${play}`, "engrave", holes, { role: "gauge-holes", fixed: true, back: true, depth: PIN.holeDepth }),
+        { id: `gauge-number-${i + 1}`, name: `Nummer ${i + 1}`, op: "engrave", path: "", text: String(i + 1), fontId: "font-oswald", w: 4, h: 5, x, y: 0, angle: 0, depth: 0.4, fixed: true },
+      ];
+    }),
+  ];
+  const plug = [tagLayerFromMm("plug-body", "Griffplatte", "add", [roundedBox(12, 29, 2)], { role: "base", fixed: true }), ...pressPinLayers()];
+  return {
+    gauge: { thicknessMm: TAG_FASTENINGS.find((f) => f.id === "press")!.minThicknessMm, bevelMm: 0.25, layers: gauge },
+    plug: { thicknessMm: 3.8, bevelMm: 0.25, layers: plug },
+  };
 }

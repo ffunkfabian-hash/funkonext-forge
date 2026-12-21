@@ -209,6 +209,12 @@ const hasGlyph = (font: Font, ch: string) => {
   return Boolean(glyph) && glyph.index !== 0;
 };
 
+/**
+ * Removes variation selectors (U+FE00–FE0F, U+E0100–E01EF). They only choose between emoji and text presentation, which
+ * outline fonts ignore; opentype.js fails on one without a character before it, and on any when glyphs are set one by one.
+ */
+export const stripVariationSelectors = (text: string): string => text.replace(/[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu, "");
+
 /** The font that draws one character: the chosen one, else DejaVu Sans Bold for symbols such as ♥. Null if neither has it. */
 export function fontForCharacter(chosen: LoadedFont, ch: string): Font | null {
   if (/\s/.test(ch) || hasGlyph(chosen.font, ch)) return chosen.font;
@@ -412,7 +418,7 @@ export function shapeTextBlockToPolygons(input: ShapedTextBlockInput): ShapedTex
 
   const { meta } = resolved;
   // Reproducible NFC normalization preserves accents, umlauts, and combining marks (Abnahme #2)
-  const normalized = input.text.normalize("NFC");
+  const normalized = stripVariationSelectors(input.text.normalize("NFC"));
   const missing = new Set<string>();
   for (const ch of normalized) {
     if (!fontForCharacter(resolved, ch)) missing.add(ch);

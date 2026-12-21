@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import opentype, { type Font } from "opentype.js";
 import { computeInputDigest, type StructuredIssue } from "@funkonext/contracts";
-import { DEFAULT_FONT_ID, fontForCharacter, resolveCuratedFont, type LoadedFont } from "./fonts.js";
+import { DEFAULT_FONT_ID, fontForCharacter, resolveCuratedFont, stripVariationSelectors, type LoadedFont } from "./fonts.js";
 import { mergeOverlappingOutlines, type ManifoldWasm } from "./kernel.js";
 
 const require = createRequire(import.meta.url);
@@ -110,7 +110,7 @@ export interface TextContoursResult {
 /** Characters of a text that neither the chosen font nor the default one has a glyph for; they would come out as empty boxes. */
 function findMissingCharacters(text: string, chosen: LoadedFont = currentTextFont()): string[] {
   const missing = new Set<string>();
-  for (const ch of text.normalize("NFC")) {
+  for (const ch of stripVariationSelectors(text.normalize("NFC"))) {
     if (/\s/.test(ch)) continue;
     if (!fontForCharacter(chosen, ch)) missing.add(ch);
   }
@@ -151,7 +151,7 @@ export function buildTextContoursMm(
   const chosen = currentTextFont(options.fontId);
   const curveSteps = options.curveSteps ?? 10;
   const fieldPath = options.fieldPath ?? "/parameters/labelText";
-  const normalized = text.normalize("NFC");
+  const normalized = stripVariationSelectors(text.normalize("NFC"));
 
   const missingCharacters = findMissingCharacters(normalized, chosen);
   const issues: StructuredIssue[] = missingCharacters.length > 0 ? [missingGlyphsIssue(missingCharacters, fieldPath)] : [];

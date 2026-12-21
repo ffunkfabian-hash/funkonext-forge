@@ -744,6 +744,8 @@ try {
   })()`);
   await choose("tag-rear", "press");
   if (!(await waitFor(`Boolean(document.getElementById("tag-rear-part") && document.getElementById("tag-rear-play"))`, 5000))) throw new Error("Aufnahme auf der Rückseite fehlt");
+  const gaugeLinks = await evalJs(`[...document.querySelectorAll('a[href^="/collections/anhaenger-steckpassprobe-"]')].map((a) => a.getAttribute("href")).join(" ")`);
+  if (gaugeLinks !== "/collections/anhaenger-steckpassprobe-leiste /collections/anhaenger-steckpassprobe-stecker" || !(await evalJs(`document.body.innerText.includes("-0,3 / -0,2 / -0,1 / 0 / +0,1 mm Spiel")`))) throw new Error("Hinweis auf die Steckpassprobe fehlt: " + gaugeLinks);
   await choose("tag-rear-part", "hanger");
   if (!(await waitFor(`/3 Körper/.test(document.body.innerText)`, 10000))) throw new Error("Teil für die Rückseite fehlt im Modell");
   await choose("tag-rear", "none");
@@ -913,6 +915,29 @@ try {
   if (cabOverflow > 1) throw new Error("Schrank Forge läuft bei 390 px seitlich über: " + cabOverflow + " px");
   if (cabSmall.length) throw new Error("Schrank Forge hat bei 390 px zu kleine Bedienelemente: " + JSON.stringify(cabSmall));
   console.log("6m-2e. SCHRANK FORGE:", JSON.stringify({ title: cabPage, webgl: cabWebgl }), "8 Module, Pfeiltaste, Ziehen, Rückgängig/Wiederholen, Überlappung → Teilpaket nach Bestätigung, Boden ausgelegt, kaputte Datei abgelehnt, Plan über der Dreiecksgrenze abgelehnt, 390 px ohne Überlauf");
+
+  // 6m-2f. Without WebGL both workshops keep their plan view, and the cabinet its export, without errors
+  const { identifier: noWebgl } = await cdp("Page.addScriptToEvaluateOnNewDocument", {
+    source: `(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (type, ...rest) { return /webgl/i.test(String(type)) ? null : get.call(this, type, ...rest); }; })()`,
+  }, sessionId);
+  const errorsBefore = exceptions.length + consoleErrors.length;
+  try {
+    await evalJs(`localStorage.removeItem("fnx-draft:guest:schrank")`);
+    await cdp("Page.navigate", { url: `${baseUrl}/schrank` }, sessionId);
+    const cabFlat = await waitFor(`document.querySelectorAll("[data-part]").length === 8 && document.body.innerText.includes("WebGL fehlt") &&
+      document.querySelector('.fnx-cab-stage [role="tab"]:nth-child(2)')?.disabled`, 12000);
+    if (!cabFlat) throw new Error("Schrank Forge ohne WebGL: Plan oder Hinweis fehlen, oder 3D ist wählbar: " + (await evalJs(`document.querySelector(".fnx-cab-stage")?.innerText.slice(0, 300)`)));
+    await evalJs(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === "Druck vorbereiten").click()`);
+    if (!(await waitFor(`[...document.querySelectorAll("button")].some((b) => b.textContent === "Druckpaket · ZIP" && !b.disabled)`, 5000))) throw new Error("Schrank Forge ohne WebGL: Druckpaket nicht verfügbar");
+    await cdp("Page.navigate", { url: `${baseUrl}/paracord` }, sessionId);
+    const cordFlat = await waitFor(`document.querySelector(".fnx-cord-stage.is-plan-only") && document.querySelectorAll(".fnx-cord-pattern").length === 13 &&
+      [...document.querySelectorAll(".fnx-hud-btn")].filter((b) => b.textContent === "3D")[0]?.disabled`, 12000);
+    if (!cordFlat) throw new Error("Paracord-Werkstatt ohne WebGL: Plan-Ansicht fehlt oder 3D ist wählbar");
+  } finally {
+    await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: noWebgl }, sessionId);
+  }
+  if (exceptions.length + consoleErrors.length > errorsBefore) throw new Error("Ohne WebGL entstehen Fehler: " + JSON.stringify({ exceptions: exceptions.slice(-3), consoleErrors: consoleErrors.slice(-3) }));
+  console.log("6m-2f. OHNE WEBGL:", "Schrank Forge mit Plan, Hinweis und Druckpaket, Paracord-Werkstatt in der Planansicht, keine Fehler");
 
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/organizer` }, sessionId);
   const orgCards = await waitFor(`(() => {

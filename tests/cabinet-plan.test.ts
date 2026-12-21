@@ -147,6 +147,13 @@ describe("Schrank Forge: Obergrenzen gegen Überlast", () => {
     assert.equal(parseCabinetPlan(sign("Ĝ\u0323 Ä ö ß")).ok, true);
   });
 
+  it("behandelt Schilder nur aus unsichtbaren Zeichen wie leere Schilder", () => {
+    for (const label of ["\uFE0F", " \uFE0F ", "\u200D", "\u0301", "\uFE0E\uFE0F", "\u{E0100}"]) {
+      assert.equal(cabinetModuleProblem(newCabinetItem("label", 1, { label })), "Das Schild braucht einen Text.", JSON.stringify(label));
+    }
+    for (const label of ["A\uFE0F", "♥\uFE0F", "Ä"]) assert.equal(cabinetModuleProblem(newCabinetItem("label", 1, { label })), null, label);
+  });
+
   it("lehnt Pläne mit mehr als 200 Druckteilen ab, Kacheln mitgezählt", () => {
     assert.equal(MAX_CABINET_PIECES, 200);
     const one = parseCabinetPlan(mats(1, "universal-180", 5));
