@@ -139,6 +139,9 @@ const LegalPageView = React.lazy(() =>
 const ParacordView = React.lazy(() =>
   import("./paracord/ParacordView.js").then((m) => ({ default: m.ParacordView }))
 );
+const CabinetView = React.lazy(() =>
+  import("./cabinet/CabinetView.js").then((m) => ({ default: m.CabinetView }))
+);
 
 function applyTheme(mode: ThemeMode) {
   localStorage.setItem("fnx-theme", mode);
@@ -419,6 +422,17 @@ export function App() {
         description:
           "13 Paracord-Techniken Schritt für Schritt in 3D, Übungsbrett, freies Flechten und Schnurrechner für Zuschnitt und Musterzettel. Kostenlos und ohne Anmeldung.",
         canonicalPath: "/paracord",
+        jsonLd: null,
+      });
+      return;
+    }
+    if (route === "/schrank") {
+      applyClientSeo({
+        locale,
+        title: "Schrank Forge · Schubladen-Einsätze planen und drucken · Funkonext Forge",
+        description:
+          "Schubladen und Schränke mit druckbaren Einsätzen planen: zehn Modultypen, Vorlagen, Prüfung von Platz und Druckbett, Bodenmatte in Kacheln und Druckpaket mit 3MF, STL und Stückliste für jeden Drucker.",
+        canonicalPath: "/schrank",
         jsonLd: null,
       });
       return;
@@ -840,6 +854,7 @@ export function App() {
                   {GENERATORS.map((g) => sideLink(g.path, g.label, <g.Icon />))}
                   <div className="fnx-sidebar-section">Werkzeuge</div>
                   {sideLink("/paracord", "Paracord-Werkstatt", <WrenchIcon />)}
+                  {sideLink("/schrank", "Schrank Forge", <GridIcon />)}
                 </>
               )}
             </nav>
@@ -1807,6 +1822,7 @@ export function App() {
             <LegalPageView route={route} onNavigate={navigate} />
           )}
           {route === "/paracord" && <ParacordView />}
+          {route === "/schrank" && <CabinetView isMember={isMember} onNavigate={navigate} />}
         </React.Suspense>
         </>
         )}
@@ -1819,6 +1835,7 @@ export function App() {
               <nav className="fnx-footer-links" aria-label="Rechtliches und Hilfe">
                 <a href="/faq" onClick={(e) => { e.preventDefault(); navigate("/faq"); }}>{t("nav.faq")}</a>
                 <a href="/paracord" onClick={(e) => { e.preventDefault(); navigate("/paracord"); }}>Paracord-Werkstatt</a>
+                <a href="/schrank" onClick={(e) => { e.preventDefault(); navigate("/schrank"); }}>Schrank Forge</a>
                 <a href="/imprint" onClick={(e) => { e.preventDefault(); navigate("/imprint"); }}>{t("footer.imprint")}</a>
                 <a href="/privacy" onClick={(e) => { e.preventDefault(); navigate("/privacy"); }}>{t("footer.privacy")}</a>
                 <a href="/terms" onClick={(e) => { e.preventDefault(); navigate("/terms"); }}>Nutzungsbedingungen</a>

@@ -1,5 +1,5 @@
 import React from "react";
-import { moduleLabel, issueUserText, type ExportFormat, type GeometryResult, type LocaleCode, type ReferenceCouponParameters } from "@funkonext/contracts";
+import { CABINET_MODULE_ID, moduleLabel, issueUserText, type ExportFormat, type GeometryResult, type LocaleCode, type ReferenceCouponParameters } from "@funkonext/contracts";
 import { Badge, Button, Card, DimensionInput, EditorShell, ExportDialog, ParameterField } from "@funkonext/ui";
 import { apiRequest, duplicateProject } from "./api.js";
 import { issuesAfterPause } from "./full-check.js";
@@ -314,6 +314,19 @@ export function StudioProjectView({
   }
   if (!project || !params) {
     return <Card>Projekt wird geladen … {message && <p role="alert">{message}</p>}</Card>;
+  }
+  // Schrankpläne haben ihre eigene Seite mit Plan, Bibliothek und Druckpaket
+  if (project.moduleId === CABINET_MODULE_ID) {
+    return (
+      <Card style={{ display: "grid", gap: 10 }}>
+        <h1 style={{ margin: 0, fontSize: 22 }}>{project.title}</h1>
+        <p style={{ margin: 0 }}>Schrankpläne bearbeitest du in der Schrank Forge.</p>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <a className="fnx-btn fnx-btn--primary" href={`/schrank?projekt=${encodeURIComponent(project.id)}`}>In der Schrank Forge öffnen</a>
+          <Button size="sm" onClick={onBack}>← Zurück</Button>
+        </div>
+      </Card>
+    );
   }
 
   return (

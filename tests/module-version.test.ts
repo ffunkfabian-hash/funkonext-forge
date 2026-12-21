@@ -24,7 +24,8 @@ function downgrade(dir: string, disabled: string) {
   };
   const project = platform.projects.create(actor, { title: "Alt", moduleId: "hinge-box" });
   db.prepare("UPDATE project_revisions SET module_version = '1.0.0'").run();
-  db.prepare("UPDATE module_releases SET module_version = '1.0.0', release_id = module_id || '-alt', build_hash = 'alter-build-hash' WHERE module_id != 'core-reference-coupon'").run();
+  // Prüfkörper und Schrank Forge gibt es erst als 1.0.0, für sie gibt es keine Vorversion
+  db.prepare("UPDATE module_releases SET module_version = '1.0.0', release_id = module_id || '-alt', build_hash = 'alter-build-hash' WHERE module_id NOT IN ('core-reference-coupon', 'cabinet-planner')").run();
   db.prepare("UPDATE module_releases SET enabled = 0 WHERE module_id = ?").run(disabled);
   platform.close();
   return { actor, project };

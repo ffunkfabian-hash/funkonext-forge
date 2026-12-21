@@ -21,6 +21,7 @@ const MODULE_LABELS: Record<string, string> = {
   "tabletop-games": "Spiele",
   "keychain-tags": "Schlüsselanhänger",
   "core-reference-coupon": "Prüfkörper",
+  "cabinet-planner": "Schrankplan",
 };
 
 /** Schlägt nur eigene Einträge nach: „constructor“ und Ähnliches aus fremden Daten ist kein Treffer. */

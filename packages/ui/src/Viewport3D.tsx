@@ -43,12 +43,18 @@ export function Viewport3D({
   title,
   pinned = false,
   onTogglePin,
+  onPickPart,
+  selectedPartIds,
 }: {
   parts: GeometryPart[];
   svgTopView?: string;
   title: string;
   pinned?: boolean;
   onTogglePin?: () => void;
+  /** Optional: a click (not a drag) on a part names it; a click into empty space passes null. */
+  onPickPart?: (partId: string | null) => void;
+  /** Optional: these parts glow softly, for example the module chosen in a plan. */
+  selectedPartIds?: readonly string[];
 }) {
   const [mode, setMode] = React.useState<"3d" | "2d">("3d");
   const [preset, setPreset] = React.useState<ViewPreset>("iso");
@@ -61,6 +67,9 @@ export function Viewport3D({
   const cameraRef = React.useRef<THREE.PerspectiveCamera | null>(null);
   const fitRef = React.useRef({ center: new THREE.Vector3(0, 0, 5), size: new THREE.Vector3(60, 30, 6) });
   const animGoalRef = React.useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
+  const pickRef = React.useRef(onPickPart);
+  pickRef.current = onPickPart;
+  const meshesRef = React.useRef<Array<{ partId: string; mesh: THREE.Mesh }>>([]);
 
   const moveCameraToPreset = React.useCallback((p: ViewPreset, instant = false) => {
     setPreset(p);
@@ -145,6 +154,7 @@ export function Viewport3D({
 
     // Build all geometry parts with crisp matte flat-shaded CAD filament finish
     const group = new THREE.Group();
+    meshesRef.current = [];
     const box = new THREE.Box3();
     const clipPlanes = sectionCut ? [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)] : [];
 
@@ -170,6 +180,7 @@ export function Viewport3D({
       });
 
       const mesh = new THREE.Mesh(geom, mat);
+      meshesRef.current.push({ partId: part.partId, mesh });
       group.add(mesh);
       box.expandByObject(mesh);
     }
@@ -203,6 +214,38 @@ export function Viewport3D({
     ro?.observe(canvas);
     window.addEventListener("resize", resize);
 
+    // Picking: only a click that did not turn the view counts; with two fingers on the glass (zoom) nothing is picked
+    const active = new Set<number>();
+    let down: { id: number; x: number; y: number } | null = null;
+    let multi = false;
+    const onDown = (e: PointerEvent) => {
+      active.add(e.pointerId);
+      if (active.size > 1) multi = true;
+      down = active.size === 1 ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
+    };
+    const onUp = (e: PointerEvent) => {
+      active.delete(e.pointerId);
+      const start = down;
+      const wasMulti = multi;
+      if (active.size === 0) multi = false;
+      if (start?.id === e.pointerId) down = null;
+      if (!pickRef.current || wasMulti || !start || start.id !== e.pointerId || Math.hypot(e.clientX - start.x, e.clientY - start.y) > 5) return;
+      const rect = canvas.getBoundingClientRect();
+      const pointer = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(pointer, camera);
+      const hit = ray.intersectObjects(meshesRef.current.map((m) => m.mesh), false)[0];
+      pickRef.current(hit ? meshesRef.current.find((m) => m.mesh === hit.object)?.partId ?? null : null);
+    };
+    const onCancel = (e: PointerEvent) => {
+      active.delete(e.pointerId);
+      if (down?.id === e.pointerId) down = null;
+      if (active.size === 0) multi = false;
+    };
+    canvas.addEventListener("pointerdown", onDown);
+    canvas.addEventListener("pointerup", onUp);
+    canvas.addEventListener("pointercancel", onCancel);
+
     let rafId = 0;
     const renderLoop = () => {
       rafId = requestAnimationFrame(renderLoop);
@@ -224,6 +267,10 @@ export function Viewport3D({
       cancelAnimationFrame(rafId);
       ro?.disconnect();
       window.removeEventListener("resize", resize);
+      canvas.removeEventListener("pointerdown", onDown);
+      canvas.removeEventListener("pointerup", onUp);
+      canvas.removeEventListener("pointercancel", onCancel);
+      meshesRef.current = [];
       controls.removeEventListener("start", onUserStart);
       controls.dispose();
       group.traverse((obj) => {
@@ -235,6 +282,14 @@ export function Viewport3D({
       renderer.dispose();
     };
   }, [parts, mode, sectionCut]);
+
+  const selectedKey = (selectedPartIds ?? []).join("\n");
+  React.useEffect(() => {
+    const chosen = new Set(selectedKey ? selectedKey.split("\n") : []);
+    for (const { partId, mesh } of meshesRef.current) {
+      (mesh.material as THREE.MeshStandardMaterial).emissive.set(chosen.has(partId) ? 0x7a3a0c : 0x000000);
+    }
+  }, [selectedKey, parts, mode, sectionCut]);
 
   // Compute overall bounding box summary in mm directly from mesh positions
   let minX = Infinity, minY = Infinity, minZ = Infinity;

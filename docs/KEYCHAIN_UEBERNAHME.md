@@ -38,7 +38,7 @@ Alles aus dem Vorgängerprojekt **Keychain Forge 1.44** (`G:\FORGE_ThreeJS\FORGE
 | Druckdiagnose mit Ein-Klick-Korrektur, Passprobe für Ösen | | 5 | übernommen; die Steckpassprobe für Rückseitenteile fehlt noch |
 | Inhaltsprüfung für Texte und Formen | | 5 | übernommen für Anhänger |
 | Paracord-Werkstatt (Archiv, Stand 1.23) | 13 Techniken | 6 | übernommen unter `/paracord`, siehe unten |
-| Schrank Forge (1.39 bis 1.43) | 10 Module | 6 | Quelltext fehlt, siehe unten |
+| Schrank Forge (1.39 bis 1.44) | 10 Module, 6 Vorlagen | 7 | nachgebaut unter `/schrank` aus den Abnahmeunterlagen, siehe unten |
 
 Konten, Freigaben, Moderation und Projektablage hat die Funkonext Forge bereits selbst. Sie werden nicht übernommen.
 
@@ -126,9 +126,61 @@ Abweichungen:
 
 Grenzen: Verliert der Browser die Grafikverbindung, bleibt bis zum Neuladen nur die Draufsicht. Der Anhängername aus dem Link wird nur angezeigt, nicht geprüft. Die Werkstatt lädt Three.js (nur auf `/paracord`, nicht auf Startseite und Rechtsseiten). Eine gedrehte Öse zählt mit ihren eigenen Seiten; ob eine herzförmige oder sonst ungewöhnliche Öse passt, sagt wie im Original erst die Passprobe. Quellen der Techniken stehen als Link in einer Hinweiszeile; Bilder oder Texte daraus sind nicht übernommen.
 
+## Etappe 7 im Einzelnen
+
+**Schrank Forge** (`apps/web/src/cabinet/`, öffentlich unter `/schrank`, ohne Anmeldung): Schubladen und Schränke mit druckbaren Einsätzen planen, prüfen und als Druckpaket exportieren. Der Quelltext fehlt (siehe „Schrank Forge“ unten); nachgebaut ist alles aus den Abnahmeordnern 1.39 bis 1.44 in `G:\FORGE_ThreeJS\_Archiv` und den Versionsberichten `docs/versions/1.39.md` bis `1.44.md` des Altprojekts.
+
+- **Planlogik** (`packages/contracts/src/cabinet-plan.ts`, von Browser und Server gemeinsam genutzt): Dateiformat, zehn Modultypen, sechs Vorlagen, Prüfungen, Kacheln der Bodenmatte, Druckplatten, Stückliste, Druckanleitung, Clip-Passprobe.
+- **Geometrie** (`packages/modules/labels/src/cabinet-planner.ts`, Modul `cabinet-planner` 1.0.0, ohne Katalogeintrag): baut jedes Teil mit manifold-3d an seinem Platz im Schrank (Module auf einer Bodenmatte stehen auf ihr); für das Druckpaket kommen die Teile zurück in die Drucklage. Vorschau und Druckpaket (`POST /api/v1/public/cabinet/preview` und `…/package`, Inhaltsprüfung aller Namen und Schildtexte) entstehen ganz im Rechen-Thread: die Vorschau samt JSON (`previewJson`), das Paket samt STL, 3MF und ZIP (`cabinetPackage` in `apps/api/src/compute.ts`); zum Server kommen nur die fertigen Bytes. Eigene Zugriffslimits, siehe „Obergrenzen“.
+- **Plan:** Maße (Breite, Tiefe, lichte Höhe, Randspiel, Raster), Module aus der Bibliothek (Suche, Kategorien Alle/Behälter/Halter/Zubehör) frei platzieren, im Raster ziehen (Maus, Finger), mit Pfeiltasten verschieben (Umschalt: 1 mm), R dreht, Entf löscht, Rückgängig und Wiederholen (auch Strg+Z, Strg+Y). Eigenschaften mit Name, Maßen, Position, Wand und Boden, Spalten, Reihen, Lochmaß, Text, Spiel, Farbe 1–4, Drehen, Kopie, Löschen und Prüfstatus. Kennzahlen „Module im Plan“, „Fläche belegt“, „Druckprüfung“.
+- **3D-Montage** im Studio-Viewport: Klick auf ein Modul wählt es und öffnet seine Eigenschaften (neuer optionaler Parameter `onPickPart` in `packages/ui/src/Viewport3D.tsx`, gewähltes Modul leuchtet). Teileliste mit Isolation eines Moduls.
+- **Prüfungen:** Überlappung, Innenraum, Druckbett des gewählten Profils, Gesamthöhe (mit Bodenmatte), Auflage (halb auf einer Matte), fehlerhafte Module (zu enge Fächer, Stege, Löcher). Der Druckdialog nennt fehlende Module mit „… bearbeiten“, das ins Modul springt. Ein Teilpaket gibt es erst nach dem Häkchen „Nur die passenden Module als Teilpaket exportieren“; die Druckanleitung beginnt dann mit „TEILPAKET“ und den fehlenden Modulen, der Plan im Paket bleibt vollständig.
+- **Boden auslegen** (Schrankmaße): Bodenmatte über den ganzen Innenraum, in so wenige gleich große Kacheln geteilt, wie aufs Druckbett passen (0,35 mm Fuge). Verbindungsclip für zwei gleich hohe Schalenränder; Clip-Passprobe mit 4 Spielen (0,2/0,35/0,5/0,7 mm) und 2 Probeschalen.
+- **Export:** Druckplatten automatisch (größte Teile zuerst, gedreht wenn nötig), wahlweise nach Farbe getrennt; 3MF je Platte, STL je Teil, Stückliste (CSV), Druckanleitung, Plan und alles als ZIP. Druckerprofile sind die allgemeinen der Funkonext Forge (`PRINTER_CHOICES`), die Farben heißen neutral Farbe 1–4.
+- **Datei:** `.schrank.json` (schema 1) öffnen und herunterladen; beide Archivpläne und die Pläne der Druckpakete laden (Testdaten in `tests/fixtures/cabinet/`). Ungültige Dateien oder Maße lassen den Plan unverändert und sagen warum.
+- **Speichern:** Gäste im Browser (Entwurf `fnx-draft:guest:schrank`, 7 Tage, beim Abmelden gelöscht; „Projekt speichern“ prüft vorher die Namen), Mitglieder im Konto als Projekt mit Modul `cabinet-planner` (Versionen wie in den anderen Studios; `/app/projects/<id>` verweist auf `/schrank?projekt=<id>`).
+- **Seite:** Route mit Titel, Beschreibung, Sitemap, robots.txt und Breadcrumb; im Fuß jeder Seite und für Mitglieder unter „Werkzeuge“. Bedienelemente mindestens 44 px, Module im Plan sind Tasten mit Beschriftung, bei 390 px kein seitlicher Überlauf. Ohne WebGL ist nur die 3D-Montage aus, Plan, Prüfung und Export bleiben.
+
+Messvergleich der Teile mit den STL aller sieben Druckpakete aus 1.39 und 1.41 (Bounding Box, Volumen, Dreiecke; alle geschlossen und einteilig). Die Pakete „mini-mit-boden“ und „clip-passprobe“ liegen als Referenz in `tests/fixtures/cabinet/stl-reference.json` und werden in `tests/cabinet-geometry.test.ts` bei jedem Lauf nachgemessen:
+
+| Teil (Paket) | Typ | Original | Nachbau | Volumen Original / Nachbau (mm³) | Dreiecke |
+|---|---|---|---|---|---|
+| Kleinteile (1.39) | Fächerbox | 149 × 119 × 34 | gleich | 110.383,4 / 110.383,4 | 780 / 780 |
+| Kleinteile (1.41 komplett) | Fächerbox | 147 × 119 × 34 | gleich | 109.357,2 / 109.357,2 | 780 / 780 |
+| Vorrat | Griffbox | 119 × 119 × 62 | gleich | 95.351,1 / 95.351,1 | 236 / 236 |
+| Alltag | Schale | 99 × 119 × 35 | gleich | 61.403,5 / 61.403,5 | 220 / 220 |
+| Werkzeug | Langschale | 79 × 169 × 30 | gleich | 64.061,8 / 64.061,8 | 220 / 220 |
+| Zubehör | Schale | 159 × 69 × 35 | gleich | 61.024,3 / 61.024,3 | 220 / 220 |
+| Kabel | Kabelkamm | 129 × 39 × 20 | gleich | 79.956,5 / 79.956,5 | 188 / 188 |
+| Reserve | Fächerbox | 159 × 79 × 34 | gleich | 76.642,5 / 76.642,5 | 444 / 444 |
+| Rundteile | Rundhalter | 129 × 89 × 27 | gleich | 270.401,3 / 270.401,3 | 396 / 396 |
+| Schrankboden 1/12 bis 12/12 | Bodenmatte | 140,99 × 118,1 × 3 | gleich | 49.945,8 / 49.945,8 | 108 / 108 |
+| Probe A und B | Schale | 43 × 34 × 14 | gleich | 7.433,8 / 7.433,8 | 220 / 220 |
+| Clip Spiel 0,2 / 0,35 / 0,5 / 0,7 mm | Verbindungsclip | 21 × 12,6 × 7,4 | gleich | 1.316,9 / 1.301,1 / 1.285,4 / 1.264,4, jeweils gleich | 124 / 124 |
+| Schild „BÜRO“ | Schild | 79 × 27,05 × 3,8 | 79 × 27 × 3,8 | 6.784,9 / 6.952,9 (+2,5 %) | 1.556 / 2.324 |
+| – | Trennsteg | kein STL | 119 × 29 × 40 | – | – |
+
+Nachgebaut nach Bild (im Code als „nachgebaut nach Bild“ vermerkt): der **Trennsteg** (Fuß in Wandstärke, mittiger Steg über die volle Höhe; kein STL im Archiv) und der Inhalt der Vorlagen **Küche & Besteck, Schreibtisch & Kabel, Bad & Pflege, Werkbank & Schrauben** (überliefert sind nur Titel, Modulzahl und „A1 für große Teile“). **Alltag & Kleinteile** ist der Plan aus Abnahme 1.41, **Leerer Schrank** wie im Browsertest 1.39.
+
+Abweichungen:
+
+- **Drucker:** „mini“ wird zum Profil „Alle gängigen Drucker (ab 180 × 180 mm)“, „a1“ zu „256 × 256 mm“; unbekannte Drucker bekommen das 180-mm-Profil mit Hinweis. Mit 5 mm Rand ergibt das dieselben nutzbaren 170 × 170 mm wie das Original, also dieselben Kacheln.
+- **Farben statt AMS-Slots:** Datei und Plan behalten das Feld `slot` (0–3); angezeigt wird „Farbe 1–4“, die Stückliste hat statt „Slot“ die Spalten „Farbe“ (Nummer) und „Farbname“, Dateinamen `…-F1-…` statt `…-S1-…`. Maße, Positionen, Drehung und Kachelspalten der Stückliste stimmen mit dem Original überein (`tests/cabinet-plan.test.ts`).
+- **Druckplatten:** eigene Verteilung (Regale, größte Teile zuerst, 3 mm Abstand). Der Plan aus 1.41 braucht 5 statt 6 Platten, „Büro & Werkbank“ wie im Original 3.
+- **Schild:** Space Mono der Funkonext Forge läuft breiter als die Schrift des Originals; die Schrift wird deshalb auf die Schildfläche eingepasst (+2,5 % Volumen, mehr Dreiecke). Die Umlautpunkte ragen nicht mehr 0,05 mm über den Rand.
+- **Strenge Datei:** Zahlen außerhalb der Grenzen, NaN, unbekannte Typen, doppelte IDs und Schlüssel wie `__proto__` werden abgelehnt statt still begrenzt; fehlende neuere Felder bekommen die Vorgabe des Typs.
+- **Mindestmaße** (Fach 8 mm, Steg 1,2 mm) und die Grenzen der Felder sind eigene Festlegungen; das Original ist dort unbekannt.
+- **Obergrenzen** (eigene Festlegung gegen Überlast, denn die Seite ist ohne Konto offen): höchstens 60 Module und **200 Druckteile** je Plan, Kacheln der Bodenmatte mitgezählt (der größte Archivplan „mini-mit-boden“ hat 21); das Druckbett muss nach Abzug des Rands **mindestens 100 × 100 mm** nutzbar sein. Pläne darüber lehnt die Datei, die Seite und die Schnittstelle (422) mit einem Satz ab, der die Ursache nennt; Anfragen sind auf die Dateigröße plus 16 KB begrenzt. Ohne diese Grenzen ergab eine Matte 1996 × 1996 mm auf einem 20-mm-Bett 9.801 Kacheln (31 s für das Paket, 34 MB).
+- **Dreiecksgrenze** (eigene Festlegung): höchstens **150.000 Dreiecke** je Plan (`MAX_CABINET_TRIANGLES`), für 3D-Montage und Druckpaket dieselbe Grenze, weil sie zum Plan gehört wie die Teilegrenze: ein Plan, der sich ansehen, aber nicht drucken ließe, wäre nicht zu erklären. Gezählt wird vor dem Bauen aus den Werten (`cabinetTriangleEstimate`): 108 je Quader mit runden Ecken, 112 je Fach, 144 je Mulde (36 Kreisabschnitte), 16 je Schlitz, Steg oder Ausschnitt, 4 je Konturpunkt der Schildschrift. Die Punkte je Zeichen stehen in einer erzeugten Tabelle (`packages/contracts/src/cabinet-label-costs.ts`, 5.817 Zeichen, `npm run cabinet-label-costs` nach einer Änderung der Schriften), damit der Browser ohne Schrift dasselbe zählt wie der Server. Die Schätzung ist an allen zehn Modultypen nachgemessen (sechs genau, Griffbox, Kamm und Schild wenige Dreiecke darüber, Fächerboxen bis ein Promille darunter). Übereinander gestapelte Akzente schneiden sich und ergeben Dreiecke, die keine Tabelle kennt; deshalb dürfen höchstens zwei auf einem Buchstaben stehen. Der Server zählt die Schilder vor dem Bauen mit der Schrift nach und lehnt über 165.000 selbst ab, falls Tabelle und Schrift auseinanderlaufen. Archivpläne und Vorlagen brauchen höchstens 8.328. Die Seite zeigt den Anteil an der Grenze in den Kennzahlen, der Satz der Ablehnung nennt das Modul, das am meisten braucht. Vorher ergaben 59 Fächer-, Mulden- und Schildmodule 661.872 Dreiecke, ein einziges Schild aus 24 Zeichen „☃“ 341.292.
+- **Zugriffslimits je Anschluss** (`limits.*` in `apps/api/src/app.ts`): 60 3D-Ansichten je Minute (`cabinetPreview`), 6 Druckpakete je Minute (`cabinetPackage`; die Clip-Passprobe und einzelne Dateien mit mehr als 30.000 Dreiecken zählen als Paket), alle Anfragen an `…/package` zusammen 30 je Minute (`export`). Gezählt wird ein Paket erst, wenn es gerechnet wird; Rückfragen (409) und abgelehnte Pläne (422) verbrauchen keines. Je Server entstehen höchstens **zwei Pakete zugleich** (eines rechnet, eines wartet); das dritte bekommt 429 `CABINET.BUSY` mit der Bitte, es in ein paar Sekunden noch einmal zu versuchen. Die Limits sind so gewählt, dass ein Anschluss hier nicht mehr Rechenzeit binden kann als bei den anderen Generatoren (120 Vorschauen und 30 Exporte je Minute zu höchstens 0,36 s): an der Dreiecksgrenze kostet eine Ansicht 0,7 s und ein Paket 1,6 s. Einzelne Dateien (`entry`) bauen nur ihre eigenen Teile. `/public/text-check` nimmt höchstens 16 KB an (der größte Plan schickt 15,7 KB).
+- **Last, gemessen** (Entwicklungsrechner, `app.inject`, ein Rechen-Thread): Für den größten erlaubten Plan (149.824 Dreiecke, 66 Teile) bleibt der Thread des Servers je 3D-Ansicht 1 bis 7 ms belegt (Antwort 5,5 MB, komprimiert 0,5 MB) und je Druckpaket 4 bis 32 ms (2,9 MB). Auf dem alten Weg brauchte derselbe Plan 83 ms und 1,0 s, der damals größte Plan (661.872 Dreiecke) 0,4 s und 4,4 s bei 1,8 MB komprimierter Ansicht (unkomprimiert hochgerechnet 24 MB) und 12,6 MB Paket. Ohne Rechen-Thread (kleine Server) rechnet der Server selbst: 0,8 s je Ansicht und 1,9 s je Paket, begrenzt durch die Limits oben.
+- **Druckanleitung** herstellerneutral, Kopf „Funkonext Forge · Schrank Forge · <Name>“.
+
+Grenzen: Die Schrank Forge steht nicht im Katalog und hat keinen Eintrag unter „Neu erstellen“; gespeicherte Pläne erscheinen in „Meine Projekte“ und öffnen über einen Verweis die Seite `/schrank` (Vorschaubild und Liste dort sind nicht eigens geprüft). Ein Gastentwurf hält 7 Tage. Die 3D-Montage rechnet auf dem Server und braucht eine Verbindung; der Plan und die Stückliste funktionieren ohne. Kacheln, Clips und Schalen sind wie im Original ohne Steckverbindung zwischen den Kacheln.
+
 ## Schrank Forge
 
-In Version 1.44 ist der Quelltext nicht mehr enthalten, auch nicht im Archiv. Vorhanden sind nur die Abnahmeordner 1.39 bis 1.43. Sie liegen seit Dezember 2026 mit den übrigen Abnahmen und einer Sicherung des Altprojekts in `G:\FORGE_ThreeJS\_Archiv` und enthalten Bilder, ein Bedienvideo, Druckpakete und zwei Beispielpläne (`plan.schrank.json`). Daraus lässt sich die Funktion nachbauen. Taucht eine Sicherung auf, geht es schneller.
+In Version 1.44 ist der Quelltext nicht mehr enthalten, auch nicht im Archiv. Vorhanden sind nur die Abnahmeordner 1.39 bis 1.44. Sie liegen seit Dezember 2026 mit den übrigen Abnahmen und einer Sicherung des Altprojekts in `G:\FORGE_ThreeJS\_Archiv` und enthalten Bilder, ein Bedienvideo, Druckpakete und zwei Beispielpläne (`plan.schrank.json`, `schrankprojekt.json`). Daraus ist die Funktion in Etappe 7 nachgebaut (siehe oben); die Teile stimmen bis auf das Schild mit den STL der Druckpakete überein. Taucht eine Sicherung des Quelltexts auf, lassen sich die als „nachgebaut nach Bild“ markierten Teile damit abgleichen.
 
 ## Rechte
 

@@ -177,6 +177,7 @@ const STATIC_ROUTES = new Set([
   "/licenses",
   "/report-abuse",
   "/paracord",
+  "/schrank",
   "/auth/login",
   "/auth/register",
   "/auth/verify",

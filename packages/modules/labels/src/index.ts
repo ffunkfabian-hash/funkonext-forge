@@ -26,3 +26,4 @@ export * from "./keychain-templates.js";
 export * from "./keychain-surprise.js";
 export * from "./keychain-series.js";
 export * from "./keychain-forge-file.js";
+export * from "./cabinet-planner.js";

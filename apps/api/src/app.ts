@@ -5,8 +5,16 @@ import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
 import {
+  CABINET_MODULE_ID,
+  MAX_CABINET_FILE_BYTES,
+  MAX_CABINET_ITEMS,
+  MAX_CABINET_TRIANGLES,
   MATERIAL_SPECS,
   OPENAPI_SPEC,
+  cabinetClipProbe,
+  cabinetKit,
+  cabinetPieceTriangles,
+  parseCabinetPlan,
   PRINTER_PROFILES,
   RISK_CLASS_NOTICES,
   SUPPORTED_LOCALES,
@@ -14,6 +22,7 @@ import {
   readSurpriseOptions,
   readSurpriseSeed,
   type LocaleCode,
+  type StructuredIssue,
   type ThemeMode,
 } from "@funkonext/contracts";
 import {
@@ -69,6 +78,8 @@ import {
   type CsvManualOverride,
   type LabelParameters,
   MAX_FORGE_FILE_BYTES,
+  CABINET_MODULE_VERSION,
+  cabinetEntryPieceIds,
 } from "@funkonext/module-labels";
 import {
   CURATED_SPARE_PART_TEMPLATES,
@@ -185,6 +196,11 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     login: new RateLimiter(60, 5 * minute, "CORE.RATE_LIMIT_LOGIN"),
     thumbnail: new RateLimiter(240, minute, "CORE.RATE_LIMIT", "Zu viele Vorschaubilder in kurzer Zeit. Bitte warte einen Moment."),
     account: new RateLimiter(30, 60 * minute, "CORE.RATE_LIMIT", "Zu viele Anfragen von deinem Anschluss. Bitte versuche es später erneut."),
+    // Schrank Forge: Ein Plan an der Dreiecksgrenze kostet den Rechen-Thread 0,7 s je 3D-Montage und 1,6 s je
+    // Druckpaket, der schwerste andere Generator 0,36 s. Mit halb so vielen Ansichten und einem Fünftel der Exporte
+    // kann ein Anschluss hier so viel Rechenzeit je Minute binden wie dort (43 s Ansichten, 10 s Exporte), nicht mehr.
+    cabinetPreview: new RateLimiter(60, minute, "CABINET.RATE_LIMIT", "Zu viele 3D-Ansichten in kurzer Zeit. Bitte warte einen Moment; der Plan bleibt erhalten."),
+    cabinetPackage: new RateLimiter(6, minute, "CABINET.RATE_LIMIT", "Zu viele Druckpakete in kurzer Zeit. Bitte warte eine Minute; einzelne Dateien lassen sich weiter laden."),
   };
 
   app.addHook("onRequest", async (req: FastifyRequest, reply: FastifyReply) => {
@@ -231,7 +247,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
 
   app.setErrorHandler((err: Error & { statusCode?: number; code?: string; issues?: unknown; serverState?: unknown }, req, reply) => {
     const rawMsg = err.message || "Unbekannter Fehler";
-    const codeMatch = rawMsg.match(/^((?:CORE|LABEL|SPARE|BOX|CRAFT|BRICK|SWAP|GADGET|SIGN|ORG|GAME)\.[A-Z0-9_]+):\s*(.*)$/);
+    const codeMatch = rawMsg.match(/^((?:CORE|LABEL|SPARE|BOX|CRAFT|BRICK|SWAP|GADGET|SIGN|ORG|GAME|CABINET)\.[A-Z0-9_]+):\s*(.*)$/);
     const code = err.code || codeMatch?.[1] || "CORE.INTERNAL_ERROR";
     // Fastify answers in English where a request does not even reach a route
     const message = (err as { code?: string }).code === "FST_ERR_CTP_BODY_TOO_LARGE" ? "Die Datei oder Anfrage ist zu groß." : codeMatch?.[2] || rawMsg;
@@ -673,6 +689,121 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     return reply.send(Buffer.from(bytes));
   });
 
+  /**
+   * Schrank Forge (/schrank): Teile eines Schrankplans für die 3D-Ansicht. Gäste planen ohne Konto; der Plan kommt
+   * aus dem Browser und wird nicht gespeichert. Namen und Schilder laufen durch die Inhaltsprüfung.
+   */
+  const cabinetPlanFrom = (req: FastifyRequest, reply: FastifyReply) => {
+    const body = (req.body || {}) as { plan?: unknown };
+    const read = parseCabinetPlan(body.plan);
+    if (!read.ok) {
+      reply.code(422).send({ code: "CABINET.PLAN_INVALID", message: read.error, requestId: req.requestId });
+      return null;
+    }
+    return read.plan;
+  };
+  // Ein Plan ist höchstens MAX_CABINET_FILE_BYTES groß; dazu kommen Hülle und Exportoptionen
+  const cabinetBodyLimit = MAX_CABINET_FILE_BYTES + 16 * 1024;
+  /** Fertige Bytes aus dem Rechen-Thread, ohne sie noch einmal zu kopieren. */
+  const asBuffer = (bytes: Uint8Array) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  /** Der Server zählt die Schilder mit der Schrift nach; läuft das der Prüfung des Plans davon, lehnt er wie sie ab. */
+  const cabinetRejected = (issues: StructuredIssue[]) => issues.find((i) => i.code === "CABINET.PLAN_INVALID");
+
+  /**
+   * Die Antwort entsteht samt JSON im Rechen-Thread (`previewJson`) und wird nicht zwischengespeichert: Pläne sind so
+   * verschieden wie ihre Besitzer und würden nur die Vorschauen des Katalogs aus dem Speicher drängen.
+   */
+  app.post("/api/v1/public/cabinet/preview", { bodyLimit: cabinetBodyLimit }, async (req, reply) => {
+    limits.cabinetPreview.hit(req.clientIp);
+    const plan = cabinetPlanFrom(req, reply);
+    if (!plan) return reply;
+    const safety = platform.safety.checkAndLog(req.actor, "public_preview", extractUserTextFromParameters(plan), { targetId: "cabinet", ip: req.clientIp, logTrademark: false });
+    const { request } = platform.geometry.prepare({
+      revisionId: "public-sandbox:cabinet",
+      purpose: "preview",
+      moduleId: CABINET_MODULE_ID,
+      moduleVersion: CABINET_MODULE_VERSION,
+      qualityProfile: "preview",
+      parameters: plan as unknown as Record<string, unknown>,
+    });
+    const answer = await compute.run("previewJson", [request, safety.issues]);
+    const rejected = cabinetRejected(answer.blocked);
+    if (rejected) return reply.code(422).send({ code: "CABINET.PLAN_INVALID", message: rejected.suggestedAction, requestId: req.requestId });
+    return reply.type("application/json; charset=utf-8").send(asBuffer(answer.bytes));
+  });
+
+  /**
+   * Druckpaket der Schrank Forge als ZIP oder eine Datei daraus (`entry`: „part:<Teil-ID>“ oder „plate:<n>“).
+   * Fehlen Module wegen eines Problems, gibt es das Paket nur mit `partial: true` (Teilpaket nach Bestätigung).
+   * `probe: { wall }` liefert stattdessen die Clip-Passprobe für diese Wandstärke.
+   *
+   * Teile, STL, 3MF und ZIP entstehen im Rechen-Thread (`cabinetPackage`), hierher kommen nur die Bytes. Ohne
+   * Rechen-Thread rechnet der Server selbst; dafür sind Pakete je Anschluss eng begrenzt, und mehr als
+   * MAX_CABINET_PACKAGES_AT_ONCE zugleich nimmt der Server nicht an, statt sie zu stapeln (eines rechnet, eines wartet).
+   */
+  const MAX_CABINET_PACKAGES_AT_ONCE = 2;
+  /** Eine einzelne Datei mit mehr als einem Fünftel der Dreiecksgrenze kostet so viel wie ein Paket und zählt als eines. */
+  const CABINET_HEAVY_ENTRY_TRIANGLES = MAX_CABINET_TRIANGLES / 5;
+  let cabinetPackagesRunning = 0;
+  app.post("/api/v1/public/cabinet/package", { bodyLimit: cabinetBodyLimit }, async (req, reply) => {
+    limits.export.hit(req.clientIp);
+    let plan = cabinetPlanFrom(req, reply);
+    if (!plan) return reply;
+    const body = (req.body || {}) as { partial?: unknown; entry?: unknown; probe?: { wall?: unknown } };
+    if (body.probe !== undefined) {
+      const wall = Number(body.probe?.wall);
+      if (!Number.isFinite(wall) || wall < 1.2 || wall > 6) {
+        return reply.code(422).send({ code: "CABINET.PLAN_INVALID", message: "Die Passprobe braucht eine Wandstärke von 1,2 bis 6 mm.", requestId: req.requestId });
+      }
+      plan = cabinetClipProbe(plan, wall);
+    }
+    const entry = typeof body.entry === "string" ? body.entry : null;
+    platform.safety.checkAndLog(req.actor, "public_export", extractUserTextFromParameters(plan), { targetId: "cabinet", ip: req.clientIp, logTrademark: false });
+    const kit = cabinetKit(plan);
+    if (!kit.pieces.length) {
+      return reply.code(422).send({ code: "CABINET.NOTHING_TO_PRINT", message: "Im Plan ist kein druckbares Modul.", requestId: req.requestId });
+    }
+    if (kit.missing.length && body.partial !== true && !entry) {
+      return reply.code(409).send({
+        code: "CABINET.MODULES_MISSING",
+        message: `${kit.missing.length} von ${plan.items.length} Modulen fehlen im Export. Bitte korrigieren oder als Teilpaket bestätigen.`,
+        missing: kit.missing,
+        requestId: req.requestId,
+      });
+    }
+    const entryPieces = entry ? cabinetEntryPieceIds(kit, entry) : null;
+    if (entry && !entryPieces) return reply.code(404).send({ code: "CABINET.ENTRY_NOT_FOUND", message: "Diese Datei gibt es im Druckpaket nicht.", requestId: req.requestId });
+    // Erst hier gezählt: Wer eine Rückfrage oder einen Fehler im Plan bekommt, hat noch kein Paket verbraucht.
+    // Eine einzelne Datei baut nur ihre Teile und zählt wie jeder andere Export, solange sie leicht ist.
+    const asPackage = !entryPieces || cabinetPieceTriangles(plan, entryPieces) > CABINET_HEAVY_ENTRY_TRIANGLES;
+    if (asPackage) {
+      limits.cabinetPackage.assertBelow(req.clientIp);
+      if (cabinetPackagesRunning >= MAX_CABINET_PACKAGES_AT_ONCE) {
+        throw Object.assign(new Error("CABINET.BUSY: Der Server schreibt gerade andere Druckpakete. Bitte versuche es in ein paar Sekunden noch einmal."), { statusCode: 429 });
+      }
+      // Wer warten soll, hat noch kein Paket verbraucht
+      limits.cabinetPackage.hit(req.clientIp);
+      cabinetPackagesRunning++;
+    }
+    let file: Awaited<ReturnType<typeof tasks.cabinetPackage>>;
+    try {
+      file = await compute.run("cabinetPackage", [plan, { partial: body.partial === true, entry, kit, ...(body.probe !== undefined ? { fileName: "Clip-Passprobe.zip" } : {}) }]);
+    } finally {
+      if (asPackage) cabinetPackagesRunning--;
+    }
+    if (!file.ok) {
+      if (file.reason === "not_found") return reply.code(404).send({ code: "CABINET.ENTRY_NOT_FOUND", message: "Diese Datei gibt es im Druckpaket nicht.", requestId: req.requestId });
+      const rejected = cabinetRejected(file.issues);
+      if (rejected) return reply.code(422).send({ code: "CABINET.PLAN_INVALID", message: rejected.suggestedAction, requestId: req.requestId });
+      return reply.code(400).send({ code: "CORE.GEOMETRY_BLOCKED", message: "Export wegen Geometrie-Fehlern blockiert.", issues: file.issues, requestId: req.requestId });
+    }
+    const ascii = file.fileName.normalize("NFKD").replace(/[^\x20-\x7e]/g, "").replace(/["\\]/g, "") || "schrank";
+    reply.header("Content-Disposition", `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(file.fileName)}`);
+    reply.header("X-Cabinet-Missing", String(file.missing));
+    reply.type(file.fileName.endsWith(".zip") ? "application/zip" : "application/octet-stream");
+    return reply.send(asBuffer(file.bytes));
+  });
+
   app.get("/api/v1/public/faq", async (req) => {
     const { locale } = req.query as { locale?: string };
     const loc = SUPPORTED_LOCALES.includes(locale as LocaleCode) ? (locale as LocaleCode) : "de";
@@ -744,11 +875,22 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   });
 
   /** Checks a name the Paracord workshop keeps only in the browser, before it is stored or written to a pattern sheet. */
-  app.post("/api/v1/public/text-check", async (req) => {
+  /** Projektname plus Name und Schildtext je Modul eines Schrankplans (60 Module), mit etwas Luft. */
+  const MAX_TEXT_CHECK_ITEMS = 2 * MAX_CABINET_ITEMS + 9;
+  // Der größte Plan schickt 121 Namen und Schildtexte, zusammen 5.100 Zeichen: auch mit drei Bytes je Zeichen unter 16 KB
+  app.post("/api/v1/public/text-check", { bodyLimit: 16 * 1024 }, async (req, reply) => {
     limits.design.hit(req.clientIp);
-    const body = (req.body || {}) as { text?: unknown };
-    const text = typeof body.text === "string" ? body.text.trim().slice(0, 80) : "";
-    platform.safety.checkAndLog(req.actor, "public_preview", [text], { ip: req.clientIp });
+    const body = (req.body || {}) as { text?: unknown; texts?: unknown };
+    const one = (v: unknown) => (typeof v === "string" ? v.trim().slice(0, 80) : "");
+    // `texts`: mehrere Namen in einer Anfrage (Schrank Forge: Projekt, Module und Schilder eines Plans)
+    if (body.texts !== undefined) {
+      if (!Array.isArray(body.texts) || body.texts.length > MAX_TEXT_CHECK_ITEMS) {
+        return reply.code(422).send({ code: "CORE.VALIDATION_FAILED", message: `Höchstens ${MAX_TEXT_CHECK_ITEMS} Texte je Prüfung.`, requestId: req.requestId });
+      }
+      platform.safety.checkAndLog(req.actor, "public_preview", body.texts.map(one).filter(Boolean), { ip: req.clientIp });
+      return { ok: true };
+    }
+    platform.safety.checkAndLog(req.actor, "public_preview", [one(body.text)], { ip: req.clientIp });
     return { ok: true };
   });
 
