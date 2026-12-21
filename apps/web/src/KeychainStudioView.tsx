@@ -1,6 +1,6 @@
 import React from "react";
 import {
-  MAX_TAG_TEXT, TAG_BODY_PROFILES, TAG_BOUNDS, TAG_PROBE_STEPS, tagEyeProbe, TAG_WORD_BOUNDS, dockTagMounts, hasFixedBody, isTagText, normalizeTagEdges, normalizeTagLayers, normalizeTagWord, scaleTagEdges, scaleTagLayers, type TagLayer,
+  MAX_TAG_TEXT, TAG_BODY_PROFILES, TAG_BOUNDS, TAG_PROBE_STEPS, paracordWorkshopUrl, tagEyeProbe, TAG_WORD_BOUNDS, dockTagMounts, hasFixedBody, isTagText, normalizeTagEdges, normalizeTagLayers, normalizeTagWord, scaleTagEdges, scaleTagLayers, type TagLayer,
 } from "@funkonext/contracts";
 import { Badge, Button, Card, NumberField, ParameterField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import { FontPicker } from "./FontPicker.js";
@@ -163,6 +163,18 @@ function KeychainEyeProbe({ params, onOpenProject }: { params: Params; onOpenPro
   );
 }
 
+/** Opens the Paracord workshop with the eye of the tag, which then says whether two cords go through side by side. */
+function KeychainParacordLink({ params }: { params: Params }) {
+  const href = paracordWorkshopUrl(params as any);
+  if (!href) return null;
+  return (
+    <p className="fnx-design-note">
+      Paracord statt Ring?{" "}
+      <a href={href} target="_blank" rel="noopener">Paracord-Werkstatt</a> öffnen – sie prüft die Öse für zwei Stränge nebeneinander.
+    </p>
+  );
+}
+
 /** All settings of a key tag, for members and guests alike; only members get `onOpenProject` and with it a fit test. */
 export function KeychainParameterPanel({ params: stored, geometry, onChange, onOpenProject }: { params: Params; geometry?: TagGeometry; onChange: (next: Params) => void; onOpenProject?: (projectId: string) => void }) {
   // Projects can also be created through the interface for programs, with anything in them
@@ -268,6 +280,7 @@ export function KeychainParameterPanel({ params: stored, geometry, onChange, onO
       </div>
 
       {onOpenProject && <KeychainEyeProbe params={params} onOpenProject={onOpenProject} />}
+      <KeychainParacordLink params={params} />
 
       <KeychainEdgeFields params={params} geometry={geometry ?? null} onChange={onChange} />
       <KeychainMountFields params={params} onChange={onChange} />

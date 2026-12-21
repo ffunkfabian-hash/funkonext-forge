@@ -787,6 +787,45 @@ try {
   if (!(await waitFor(`${wordShape} === ${JSON.stringify(`plate,${String(shapeBefore).split(",")[1]}`)}`, 4000))) throw new Error("Selbst gewählte Grundform geht beim Abwählen verloren");
   console.log("6m-2c. ANHÄNGER-EDITOR:", tagStarts, "Vorlagen, Form, Rückseite mit Teil, Außenöse, Radius und Symbol eingefügt");
 
+  // 6m-2d. Paracord workshop: the tag hands over its eye, lesson, practice board and free workbench answer
+  const cordLink = await waitFor(`document.querySelector('a[href^="/paracord?"]')?.getAttribute("href")`, 5000);
+  if (!cordLink) throw new Error("Link zur Paracord-Werkstatt fehlt im Anhänger-Editor");
+  if (!(await evalJs(`[...document.querySelectorAll(".fnx-nav-link")].some((a) => a.textContent.trim() === "Paracord-Werkstatt")`))) throw new Error("Paracord-Werkstatt fehlt in der Mitglieder-Navigation");
+  await cdp("Page.navigate", { url: `${baseUrl}${cordLink}` }, sessionId);
+  const cordPage = await waitFor(`(() => {
+    const t = document.body.innerText;
+    return document.querySelector("h1")?.textContent === "Paracord-Werkstatt" && document.querySelectorAll(".fnx-cord-pattern").length === 13 &&
+      t.includes("Öse aus dem Schlüsselanhänger") && /Vorbereitung · \\d+ Schritte/.test(t) ? document.title : null;
+  })()`, 12000);
+  if (!cordPage) {
+    const seen = await evalJs(`JSON.stringify({ path: location.pathname + location.search, h1: document.querySelector("h1")?.textContent, patterns: document.querySelectorAll(".fnx-cord-pattern").length, text: document.body.innerText.slice(0, 600) })`);
+    throw new Error("Paracord-Werkstatt lädt nicht mit Öse und 13 Techniken: " + seen + " " + JSON.stringify(exceptions.slice(-3)));
+  }
+  await evalJs(`[...document.querySelectorAll(".fnx-cord-controls button")].find((b) => b.textContent === "Weiter").click()`);
+  if (!(await waitFor(`/Schritt 1 von \\d+/.test(document.body.innerText)`, 4000))) throw new Error("Anleitung geht nicht weiter");
+  await evalJs(`[...document.querySelectorAll(".fnx-cord-mode button")].find((b) => b.textContent === "Übungsbrett").click()`);
+  await evalJs(`[...document.querySelectorAll(".fnx-cord-pattern")].find((b) => b.textContent.startsWith("Dreier-Zopf")).click()`);
+  if (!(await waitFor(`Boolean(document.querySelector('[data-move="cross-left"]'))`, 4000))) throw new Error("Übungsbrett zeigt keine Züge");
+  await evalJs(`document.querySelector('[data-move="cross-left"]').click()`);
+  if (!(await waitFor(`document.body.innerText.includes("1 Kreuzung")`, 4000))) throw new Error("Übungsbrett nimmt keinen Zug an");
+  await evalJs(`[...document.querySelectorAll(".fnx-cord-mode button")].find((b) => b.textContent === "Freies Flechten").click()`);
+  if (!(await waitFor(`document.querySelectorAll(".fnx-cord-grip").length === 4 && document.body.innerText.includes("Ein Schnurende greifen")`, 5000))) throw new Error("Freie Werkbank zeigt keine Griffe");
+  await evalJs(`document.querySelector(".fnx-cord-grip").click()`);
+  await evalJs(`document.querySelectorAll(".fnx-cord-grip")[1].click()`);
+  if (!(await waitFor(`Boolean(document.querySelector("[data-bench-apply]"))`, 4000))) throw new Error("Freie Werkbank schlägt keinen Zug vor");
+  await evalJs(`document.querySelector("[data-bench-apply]").click()`);
+  if (!(await waitFor(`document.querySelectorAll(".fnx-cord-timeline button").length === 2`, 4000))) throw new Error("Flechtverlauf übernimmt den Zug nicht");
+  const cordWebgl = await evalJs(`!document.querySelector(".fnx-cord-stage").classList.contains("is-plan-only")`);
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }, sessionId);
+  await new Promise((r) => setTimeout(r, 400));
+  const cordOverflow = await evalJs(`document.documentElement.scrollWidth - window.innerWidth`);
+  const smallTargets = await evalJs(`[...document.querySelectorAll(".fnx-cord-page button, .fnx-cord-page input[type=color]")]
+    .filter((b) => b.offsetParent && b.getBoundingClientRect().height < 43.5).map((b) => b.textContent || b.getAttribute("aria-label"))`);
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+  if (cordOverflow > 1) throw new Error("Paracord-Werkstatt läuft bei 390 px seitlich über: " + cordOverflow + " px");
+  if (smallTargets.length) throw new Error("Paracord-Werkstatt hat bei 390 px zu kleine Schaltflächen: " + JSON.stringify(smallTargets));
+  console.log("6m-2d. PARACORD-WERKSTATT:", JSON.stringify({ title: cordPage, webgl: cordWebgl }), "Öse übernommen, Anleitung, Übungsbrett, freie Werkbank, 390 px ohne Überlauf");
+
   await cdp("Page.navigate", { url: `${baseUrl}/app/create/organizer` }, sessionId);
   const orgCards = await waitFor(`(() => {
     const btns = [...document.querySelectorAll("button")].filter(b => b.textContent.includes("Vorlage anpassen"));

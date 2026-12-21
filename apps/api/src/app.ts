@@ -743,6 +743,15 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     return { loops: outlines.loops, ratio: outlines.ratio };
   });
 
+  /** Checks a name the Paracord workshop keeps only in the browser, before it is stored or written to a pattern sheet. */
+  app.post("/api/v1/public/text-check", async (req) => {
+    limits.design.hit(req.clientIp);
+    const body = (req.body || {}) as { text?: unknown };
+    const text = typeof body.text === "string" ? body.text.trim().slice(0, 80) : "";
+    platform.safety.checkAndLog(req.actor, "public_preview", [text], { ip: req.clientIp });
+    return { ok: true };
+  });
+
   /** Outlines of an uploaded picture (already reduced to one bit per pixel in the browser) or SVG for the design window. */
   app.post("/api/v1/public/design/trace", { bodyLimit: MAX_SVG_PARSE_CHARS * 2 + 64 * 1024 }, async (req, reply) => {
     limits.trace.hit(req.clientIp);
