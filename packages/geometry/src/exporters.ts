@@ -1,4 +1,5 @@
-import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
+import type { PlateItem } from "./print-plates.js";
+import { Zip, ZipDeflate, strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import type { GeometryPart } from "@funkonext/contracts";
 
 export const THREEMF_SPEC_VERSION = "3MF Core Specification 1.2.3 (unit=millimeter, basematerials)" as const;
@@ -199,6 +200,131 @@ function assemblyName(parts: GeometryPart[]): string {
   return `${main.partId} (${parts.length} Farbkörper)`;
 }
 
+const contentTypesXml = `<?xml version="1.0" encoding="UTF-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>
+</Types>`;
+
+const relsXml = `<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>
+</Relationships>`;
+
+/** Packs a finished model document into a 3MF file. */
+function package3mf(modelXml: string): Uint8Array {
+  return zipSync(
+    {
+      "[Content_Types].xml": strToU8(contentTypesXml),
+      "_rels/.rels": strToU8(relsXml),
+      "3D/3dmodel.model": strToU8(modelXml),
+    },
+    { level: 6 }
+  );
+}
+
+/** The same for a document that comes piece by piece, so it never has to exist as a whole. */
+function stream3mf(modelXml: Iterable<string>): Uint8Array {
+  const chunks: Uint8Array[] = [];
+  const zip = new Zip((err, chunk) => {
+    if (err) throw err;
+    chunks.push(chunk);
+  });
+  const file = (name: string) => {
+    const entry = new ZipDeflate(name, { level: 6 });
+    zip.add(entry);
+    return entry;
+  };
+  file("[Content_Types].xml").push(strToU8(contentTypesXml), true);
+  file("_rels/.rels").push(strToU8(relsXml), true);
+  const model = file("3D/3dmodel.model");
+  for (const piece of modelXml) model.push(strToU8(piece));
+  model.push(new Uint8Array(), true);
+  zip.end();
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+function meshObjectXml(part: GeometryPart, objId: number, material: number, compact = false): string {
+  const { positions, indices, vertexCount, triangleCount } = part.mesh!;
+  // A plate holds many models: no indentation and no trailing zeros there
+  const pad = compact ? "" : "          ";
+  const mm = (v: number) => (compact ? String(Math.round(v * 10_000) / 10_000) : v.toFixed(5));
+  const vertLines: string[] = [];
+  for (let i = 0; i < vertexCount; i++) {
+    vertLines.push(
+      `${pad}<vertex x="${mm(positions[i * 3]!)}" y="${mm(positions[i * 3 + 1]!)}" z="${mm(positions[i * 3 + 2]!)}" />`
+    );
+  }
+  const triLines: string[] = [];
+  for (let t = 0; t < triangleCount; t++) {
+    triLines.push(
+      `${pad}<triangle v1="${indices[t * 3]}" v2="${indices[t * 3 + 1]}" v3="${indices[t * 3 + 2]}" pid="1" p1="${material}" />`
+    );
+  }
+  return `    <object id="${objId}" name="${escapeXml(part.partId)}" type="model" pid="1" pindex="${material}">
+      <mesh>
+        <vertices>
+${vertLines.join("\n")}
+        </vertices>
+        <triangles>
+${triLines.join("\n")}
+        </triangles>
+      </mesh>
+    </object>`;
+}
+
+const assemblyObjectXml = (id: number, name: string, meshIds: number[]): string =>
+  `    <object id="${id}" name="${escapeXml(name)}" type="model">
+      <components>
+${meshIds.map((objectId) => `        <component objectid="${objectId}" />`).join("\n")}
+      </components>
+    </object>`;
+
+const colorOf = (part: GeometryPart) => (part.colorHex || "#64748B").toUpperCase();
+
+/**
+ * A full print plate: every model is stored once and placed as often as it is printed. Equal colours share one
+ * material, so a slicer asks for three filaments and not for three per tag.
+ */
+export function exportPlate3mf(items: PlateItem[], metadata: { title: string; engineVersion: string; inputDigest: string }): Uint8Array {
+  const colors = [...new Set(items.flatMap((item) => printableParts(item.parts).map(colorOf)))];
+  const placed: string[] = [];
+  function* document(): Generator<string> {
+    yield `<?xml version="1.0" encoding="UTF-8"?>
+<model unit="millimeter" xml:lang="de-DE" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+  <metadata name="Title">${escapeXml(metadata.title)}</metadata>
+  <metadata name="Application">Funkonext Forge (${escapeXml(metadata.engineVersion)})</metadata>
+  <metadata name="Description">3MF Core Spec 1.2.3 · Druckplatte · Digest ${escapeXml(metadata.inputDigest.slice(0, 16))}</metadata>
+  <resources>
+    <basematerials id="1">
+${colors.map((hex) => `        <base name="${escapeXml(hex)}" displaycolor="${escapeXml(hex)}" />`).join("\n")}
+    </basematerials>
+`;
+    let nextId = 2;
+    for (const item of items) {
+      const parts = printableParts(item.parts);
+      const ids: number[] = [];
+      for (const part of parts) {
+        ids.push(nextId);
+        yield `${meshObjectXml(part, nextId++, colors.indexOf(colorOf(part)), true)}\n`;
+      }
+      const roots: number[] = [];
+      for (const group of groupTouchingParts(parts)) {
+        if (group.length > 1) {
+          yield `${assemblyObjectXml(nextId, assemblyName(group.map((i) => parts[i]!)), group.map((i) => ids[i]!))}\n`;
+          roots.push(nextId++);
+        } else roots.push(ids[group[0]!]!);
+      }
+      for (const { x, y, z, turned } of item.places) {
+        const at = [x, y, z].map((v) => Number(v.toFixed(4))).join(" ");
+        for (const id of roots) placed.push(`    <item objectid="${id}" transform="${turned ? "0 1 0 -1 0 0" : "1 0 0 0 1 0"} 0 0 1 ${at}" />`);
+      }
+    }
+    yield `  </resources>\n  <build>\n${placed.join("\n")}\n  </build>\n</model>`;
+  }
+  return stream3mf(document());
+}
+
 /**
  * Generates a genuine 3MF Core Specification 1.2.3 archive with unit="millimeter",
  * basematerials color assignments, separate named model objects, and build items.
@@ -214,52 +340,14 @@ export function export3mf(
   }
 ): Uint8Array {
   const included = printableParts(parts);
-  const contentTypesXml = `<?xml version="1.0" encoding="UTF-8"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-  <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>
-</Types>`;
-
-  const relsXml = `<?xml version="1.0" encoding="UTF-8"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-  <Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>
-</Relationships>`;
-
   const materialsXml = included
     .map(
       (part, index) =>
-        `        <base name="${escapeXml(part.partId)}" displaycolor="${escapeXml((part.colorHex || "#64748B").toUpperCase())}" />`
+        `        <base name="${escapeXml(part.partId)}" displaycolor="${escapeXml(colorOf(part))}" />`
     )
     .join("\n");
 
-  const objectsXml = included
-    .map((part, idx) => {
-      const objId = idx + 2;
-      const { positions, indices, vertexCount, triangleCount } = part.mesh!;
-      const vertLines: string[] = [];
-      for (let i = 0; i < vertexCount; i++) {
-        vertLines.push(
-          `          <vertex x="${positions[i * 3]!.toFixed(5)}" y="${positions[i * 3 + 1]!.toFixed(5)}" z="${positions[i * 3 + 2]!.toFixed(5)}" />`
-        );
-      }
-      const triLines: string[] = [];
-      for (let t = 0; t < triangleCount; t++) {
-        triLines.push(
-          `          <triangle v1="${indices[t * 3]}" v2="${indices[t * 3 + 1]}" v3="${indices[t * 3 + 2]}" pid="1" p1="${idx}" />`
-        );
-      }
-      return `    <object id="${objId}" name="${escapeXml(part.partId)}" type="model" pid="1" pindex="${idx}">
-      <mesh>
-        <vertices>
-${vertLines.join("\n")}
-        </vertices>
-        <triangles>
-${triLines.join("\n")}
-        </triangles>
-      </mesh>
-    </object>`;
-    })
-    .join("\n");
+  const objectsXml = included.map((part, idx) => meshObjectXml(part, idx + 2, idx)).join("\n");
 
   // G1: parts that touch form one printable model. Slicers (Bambu Studio, Orca, PrusaSlicer) lay out every build item
   // as a separate object, so a colour relief exported as its own item ended up next to its plate. Each touching group
@@ -275,11 +363,7 @@ ${triLines.join("\n")}
     }
     const assemblyId = nextId++;
     const name = assemblyName(group.map((idx) => included[idx]!));
-    assemblyXml.push(`    <object id="${assemblyId}" name="${escapeXml(name)}" type="model">
-      <components>
-${group.map((idx) => `        <component objectid="${idx + 2}" />`).join("\n")}
-      </components>
-    </object>`);
+    assemblyXml.push(assemblyObjectXml(assemblyId, name, group.map((idx) => idx + 2)));
     buildItemLines.push(`    <item objectid="${assemblyId}" />`);
   }
   const buildItemsXml = buildItemLines.join("\n");
@@ -300,14 +384,7 @@ ${buildItemsXml}
   </build>
 </model>`;
 
-  return zipSync(
-    {
-      "[Content_Types].xml": strToU8(contentTypesXml),
-      "_rels/.rels": strToU8(relsXml),
-      "3D/3dmodel.model": strToU8(modelXml),
-    },
-    { level: 6 }
-  );
+  return package3mf(modelXml);
 }
 
 export interface ThreeMfValidationReport {
@@ -373,18 +450,23 @@ export function validate3mf(bytes: Uint8Array): ThreeMfValidationReport {
   const objectIds = meshObjects.map((o) => o.id);
   const objectNames = meshObjects.map((o) => o.name);
   const assemblies = objectBlocks.filter((o) => o.components.length > 0);
-  const buildItemObjectIds = [...xml.matchAll(/<item\s+[^>]*objectid="([^"]+)"/g)].map((m) => m[1]!);
+  const buildItems = [...xml.matchAll(/<item\s+([^>]*)\/>/g)].map((m) => ({
+    id: /\bobjectid="([^"]+)"/.exec(m[1]!)?.[1] ?? "",
+    transform: /\btransform="([^"]+)"/.exec(m[1]!)?.[1] ?? "",
+  }));
+  const buildItemObjectIds = buildItems.map((i) => i.id);
   const knownIds = new Set(objectBlocks.map((o) => o.id));
   for (const ref of [...buildItemObjectIds, ...assemblies.flatMap((a) => a.components)]) {
     if (!knownIds.has(ref)) errors.push(`3MF verweist auf unbekanntes Objekt ${ref}.`);
   }
-  const placed = [
-    ...buildItemObjectIds.filter((id) => meshObjects.some((o) => o.id === id)),
-    ...assemblies.filter((a) => buildItemObjectIds.includes(a.id)).flatMap((a) => a.components),
-  ];
-  for (const id of objectIds) {
-    const n = placed.filter((p) => p === id).length;
-    if (n !== 1) errors.push(`Modellobjekt ${id} wird ${n}-mal statt genau einmal platziert.`);
+  // Copies on a print plate share one object and differ in their place
+  const places = new Map<string, string[]>(objectIds.map((id) => [id, []]));
+  for (const { id, transform } of buildItems) {
+    for (const meshId of places.has(id) ? [id] : assemblies.find((a) => a.id === id)?.components ?? []) places.get(meshId)?.push(transform);
+  }
+  for (const [id, at] of places) {
+    const distinct = new Set(at).size;
+    if (distinct !== at.length || !distinct) errors.push(`Modellobjekt ${id} wird ${at.length}-mal statt genau einmal platziert.`);
   }
   const vertexCount = (xml.match(/<vertex\s+/g) ?? []).length;
   const triangleCount = (xml.match(/<triangle\s+/g) ?? []).length;

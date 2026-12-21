@@ -16,8 +16,10 @@ export const OPENAPI_SPEC = {
     "/public/foundation": { get: { summary: "Druckerprofile, Materialien, Connector-Registry, Risikoklassen & CC0-Icons" } },
     "/public/fonts": { get: { summary: "Schriften für Texte auf den Modellen mit Beispielumriss" } },
     "/public/symbols": { get: { summary: "Symbole für das Zeichenfenster suchen (q, group, offset), je Seite 60 mit Umriss" } },
+    "/public/keychain-tags/surprise": { get: { summary: "Schlüsselanhänger aus einem Startwert (seed) mit festen oder zufälligen Eigenschaften (shape, contour, pattern, palette, holes, eye)" } },
     "/public/design/text": { post: { summary: "Umrisse eines Textes für das Zeichenfenster (bis 60 Zeichen)" } },
     "/public/design/combine": { post: { summary: "Formen vereinen, abziehen, schneiden, trennen, vergrößern, runden oder umranden" } },
+    "/public/design/trace": { post: { summary: "Umrisse eines Bildes (1 Bit je Pixel, höchstens 320 Pixel) oder einer SVG-Datei nachzeichnen" } },
     "/public/services": { get: { summary: "Eingesetzte Dienstleister für die Datenschutzerklärung" } },
     "/public/svg/analyze": { post: { summary: "SVG auf druckbare Formen prüfen" } },
     "/public/share-qr.svg": { get: { summary: "QR-Code für den Link zu einer Seite der Forge" } },
@@ -55,6 +57,7 @@ export const OPENAPI_SPEC = {
     "/auth/mfa/verify": { post: { summary: "TOTP oder Wiederherstellungscode verifizieren" } },
     "/projects": { get: { summary: "Eigene Projekte filtern/sortieren" }, post: { summary: "Neues Projekt anlegen" } },
     "/projects/import": { post: { summary: "ProjectTransferPackage portabel importieren" } },
+    "/projects/import-keychain-forge": { post: { summary: "Projektdatei der Keychain Forge (.forge.json) als neues Projekt öffnen" } },
     "/projects/from-public/{slug}": { post: { summary: "Projekt aus einer öffentlichen Vorlage anlegen" } },
     "/projects/{projectId}": {
       get: { summary: "Projektdetails + Revisionen + Exporte + Passproben" },

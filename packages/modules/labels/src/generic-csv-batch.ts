@@ -12,9 +12,12 @@ import {
 } from "@funkonext/core";
 import { DIN_PICTOGRAM_SPECS, findDinPictogram, type DinSignKind } from "./din-pictograms.js";
 import { normalizeDinSignParams, validateDinSignParameters } from "./din-signs.js";
+import { prepareTagSeries } from "./keychain-series.js";
 import { normalizeOrganizerParams, validateOrganizerParameters } from "./organizer-systems.js";
 
-export type GenericCsvModuleId = "organizer-systems" | "din-signs";
+export const CSV_BATCH_MODULES = ["organizer-systems", "din-signs", "keychain-tags"] as const;
+export type GenericCsvModuleId = (typeof CSV_BATCH_MODULES)[number];
+export const isCsvBatchModule = (id: string): id is GenericCsvModuleId => (CSV_BATCH_MODULES as readonly string[]).includes(id);
 
 export interface GenericCsvPreviewRow {
   rowIndex: number;
@@ -36,6 +39,8 @@ export interface GenericCsvPreviewResult {
   validCount: number;
   invalidCount: number;
   rows: GenericCsvPreviewRow[];
+  /** Remarks on the table as a whole. */
+  notes: string[];
   spreadsheetSafeCsv: string;
 }
 
@@ -64,10 +69,15 @@ function autoDetectMapping(moduleId: GenericCsvModuleId, headers: string[]): Rec
       .toLowerCase()
       .normalize("NFKD")
       .replace(/[\u0300-\u036f]/g, "");
-    if (/^(nr|nummer|id|datei|filename|slug)$/.test(key)) {
+    // A number may well be printed on a key tag, so there it does not name the file
+    if ((moduleId === "keychain-tags" ? /^(datei|dateiname|filename|slug)$/ : /^(nr|nummer|id|datei|filename|slug)$/).test(key)) {
       map[h] = "filename";
     } else if (/^(menge|qty|quantity|anzahl|stueck|stuck)$/.test(key)) {
       map[h] = "quantity";
+    } else if (moduleId === "keychain-tags") {
+      if (/^(name|namen|vorname|text|beschriftung|label|titel)$/.test(key)) map[h] = "text";
+      else if (/^(qr|qr-code|qrcode|link|url|website|webseite)$/.test(key)) map[h] = "qr";
+      else map[h] = "column";
     } else if (moduleId === "organizer-systems") {
       if (/^(text|beschriftung|label|kabel|fach|kiste|name|titel)$/.test(key)) {
         map[h] = "labelText";
@@ -104,8 +114,8 @@ function autoDetectMapping(moduleId: GenericCsvModuleId, headers: string[]): Rec
 }
 
 /**
- * Parses and validates a CSV batch for `organizer-systems` (e.g. cable tags & drawer/Eurobox label clips)
- * or `din-signs` (DIN safety signs & WiFi QR signs) with partial-error isolation and collision-free filenames.
+ * Parses and validates a CSV batch for `organizer-systems` (e.g. cable tags & drawer/Eurobox label clips),
+ * `din-signs` (DIN safety signs & WiFi QR signs) or `keychain-tags` (names, numbers and QR codes) with partial-error isolation and collision-free filenames.
  */
 export function previewGenericCsvBatch(input: {
   moduleId: GenericCsvModuleId;
@@ -124,12 +134,13 @@ export function previewGenericCsvBatch(input: {
   const usedNames = new Set<string>();
   const rows: GenericCsvPreviewRow[] = [];
   const checked = newContentCheckRun();
+  const tagRow = input.moduleId === "keychain-tags" ? prepareTagSeries(input.baseParameters, parsed.headers, detectedMapping) : null;
 
   for (let idx = 0; idx < parsed.rows.length; idx++) {
     const rawRow = parsed.rows[idx]!;
     const cells = rawRow.cells;
     const issues: StructuredIssue[] = [];
-    const nextParams: Record<string, unknown> = JSON.parse(JSON.stringify(input.baseParameters));
+    let nextParams: Record<string, unknown> = tagRow ? {} : JSON.parse(JSON.stringify(input.baseParameters));
     let quantity = 1;
     let labelHint = rawRow.rowKey;
     let hasExplicitFilename = false;
@@ -241,7 +252,13 @@ export function previewGenericCsvBatch(input: {
       }
     }
 
-    if (input.moduleId === "organizer-systems") {
+    if (tagRow) {
+      const made = tagRow.row(cells);
+      nextParams = made.parameters;
+      issues.push(...made.issues);
+      labelPreview = made.label;
+      if (!hasExplicitFilename && made.filename) labelHint = made.filename;
+    } else if (input.moduleId === "organizer-systems") {
       const normalized = normalizeOrganizerParams(nextParams);
       const fam = normalized.organizerFamily;
       if ((fam === "cable_tag" || fam === "drawer_label_clip") && !normalized.labelText.trim()) {
@@ -301,12 +318,13 @@ export function previewGenericCsvBatch(input: {
     validCount: rows.filter((r) => r.status === "valid").length,
     invalidCount: rows.filter((r) => r.status === "invalid").length,
     rows,
+    notes: tagRow?.notes ?? [],
     spreadsheetSafeCsv: safeLines.join("\n"),
   };
 }
 
 /**
- * Runs a CSV batch for `organizer-systems` or `din-signs` via the shared Core BatchService,
+ * Runs a CSV batch for one of `CSV_BATCH_MODULES` via the shared Core BatchService,
  * isolating invalid rows and producing a downloadable ZIP + `batch-manifest.json`.
  */
 export async function runGenericCsvBatch(
@@ -319,12 +337,14 @@ export async function runGenericCsvBatch(
     format: "stl" | "3mf";
     csvText: string;
     mapping?: Record<string, string>;
+    /** Adds ready print plates for the printer of the project (3MF only). */
+    plates?: boolean;
   }
 ) {
   const proj = platform.projects.getProject(actor, input.projectId);
   const rev = platform.projects.getAccessibleRevision(proj, input.baseRevisionId);
   const baseRevId = rev.revisionId;
-  if (rev.moduleId !== "organizer-systems" && rev.moduleId !== "din-signs") {
+  if (!isCsvBatchModule(rev.moduleId)) {
     const err = new Error("CORE.BATCH_MODULE_UNSUPPORTED");
     (err as Error & { statusCode?: number }).statusCode = 400;
     throw err;
@@ -345,7 +365,8 @@ export async function runGenericCsvBatch(
     for (let copy = 1; copy <= row.quantity; copy++) {
       const ext = input.format === "3mf" ? ".3mf" : ".stl";
       const stem = row.filename.endsWith(ext) ? row.filename.slice(0, -ext.length) : row.filename;
-      const outName = row.quantity > 1 ? `${stem}_x${copy}${ext}` : row.filename;
+      // Laid out on plates, copies share one file
+      const outName = row.quantity > 1 && !(input.plates && input.format === "3mf") ? `${stem}_x${copy}${ext}` : row.filename;
       variants.push({
         itemId: row.quantity > 1 ? `${row.rowKey}-c${copy}` : row.rowKey,
         filename: outName,
@@ -360,6 +381,7 @@ export async function runGenericCsvBatch(
     title: input.title,
     format: input.format,
     variants,
+    plates: input.plates,
   });
 
   return {
@@ -369,10 +391,15 @@ export async function runGenericCsvBatch(
       validRows: preview.validCount,
       invalidRows: preview.invalidCount,
       generatedFiles: variants.length,
+      notes: preview.notes,
     },
     invalidRowReports: preview.rows
       .filter((r) => r.status === "invalid")
       .map((r) => ({ rowIndex: r.rowIndex, rowKey: r.rowKey, filename: r.filename, issues: r.issues })),
+    /** Printed, but not as the table may have meant it; remarks on the model itself are with the items. */
+    rowRemarks: validRows
+      .map((r) => ({ rowIndex: r.rowIndex, rowKey: r.rowKey, issues: r.issues.filter((i) => i.severity === "warning" && i.code.startsWith("TAG.SERIES_")) }))
+      .filter((r) => r.issues.length > 0),
     spreadsheetSafeCsv: preview.spreadsheetSafeCsv,
   };
 }

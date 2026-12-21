@@ -11,6 +11,8 @@ import {
   RISK_CLASS_NOTICES,
   SUPPORTED_LOCALES,
   listConnectorSpecs,
+  readSurpriseOptions,
+  readSurpriseSeed,
   type LocaleCode,
   type ThemeMode,
 } from "@funkonext/contracts";
@@ -39,6 +41,9 @@ import {
   searchSymbols,
   parseOutlineShapes,
   parseSafeSvgGeometry,
+  MAX_SVG_PARSE_CHARS,
+  MAX_TRACE_SIDE,
+  type TracedOutline,
   renderShareQrSvg,
   scaleSafeSvgPolygonsMm,
   textOutlines,
@@ -55,14 +60,15 @@ import {
   CURATED_ORGANIZER_TEMPLATES,
   CURATED_SWAP_TAG_TEMPLATES,
   DIN_PICTOGRAM_SPECS,
+  isCsvBatchModule,
   previewGenericCsvBatch,
   previewLabelsCsvBatch,
   runGenericCsvBatch,
   runLabelsCsvBatch,
   type CsvBatchMapping,
   type CsvManualOverride,
-  type GenericCsvModuleId,
   type LabelParameters,
+  MAX_FORGE_FILE_BYTES,
 } from "@funkonext/module-labels";
 import {
   CURATED_SPARE_PART_TEMPLATES,
@@ -173,6 +179,8 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     design: new RateLimiter(120, minute, "CORE.RATE_LIMIT", "Zu viele Änderungen in kurzer Zeit. Bitte warte einen Moment."),
     symbols: new RateLimiter(240, minute, "CORE.RATE_LIMIT", "Zu viele Suchen in kurzer Zeit. Bitte warte einen Moment."),
     combine: new RateLimiter(40, minute, "CORE.RATE_LIMIT", "Zu viele Änderungen in kurzer Zeit. Bitte warte einen Moment."),
+    trace: new RateLimiter(60, minute, "CORE.RATE_LIMIT", "Zu viele Bilder in kurzer Zeit. Bitte warte einen Moment."),
+    forgeFile: new RateLimiter(10, minute, "CORE.RATE_LIMIT", "Zu viele Projektdateien in kurzer Zeit. Bitte warte einen Moment."),
     export: new RateLimiter(30, minute, "CORE.RATE_LIMIT", "Zu viele Exporte in kurzer Zeit. Bitte warte einen Moment."),
     login: new RateLimiter(60, 5 * minute, "CORE.RATE_LIMIT_LOGIN"),
     thumbnail: new RateLimiter(240, minute, "CORE.RATE_LIMIT", "Zu viele Vorschaubilder in kurzer Zeit. Bitte warte einen Moment."),
@@ -225,7 +233,8 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     const rawMsg = err.message || "Unbekannter Fehler";
     const codeMatch = rawMsg.match(/^((?:CORE|LABEL|SPARE|BOX|CRAFT|BRICK|SWAP|GADGET|SIGN|ORG|GAME)\.[A-Z0-9_]+):\s*(.*)$/);
     const code = err.code || codeMatch?.[1] || "CORE.INTERNAL_ERROR";
-    const message = codeMatch?.[2] || rawMsg;
+    // Fastify answers in English where a request does not even reach a route
+    const message = (err as { code?: string }).code === "FST_ERR_CTP_BODY_TOO_LARGE" ? "Die Datei oder Anfrage ist zu groß." : codeMatch?.[2] || rawMsg;
     const status =
       err.statusCode ||
       (code.includes("AUTH_REQUIRED") || code.includes("INVALID_CREDENTIALS")
@@ -709,6 +718,13 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     return searchSymbols({ query: text(q), group: text(group), offset: Math.max(0, Math.floor(Number(text(offset))) || 0) });
   });
 
+  /** A key tag by chance; the same seed and choices always give the same one. */
+  app.get("/api/v1/public/keychain-tags/surprise", async (req) => {
+    limits.preview.hit(req.clientIp);
+    const query = req.query as Record<string, unknown>;
+    return compute.run("surprise", [readSurpriseSeed(query.seed), readSurpriseOptions(query)]);
+  });
+
   /** Outlines of a text for the design window. */
   app.post("/api/v1/public/design/text", async (req, reply) => {
     limits.design.hit(req.clientIp);
@@ -725,6 +741,23 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
       });
     }
     return { loops: outlines.loops, ratio: outlines.ratio };
+  });
+
+  /** Outlines of an uploaded picture (already reduced to one bit per pixel in the browser) or SVG for the design window. */
+  app.post("/api/v1/public/design/trace", { bodyLimit: MAX_SVG_PARSE_CHARS * 2 + 64 * 1024 }, async (req, reply) => {
+    limits.trace.hit(req.clientIp);
+    const body = (req.body || {}) as { svg?: unknown; bits?: unknown; width?: unknown; height?: unknown };
+    let traced: TracedOutline;
+    if (typeof body.svg === "string") {
+      traced = await compute.run("traceSvg", [body.svg]);
+    } else if (typeof body.bits === "string" && body.bits.length <= Math.ceil((MAX_TRACE_SIDE * MAX_TRACE_SIDE) / 6) + 4) {
+      const bits = new Uint8Array(Buffer.from(body.bits, "base64"));
+      traced = await compute.run("tracePicture", [bits, Number(body.width), Number(body.height)]);
+    } else {
+      traced = { error: "Bitte wähle ein Bild oder eine SVG-Datei." };
+    }
+    if ("error" in traced) return reply.code(422).send({ code: "DESIGN.TRACE_FAILED", message: traced.error, requestId: req.requestId });
+    return traced;
   });
 
   /** Joins, cuts, grows or rounds shapes for the design window. */
@@ -1096,6 +1129,24 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
       .send(platform.catalog.copyPublicTemplateForMember(req.actor, slug, platform.projects, parameters as Record<string, unknown> | undefined));
   });
 
+  /** Project files of the Keychain Forge (".forge.json") become a project here. */
+  app.post("/api/v1/projects/import-keychain-forge", { bodyLimit: 2 * MAX_FORGE_FILE_BYTES }, async (req, reply) => {
+    // Only members open files, and only a few at a time: reading them can take a while
+    if (!req.actor.userId) {
+      return reply.code(401).send({ code: "CORE.AUTH_REQUIRED", message: "Anmeldung erforderlich.", requestId: req.requestId });
+    }
+    limits.forgeFile.hit(req.actor.userId);
+    const { text } = (req.body ?? {}) as { text?: unknown };
+    if (typeof text !== "string" || !text.trim()) {
+      return reply.code(400).send({ code: "CORE.VALIDATION_FAILED", message: "Bitte wähle eine Projektdatei aus.", requestId: req.requestId });
+    }
+    const read = await compute.run("forgeFile", [text]);
+    if ("error" in read) return reply.code(422).send({ code: "PROJECT.FORGE_FILE_INVALID", message: read.error, requestId: req.requestId });
+    const file = read.file;
+    const created = platform.projects.create(req.actor, { title: file.title, moduleId: file.moduleId, parameters: file.parameters });
+    return reply.code(201).send({ ...created, notes: file.notes, ...(file.seriesCsv ? { seriesCsv: file.seriesCsv } : {}) });
+  });
+
   app.post("/api/v1/projects/import", async (req, reply) => {
     return reply.code(201).send(platform.projects.importTransferPackage(req.actor, req.body));
   });
@@ -1453,20 +1504,22 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     };
     const proj = platform.projects.getProject(req.actor, id);
     const rev = platform.projects.getAccessibleRevision(proj, body.baseRevisionId);
-    if (rev.moduleId !== "organizer-systems" && rev.moduleId !== "din-signs") {
+    if (!isCsvBatchModule(rev.moduleId)) {
       return reply.code(400).send({
         code: "CORE.BATCH_MODULE_UNSUPPORTED",
-        message: "CSV-Serien werden für Beschriftungen, DIN-/Hinweisschilder sowie Organizer-Clips unterstützt.",
+        message: "CSV-Serien gibt es für Beschriftungen, Schilder, Organizer-Clips und Schlüsselanhänger.",
         requestId: req.requestId,
       });
     }
-    return previewGenericCsvBatch({
-      moduleId: rev.moduleId as GenericCsvModuleId,
+    const preview = previewGenericCsvBatch({
+      moduleId: rev.moduleId,
       baseParameters: rev.parameters,
       csvText: String(body.csvText ?? ""),
       format: body.format === "3mf" ? "3mf" : "stl",
       mapping: body.mapping,
     });
+    // A whole key tag per line would make the answer many megabytes large
+    return { ...preview, rows: preview.rows.map(({ parameters: _p, ...row }) => row) };
   });
 
   app.post("/api/v1/projects/:id/csv-batch/run", async (req, reply) => {
@@ -1478,6 +1531,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
       format?: "stl" | "3mf";
       csvText: string;
       mapping?: Record<string, string>;
+      plates?: boolean;
     };
     return reply.code(201).send(
       await runGenericCsvBatch(platform, req.actor, {
@@ -1487,6 +1541,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
         format: body.format === "3mf" ? "3mf" : "stl",
         csvText: String(body.csvText ?? ""),
         mapping: body.mapping,
+        plates: body.plates === true,
       })
     );
   });

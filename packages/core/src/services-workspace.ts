@@ -6,6 +6,7 @@ import type {
   ExportFormat,
   FitDefinition,
   FitTestVariant,
+  GeometryPart,
   GeometryPurpose,
   GeometryRequest,
   GeometryResult,
@@ -22,11 +23,13 @@ import {
   CORE_UNITS,
   applyFitDeltaToFitDefinition,
   computeInputDigest,
+  getPrinterProfile,
   validateFitDefinition,
   validateFitTestVariant,
   validateProjectTransferPackage,
 } from "@funkonext/contracts";
 import {
+  PlatePacker,
   export3mf,
   exportBinaryStl,
   exportStlZip,
@@ -1919,10 +1922,49 @@ export interface BatchInput {
   title: string;
   format: "stl" | "3mf";
   variants: Array<{ itemId: string; filename: string; parameterOverrides: Record<string, unknown> }>;
+  /** Also lays everything out on print plates. Copies then share one single file. Only for 3MF. */
+  plates?: boolean;
 }
 
 /** The finished archive is held in memory, so it has to leave room in a 512 MB instance. */
 const MAX_BATCH_ZIP_BYTES = 60 * 1024 * 1024;
+
+const batchTooLarge = (maxBytes: number) =>
+  new Error(`CORE.BATCH_TOO_LARGE: Das fertige Archiv wäre größer als ${Math.round(maxBytes / 1048576)} MB. Bitte teile die Serie auf.`);
+
+/**
+ * Files of a batch with print plates. When both do not fit into the archive, the plates stay and the single files of
+ * everything that lies on one are left out.
+ */
+class PlateBatchFiles {
+  public complete = true;
+  private readonly files = new Map<string, { bytes: Uint8Array; spare: boolean }>();
+  private size = 0;
+
+  constructor(private readonly maxBytes: number) {}
+
+  public add(name: string, bytes: Uint8Array, spare: boolean): void {
+    if (spare && !this.complete) return;
+    this.files.set(name, { bytes, spare });
+    this.size += bytes.byteLength;
+    if (this.size > this.maxBytes && this.complete) {
+      this.complete = false;
+      for (const [key, file] of this.files) {
+        if (!file.spare) continue;
+        this.files.delete(key);
+        this.size -= file.bytes.byteLength;
+      }
+    }
+    if (this.size > this.maxBytes) throw batchTooLarge(this.maxBytes);
+  }
+
+  public moveTo(zip: StreamingZip): void {
+    for (const [name, { bytes }] of this.files) {
+      zip.add(name, bytes);
+      this.files.delete(name);
+    }
+  }
+}
 
 /** Compresses file by file, so only the packed data of a batch stays in memory. */
 class StreamingZip {
@@ -1954,9 +1996,7 @@ class StreamingZip {
     this.zip.add(entry);
     entry.push(bytes, true);
     if (this.size > this.maxBytes) {
-      throw new Error(
-        `CORE.BATCH_TOO_LARGE: Das fertige Archiv wäre größer als ${Math.round(this.maxBytes / 1048576)} MB. Bitte teile die Serie auf.`
-      );
+      throw batchTooLarge(this.maxBytes);
     }
   }
 
@@ -1985,6 +2025,7 @@ export class BatchService {
     private readonly safety?: SafetyService
   ) {}
 
+  public maxArchiveBytes = MAX_BATCH_ZIP_BYTES;
   private readonly runningFor = new Set<string>();
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -2030,8 +2071,31 @@ export class BatchService {
       issues?: StructuredIssue[];
       sha256?: string;
     }> = [];
-    const zip = new StreamingZip(MAX_BATCH_ZIP_BYTES);
-    let previous: { key: string; bytes: Uint8Array; sha256: string } = { key: "", bytes: new Uint8Array(), sha256: "" };
+    const zip = new StreamingZip(this.maxArchiveBytes);
+    let previous: { key: string; bytes: Uint8Array; sha256: string; filename: string; parts: GeometryPart[] } = { key: "", bytes: new Uint8Array(), sha256: "", filename: "", parts: [] };
+    const plates: Array<{ filename: string; itemIds: string[] }> = [];
+    const notOnPlate: string[] = [];
+    // Leaves room for the manifest and the folder of the archive
+    const plateFiles = input.plates && input.format === "3mf" ? new PlateBatchFiles(this.maxArchiveBytes * 0.98) : null;
+    let packer: PlatePacker | null = null;
+    /** Returns whether the model lies on a plate. */
+    const layOut = (geo: { parts: GeometryPart[]; engineVersion: string; inputDigest: string }, itemId: string, parameters: Record<string, unknown>): boolean => {
+      if (!packer) {
+        const { nominalVolumeMm, usableVolumeMm } = getPrinterProfile(parameters.printerProfileId as string);
+        packer = new PlatePacker(
+          { nominalMm: nominalVolumeMm, usableMm: usableVolumeMm },
+          { title: input.title, engineVersion: geo.engineVersion, inputDigest: geo.inputDigest },
+          ({ bytes, refs }) => {
+            const filename = `Druckplatte-${String(plates.length + 1).padStart(2, "0")}.3mf`;
+            plateFiles!.add(filename, bytes, false);
+            plates.push({ filename, itemIds: refs });
+          }
+        );
+      }
+      const placed = packer.add(geo.parts, itemId);
+      if (!placed) notOnPlate.push(itemId);
+      return placed;
+    };
 
     for (const v of input.variants) {
       await new Promise((resolve) => setImmediate(resolve));
@@ -2040,6 +2104,11 @@ export class BatchService {
 
       // Copies of one row follow each other and need to be built only once
       const key = JSON.stringify(mergedParams);
+      if (previous.key === key && plateFiles) {
+        layOut({ parts: previous.parts, engineVersion: "", inputDigest: "" }, v.itemId, mergedParams);
+        itemResults.push({ itemId: v.itemId, filename: previous.filename, status: "succeeded", sha256: previous.sha256 });
+        continue;
+      }
       if (previous.key === key) {
         zip.add(`items/${safeFile}`, previous.bytes);
         itemResults.push({ itemId: v.itemId, filename: safeFile, status: "succeeded", sha256: previous.sha256 });
@@ -2080,10 +2149,14 @@ export class BatchService {
             })
           : exportBinaryStl(geo.parts, `Funkonext Batch ${v.itemId}`);
 
-      previous = { key, bytes, sha256: sha256Hex(bytes) };
-      zip.add(`items/${safeFile}`, bytes);
-      itemResults.push({ itemId: v.itemId, filename: safeFile, status: "succeeded", sha256: previous.sha256 });
+      previous = { key, bytes, sha256: sha256Hex(bytes), filename: safeFile, parts: geo.parts };
+      if (plateFiles) plateFiles.add(`items/${safeFile}`, bytes, layOut(geo, v.itemId, mergedParams));
+      else zip.add(`items/${safeFile}`, bytes);
+      const warnings = geo.issues.filter((i) => i.severity === "warning");
+      itemResults.push({ itemId: v.itemId, filename: safeFile, status: "succeeded", sha256: previous.sha256, ...(warnings.length ? { issues: warnings } : {}) });
     }
+    (packer as PlatePacker | null)?.finish();
+    plateFiles?.moveTo(zip);
 
     const succeededCount = itemResults.filter((r) => r.status === "succeeded").length;
     const failedCount = itemResults.filter((r) => r.status === "failed").length;
@@ -2096,6 +2169,7 @@ export class BatchService {
       succeededCount,
       failedCount,
       items: itemResults,
+      ...(plateFiles ? { plates, notOnPlate, singleFiles: plateFiles.complete } : {}),
       createdAt: now,
     };
     zip.add("batch-manifest.json", strToU8(JSON.stringify(manifest, null, 2)));

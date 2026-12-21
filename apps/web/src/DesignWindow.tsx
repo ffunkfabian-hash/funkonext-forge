@@ -4,6 +4,7 @@ import { Button, Dialog, ParameterField, clampNumber, evaluateNumberInput, forma
 import { apiRequest } from "./api.js";
 import { DEFAULT_FONT_ID, FontPicker } from "./FontPicker.js";
 import { ShapeButton, SymbolResults, type PickedShape } from "./SymbolResults.js";
+import { TraceUpload } from "./TraceUpload.js";
 import { HistoryButtons, isTyping, useHistoryControls } from "./history.js";
 import {
   alignFrames,
@@ -954,6 +955,8 @@ export function DesignWindow<V>({
           <input className="fnx-input" maxLength={60} aria-label="Neuer Text" value={newText} onChange={(e) => setNewText(e.target.value)} />
           <FontPicker id="dw-font" value={newFont} onChange={setNewFont} />
           <Button size="sm" disabled={busy || !newText.trim()} onClick={() => insertText(newText.trim(), newFont)}>Text einfügen</Button>
+          <h3>Bild nachzeichnen</h3>
+          <TraceUpload disabled={busy} onPick={(shape) => { setTool("select"); place({ name: shape.label, loops: shape.loops }, inView(shape.ratio, 0.5)); }} />
           <h3>Sonderzeichen</h3>
           {SPECIAL_CHARACTERS.map((set, i) => (
             <details key={set.label} open={i === 0}>

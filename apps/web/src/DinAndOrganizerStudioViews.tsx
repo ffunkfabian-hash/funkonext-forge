@@ -1,11 +1,12 @@
 import React from "react";
-import { DIN_SIGN_PARAMETER_BOUNDS, ORGANIZER_PARAMETER_BOUNDS, issueUserText, modelNotice } from "@funkonext/contracts";
+import { DIN_SIGN_PARAMETER_BOUNDS, ORGANIZER_PARAMETER_BOUNDS, getPrinterProfile, issueReasonText, modelNotice, seriesKey, tagSeriesFields } from "@funkonext/contracts";
 import { NumberField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import type { GeometryResult } from "@funkonext/contracts";
 import { Badge, Button, Card, DataTable, ParameterField } from "@funkonext/ui/primitives";
 import { FontPicker, TextFontField } from "./FontPicker.js";
 import { apiRequest } from "./api.js";
 import { PrinterMaterialPicker } from "./PrinterMaterialPicker.js";
+import { clearPendingSeriesCsv, pendingSeriesCsv } from "./ForgeFileImport.js";
 import { SvgUploadControl } from "./SvgUploadControl.js";
 
 const DIN_KIND_LABELS: Record<string, string> = {
@@ -953,6 +954,34 @@ const DIN_CSV_PRESETS: Array<{ label: string; csv: string }> = [
   },
 ];
 
+const TAG_SERIES_SAMPLES: Record<string, string[]> = { name: ["Anna", "Ben", "Clara"], nummer: ["7", "11", "23"], team: ["Blau", "Blau", "Rot"], datum: ["12.06.2027", "12.06.2027", "12.06.2027"] };
+
+/** A table that fits the tag: the columns its texts ask for or, without any, a name or the address of a code. */
+function tagSeriesSample(params: Record<string, any>): string {
+  const { texts, codes, placeholders } = tagSeriesFields(params);
+  const columns = placeholders.length ? placeholders : [...(texts.length || !codes.length ? ["Name"] : []), ...(codes.length ? ["QR"] : [])];
+  const cell = (column: string, i: number) => TAG_SERIES_SAMPLES[seriesKey(column)]?.[i] ?? (column === "QR" ? `https://example.org/${i + 1}` : `${column} ${i + 1}`);
+  return [[...columns, "Anzahl"].join(";"), ...[0, 1, 2].map((i) => [...columns.map((c) => cell(c, i)), i === 1 ? "2" : "1"].join(";"))].join("\n");
+}
+
+const BATCH_TEXTS = {
+  "organizer-systems": {
+    heading: "CSV-Serienerstellung (Kabel-Markierer & Schubladen-/Eurobox-Clips)",
+    intro: "Erzeugt in einem Durchgang beliebig viele beschriftete Kabel-Tags oder Kisten-Clips mit kollisionsfreien Dateinamen, Teilfehler-Isolation & ZIP-Manifest.",
+    title: "Organizer-CSV-Serie",
+  },
+  "din-signs": {
+    heading: "CSV-Serienerstellung (Warn-, Hinweis- & WLAN-QR-Schilder)",
+    intro: "Erzeugt ganze Serien aus Zeichen-Codes (W001–H011) oder Gäste-WLAN-QR-Schildern (Spalten: Nummer;DIN;Haupttext;Unterzeile;WLAN;Passwort;Menge).",
+    title: "Schilder-CSV-Serie",
+  },
+  "keychain-tags": {
+    heading: "Namensserie",
+    intro: "Ein Anhänger je Zeile. Die Spalte „Name“ ersetzt den Text, „QR“ den Inhalt des QR-Codes, „Anzahl“ druckt mehrere. Für weitere Angaben schreibst du den Spaltennamen in geschweiften Klammern in einen Text des Anhängers, zum Beispiel {Nummer} oder {Team}.",
+    title: "Anhänger-Serie",
+  },
+} as const;
+
 export function ModuleCsvBatchPanel({
   projectId,
   onBeforeRun,
@@ -962,12 +991,15 @@ export function ModuleCsvBatchPanel({
   projectId: string;
   /** The server works with the saved version, so the one on screen has to be saved first. */
   onBeforeRun: () => Promise<boolean>;
-  moduleId: "organizer-systems" | "din-signs";
+  moduleId: keyof typeof BATCH_TEXTS;
   params: Record<string, any>;
 }) {
   const isOrg = moduleId === "organizer-systems";
-  const presets = isOrg ? ORG_CSV_PRESETS : DIN_CSV_PRESETS;
-  const defaultCsv = isOrg
+  const isTag = moduleId === "keychain-tags";
+  const labels = BATCH_TEXTS[moduleId];
+  const presets = isOrg ? ORG_CSV_PRESETS : isTag ? [] : DIN_CSV_PRESETS;
+  const sample = isTag ? tagSeriesSample(params) : "";
+  const defaultCsv = isTag ? sample : isOrg
     ? params?.organizerFamily === "drawer_label_clip"
       ? ORG_CSV_PRESETS[1]!.csv
       : ORG_CSV_PRESETS[0]!.csv
@@ -975,7 +1007,14 @@ export function ModuleCsvBatchPanel({
       ? DIN_CSV_PRESETS[1]!.csv
       : DIN_CSV_PRESETS[0]!.csv;
 
-  const [csvText, setCsvText] = React.useState(defaultCsv);
+  // Names that came with an opened project file of the Keychain Forge
+  const [typedCsv, setCsvText] = React.useState<string | null>(() => (isTag ? pendingSeriesCsv(projectId) : null));
+  React.useEffect(() => clearPendingSeriesCsv(projectId), [projectId]);
+  // Until it is changed, the sample follows the texts of the tag
+  const csvText = typedCsv ?? defaultCsv;
+  const fields = isTag ? tagSeriesFields(params) : null;
+  const [plates, setPlates] = React.useState(isTag);
+  const bed = getPrinterProfile(params?.printerProfileId).nominalVolumeMm;
   const [format, setFormat] = React.useState<"stl" | "3mf">("3mf");
   const [preview, setPreview] = React.useState<any>(null);
   const [batchResult, setBatchResult] = React.useState<any>(null);
@@ -1004,6 +1043,7 @@ export function ModuleCsvBatchPanel({
         body: JSON.stringify({ csvText, format }),
       });
       setPreview(res);
+      setBatchResult(null);
     } catch (e: any) {
       setErr(e?.message || "CSV-Vorschau fehlgeschlagen.");
     } finally {
@@ -1019,9 +1059,10 @@ export function ModuleCsvBatchPanel({
       const res = await apiRequest(`/projects/${encodeURIComponent(projectId)}/csv-batch/run`, {
         method: "POST",
         body: JSON.stringify({
-          title: isOrg ? "Organizer-CSV-Serie" : "Schilder-CSV-Serie",
+          title: labels.title,
           format,
           csvText,
+          plates: plates && format === "3mf",
         }),
       });
       setBatchResult(res);
@@ -1032,20 +1073,37 @@ export function ModuleCsvBatchPanel({
     }
   };
 
+  const rowRemark = (r: any) => r.issues?.find((i: any) => i.severity === (r.status === "valid" ? "warning" : "blocker"));
+  /** Full sentences do not fit into a column of the table; equal ones are named once. */
+  const remarks: Array<[string, string]> = [];
+  if (preview && !batchResult) {
+    const lines = new Map<string, number[]>();
+    for (const r of preview.rows ?? []) {
+      const issue = rowRemark(r);
+      if (!issue) continue;
+      const text = issueReasonText(issue);
+      lines.set(text, [...(lines.get(text) ?? []), r.rowIndex]);
+    }
+    for (const [text, rows] of lines) {
+      remarks.push([text, `${rows.length === 1 ? "Zeile" : "Zeilen"} ${rows.slice(0, 5).join(", ")}${rows.length > 5 ? ` und ${rows.length - 5} weitere` : ""}: ${text}`]);
+    }
+  }
+  const reports: Array<[string, string, any[]]> = [
+    ...(batchResult?.invalidRowReports ?? []).map((r: any) => [r.rowKey, `Zeile ${r.rowIndex} fehlt`, r.issues]),
+    ...(batchResult?.rowRemarks ?? []).map((r: any) => [`${r.rowKey}-remark`, `Zeile ${r.rowIndex}`, r.issues]),
+    ...(batchResult?.items ?? []).filter((i: any) => i.issues?.length).map((i: any) => [i.itemId, i.status === "failed" ? `${i.filename} fehlt` : i.filename, i.issues]),
+  ];
+
   return (
     <Card>
       <div style={{ display: "grid", gap: 12 }}>
         <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 17 }}>
-              {isOrg
-                ? "CSV-Serienerstellung (Kabel-Markierer & Schubladen-/Eurobox-Clips)"
-                : "CSV-Serienerstellung (Warn-, Hinweis- & WLAN-QR-Schilder)"}
+              {labels.heading}
             </h2>
             <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--fnx-text-muted)" }}>
-              {isOrg
-                ? "Erzeugt in einem Durchgang beliebig viele beschriftete Kabel-Tags oder Kisten-Clips mit kollisionsfreien Dateinamen, Teilfehler-Isolation & ZIP-Manifest."
-                : "Erzeugt ganze Serien aus Zeichen-Codes (W001–H011) oder Gäste-WLAN-QR-Schildern (Spalten: Nummer;DIN;Haupttext;Unterzeile;WLAN;Passwort;Menge)."}
+              {labels.intro}
             </p>
           </div>
           <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
@@ -1070,7 +1128,11 @@ export function ModuleCsvBatchPanel({
           </div>
         </div>
 
+        {fields && !fields.texts.length && !fields.codes.length && (
+          <p role="status" style={{ margin: 0, fontSize: 13.5 }}>Dieser Anhänger hat noch keinen Text und keinen QR-Code. Lege im Gestaltungsfenster einen an, dann lässt er sich als Serie drucken.</p>
+        )}
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          {isTag && typedCsv !== null && typedCsv !== sample && <Button size="sm" onClick={() => setCsvText(null)}>Beispieltabelle einsetzen</Button>}
           {presets.map((pr) => (
             <Button key={pr.label} size="sm" onClick={() => setCsvText(pr.csv)}>
               Vorlage: {pr.label}
@@ -1086,6 +1148,13 @@ export function ModuleCsvBatchPanel({
           aria-label="CSV-Seriendaten"
         />
 
+        {format === "3mf" && (
+          <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 14, cursor: "pointer" }}>
+            <input type="checkbox" checked={plates} onChange={(e) => setPlates(e.target.checked)} style={{ marginTop: 3 }} />
+            <span>Fertig gefüllte Druckplatten dazulegen ({bed[0]} × {bed[1]} mm, wie im Projekt gewählt)</span>
+          </label>
+        )}
+
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <Button size="sm" disabled={busy} onClick={runPreview}>
             Vorschau &amp; Zeilenprüfung
@@ -1100,12 +1169,39 @@ export function ModuleCsvBatchPanel({
                 window.location.href = `/api/v1/batches/${encodeURIComponent(batchResult.batchId)}/download`;
               }}
             >
-              ⬇ Batch-ZIP herunterladen ({batchResult.succeededCount} OK / {batchResult.failedCount} Fehler)
+              {isTag ? "ZIP herunterladen" : `⬇ Batch-ZIP herunterladen (${batchResult.succeededCount} OK / ${batchResult.failedCount} Fehler)`}
             </Button>
           )}
         </div>
 
+        {batchResult && (
+          <div role="status" style={{ fontSize: 13.5, display: "grid", gap: 4 }}>
+            <span>
+              {batchResult.succeededCount === 1 ? "1 Stück fertig" : `${batchResult.succeededCount} Stück fertig`}
+              {batchResult.manifest?.plates?.length ? `, verteilt auf ${batchResult.manifest.plates.length === 1 ? "eine Druckplatte" : `${batchResult.manifest.plates.length} Druckplatten`}` : ""}.
+            </span>
+            {batchResult.manifest?.notOnPlate?.length > 0 && <span>{batchResult.manifest.notOnPlate.length} Stück sind größer als die Druckplatte und liegen nur einzeln bei.</span>}
+            {batchResult.manifest?.singleFiles === false && <span>Für die Einzeldateien war im ZIP kein Platz mehr. Enthalten sind die Druckplatten.</span>}
+            {reports.slice(0, 12).map(([key, name, issues]: any) => {
+              const issue = issues?.find((i: any) => i.severity === "blocker") ?? issues?.[0];
+              return <span key={key}>{name}{issue ? `: ${issueReasonText(issue)}` : ""}</span>;
+            })}
+            {reports.length > 12 && <span>und {reports.length - 12} weitere</span>}
+          </div>
+        )}
+
         {err && <div role="alert" style={{ color: "var(--fnx-error)", fontSize: 13 }}>{err}</div>}
+
+        {(batchResult ?? preview) && ((batchResult?.previewSummary ?? preview)?.notes ?? []).map((note: string) => (
+          <p key={note} role="status" style={{ margin: 0, fontSize: 13.5 }}>{note}</p>
+        ))}
+
+        {remarks.length > 0 && (
+          <div role="status" style={{ display: "grid", gap: 4, fontSize: 13.5, overflowWrap: "anywhere" }}>
+            {remarks.slice(0, 12).map(([key, text]) => <span key={key}>{text}</span>)}
+            {remarks.length > 12 && <span>und {remarks.length - 12} weitere</span>}
+          </div>
+        )}
 
         {preview && (
           <DataTable
@@ -1118,11 +1214,11 @@ export function ModuleCsvBatchPanel({
               {
                 key: "status",
                 header: "Status",
-                render: (r: any) => (
-                  <Badge tone={r.status === "valid" ? "ok" : "error"}>
-                    {r.status === "valid" ? "OK" : r.issues?.[0] ? issueUserText(r.issues[0]) : "Ungültig"}
-                  </Badge>
-                ),
+                render: (r: any) => {
+                  const valid = r.status === "valid";
+                  const remark = rowRemark(r);
+                  return <Badge tone={!valid ? "error" : remark ? "warn" : "ok"}>{!valid ? "Fehler" : remark ? "Hinweis" : "OK"}</Badge>;
+                },
               },
             ]}
           />

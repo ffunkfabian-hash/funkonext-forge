@@ -59,6 +59,7 @@ import {
   getCategoryMeta,
   type CatalogModelItem,
 } from "./CatalogCards.js";
+import { ForgeFileImport } from "./ForgeFileImport.js";
 import { ShareModal, type ShareTarget } from "./ShareModal.js";
 
 // Code-splitting: public pages NEVER download Three.js or studio/team workspace chunks (Section 15 & 24)
@@ -1595,6 +1596,15 @@ export function App() {
               <p style={{ margin: 0, fontSize: 13.5, color: "var(--fnx-text-muted)" }}>
                 Du kannst auch <a href="/collections" onClick={(e) => { e.preventDefault(); navigate("/collections"); }}>eine fertige Vorlage übernehmen</a> oder{" "}
                 <button type="button" className="fnx-link-btn" onClick={createTestPiece}>einen Prüfkörper drucken</button>, um zu testen, wie maßhaltig dein Drucker arbeitet.
+              </p>
+              <p style={{ margin: 0, fontSize: 13.5, color: "var(--fnx-text-muted)" }}>
+                Entwürfe aus der Keychain Forge holst du herüber, indem du{" "}
+                <ForgeFileImport
+                  onOpened={(id, notes) => {
+                    navigate(`/app/projects/${id}`);
+                    setNotice(["Die Projektdatei ist geöffnet.", ...notes].join(" "));
+                  }}
+                />
               </p>
             </section>
           </div>

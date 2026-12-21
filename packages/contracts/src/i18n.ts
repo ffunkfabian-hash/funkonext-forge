@@ -439,6 +439,14 @@ export function issueUserText(issue: { code: string; messageKey?: string; sugges
   return "Diese Einstellung passt nicht zusammen. Prüfe die markierten Werte und passe sie an.";
 }
 
+/** Grund und Empfehlung zusammen, wo der Nutzer das betroffene Feld nicht vor sich sieht, etwa bei Zeilen einer Tabelle. */
+export function issueReasonText(issue: { code: string; messageKey?: string; suggestedAction?: string }): string {
+  const advice = issueUserText(issue);
+  const reason = looksLikeSentence(issue.messageKey) ? issue.messageKey.trim() : "";
+  if (!reason || reason === advice) return advice;
+  return `${reason}${/[.!?…“]$/.test(reason) ? "" : "."} ${advice}`;
+}
+
 /**
  * Fehlermeldung einer API-Antwort: bekannte Codes bekommen den deutschen Text, sonst die Meldung des Servers.
  * Steht als Meldung nur ein Rohcode (z. B. "CORE.PROJECT_NOT_FOUND"), wird er nie angezeigt.

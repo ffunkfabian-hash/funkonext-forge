@@ -31,10 +31,10 @@ Alles aus dem Vorgängerprojekt **Keychain Forge 1.44** (`G:\FORGE_ThreeJS\FORGE
 | 28 Schriftfamilien samt fett und kursiv | | 3 | übernommen, jetzt 44 Familien in allen Generatoren |
 | Befestigungen im Editor: Laschen, Bandstege, Schrauben, Magnete | 12 Arten, 14 Positionen | 3 | übernommen, auch für Schriftzüge |
 | Kanten mit Radius und Fase | | 3 | übernommen, Vorder- und Rückseite getrennt |
-| „Überrasch mich“ und Seeder mit Mustern | | 4 | offen |
-| Namensserien für Anhänger samt Druckplatten | | 4 | offen, CSV-Serien gibt es schon |
-| Bild und SVG nachzeichnen | | 4 | offen, SVG-Import gibt es schon |
-| Alte `.forge.json`-Projekte öffnen | | 4 | offen |
+| „Überrasch mich“ und Seeder mit Mustern | 32 Formen, 9 Muster | 4 | übernommen, auch für Gäste |
+| Namensserien für Anhänger samt Druckplatten | | 4 | übernommen, Druckplatten auch für Schilder und Organizer |
+| Bild und SVG nachzeichnen | | 4 | übernommen |
+| Alte `.forge.json`-Projekte öffnen | | 4 | übernommen |
 | Druckdiagnose mit Ein-Klick-Korrektur, Passprobe für Ösen | | 5 | offen |
 | Inhaltsprüfung für Texte und Formen | | 5 | offen |
 | Paracord-Werkstatt (Archiv, Stand 1.23) | | 6 | offen |
@@ -71,9 +71,26 @@ Bewusst anders als im Original:
 
 **Kanten** (`packages/contracts/src/tag-edges.ts`) liegen im Parameter `edges`. Ganze Ränder sind als solche gespeichert und überstehen jede Formänderung. Einzelne Kanten hängen an ihrem Mittelpunkt; gibt es ihn nicht mehr, steht ein Hinweis im Editor. Radien entstehen in Stufen von 0,2 mm, also einer Druckschicht. Sie beginnen dort, wo Profil oder Fase des ganzen Körpers enden. Zu große Maße verkleinert der Rechenkern und sagt es, ebenso wenn eine Kante ein Motiv am Rand abschneidet.
 
+## Etappe 4 im Einzelnen
+
+**Überrasch mich** (`packages/modules/labels/src/keychain-surprise.ts`) nimmt eine der 32 FORGE-Formen, ändert Länge, Breite und Öse leicht und legt ein Muster und bis zu sechs Löcher in das Feld. Dieselbe Nummer mit derselben Auswahl ergibt immer denselben Anhänger. Jede Eigenschaft hat ihre eigene Zufallsfolge, deshalb ändert eine neue Auswahl nur diese eine. Passt etwas nicht, gibt zuerst der Zufall nach und dann die Zahl der Löcher. Anders als im Original:
+
+- Nummern reichen von 0 bis 999.999, damit man sie weitersagen kann. Alte Startwerte ergeben andere Anhänger.
+- Waben und Quadrate füllen das Feld, statt einzeln darin zu stehen.
+
+Wer an den Maßen oder der Reihenfolge der Zufallszahlen etwas ändert, ändert auch, was hinter den Nummern steckt. Gespeicherte Projekte betrifft das nicht, sie enthalten die fertigen Ebenen.
+
+**Namensserien** (`packages/modules/labels/src/keychain-series.ts`) laufen über die vorhandenen CSV-Serien. „Name“ ersetzt den ersten Text, „QR“ den ersten Code. Gibt es keine Spalte „Name“, zählen „Text“, „Beschriftung“, „Vorname“ und „Titel“. Jede weitere Spalte lässt sich als Platzhalter in einen Text oder Code schreiben, zum Beispiel `{Nummer}`. Nicht genutzte Spalten nennt die Oberfläche. Fehlt eine Spalte, ein Schriftzeichen oder ist ein Text zu lang, wird die Zeile nicht gedruckt und der Grund genannt. Ist eine Zelle leer, entfällt der Text oder der QR-Code, der nur aus ihr besteht. Tabellen dürfen höchstens 100 Spalten haben.
+
+**Druckplatten** (`packages/geometry/src/print-plates.ts`) sind im Serien-ZIP zusätzliche 3MF-Dateien, passend zum Drucker des Projekts. Gleiche Stücke sind darin nur einmal gespeichert, gleiche Farben teilen sich ein Material. Das Archiv fasst 60 MB. Passt nicht alles hinein, bleiben die Druckplatten und die Einzeldateien entfallen (`singleFiles: false` im `batch-manifest.json`). Dort stehen jetzt auch Warnungen zu gedruckten Stücken, bei allen Serien. Ebenfalls für alle Serien gilt die Grenze von 100 Spalten. Neu in den Antworten der Schnittstelle sind `notes` (Hinweise zur ganzen Tabelle, in der Vorschau und unter `previewSummary`) und `rowRemarks` (Zeilen, die mit Hinweis gedruckt wurden); bei Schildern und Organizern bleibt `notes` leer.
+
+**Bild nachzeichnen** (`packages/geometry/src/image-trace.ts`, `apps/web/src/TraceUpload.tsx`) steht im Gestaltungsfenster unter „Einfügen“. Der Browser liest die Bildgröße aus dem Dateikopf (höchstens 50 Megapixel), verkleinert ein PNG-, JPG-, WebP- oder GIF-Bild auf höchstens 320 Pixel und teilt es mit einem Regler in hell und dunkel. Durchsichtiges zählt als hell. Zum Server geht nur dieses Schwarz-Weiß-Bild mit 1 Bit je Pixel, höchstens 13 KB. Er folgt den Pixelkanten, vereinfacht die Umrisse und kürzt sie auf höchstens 2400 Punkte; zuerst bleiben die großen Umrisse. SVG-Dateien bis 2 MB liest derselbe sichere Leser wie beim SVG-Import: Skripte, Links und eingebettete Bilder werden nicht gelesen. Zu stark verschlungene Pfade lehnt er ab. Beides rechnet ein eigener Rechen-Thread, höchstens 60 Anfragen je Minute (`POST /api/v1/public/design/trace`). Vor dem Hochladen bestätigt man, die Rechte am Bild zu haben.
+
+**Alte Projekte öffnen** (`packages/modules/labels/src/keychain-forge-file.ts`) geht im Studio über den Satz unter „Neu erstellen“ (`POST /api/v1/projects/import-keychain-forge`, Datei höchstens 5 MB). Gelesen werden Studio-Entwürfe, auch im ältesten Format ohne Hülle, Namensserien, FORGE-Anhänger und Einkaufschips. Die Umrisse werden 1:1 übernommen; Entwürfe aus den übernommenen Vorlagen ergeben dieselben Ebenen wie die Vorlage. Schriftzüge füllt das alte Studio Buchstabe für Buchstabe nach Umlaufzahl und vereinigt sie; das geschieht beim Öffnen einmal, danach ist der Schriftzug eine Ebene mit sauberen Umrissen. Hat ein Entwurf mehr als 24.000 Punkte, werden die großen Umrisse gleichmäßig ausgedünnt; Umrisse mit höchstens 8 Punkten bleiben, wie sie sind. FORGE-Anhänger behalten Länge, Breite und Lochgröße; Langloch und verbreiterte Öse gibt es nicht, darauf weist ein Hinweis hin. Farbflächen werden eigene Ebenen derselben Wirkung über ihrer Ebene, eine spätere über einer früheren; gleichfarbige Nachbarn teilen sich eine Ebene, wenn sie sich nicht überdecken. Ein erhabenes QR-Muster wird eine Relief-Ebene. Befestigungen, abgerundete Kanten und 3D-Körper gibt es so nicht mehr; die Oberfläche sagt, was fehlt. Eine Namensserie ohne eigene Vorlage wird ein Schriftzug; mit Vorlage verliert die Vorlage wie im Original ihre Textebenen und bekommt rechts der Öse eine Textebene „Serienbeschriftung“. Fehlt der Serie „fett“, wird die normale Schrift genommen. Das alte Muster wie `Team {team}: {name}` wird zu `Team {Team}: {Name}`. Die Namen stehen danach als Tabelle mit den Spalten Name, QR, Anzahl, Nummer, Team und Datum unter „Namensserie“ bereit, fehlende Nummern wie früher nach der Zeile gezählt. QR-Codes der Serie setzt man selbst als QR-Ebene mit `{QR}`; ein Hinweis sagt das. Kaputte oder fremde Dateien lehnt die Schnittstelle mit 422 und einem verständlichen Satz ab; Schlüssel wie `__proto__` werden verworfen, Ebenen, Umrisse und Punkte sind begrenzt wie im Gestaltungsfenster. Texte prüft dieselbe Prüfung wie bei jedem neuen Projekt. Gelesen wird erst nach der Anmeldung, höchstens zehn Dateien je Minute und im Rechen-Thread, sofern einer läuft (auf kleinen Servern wie Render rechnet wie bei allen Formen der Hauptprozess). Die Schriftzüge einer Datei haben zusammen höchstens 24.000 Punkte (sie werden nicht ausgedünnt, sondern abgelehnt) und teilen sich eine Obergrenze für die Suche nach Kreuzungen; zu verschlungene werden abgelehnt.
+
 ## Schrank Forge
 
-In Version 1.44 ist der Quelltext nicht mehr enthalten, auch nicht im Archiv. Vorhanden sind nur die Abnahmeordner 1.39 bis 1.43: Bilder, ein Bedienvideo, Druckpakete und zwei Beispielpläne (`plan.schrank.json`). Daraus lässt sich die Funktion nachbauen. Taucht eine Sicherung auf, geht es schneller.
+In Version 1.44 ist der Quelltext nicht mehr enthalten, auch nicht im Archiv. Vorhanden sind nur die Abnahmeordner 1.39 bis 1.43. Sie liegen seit Dezember 2026 mit den übrigen Abnahmen und einer Sicherung des Altprojekts in `G:\FORGE_ThreeJS\_Archiv` und enthalten Bilder, ein Bedienvideo, Druckpakete und zwei Beispielpläne (`plan.schrank.json`). Daraus lässt sich die Funktion nachbauen. Taucht eine Sicherung auf, geht es schneller.
 
 ## Rechte
 
