@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import path from "node:path";
 
 export interface Migration {
@@ -783,6 +783,55 @@ export const CORE_MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_project_revisions_project ON project_revisions(project_id);
     `,
   },
+  {
+    // Lookups by owner and the cascades of a deletion otherwise read whole tables.
+    // Expiry dates are compared as text. A share whose date is not one never ended, so it ends here.
+    id: "013_lookup_indexes_share_expiry",
+    sql: `
+      CREATE INDEX IF NOT EXISTS idx_projects_owner ON projects(owner_id, updated_at);
+      CREATE INDEX IF NOT EXISTS idx_assets_owner ON assets(owner_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_reference_objects_owner ON reference_objects(owner_id);
+      CREATE INDEX IF NOT EXISTS idx_reference_object_revisions_object ON reference_object_revisions(reference_object_id);
+      CREATE INDEX IF NOT EXISTS idx_print_profile_revisions_profile ON print_profile_revisions(print_profile_id);
+      CREATE INDEX IF NOT EXISTS idx_project_shares_project ON project_shares(project_id);
+      CREATE INDEX IF NOT EXISTS idx_project_shares_revision ON project_shares(revision_id);
+      CREATE INDEX IF NOT EXISTS idx_project_shares_owner ON project_shares(owner_id);
+      CREATE INDEX IF NOT EXISTS idx_export_jobs_owner ON export_jobs(owner_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_export_jobs_project ON export_jobs(project_id);
+      CREATE INDEX IF NOT EXISTS idx_export_jobs_revision ON export_jobs(revision_id);
+      CREATE INDEX IF NOT EXISTS idx_batch_jobs_owner ON batch_jobs(owner_id);
+      CREATE INDEX IF NOT EXISTS idx_batch_jobs_project ON batch_jobs(project_id);
+      CREATE INDEX IF NOT EXISTS idx_batch_jobs_revision ON batch_jobs(base_revision_id);
+      CREATE INDEX IF NOT EXISTS idx_fit_tests_owner ON fit_tests(owner_id);
+      CREATE INDEX IF NOT EXISTS idx_fit_tests_project ON fit_tests(project_id);
+      CREATE INDEX IF NOT EXISTS idx_fit_tests_revision ON fit_tests(basis_revision_id);
+      CREATE INDEX IF NOT EXISTS idx_print_journal_owner ON print_journal(owner_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_print_journal_project ON print_journal(project_id);
+      CREATE INDEX IF NOT EXISTS idx_print_journal_revision ON print_journal(revision_id);
+      CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+      CREATE INDEX IF NOT EXISTS idx_auth_tokens_user ON auth_tokens(user_id);
+      CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_support_tickets_user ON support_tickets(user_id);
+      CREATE INDEX IF NOT EXISTS idx_community_submissions_author ON community_submissions(author_id);
+      CREATE INDEX IF NOT EXISTS idx_community_submissions_project ON community_submissions(project_id);
+      CREATE INDEX IF NOT EXISTS idx_community_posts_author ON community_posts(author_id);
+      CREATE INDEX IF NOT EXISTS idx_community_comments_post ON community_comments(post_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_community_restrictions_user ON community_restrictions(user_id);
+      CREATE INDEX IF NOT EXISTS idx_moderation_cases_target ON moderation_cases(target_id);
+      CREATE INDEX IF NOT EXISTS idx_moderation_decisions_case ON moderation_decisions(case_id);
+      CREATE INDEX IF NOT EXISTS idx_community_reports_case ON community_reports(case_id);
+      CREATE INDEX IF NOT EXISTS idx_user_collections_owner ON user_collections(owner_id);
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at);
+      CREATE INDEX IF NOT EXISTS idx_domain_events_open ON domain_events(created_at) WHERE processed_at IS NULL;
+
+      UPDATE project_shares SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE revoked_at IS NULL AND expires_at IS NOT NULL
+         AND expires_at NOT GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*';
+
+      UPDATE project_shares SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+       WHERE revoked_at IS NULL AND support_ticket_id IN (SELECT id FROM support_tickets WHERE status = 'closed');
+    `,
+  },
 ];
 
 export class ForgeDatabase {
@@ -796,6 +845,8 @@ export class ForgeDatabase {
     }
     this.db = new DatabaseSync(dbPath);
     this.db.exec("PRAGMA foreign_keys = ON;");
+    // The worker and the backup open the same file. Wait for them instead of failing at once.
+    this.db.exec("PRAGMA busy_timeout = 5000;");
     if (dbPath !== ":memory:") {
       this.db.exec("PRAGMA journal_mode = WAL;");
     }
@@ -839,9 +890,26 @@ export class ForgeDatabase {
     if (this.dbPath === ":memory:") {
       throw new Error("CORE.BACKUP_UNSUPPORTED_MEMORY: In-Memory-Datenbank kann nicht per Dateikopie gesichert werden.");
     }
+    ForgeDatabase.backupFile(this.dbPath, targetPath);
+  }
+
+  /** Backs up a database that a server may have open, without bringing it up to date first. */
+  public static backupFile(sourcePath: string, targetPath: string): void {
+    if (!existsSync(sourcePath)) throw new Error("CORE.BACKUP_SOURCE_MISSING: Die zu sichernde Datenbank wurde nicht gefunden.");
+    if (path.resolve(sourcePath) === path.resolve(targetPath)) {
+      throw new Error("CORE.BACKUP_TARGET_INVALID: Die Sicherung braucht einen anderen Dateinamen als die Datenbank.");
+    }
     mkdirSync(path.dirname(targetPath), { recursive: true });
-    this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
-    copyFileSync(this.dbPath, targetPath);
+    // Copying the file could miss what another process has just written. An existing backup stays until the new one is whole.
+    const unfinished = `${targetPath}.tmp`;
+    rmSync(unfinished, { force: true });
+    const source = new DatabaseSync(sourcePath, { readOnly: true, timeout: 5000 });
+    try {
+      source.prepare("VACUUM INTO ?").run(unfinished);
+    } finally {
+      source.close();
+    }
+    renameSync(unfinished, targetPath);
   }
 
   public static restoreFrom(backupPath: string, targetPath: string): ForgeDatabase {
@@ -849,6 +917,8 @@ export class ForgeDatabase {
       throw new Error("CORE.RESTORE_NOT_FOUND: Backup-Datei nicht gefunden.");
     }
     mkdirSync(path.dirname(targetPath), { recursive: true });
+    // SQLite would apply the journal of the replaced database to the restored one
+    for (const suffix of ["-wal", "-shm"]) rmSync(`${targetPath}${suffix}`, { force: true });
     copyFileSync(backupPath, targetPath);
     return new ForgeDatabase(targetPath);
   }

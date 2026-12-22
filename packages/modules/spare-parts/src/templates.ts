@@ -5,6 +5,8 @@ export interface CuratedSparePartTemplate {
   slug: string;
   title: string;
   goalLabel: string;
+  /** Size shown in the catalogue. */
+  dimensions: string;
   summary: string;
   useCase: string;
   category: string;
@@ -18,6 +20,7 @@ export const CURATED_SPARE_PART_TEMPLATES: CuratedSparePartTemplate[] = [
     slug: "rundkappe-12mm-stab",
     title: "Runde Schutzkappe für 12-mm-Stab (Demo-Konstruktion)",
     goalLabel: "Über ein Ende stecken",
+    dimensions: "Ø 15,5 × 20,4 mm",
     summary: "Geschlossene runde Kappe (12,30 mm Innen-Ø bei 0,30 mm diametralem Spiel, 18 mm Überdeckung, 0,6 mm Einführfase).",
     useCase: "Rohrenden, Stangen, Gewindeschutz (synthetisches Beispiel — vor Druck eigenes Gegenstück messen)",
     category: "Kappen & Hülsen",
@@ -55,6 +58,7 @@ export const CURATED_SPARE_PART_TEMPLATES: CuratedSparePartTemplate[] = [
     slug: "einsteckstopfen-12mm-oeffnung",
     title: "Runder Einsteckstopfen mit Anschlagflansch (12 mm Öffnung)",
     goalLabel: "Eine Öffnung verschließen",
+    dimensions: "Ø 15,7 × 14,4 mm",
     summary: "Männlicher Stopfen (11,70 mm Außen-Ø bei 0,30 mm diametralem Spiel) mit verjüngter Einführfase und sauberem Flansch.",
     useCase: "Rohröffnungen, Bohrungen, Möbelblenden",
     category: "Stopfen",
@@ -91,6 +95,7 @@ export const CURATED_SPARE_PART_TEMPLATES: CuratedSparePartTemplate[] = [
     slug: "aufsteckfuss-rechteck-20x10",
     title: "Aufsteckfuß / Schutzgleiter für 20 × 10 mm Rechteckprofil",
     goalLabel: "Einen Fuß ersetzen",
+    dimensions: "27,8 × 17,8 × 18,4 mm",
     summary: "Prismatischer Schutzgleiter mit echtem Konturoffset (0,20 mm pro Seite) und eigenständig bemaßter 4-mm-Sohle.",
     useCase: "Stuhlbeine, Tischgestelle, Regalrahmen",
     category: "Füße & Schutzgleiter",
@@ -128,6 +133,7 @@ export const CURATED_SPARE_PART_TEMPLATES: CuratedSparePartTemplate[] = [
     slug: "distanzstueck-rund-10mm",
     title: "Rundes Distanzstück (10 mm Abstand, 5,4 mm Durchgang)",
     goalLabel: "Abstand herstellen",
+    dimensions: "Ø 14 × 10 mm",
     summary: "Frei bemaßter Abstandsring mit exakter Funktionshöhe zwischen den Auflageflächen (kein Normteil-Versprechen).",
     useCase: "Platinen, Halterungen, Gerätegehäuse",
     category: "Distanzstücke",
@@ -161,6 +167,7 @@ export const CURATED_SPARE_PART_TEMPLATES: CuratedSparePartTemplate[] = [
     slug: "bedienknopf-d-welle-6mm",
     title: "Kompakter Bedienknopf für 6-mm-D-Welle",
     goalLabel: "Einen Knopf ersetzen",
+    dimensions: "Ø 24 × 16 mm",
     summary: "Griffiger Drehknopf mit echtem Normal-Offset auf D-Profil (Ø 6,0 mm, Abflachungshöhe 4,5 mm), Griffrippen und Markierung.",
     useCase: "Potentiometer, Haushaltsgeräte, Werkstatt-Regler",
     category: "Knöpfe",
@@ -200,7 +207,8 @@ export const CURATED_SPARE_PART_TEMPLATES: CuratedSparePartTemplate[] = [
     slug: "buegelgriff-64mm-lochabstand",
     title: "Einfacher Bügelgriff (64 mm Lochmittenabstand)",
     goalLabel: "Einen einfachen Griff erstellen",
-    summary: "Bügelgriff mit festem 64-mm-Lochmittenabstand, ebenen Auflageflächen und unabhängig anpassbarem Griffquerschnitt.",
+    dimensions: "78 × 14 × 31 mm",
+    summary: "Bügelgriff mit 64 mm Lochabstand. Die Schrauben (M4) gehen von oben durch den ganzen Griff, der Rest ist frei anpassbar.",
     useCase: "Schubladen, Klappen, Werkstattboxen (ohne Traglast-Zertifizierung)",
     category: "Einfache Griffe",
     license: "CC-BY-4.0",

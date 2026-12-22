@@ -554,7 +554,7 @@ function buildSingleBrickSolid(
       cav.delete?.();
       body = h;
       const side = Math.min(spec.studsX, spec.studsY); // the outline follows the shorter side, so the grid does too
-      if (side === 1 && spec.studsX * 4 - SIDE_PLAY - wall < STUD_NOTCH_R) {
+      if (side === 1 && r - wall < STUD_NOTCH_R) {
         body = body.subtract(Manifold.cylinder(STUD_H + 0.4, STUD_NOTCH_R, STUD_NOTCH_R, 18).translate([0, 0, -0.1]));
       } else if (side >= 2) {
         // The studs of the brick below reach through the round wall: notches for them, and the clutch tube between them
@@ -583,6 +583,7 @@ function buildSingleBrickSolid(
 
     // Slope bevel cut for 36° slope bricks (preserve solid >= 1.3 mm sloped roof above underside cavity!)
     let slopeBodyRef: any | null = null;
+    let slopeOuter: any | null = null;
     if (spec.kind === "slope" && spec.studsY >= 2) {
       const slopeCut = Manifold.cube([outerW + 2, outerD * 1.4, bodyH * 1.4], true)
         .rotate([36, 0, 0])
@@ -590,12 +591,17 @@ function buildSingleBrickSolid(
       // A one-plate vertical base under the slope (like the moulded original) keeps room for the studs of the brick
       // below; without it the slope roof sank to the bed and studs underneath ran through it (G6, 77 mm³)
       const studBase = Manifold.cube([outerW, outerD, Math.min(bodyH, PLATE_H)], true).translate([0, 0, Math.min(bodyH, PLATE_H) / 2]);
-      const sloped = Manifold.union([body.subtract(slopeCut), studBase]);
+      // On short, tall bricks the cutter leaves a loose sliver at the upper back edge; only the brick itself stays
+      const sloped = Manifold.union([body.subtract(slopeCut), studBase])
+        .decompose()
+        .reduce((a: any, b: any) => (b.volume() > a.volume() ? b : a));
       slopeCut.delete?.();
       studBase.delete?.();
       body.delete?.();
       body = sloped;
       slopeBodyRef = body.translate([0, 0, -1.35]);
+      // Tubes and pins run up into the roof: cut at the cavity height they stood loose under the raised stud room
+      slopeOuter = body.translate([0, 0, 0]);
     }
 
     // Hollow underside socket cavity (intersected with lowered slope roof so slopes NEVER punch open!)
@@ -641,8 +647,8 @@ function buildSingleBrickSolid(
             const tx = (ix - (spec.studsX - 2) / 2) * PITCH;
             const ty = (iy - (spec.studsY - 2) / 2) * PITCH;
             const rawT = tubeProto.translate([tx, ty, 0]);
-            if (slopeBodyRef) {
-              const clipped = rawT.intersect(slopeBodyRef);
+            if (slopeOuter) {
+              const clipped = rawT.intersect(slopeOuter);
               rawT.delete?.();
               internals.push(clipped);
             } else {
@@ -658,8 +664,8 @@ function buildSingleBrickSolid(
           for (let ix = 0; ix < spec.studsX - 1; ix++) {
             const tx = (ix - (spec.studsX - 2) / 2) * PITCH;
             const rawP = Manifold.cylinder(tubeH + 0.1, pinR, pinR, 14).translate([tx, 0, 0]);
-            if (slopeBodyRef) {
-              const clipped = rawP.intersect(slopeBodyRef);
+            if (slopeOuter) {
+              const clipped = rawP.intersect(slopeOuter);
               rawP.delete?.();
               internals.push(clipped);
             } else {
@@ -670,8 +676,8 @@ function buildSingleBrickSolid(
           for (let iy = 0; iy < spec.studsY - 1; iy++) {
             const ty = (iy - (spec.studsY - 2) / 2) * PITCH;
             const rawP = Manifold.cylinder(tubeH + 0.1, pinR, pinR, 14).translate([0, ty, 0]);
-            if (slopeBodyRef) {
-              const clipped = rawP.intersect(slopeBodyRef);
+            if (slopeOuter) {
+              const clipped = rawP.intersect(slopeOuter);
               rawP.delete?.();
               internals.push(clipped);
             } else {
@@ -688,6 +694,7 @@ function buildSingleBrickSolid(
       }
     }
     slopeBodyRef?.delete?.();
+    slopeOuter?.delete?.();
 
     // Technic horizontal Ø 4.90 mm cross-holes along Y (placed midway between studs on 1×N beams!)
     if (spec.kind === "technic" && spec.platesH >= 3) {

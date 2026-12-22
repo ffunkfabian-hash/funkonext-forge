@@ -16,6 +16,7 @@ import {
   buildTextContoursMm,
   reportMissingGlyphs,
   extractSolidFromManifold,
+  largestPartVolumeHint,
   withManifoldScope,
   type ManifoldWasm,
   validateGeometryParts,
@@ -350,6 +351,23 @@ function bayonetRadii(widthMm: number): { headR: number; neckR: number } {
   return { headR, neckR: headR * 0.62 };
 }
 
+/** How far the plate slides down from the entry holes until it is locked. */
+const BAYONET_SLIDE_MM = 3.6;
+const BAYONET_RIM_MM = 0.8;
+
+/**
+ * Height of the two pins on the plate, or null when it is too short: then the keyholes run into each other or out of
+ * the end, and the heads have no ledge to hold on to. On short tags they move as close to the ends as the rim allows.
+ */
+function bayonetPinY(widthMm: number, activeL: number, clearanceMm: number): [number, number] | null {
+  const headR = bayonetRadii(widthMm).headR;
+  const reach = headR + clearanceMm;
+  if (activeL * 0.26 >= BAYONET_SLIDE_MM + reach + BAYONET_RIM_MM) return [activeL * 0.24, -activeL * 0.24];
+  const upper = activeL / 2 - BAYONET_RIM_MM - reach;
+  const lower = -activeL / 2 + BAYONET_RIM_MM + BAYONET_SLIDE_MM + reach;
+  return upper - lower >= BAYONET_SLIDE_MM + headR + reach ? [upper, lower] : null;
+}
+
 /** T-head and dovetail must reach at least this far under their ledge on each side, otherwise the plate falls off. */
 const MIN_HOLD_MM = 0.35;
 
@@ -516,6 +534,15 @@ export function validateSwapTagParameters(raw: Record<string, unknown>): { valid
       )
     );
   }
+  const zones = swapTagZones(params);
+  if (params.connectorKind === "snap_pin" && !bayonetPinY(zones.w, zones.activeL, params.clearanceMm)) {
+    issues.push({
+      code: "LABEL.SWAP_BAYONET_TOO_SHORT",
+      severity: "blocker",
+      fieldPaths: ["/parameters/lengthMm", "/parameters/connectorKind"],
+      messageKey: "Für den Bajonettverschluss ist das Schild zu kurz, es würde nicht halten. Mach es länger oder wähle einen anderen Verschluss.",
+    });
+  }
   if (params.connectorKind === "snap_pin" && entered.carrierThicknessMm < 2.0) {
     issues.push({
       code: "LABEL.SWAP_BAYONET_THIN_CARRIER",
@@ -677,6 +704,7 @@ function buildMushroomPinArray(
   areaMinY: number,
   areaMaxY: number,
   strength: SwapSnapStrength,
+  outline: { widthMm: number; lengthMm: number; cornerRadiusMm: number },
   staggerHalfPitch = false
 ): { pinsSolid: any; pinCount: number; preset: { stemD: number; headD: number; pitch: number; pinH: number } } {
   const preset = SNAP_PRESETS[strength];
@@ -698,9 +726,18 @@ function buildMushroomPinArray(
 
   const proto = buildSingleMushroomPin(Manifold, baseZ, preset.stemD, preset.headD, preset.pinH);
   const instances: any[] = [];
+  // Same rounding as roundedRectPoly: a pin beyond a strongly rounded corner would stand beside the plate
+  const cornerR = Math.min(outline.cornerRadiusMm, outline.widthMm / 2 - 0.1, outline.lengthMm / 2 - 0.1);
+  const standsOnPlate = (x: number, y: number) => {
+    const dx = Math.abs(x) - (outline.widthMm / 2 - cornerR);
+    const dy = Math.abs(y) - (outline.lengthMm / 2 - cornerR);
+    return dx <= 0 || dy <= 0 || Math.hypot(dx, dy) + preset.stemD / 2 <= cornerR;
+  };
   for (let ix = 0; ix < c; ix++) {
     for (let iy = 0; iy < r; iy++) {
-      instances.push(proto.translate([startX + ix * stepPitch, startY + iy * stepPitch, 0]));
+      const x = startX + ix * stepPitch;
+      const y = startY + iy * stepPitch;
+      if (standsOnPlate(x, y)) instances.push(proto.translate([x, y, 0]));
     }
   }
   proto.delete?.();
@@ -708,7 +745,12 @@ function buildMushroomPinArray(
   // Combine pin instances via manifold-3d batch union
   const pinsSolid = Manifold.union(instances);
   for (const inst of instances) inst.delete?.();
-  return { pinsSolid, pinCount: c * r, preset: { ...preset, pitch: stepPitch } };
+  return { pinsSolid, pinCount: instances.length, preset: { ...preset, pitch: stepPitch } };
+}
+
+/** Pocket for the text inlay: starts 0.02 mm below the plate and is 0.01 mm deeper than the inlay, however thin that is. */
+function inlayPocketCutter(textSolid: any, inlayDepth: number): any {
+  return textSolid.scale([1, 1, (inlayDepth + 0.03) / inlayDepth]).translate([0, 0, -0.02]);
 }
 
 function buildTextSolids(
@@ -830,7 +872,11 @@ function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): 
 
       const activeMinY = -totalL / 2;
       const activeMaxY = totalL / 2 - holeZone;
-      const { pinsSolid, pinCount } = buildMushroomPinArray(Manifold, p.carrierThicknessMm, -w / 2, w / 2, activeMinY, activeMaxY, p.snapStrength);
+      const { pinsSolid, pinCount } = buildMushroomPinArray(Manifold, p.carrierThicknessMm, -w / 2, w / 2, activeMinY, activeMaxY, p.snapStrength, {
+        widthMm: w,
+        lengthMm: totalL,
+        cornerRadiusMm: p.cornerRadiusMm,
+      });
       pinCountMeta = pinCount;
 
       const combined = Manifold.union([carrier, pinsSolid]).translate([carrierOffsetX, 0, 0]);
@@ -862,7 +908,7 @@ function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): 
         : null;
 
       if (textSolid) {
-        const cutter = textSolid.scale([1, 1, 1.05]).translate([0, 0, -0.02]);
+        const cutter = inlayPocketCutter(textSolid, inlayDepth);
         const carved = plate.subtract(cutter);
         cutter.delete?.();
         plate.delete?.();
@@ -884,7 +930,11 @@ function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): 
         );
       }
 
-      const { pinsSolid } = buildMushroomPinArray(Manifold, p.plateThicknessMm, -w / 2, w / 2, -activeL / 2, activeL / 2, p.snapStrength, true);
+      const { pinsSolid } = buildMushroomPinArray(
+        Manifold, p.plateThicknessMm, -w / 2, w / 2, -activeL / 2, activeL / 2, p.snapStrength,
+        { widthMm: w, lengthMm: activeL, cornerRadiusMm: p.cornerRadiusMm },
+        true
+      );
       const combinedPlate = Manifold.union([plate, pinsSolid]).translate([plateOffsetX, -holeZone / 2, 0]);
       plate.delete?.();
       pinsSolid.delete?.();
@@ -1012,10 +1062,9 @@ function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): 
     const carrierH = Math.max(2.4, p.carrierThicknessMm);
     const ledgeH = Math.max(0.9, Math.min(1.15, carrierH * 0.42));
     const recessH = carrierH - ledgeH;
-    const pinY1 = -holeZone / 2 + activeL * 0.24;
-    const pinY2 = -holeZone / 2 - activeL * 0.24;
+    const pinY = bayonetPinY(w, activeL, p.clearanceMm)!; // validation has refused tags that are too short
     const { headR, neckR } = bayonetRadii(w);
-    const slideShift = 3.6;
+    const slideShift = BAYONET_SLIDE_MM;
 
     if (includeCarrier) {
       const basePoly = roundedRectPoly(w, totalL, p.cornerRadiusMm);
@@ -1025,7 +1074,7 @@ function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): 
       // 2 Keyhole bayonet cutouts: entry circle (headR + clr) + narrow lock slot (neckR + clr) shifted by -slideShift
       const clr = p.clearanceMm;
       const cuts: any[] = [];
-      for (const py of [pinY1, pinY2]) {
+      for (const py of pinY.map((y) => y - holeZone / 2)) {
         const entryHole = Manifold.cylinder(carrierH + 2, headR + clr, headR + clr, 24).translate([0, py, -1]);
         const neckSlot = Manifold.extrude(
           CrossSection.evenOdd([stadiumSlotPoly(0, py - slideShift / 2, (neckR + clr) * 2, slideShift + (neckR + clr) * 2)]),
@@ -1067,7 +1116,7 @@ function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): 
       const inlayDepth = Math.min(0.6, p.plateThicknessMm * 0.45);
       const textSolid = buildTextSolids(Manifold, CrossSection, p.labelText, p.fontSizeMm, w, activeL, p.textVertical, inlayDepth, true, issues);
       if (textSolid) {
-        const cutter = textSolid.scale([1, 1, 1.05]).translate([0, 0, -0.02]);
+        const cutter = inlayPocketCutter(textSolid, inlayDepth);
         const carved = plate.subtract(cutter);
         cutter.delete?.();
         plate.delete?.();
@@ -1090,7 +1139,7 @@ function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): 
 
       // 2 precision T-Head bayonet pins matched to ledgeH + recessH so they lock flush without ledge collision!
       const pins: any[] = [];
-      for (const relY of [activeL * 0.24, -activeL * 0.24]) {
+      for (const relY of pinY) {
         const pin = buildBayonetTPin(Manifold, p.plateThicknessMm, neckR, headR, ledgeH, recessH).translate([0, relY, 0]);
         pins.push(pin);
       }
@@ -1115,6 +1164,9 @@ function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): 
     const magR = (p.magnetDiameterMm + p.clearanceMm) / 2;
     const magY = Math.min(Math.max(magR + 3, activeL * 0.25), activeL / 2 - magR - MAGNET_RIM_MM);
     const alignX = Math.max(4, w / 2 - 4.2);
+    // Blind holes for the alignment pins: at least 0.6 mm of a thin plate stays above them, the pins follow
+    const alignHoleMm = Math.min(1.5, p.plateThicknessMm - 0.6);
+    const alignPinMm = alignHoleMm - 0.3;
 
     if (includeCarrier) {
       const basePoly = roundedRectPoly(w, totalL, p.cornerRadiusMm);
@@ -1131,8 +1183,8 @@ function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): 
       carrier.delete?.();
 
       // 2 conical alignment pins (anti-twist)
-      const a1 = Manifold.cylinder(1.3, 1.4, 1.0, 16).translate([-alignX, -holeZone / 2, p.carrierThicknessMm - 0.1]);
-      const a2 = Manifold.cylinder(1.3, 1.4, 1.0, 16).translate([alignX, -holeZone / 2, p.carrierThicknessMm - 0.1]);
+      const a1 = Manifold.cylinder(alignPinMm + 0.1, 1.4, 1.0, 16).translate([-alignX, -holeZone / 2, p.carrierThicknessMm - 0.1]);
+      const a2 = Manifold.cylinder(alignPinMm + 0.1, 1.4, 1.0, 16).translate([alignX, -holeZone / 2, p.carrierThicknessMm - 0.1]);
       const finalCarrier = Manifold.union([carved, a1, a2]).translate([carrierOffsetX, 0, 0]);
       carved.delete?.();
       a1.delete?.();
@@ -1159,8 +1211,8 @@ function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): 
       // Opposite magnet pockets + alignment holes on bottom (Z=0)
       const m1 = Manifold.cylinder(p.magnetDepthMm + 0.2, magR, magR, 32).translate([0, magY, -0.1]);
       const m2 = Manifold.cylinder(p.magnetDepthMm + 0.2, magR, magR, 32).translate([0, -magY, -0.1]);
-      const h1 = Manifold.cylinder(1.6, 1.4 + p.clearanceMm, 1.4 + p.clearanceMm, 16).translate([-alignX, 0, -0.1]);
-      const h2 = Manifold.cylinder(1.6, 1.4 + p.clearanceMm, 1.4 + p.clearanceMm, 16).translate([alignX, 0, -0.1]);
+      const h1 = Manifold.cylinder(alignHoleMm + 0.1, 1.4 + p.clearanceMm, 1.4 + p.clearanceMm, 16).translate([-alignX, 0, -0.1]);
+      const h2 = Manifold.cylinder(alignHoleMm + 0.1, 1.4 + p.clearanceMm, 1.4 + p.clearanceMm, 16).translate([alignX, 0, -0.1]);
       const cuts = Manifold.union([m1, m2, h1, h2]);
       m1.delete?.();
       m2.delete?.();
@@ -1205,7 +1257,7 @@ function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): 
   }
 
   const geomIssues = validateGeometryParts(parts, {}, request);
-  issues.push(...geomIssues);
+  issues.push(...geomIssues, ...largestPartVolumeHint(parts));
   const geomOk = !geomIssues.some((i) => i.severity === "blocker");
 
   let minX = Infinity, minY = Infinity, minZ = Infinity;

@@ -277,16 +277,19 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
 
   // Public Collections List (/collections)
   if (pathname === "/collections") {
-    const catParam = parsed.searchParams.get("category")?.trim() || "";
+    const askedCategory = (parsed.searchParams.get("category")?.trim() || "").replace(/^all$/, "");
     const qParam = parsed.searchParams.get("q")?.trim() || "";
     const res = platform.catalog.queryPublicCollections({
-      category: catParam || undefined,
+      category: askedCategory || undefined,
       q: qParam || undefined,
       page: 1,
       limit: 12,
       sort: "recommended",
     });
+    const catParam = res.categories.some((c) => c.name === askedCategory) ? askedCategory : "";
     const isFilteredSearch = Boolean(qParam);
+    // Anybody can invent a category. Its name must appear neither in the page nor in a search engine.
+    const isUnknownCategory = Boolean(askedCategory) && !catParam;
     const title = catParam
       ? `${categoryLabel(catParam)} (${res.total.toLocaleString("de-DE")} 3D-Modelle) · Funkonext Forge`
       : `Öffentliche 3D-Druck-Kollektionen (${res.totalAll.toLocaleString("de-DE")} STL/3MF-Vorlagen) · Funkonext Forge`;
@@ -312,7 +315,7 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
       title,
       description,
       canonicalUrl,
-      robots: isFilteredSearch ? "noindex, follow" : "index, follow, max-image-preview:large, max-snippet:-1",
+      robots: isFilteredSearch || isUnknownCategory ? "noindex, follow" : "index, follow, max-image-preview:large, max-snippet:-1",
       ogType: "website",
       ogImage: heroThumb,
       ogImageAlt: catParam ? `3D-Druck-Vorlagen: ${categoryLabel(catParam)}` : "Funkonext Forge 3D-Kollektionen",
@@ -569,24 +572,25 @@ export function injectSeoIntoHtml(indexHtml: string, seo: SeoMetadata): string {
         ).replace(/</g, "\\u003c")}</script>`
       : "";
 
+  // Replacements as functions: in a plain string "$'" and the like would insert parts of the page itself
   let html = indexHtml;
-  html = html.replace(/<title>[^<]*<\/title>/i, `<title>${safeTitle}</title>`);
-  html = html.replace(/<meta name="description" content="[^"]*"\s*\/?>/i, `<meta name="description" content="${safeDesc}" />`);
-  html = html.replace(/<meta name="robots" content="[^"]*"\s*\/?>/i, `<meta name="robots" content="${safeRobots}" />`);
-  html = html.replace(/<link rel="canonical" href="[^"]*"\s*\/?>/i, `<link rel="canonical" href="${safeCanon}" />`);
-  html = html.replace(/<meta property="og:type" content="[^"]*"\s*\/?>/i, `<meta property="og:type" content="${seo.ogType}" />`);
-  html = html.replace(/<meta property="og:title" content="[^"]*"\s*\/?>/i, `<meta property="og:title" content="${safeTitle}" />`);
-  html = html.replace(/<meta property="og:description" content="[^"]*"\s*\/?>/i, `<meta property="og:description" content="${safeDesc}" />`);
-  html = html.replace(/<meta property="og:url" content="[^"]*"\s*\/?>/i, `<meta property="og:url" content="${safeCanon}" />`);
-  html = html.replace(/<meta property="og:image" content="[^"]*"\s*\/?>/i, `<meta property="og:image" content="${safeImg}" />`);
-  html = html.replace(/<meta property="og:image:alt" content="[^"]*"\s*\/?>/i, `<meta property="og:image:alt" content="${safeImgAlt}" />`);
-  html = html.replace(/<meta name="twitter:title" content="[^"]*"\s*\/?>/i, `<meta name="twitter:title" content="${safeTitle}" />`);
-  html = html.replace(/<meta name="twitter:description" content="[^"]*"\s*\/?>/i, `<meta name="twitter:description" content="${safeDesc}" />`);
-  html = html.replace(/<meta name="twitter:image" content="[^"]*"\s*\/?>/i, `<meta name="twitter:image" content="${safeImg}" />`);
+  html = html.replace(/<title>[^<]*<\/title>/i, () => `<title>${safeTitle}</title>`);
+  html = html.replace(/<meta name="description" content="[^"]*"\s*\/?>/i, () => `<meta name="description" content="${safeDesc}" />`);
+  html = html.replace(/<meta name="robots" content="[^"]*"\s*\/?>/i, () => `<meta name="robots" content="${safeRobots}" />`);
+  html = html.replace(/<link rel="canonical" href="[^"]*"\s*\/?>/i, () => `<link rel="canonical" href="${safeCanon}" />`);
+  html = html.replace(/<meta property="og:type" content="[^"]*"\s*\/?>/i, () => `<meta property="og:type" content="${seo.ogType}" />`);
+  html = html.replace(/<meta property="og:title" content="[^"]*"\s*\/?>/i, () => `<meta property="og:title" content="${safeTitle}" />`);
+  html = html.replace(/<meta property="og:description" content="[^"]*"\s*\/?>/i, () => `<meta property="og:description" content="${safeDesc}" />`);
+  html = html.replace(/<meta property="og:url" content="[^"]*"\s*\/?>/i, () => `<meta property="og:url" content="${safeCanon}" />`);
+  html = html.replace(/<meta property="og:image" content="[^"]*"\s*\/?>/i, () => `<meta property="og:image" content="${safeImg}" />`);
+  html = html.replace(/<meta property="og:image:alt" content="[^"]*"\s*\/?>/i, () => `<meta property="og:image:alt" content="${safeImgAlt}" />`);
+  html = html.replace(/<meta name="twitter:title" content="[^"]*"\s*\/?>/i, () => `<meta name="twitter:title" content="${safeTitle}" />`);
+  html = html.replace(/<meta name="twitter:description" content="[^"]*"\s*\/?>/i, () => `<meta name="twitter:description" content="${safeDesc}" />`);
+  html = html.replace(/<meta name="twitter:image" content="[^"]*"\s*\/?>/i, () => `<meta name="twitter:image" content="${safeImg}" />`);
   if (html.includes("<!--FNX_SEO_JSONLD-->")) {
-    html = html.replace("<!--FNX_SEO_JSONLD-->", jsonLdTag);
+    html = html.replace("<!--FNX_SEO_JSONLD-->", () => jsonLdTag);
   } else if (jsonLdTag) {
-    html = html.replace("</head>", `  ${jsonLdTag}\n</head>`);
+    html = html.replace("</head>", () => `  ${jsonLdTag}\n</head>`);
   }
   return html;
 }

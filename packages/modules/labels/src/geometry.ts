@@ -12,6 +12,7 @@ import {
   buildAndVerifyQrGeometry,
   buildGeometryPart,
   extractSolidFromManifold,
+  largestPartVolumeHint,
   withManifoldScope,
   type ManifoldWasm,
   parseSafeSvgGeometry,
@@ -35,6 +36,10 @@ function escapeXml(str: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function standWidthMm(signWidthMm: number): number {
+  return Math.max(32, Math.min(signWidthMm, Number((signWidthMm * 0.78).toFixed(2))));
 }
 
 function makeRectPoly(cx: number, cy: number, w: number, h: number): Array<[number, number]> {
@@ -570,6 +575,7 @@ function buildLabelsGeometrySync(
     }
   }
 
+  let borderSection: any = null;
   // Optional border ring (never allowed for stencil, already validated)
   if (p.layout.border) {
     const inner1 = outlineSection.offset(-p.layout.border.insetMm, "Round", 2.0, 24);
@@ -580,6 +586,7 @@ function buildLabelsGeometrySync(
     if (!borderSec.isEmpty()) {
       if (req.qualityProfile === "preview") designBorder = roundLoops(borderSec);
       contentSections.push(borderSec);
+      borderSection = borderSec.translate([0, 0]);
     } else {
       borderSec.delete();
     }
@@ -608,6 +615,32 @@ function buildLabelsGeometrySync(
         suggestedAction: "Der Inhalt ragt über den Rand des Schilds hinaus. Vergrößere das Schild oder verkleinere den Inhalt.",
       });
     }
+  }
+
+  // What the holder rim or the slot of the stand covers must stay free: raised parts would not even fit in there
+  const { widthMm: signW, heightMm: signH } = p.size;
+  const covered =
+    p.mounting.kind === "insert_holder"
+      ? wasm.CrossSection.evenOdd([makeRectPoly(0, 0, signW, signH)]).subtract(
+          wasm.CrossSection.evenOdd([makeRectPoly(0, p.mounting.railOverlapMm, signW - 2 * p.mounting.railOverlapMm, signH)])
+        )
+      : p.mounting.kind === "stand"
+        ? wasm.CrossSection.evenOdd([makeRectPoly(0, (p.mounting.slotDepthMm - signH) / 2, standWidthMm(signW), p.mounting.slotDepthMm)])
+        : null;
+  if (covered && contentSection && contentSection.intersect(covered).area() > 0.05) {
+    const border = Boolean(borderSection && borderSection.intersect(covered).area() > 0.05);
+    const what = border ? "Der Rahmen" : "Ein Teil der Beschriftung";
+    const where = p.mounting.kind === "stand" ? "im Schlitz des Standfußes" : "unter dem Rand des Halters";
+    const raised = p.marking.mode === "raised";
+    const advice = `${border ? "Schalte den Rahmen aus oder setze ihn" : "Setze den Inhalt"} weiter nach innen${p.mounting.kind === "stand" ? " oder verringere die Einstecktiefe" : ""}.`;
+    issues.push({
+      code: raised ? "LABEL.MOUNT_CONTENT_COLLISION" : "LABEL.MOUNT_CONTENT_HIDDEN",
+      severity: raised ? "blocker" : "warning",
+      fieldPaths: [border ? "/parameters/layout/border" : "/parameters/textBlocks", "/parameters/mounting"],
+      messageKey: raised
+        ? `${what} steht vor und liegt ${where}. So passt das Schild nicht hinein. ${advice}`
+        : `${what} liegt ${where} und ist dort nicht zu sehen. ${advice}`,
+    });
   }
 
   if (issues.some((i) => i.severity === "blocker")) {
@@ -726,7 +759,8 @@ function buildLabelsGeometrySync(
     }
 
     if (bridgePolys.length > 0) {
-      const bridgesSec = wasm.CrossSection.evenOdd(bridgePolys);
+      // Each bar on its own: under even-odd two crossing bars cancel each other out (digit 8, letter B)
+      const bridgesSec = wasm.CrossSection.union(bridgePolys.map((bar) => wasm.CrossSection.evenOdd([bar])));
       const clippedBridges = bridgesSec.intersect(outlineSection);
       bridgesSec.delete();
       const bridged = stencilSec.add(clippedBridges);
@@ -749,7 +783,7 @@ function buildLabelsGeometrySync(
         fieldPaths: ["/parameters/stencil/automaticBridges", "/parameters/stencil/manualBridges", "/parameters/textBlocks"],
         messageKey: "errors.label.stencilIslandUnconnected",
         messageParams: { disconnectedComponents: finalCompCount - 1 },
-        suggestedAction: "Unverbundene Schabloneninseln (z. B. A, B, O) erkannt. Aktiviere automatische Stege oder füge manuelle Stege hinzu.",
+        suggestedAction: "Aus der Schablone würden Teile herausfallen, zum Beispiel das Innere von A, B oder O. Schalte die automatischen Stege ein oder setze eigene Stege.",
       });
       return makeFailureResult({ svgImportReports, qrChecks, resolvedTextBlocks, stencilDisconnectedIslands: finalCompCount - 1 });
     }
@@ -894,7 +928,7 @@ function buildLabelsGeometrySync(
     const { angleDeg, baseDepthMm, baseThicknessMm, slotDepthMm, clearanceNormalMm, wallMm } = p.mounting;
     const angleRad = (angleDeg * Math.PI) / 180;
     const tiltFromVerticalDeg = 90 - angleDeg; // 0° at vertical 90°, +15° leaning back at 75°
-    const standWidth = Math.max(32, Math.min(p.size.widthMm, Number((p.size.widthMm * 0.78).toFixed(2))));
+    const standWidth = standWidthMm(p.size.widthMm);
     const slotThickness = p.size.thicknessMm + 2 * clearanceNormalMm;
     const verticalSlotRise = slotDepthMm * Math.sin(angleRad);
     const horizontalSlotProj = slotDepthMm * Math.cos(angleRad);
@@ -934,7 +968,7 @@ function buildLabelsGeometrySync(
   }
 
   // 5. Final manifold & bounds verification
-  issues.push(...validateGeometryParts(parts, {}, req));
+  issues.push(...validateGeometryParts(parts, { holder: 1, stand: 1 }, req), ...largestPartVolumeHint(parts));
 
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;

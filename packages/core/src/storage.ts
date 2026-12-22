@@ -85,11 +85,11 @@ export function validateSvgContent(raw: string): { ok: boolean; issues: Structur
   }
 
   const forbiddenPatterns: Array<[RegExp, string]> = [
-    [/<script[\s>]/i, "Skript-Tags (<script>) sind in SVGs nicht erlaubt."],
+    [/<(?:[\w.-]+:)?script[\s>/]/i, "Skript-Tags (<script>) sind in SVGs nicht erlaubt."],
     [/\son[a-z]+\s*=/i, "Event-Handler (z. B. onload/onclick) sind in SVGs nicht erlaubt."],
     [/javascript\s*:/i, "javascript:-URIs sind in SVGs nicht erlaubt."],
-    [/<foreignObject[\s>]/i, "Eingebettete foreignObject-Elemente sind nicht erlaubt."],
-    [/<iframe[\s>]|<object[\s>]|<embed[\s>]/i, "Eingebettete aktive Objekte sind nicht erlaubt."],
+    [/<(?:[\w.-]+:)?foreignObject[\s>/]/i, "Eingebettete foreignObject-Elemente sind nicht erlaubt."],
+    [/<(?:[\w.-]+:)?(?:iframe|object|embed)[\s>/]/i, "Eingebettete aktive Objekte sind nicht erlaubt."],
     [/(?:xlink:)?href\s*=\s*["']\s*https?:\/\//i, "Externe Ressourcen-Verweise (http/https) in SVGs sind nicht erlaubt."],
     [/url\(\s*(?:["']\s*)?https?:\/\//i, "Externe CSS-Ressourcen in SVGs sind nicht erlaubt."],
     [/<!ENTITY/i, "XML-Entity-Deklarationen (XXE) sind nicht erlaubt."],
@@ -117,8 +117,18 @@ export function validateZipSafety(bytes: Uint8Array): {
 } {
   const issues: StructuredIssue[] = [];
   let entries: Record<string, Uint8Array>;
+  let count = 0;
+  let announced = 0;
   try {
-    entries = unzipSync(bytes);
+    // The sizes are in the directory of the archive, so what is too large never gets unpacked. An archive that lies
+    // about them is caught as well: fflate reserves exactly the announced size and cuts off what goes beyond.
+    entries = unzipSync(bytes, {
+      filter: (file) => {
+        count++;
+        announced += file.originalSize;
+        return count <= MAX_ZIP_ENTRIES && announced <= MAX_ZIP_UNCOMPRESSED_BYTES;
+      },
+    });
   } catch {
     issues.push({
       code: "CORE.ARCHIVE_CORRUPT",
@@ -130,17 +140,25 @@ export function validateZipSafety(bytes: Uint8Array): {
   }
 
   const names = Object.keys(entries);
-  if (names.length > MAX_ZIP_ENTRIES) {
+  if (count > MAX_ZIP_ENTRIES) {
     issues.push({
       code: "CORE.ARCHIVE_TOO_MANY_FILES",
       severity: "blocker",
       fieldPaths: ["/file"],
       messageKey: "errors.asset.archiveTooManyFiles",
-      messageParams: { count: names.length, limit: MAX_ZIP_ENTRIES },
+      messageParams: { count, limit: MAX_ZIP_ENTRIES },
     });
   }
 
-  let totalUncompressed = 0;
+  if (announced > MAX_ZIP_UNCOMPRESSED_BYTES) {
+    issues.push({
+      code: "CORE.ARCHIVE_TOO_LARGE",
+      severity: "blocker",
+      fieldPaths: ["/file"],
+      messageKey: "errors.asset.archiveTooLarge",
+      messageParams: { limitMb: Math.round(MAX_ZIP_UNCOMPRESSED_BYTES / (1024 * 1024)) },
+    });
+  }
   for (const name of names) {
     if (name.includes("..") || name.startsWith("/") || name.startsWith("\\") || /^[a-zA-Z]:/.test(name)) {
       issues.push({
@@ -150,18 +168,6 @@ export function validateZipSafety(bytes: Uint8Array): {
         messageKey: "errors.asset.pathTraversal",
         messageParams: { entry: name },
       });
-    }
-    const content = entries[name]!;
-    totalUncompressed += content.byteLength;
-    if (totalUncompressed > MAX_ZIP_UNCOMPRESSED_BYTES) {
-      issues.push({
-        code: "CORE.ARCHIVE_TOO_LARGE",
-        severity: "blocker",
-        fieldPaths: ["/file"],
-        messageKey: "errors.asset.archiveTooLarge",
-        messageParams: { limitMb: Math.round(MAX_ZIP_UNCOMPRESSED_BYTES / (1024 * 1024)) },
-      });
-      break;
     }
   }
 

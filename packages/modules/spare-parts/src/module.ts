@@ -169,7 +169,7 @@ export function registerSparePartsModule(platform: ForgePlatform): void {
         tpl.summary,
         tpl.useCase,
         tpl.category,
-        tpl.goalLabel,
+        tpl.dimensions,
         renderSafeCatalogThumbSvg(tpl.title, tpl.parameters.colorHex ?? "#2563EB", tpl.parameters.family),
         JSON.stringify({ parameters: tpl.parameters }),
         tpl.license,

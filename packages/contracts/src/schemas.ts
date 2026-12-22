@@ -30,6 +30,7 @@ export const fitDefinitionSchema = {
       required: ["kind", "matingRole", "clearance", "axialClearanceMm"],
       properties: {
         kind: { const: "cylindrical" },
+        schemaVersion: { type: "string", maxLength: 20 },
         matingRole: { enum: ["female", "male"] },
         clearance: {
           type: "object",
@@ -49,6 +50,7 @@ export const fitDefinitionSchema = {
       required: ["kind", "matingRole", "clearance", "axialClearanceMm", "profileRef"],
       properties: {
         kind: { const: "prismatic" },
+        schemaVersion: { type: "string", maxLength: 20 },
         matingRole: { enum: ["female", "male"] },
         clearance: {
           type: "object",

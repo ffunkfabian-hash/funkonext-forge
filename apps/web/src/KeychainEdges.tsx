@@ -1,5 +1,5 @@
 import React from "react";
-import { TAG_EDGE_BOUNDS, normalizeTagEdges, resolveTagEdges, setTagEdges, tagEdgeLimit, tagEdgeRuns, type TagEdgeKind, type TagEdgeRun, type TagEdgeSide } from "@funkonext/contracts";
+import { TAG_EDGE_BOUNDS, normalizeTagEdges, resolveTagEdges, setTagEdges, tagEdgeLimit, tagEdgeRuns, type TagEdgeKind, type TagEdgeRun, type TagEdgeSide, textLocale } from "@funkonext/contracts";
 import { Button, NumberField, ParameterField } from "@funkonext/ui/primitives";
 import type { TagGeometry } from "./KeychainDesigner.js";
 import { boundsOf, type Point } from "./design-model.js";
@@ -82,7 +82,7 @@ export function KeychainEdgeFields({ params, geometry, onChange }: { params: Par
               return (
                 <g
                   key={i} ref={(el) => { items.current[i] = el; }} role="checkbox" aria-checked={chosen.has(i)} tabIndex={i === current ? 0 : -1}
-                  aria-label={`${run.label}, ${run.lengthMm.toLocaleString("de-DE", { maximumFractionDigits: 1 })} mm${t ? `, ${t.kind === "round" ? "gerundet" : "abgeschrägt"}` : ""}`}
+                  aria-label={`${run.label}, ${run.lengthMm.toLocaleString(textLocale(), { maximumFractionDigits: 1 })} mm${t ? `, ${t.kind === "round" ? "gerundet" : "abgeschrägt"}` : ""}`}
                   data-treated={Boolean(t)} onClick={() => { toggle(i); setFocused(i); }} onKeyDown={(e) => move(e, i)}
                 >
                   <title>{run.label}</title>

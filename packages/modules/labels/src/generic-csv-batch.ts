@@ -341,7 +341,7 @@ export async function runGenericCsvBatch(
     plates?: boolean;
   }
 ) {
-  const proj = platform.projects.getProject(actor, input.projectId);
+  const proj = platform.projects.openProject(actor, input.projectId);
   const rev = platform.projects.getAccessibleRevision(proj, input.baseRevisionId);
   const baseRevId = rev.revisionId;
   if (!isCsvBatchModule(rev.moduleId)) {

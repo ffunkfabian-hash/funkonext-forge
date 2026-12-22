@@ -50,7 +50,24 @@ jobs:
             curl -sf -o /dev/null -w "%{http_code} %{size_download} bytes $url\n" "http://localhost:3081$url" || exit 1
           done
           docker stats --no-stream forge
+          # The server must not run as root
+          test "$(docker exec forge stat -c %U /proc/1)" = "node"
           docker stop -t 15 forge
           test "$(docker inspect -f '{{.State.ExitCode}}' forge)" = "0"
+      # Data written by an earlier version belongs to root and has to stay readable and writable
+      - run: |
+          docker volume create altdaten
+          docker run --rm -v altdaten:/data --entrypoint node forge --import tsx -e "
+            const { createApiApp } = await import('./apps/api/src/app.ts');
+            const { platform } = createApiApp({ dbPath: '/data/funkonext-forge.sqlite', storageDir: '/data/private-store' });
+            platform.close(); process.exit(0);"
+          docker run --rm -v altdaten:/data --entrypoint stat forge -c '%U %n' /data/funkonext-forge.sqlite | grep -q '^root '
+          docker run -d --name forge-alt --memory 512m -p 3082:3081 -v altdaten:/data -e PUBLIC_APP_URL=http://localhost:3082 forge
+          for i in $(seq 1 60); do curl -sf http://localhost:3082/api/v1/health && break; sleep 1; done
+          curl -sf http://localhost:3082/api/v1/health
+          test "$(docker exec forge-alt stat -c %U /data/funkonext-forge.sqlite)" = "node"
+          test "$(docker exec forge-alt stat -c %U /proc/1)" = "node"
+          docker stop -t 15 forge-alt
+          test "$(docker inspect -f '{{.State.ExitCode}}' forge-alt)" = "0"
       - if: failure()
-        run: docker logs forge
+        run: docker logs forge; docker logs forge-alt || true

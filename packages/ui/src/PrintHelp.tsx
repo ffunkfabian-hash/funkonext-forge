@@ -1,5 +1,5 @@
 import React from "react";
-import { mmText, type GeometryPart } from "@funkonext/contracts";
+import { mmText, textLocale, type GeometryPart } from "@funkonext/contracts";
 import { Card, NumberField, ParameterField } from "./primitives.js";
 import { FILAMENTS, estimateMaterial, planColors, type Filament } from "./print-help.js";
 
@@ -25,7 +25,7 @@ function loadSettings(): Settings {
   }
 }
 
-const euro = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR" });
+const euro = (v: number) => v.toLocaleString(textLocale(), { style: "currency", currency: "EUR" });
 const grams = (v: number) => (v < 1 ? "unter 1 g" : `${mmText(v, v < 10 ? 1 : 0)} g`);
 const metres = (v: number) => (v < 0.05 ? "unter 0,1 m" : `${mmText(v, v < 10 ? 1 : 0)} m`);
 
@@ -51,7 +51,7 @@ export function PrintHelp({ parts }: { parts: GeometryPart[] }) {
     <Card data-testid="fnx-print-help">
       <h3 style={{ margin: "0 0 10px", fontSize: 15 }}>Material und Farben</h3>
       <p style={{ margin: 0, fontSize: 14 }} className="fnx-tabular">
-        Etwa <strong>{grams(total.grams)}</strong> Filament, {metres(total.metres)}, {euro.format(total.euros)}
+        Etwa <strong>{grams(total.grams)}</strong> Filament, {metres(total.metres)}, {euro(total.euros)}
       </p>
       {use.length > 1 && (
         <ul className="fnx-material-list">
@@ -65,7 +65,7 @@ export function PrintHelp({ parts }: { parts: GeometryPart[] }) {
         <div style={{ display: "grid", gap: 10, marginTop: 8 }}>
           <ParameterField id="ph-filament" label="Material">
             <select id="ph-filament" className="fnx-select" value={filament} onChange={(e) => change({ filament: e.target.value as Filament })}>
-              {Object.keys(FILAMENTS).map((f) => <option key={f}>{f}</option>)}
+              {Object.keys(FILAMENTS).map((f) => <option key={f} value={f}>{f}</option>)}
             </select>
           </ParameterField>
           <ParameterField id="ph-infill" label="Füllung">

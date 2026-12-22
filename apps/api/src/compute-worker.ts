@@ -1,7 +1,7 @@
 import { parentPort } from "node:worker_threads";
 import { ForgePlatform } from "@funkonext/core";
 import { getManifoldWasm } from "@funkonext/geometry";
-import { createComputeTasks, type ComputeJob, type ComputeReply } from "./compute.js";
+import { createComputeTasks, isKernelCrash, type ComputeJob, type ComputeReply } from "./compute.js";
 import { registerModules } from "./modules.js";
 
 // A platform with an empty database of its own: this thread can build models, but reach nobody's data
@@ -27,8 +27,9 @@ port.on("message", async ({ name, input }: ComputeJob) => {
       reply({ value });
     }
   } catch (err) {
-    const { message, code, issues } = err as Error & { code?: unknown; issues?: unknown };
-    reply({ error: { message: message ?? String(err), ...(code === undefined ? {} : { code }), ...(issues === undefined ? {} : { issues }) } });
+    if (isKernelCrash(err)) return reply({ crash: (err as Error).message });
+    const { name, message, stack, code, issues } = err as Error & { code?: unknown; issues?: unknown };
+    reply({ error: { name: name ?? "Error", message: message ?? String(err), stack, ...(code === undefined ? {} : { code }), ...(issues === undefined ? {} : { issues }) } });
   }
 });
 

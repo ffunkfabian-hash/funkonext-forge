@@ -6,7 +6,7 @@ import type {
   PrismaticFitDefinition,
   StructuredIssue,
 } from "@funkonext/contracts";
-import { PREVIEW_ASSEMBLY_MAX_TRIANGLES, computePrismaticSignedOffsetMm, normalizeHex } from "@funkonext/contracts";
+import { PREVIEW_ASSEMBLY_MAX_TRIANGLES, buildVolumeHint, computePrismaticSignedOffsetMm, normalizeHex } from "@funkonext/contracts";
 
 export const GEOMETRY_ENGINE_VERSION = "manifold-3d@4.0.0" as const;
 
@@ -318,6 +318,8 @@ export function validateGeometryParts(
     try {
       issues.push(...validatePartAssembly(loadedWasm, parts, { expectedComponentCounts }));
     } catch (err) {
+      // A crashed WASM core stays broken for every later build, so the caller has to know and replace it
+      if (err instanceof Error && (err.name === "RuntimeError" || err.message.startsWith("Aborted("))) throw err;
       // This check only adds warnings, so it must never stop a build that is otherwise fine
       issues.push({
         code: "CORE.ASSEMBLY_CHECK_SKIPPED",
@@ -346,10 +348,140 @@ export interface AssemblyCheckReport {
   durationMs: number;
 }
 
+interface MeshPiece {
+  part: number;
+  triangles: number[];
+  min: [number, number, number];
+  max: [number, number, number];
+  /** Volume, surface and first and second moments: equal for copies of the same shape, whatever the triangle order. */
+  shape: number[];
+}
+
+/** Splits a mesh into its connected surfaces. */
+function meshPieces(mesh: MeshData, part: number): MeshPiece[] {
+  const { positions, indices } = mesh;
+  const root = new Int32Array(positions.length / 3).map((_, i) => i);
+  const find = (v: number): number => {
+    while (root[v] !== v) v = root[v] = root[root[v]!]!;
+    return v;
+  };
+  for (let t = 0; t < indices.length; t += 3) {
+    const a = find(indices[t]!);
+    root[find(indices[t + 1]!)] = a;
+    root[find(indices[t + 2]!)] = a;
+  }
+  const byRoot = new Map<number, number[]>();
+  for (let t = 0; t < indices.length; t += 3) {
+    const r = find(indices[t]!);
+    const list = byRoot.get(r);
+    if (list) list.push(t);
+    else byRoot.set(r, [t]);
+  }
+  let lists = [...byRoot.values()];
+  // Triangles that do not share their corners cannot be told apart by index: keep such a mesh in one piece
+  if (lists.some((l) => l.length < 4)) lists = [lists.flat()];
+
+  return lists.map((triangles) => {
+    const min: [number, number, number] = [Infinity, Infinity, Infinity];
+    const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+    for (const t of triangles) {
+      for (let k = 0; k < 3; k++) {
+        for (let ax = 0; ax < 3; ax++) {
+          const v = positions[indices[t + k]! * 3 + ax]!;
+          if (v < min[ax]!) min[ax] = v;
+          if (v > max[ax]!) max[ax] = v;
+        }
+      }
+    }
+    const shape = new Array<number>(11).fill(0);
+    const p = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for (const t of triangles) {
+      for (let k = 0; k < 9; k++) p[k] = positions[indices[t + Math.floor(k / 3)]! * 3 + (k % 3)]! - min[k % 3]!;
+      const [ax, ay, az, bx, by, bz, cx, cy, cz] = p as [number, number, number, number, number, number, number, number, number];
+      const nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay);
+      const ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+      const nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+      const area = Math.hypot(nx, ny, nz) / 2;
+      const m = [(ax + bx + cx) / 3, (ay + by + cy) / 3, (az + bz + cz) / 3] as const;
+      shape[0]! += (ax * nx + ay * ny + az * nz) / 6;
+      shape[1]! += area;
+      for (let k = 0; k < 3; k++) {
+        shape[2 + k]! += area * m[k]!;
+        shape[5 + k]! += area * m[k]! * m[k]!;
+        shape[8 + k]! += area * m[k]! * m[(k + 1) % 3]!;
+      }
+    }
+    return { part, triangles, min, max, shape };
+  });
+}
+
+/**
+ * Groups of pieces that may touch each other, copies of the same group counted instead of repeated: a plate with 188
+ * equal dice is one group with `copies: 188`. Groups lie apart, so checking one stands for all its copies.
+ */
+function assemblyGroups(parts: GeometryPart[]): Array<{ pieces: MeshPiece[]; copies: number }> {
+  const pieces = parts.flatMap((part, i) => meshPieces(part.mesh!, i)).sort((a, b) => a.min[0] - b.min[0]);
+  const root = pieces.map((_, i) => i);
+  const find = (v: number): number => {
+    while (root[v] !== v) v = root[v] = root[root[v]!]!;
+    return v;
+  };
+  const GAP = 0.05; // wider than the 0.01 mm by which a supported piece is sunk
+  let open: number[] = [];
+  pieces.forEach((piece, i) => {
+    open = open.filter((o) => pieces[o]!.max[0] + GAP >= piece.min[0]);
+    for (const o of open) {
+      const other = pieces[o]!;
+      if (other.min[1] <= piece.max[1] + GAP && piece.min[1] <= other.max[1] + GAP && other.min[2] <= piece.max[2] + GAP && piece.min[2] <= other.max[2] + GAP) {
+        root[find(o)] = find(i);
+      }
+    }
+    open.push(i);
+  });
+  const groups = new Map<number, MeshPiece[]>();
+  pieces.forEach((piece, i) => {
+    const r = find(i);
+    const list = groups.get(r);
+    if (list) list.push(piece);
+    else groups.set(r, [piece]);
+  });
+
+  const distinct: Array<{ pieces: MeshPiece[]; copies: number }> = [];
+  for (const group of groups.values()) {
+    const same = distinct.find((d) => isCopy(d.pieces, group));
+    if (same) same.copies++;
+    else distinct.push({ pieces: group, copies: 1 });
+  }
+  return distinct;
+}
+
+/** Same pieces at the same height, only moved in X and Y. Tolerances cover the rounding of 32-bit coordinates. */
+function isCopy(a: MeshPiece[], b: MeshPiece[]): boolean {
+  if (a.length !== b.length) return false;
+  const origin = (group: MeshPiece[]) => [Math.min(...group.map((g) => g.min[0])), Math.min(...group.map((g) => g.min[1])), 0];
+  const [from, to] = [origin(a), origin(b)];
+  const left = [...b];
+  return a.every((p) => {
+    const at = left.findIndex(
+      (q) =>
+        q.part === p.part &&
+        q.triangles.length === p.triangles.length &&
+        [0, 1, 2].every(
+          (ax) =>
+            Math.abs(p.min[ax]! - from[ax]! - (q.min[ax]! - to[ax]!)) < 1e-3 &&
+            Math.abs(p.max[ax]! - from[ax]! - (q.max[ax]! - to[ax]!)) < 1e-3
+        ) &&
+        p.shape.every((v, k) => Math.abs(v - q.shape[k]!) <= 5e-5 * Math.abs(v) + 1e-4)
+    );
+    if (at >= 0) left.splice(at, 1);
+    return at >= 0;
+  });
+}
+
 /**
  * Checks all printable parts together (G6): colour bodies must not overlap, every connected solid must rest on the
  * bed or on another part, no tiny loose fragment may remain, and parts with a known component count must keep it.
- * Runs synchronously on the meshes of the result and frees every solid it creates.
+ * Equal copies are checked once. Runs synchronously on the meshes of the result and frees every solid it creates.
  */
 export function checkPartAssembly(
   wasm: ManifoldWasm,
@@ -365,40 +497,42 @@ export function checkPartAssembly(
     created.push(h as unknown as WasmHandle);
     return h;
   };
+  const groups = assemblyGroups(printable);
+  const overlapMm3 = new Map<string, { a: number; b: number; volume: number }>();
+  const pieceCounts = new Map<number, number>();
+  const expectedCounts = Object.entries(options.expectedComponentCounts ?? {})
+    .map(([partId, expected]) => ({ partId, expected, index: printable.findIndex((p) => p.partId === partId) }))
+    .filter((e) => e.index >= 0);
+  let componentCount = 0;
+  let lonely: { minZ: number; volume: number } | null = null;
   try {
-    const solids = printable.map((part) => {
-      const mesh = new wasm.Mesh({
-        numProp: 3,
-        vertProperties: new Float32Array(part.mesh!.positions),
-        triVerts: new Uint32Array(part.mesh!.indices),
-      });
-      mesh.merge();
-      return keep(new wasm.Manifold(mesh));
-    });
+    for (const { pieces, copies } of groups) {
+      const solids = [...new Set(pieces.map((piece) => piece.part))]
+        .sort((a, b) => a - b)
+        .map((part) => ({ part, solid: keep(solidFromPieces(wasm, printable[part]!.mesh!, pieces.filter((piece) => piece.part === part))) }));
 
-    for (let i = 0; i < printable.length; i++) {
-      for (let j = i + 1; j < printable.length; j++) {
-        const a = printable[i]!.boundsMm;
-        const b = printable[j]!.boundsMm;
-        let disjoint = false;
-        for (let ax = 0; ax < 3; ax++) {
-          if (a.min[ax]! >= b.max[ax]! || b.min[ax]! >= a.max[ax]!) disjoint = true;
-        }
-        if (disjoint) continue;
-        const volume = keep(solids[i]!.intersect(solids[j]!)).volume();
-        if (volume > ASSEMBLY_OVERLAP_LIMIT_MM3) {
-          report.overlaps.push({ a: printable[i]!.partId, b: printable[j]!.partId, volumeMm3: Number(volume.toFixed(3)) });
+      for (let i = 0; i < solids.length; i++) {
+        for (let j = i + 1; j < solids.length; j++) {
+          const { part: a, solid: solidA } = solids[i]!;
+          const { part: b, solid: solidB } = solids[j]!;
+          const boxA = solidA.boundingBox();
+          const boxB = solidB.boundingBox();
+          if ([0, 1, 2].some((ax) => boxA.min[ax]! >= boxB.max[ax]! || boxB.min[ax]! >= boxA.max[ax]!)) continue;
+          const volume = keep(solidA.intersect(solidB)).volume() * copies;
+          const sum = overlapMm3.get(`${a}/${b}`);
+          if (sum) sum.volume += volume;
+          else overlapMm3.set(`${a}/${b}`, { a, b, volume });
         }
       }
-    }
 
-    const union = solids.length === 1 ? solids[0]! : keep(wasm.Manifold.union(solids));
-    const components = union.decompose();
-    for (const c of components) keep(c);
-    if (components.length > 1) {
+      const union = solids.length === 1 ? solids[0]!.solid : keep(wasm.Manifold.union(solids.map((s) => s.solid)));
+      const components = union.decompose();
+      for (const c of components) keep(c);
+      componentCount += components.length * copies;
       for (const c of components) {
         const volume = c.volume();
         const minZ = c.boundingBox().min[2];
+        lonely = { minZ, volume };
         // Slivers without volume are rounding noise of the merge, no slicer prints them
         if (volume <= 0.001) continue;
         if (minZ > ASSEMBLY_BED_TOLERANCE_MM) {
@@ -406,32 +540,83 @@ export function checkPartAssembly(
           // a supported piece must run into something else
           const sunk = keep(c.translate([0, 0, -0.01]));
           if (components.some((other) => other !== c && keep(sunk.intersect(other)).volume() > 1e-4)) continue;
-          report.floating.push({ minZMm: Number(minZ.toFixed(2)), volumeMm3: Number(volume.toFixed(2)) });
+          for (let n = 0; n < copies; n++) report.floating.push({ minZMm: Number(minZ.toFixed(2)), volumeMm3: Number(volume.toFixed(2)) });
         } else if (volume < ASSEMBLY_FRAGMENT_LIMIT_MM3) {
-          report.fragments.push({ volumeMm3: Number(volume.toFixed(3)) });
+          for (let n = 0; n < copies; n++) report.fragments.push({ volumeMm3: Number(volume.toFixed(3)) });
         }
       }
-    } else {
-      const minZ = components[0]!.boundingBox().min[2];
-      if (minZ > ASSEMBLY_BED_TOLERANCE_MM && printable.every((p) => p.role !== "insert")) {
-        report.floating.push({ minZMm: Number(minZ.toFixed(2)), volumeMm3: Number(components[0]!.volume().toFixed(2)) });
-      }
-    }
 
-    for (const [partId, expected] of Object.entries(options.expectedComponentCounts ?? {})) {
-      const idx = printable.findIndex((p) => p.partId === partId);
-      if (idx < 0) continue;
-      const pieces = solids[idx]!.decompose();
-      for (const piece of pieces) keep(piece);
-      if (pieces.length !== expected) report.componentMismatches.push({ partId, expected, actual: pieces.length });
+      for (const { index } of expectedCounts) {
+        const own = solids.find((s) => s.part === index);
+        if (!own) continue;
+        const bodies = own.solid.decompose();
+        for (const body of bodies) keep(body);
+        pieceCounts.set(index, (pieceCounts.get(index) ?? 0) + bodies.length * copies);
+      }
+      for (const h of created.splice(0)) h.delete();
     }
   } finally {
     for (const h of created) {
       if (!h.isDeleted()) h.delete();
     }
   }
+
+  for (const { a, b, volume } of [...overlapMm3.values()].sort((x, y) => x.a - y.a || x.b - y.b)) {
+    if (volume <= ASSEMBLY_OVERLAP_LIMIT_MM3) continue;
+    report.overlaps.push({ a: printable[a]!.partId, b: printable[b]!.partId, volumeMm3: Number(volume.toFixed(3)) });
+  }
+  // A single body is no fragment of anything; it floats only when no inlay explains the height
+  if (componentCount === 1 && lonely) {
+    report.fragments = [];
+    report.floating =
+      lonely.minZ > ASSEMBLY_BED_TOLERANCE_MM && printable.every((p) => p.role !== "insert")
+        ? [{ minZMm: Number(lonely.minZ.toFixed(2)), volumeMm3: Number(lonely.volume.toFixed(2)) }]
+        : [];
+  }
+  for (const { partId, expected, index } of expectedCounts) {
+    const actual = pieceCounts.get(index) ?? 0;
+    if (actual !== expected) report.componentMismatches.push({ partId, expected, actual });
+  }
   report.durationMs = Date.now() - t0;
   return report;
+}
+
+/** Solid of the given surfaces of a mesh only, with its own compact vertex list. */
+function solidFromPieces(wasm: ManifoldWasm, source: MeshData, pieces: MeshPiece[]) {
+  const vertexOf = new Map<number, number>();
+  const vertices: number[] = [];
+  const triangles: number[] = [];
+  for (const piece of pieces) {
+    for (const t of piece.triangles) {
+      for (let k = 0; k < 3; k++) {
+        const old = source.indices[t + k]!;
+        let v = vertexOf.get(old);
+        if (v === undefined) {
+          v = vertexOf.size;
+          vertexOf.set(old, v);
+          vertices.push(source.positions[old * 3]!, source.positions[old * 3 + 1]!, source.positions[old * 3 + 2]!);
+        }
+        triangles.push(v);
+      }
+    }
+  }
+  const mesh = new wasm.Mesh({ numProp: 3, vertProperties: new Float32Array(vertices), triVerts: new Uint32Array(triangles) });
+  mesh.merge();
+  return new wasm.Manifold(mesh);
+}
+
+/** {@link buildVolumeHint} for the largest single part: parts of one project can be printed one after another. */
+export function largestPartVolumeHint(parts: GeometryPart[]): StructuredIssue[] {
+  for (const { boundsMm } of [...parts].sort((a, b) => partSpan(b) - partSpan(a))) {
+    const size = [0, 1, 2].map((ax) => boundsMm.max[ax]! - boundsMm.min[ax]!) as [number, number, number];
+    const hint = buildVolumeHint(size);
+    if (hint.length > 0) return hint;
+  }
+  return [];
+}
+
+function partSpan({ boundsMm }: GeometryPart): number {
+  return Math.max(...[0, 1, 2].map((ax) => boundsMm.max[ax]! - boundsMm.min[ax]!));
 }
 
 /** Issues for {@link checkPartAssembly}; warnings, because the geometry itself is still valid and exportable. */

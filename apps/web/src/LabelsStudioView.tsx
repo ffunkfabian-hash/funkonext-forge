@@ -1,7 +1,7 @@
 import React from "react";
 import { resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import { mmText } from "@funkonext/contracts";
-import { issueUserText, type GeometryResult, type LocaleCode } from "@funkonext/contracts";
+import { issueReasonText, issueUserText, type GeometryResult, type LocaleCode } from "@funkonext/contracts";
 import { Badge, Button, Card, DataTable, DimensionInput, ParameterField } from "@funkonext/ui/primitives";
 import { apiRequest } from "./api.js";
 import { freeBlockId, setLabelQr } from "./guest-parameters.js";
@@ -140,6 +140,8 @@ export function LabelsParameterPanel({
       } else {
         d.stencil = null;
         if (d.marking.mode === "through_cut") d.marking = { mode: "raised", heightMm: 0.6 };
+        // Holder and stand grip the edge, a raised border would not fit in
+        if (family === "insert_sign" || family === "desk_sign") d.layout.border = null;
         if (family === "insert_sign") {
           d.outline = d.outline.kind === "rectangle" || d.outline.kind === "rounded_rectangle" ? d.outline : { kind: "rounded_rectangle", cornerRadiusMm: 2 };
           d.mounting = { kind: "insert_holder", clearanceNormalMm: 0.2, railOverlapMm: 3.0, wallMm: 2.0, backThicknessMm: 2.0 };
@@ -528,10 +530,10 @@ export function LabelsParameterPanel({
                 {chk && (
                   <div style={{ fontSize: 12 }}>
                     <Badge tone={chk.digitalDecodePassed ? "ok" : "error"}>
-                      Digitaler Rücklesetest: {chk.digitalDecodePassed ? "Bestanden" : "Fehlgeschlagen"}
+                      {chk.digitalDecodePassed ? "QR-Code geprüft: lesbar" : "QR-Code nicht lesbar"}
                     </Badge>{" "}
                     <span className="fnx-tabular">
-                      ({chk.moduleCountN}×{chk.moduleCountN} Module · {mmText(chk.moduleWidthMm)} mm/Modul · 4-Modul-Ruhezone · Physischer Druckscan: nicht ausgeführt)
+                      ({chk.moduleCountN} × {chk.moduleCountN} Kästchen, je {mmText(chk.moduleWidthMm)} mm groß. Scanne den fertigen Druck einmal mit dem Handy.)
                     </span>
                   </div>
                 )}
@@ -689,6 +691,7 @@ export function LabelsCsvBatchPanel({ projectId, textBlockId, onBeforeRun }: { p
     setBusy(true);
     setErr("");
     try {
+      if (!(await onBeforeRun())) throw new Error("Bitte speichere zuerst deine Änderungen am Projekt.");
       const res = await apiRequest("/labels/batches/csv-preview", {
         method: "POST",
         body: JSON.stringify({ projectId, csvText, mapping, format: "stl", rowKeyColumn: "Nummer" }),
@@ -722,9 +725,9 @@ export function LabelsCsvBatchPanel({ projectId, textBlockId, onBeforeRun }: { p
     <Card>
       <div style={{ display: "grid", gap: 12 }}>
         <div>
-          <h2 style={{ margin: 0, fontSize: 17 }}>CSV-Serienerstellung (gemeinsamer Seriendienst)</h2>
+          <h2 style={{ margin: 0, fontSize: 17 }}>Schilderserie aus einer Tabelle (CSV)</h2>
           <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--fnx-text-muted)" }}>
-            Erzeugt geprüfte Einzelschilder mit kollisionsfreien Dateinamen, Teilfehler-Isolation und Exportmanifest.
+            Ein Schild je Zeile. „Menge“ druckt mehrere. Zeilen mit Fehlern werden übersprungen, alle anderen landen zusammen in einer ZIP-Datei.
           </p>
         </div>
         <textarea className="fnx-input" rows={4} value={csvText} onChange={(e) => setCsvText(e.target.value)} aria-label="CSV-Seriendaten" />
@@ -746,6 +749,7 @@ export function LabelsCsvBatchPanel({ projectId, textBlockId, onBeforeRun }: { p
               { key: "file", header: "Dateiname", render: (r: any) => <code>{r.filename}</code> },
               { key: "qty", header: "Menge", render: (r: any) => r.quantity },
               { key: "status", header: "Status", render: (r: any) => <Badge tone={r.status === "valid" ? "ok" : "error"}>{r.status === "valid" ? "In Ordnung" : "Fehler"}</Badge> },
+              { key: "why", header: "Hinweis", render: (r: any) => (r.issues ?? []).map((i: any) => issueReasonText(i)).join(" ") || "—" },
             ]}
           />
         )}

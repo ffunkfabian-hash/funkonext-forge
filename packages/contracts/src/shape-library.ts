@@ -116,7 +116,7 @@ const BASICS: LibraryShape[] = [
   shape("cross", "Kreuz", "Grundformen", [[33, 0], [67, 0], [67, 33], [100, 33], [100, 67], [67, 67], [67, 100], [33, 100], [33, 67], [0, 67], [0, 33], [33, 33]]),
   shape("cloud", "Wolke", "Grundformen", cloud(0, 0, 1.5, 1)),
   shape("wave", "Welle", "Grundformen", [...wave(0, 9), ...wave(60, 9, true)]),
-  shape("shield", "Schild", "Grundformen", [[0, 100], [0, 45], [8, 25], [25, 9], [45, 0], [65, 9], [82, 25], [90, 45], [90, 100], [45, 108]]),
+  shape("shield", "Wappenschild", "Grundformen", [[0, 100], [0, 45], [8, 25], [25, 9], [45, 0], [65, 9], [82, 25], [90, 45], [90, 100], [45, 108]]),
 ];
 
 const ARROWS: LibraryShape[] = [

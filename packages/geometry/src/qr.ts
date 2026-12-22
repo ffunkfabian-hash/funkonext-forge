@@ -20,11 +20,13 @@ export interface QrGeometryInput {
 /** Minimum luminance contrast ratio between modules and background that phone cameras read reliably. */
 export const QR_MIN_CONTRAST_RATIO = 3;
 
+const isHexColour = (hex: string) => /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.test(hex.trim());
+
 /** WCAG relative luminance of a #RRGGBB colour (0 = black, 1 = white). */
 export function relativeLuminance(hex: string): number {
   const long = hex.trim().replace(/^#?([0-9a-f])([0-9a-f])([0-9a-f])$/i, "$1$1$2$2$3$3");
   const m = /^#?([0-9a-f]{6})$/i.exec(long);
-  if (!m) throw new Error(`Farbe „${hex}“ ist kein Hexwert wie #1E293B.`);
+  if (!m) throw Object.assign(new Error(`CORE.VALIDATION_FAILED: „${hex.slice(0, 20)}“ ist keine gültige Farbe. Bitte die Farbe neu auswählen.`), { statusCode: 400 });
   const v = parseInt(m[1]!, 16);
   const ch = [(v >> 16) & 255, (v >> 8) & 255, v & 255].map((c) => {
     const s = c / 255;
@@ -63,7 +65,7 @@ export function buildAndVerifyQrGeometry(input: QrGeometryInput): QrGeometryBuil
       severity: "blocker",
       fieldPaths: [`${input.fieldPathPrefix}/frame`],
       messageKey: "errors.label.qrNotSquare",
-      suggestedAction: "QR-Blöcke müssen quadratisch sein (widthMm === heightMm).",
+      suggestedAction: "Ein QR-Code muss quadratisch sein. Stelle Breite und Höhe auf denselben Wert.",
     });
   }
 
@@ -74,7 +76,7 @@ export function buildAndVerifyQrGeometry(input: QrGeometryInput): QrGeometryBuil
       severity: "blocker",
       fieldPaths: [`${input.fieldPathPrefix}/frame/rotationDeg`],
       messageKey: "errors.label.qrRotationInvalid",
-      suggestedAction: "QR-Codes dürfen in Version 1 nur in 90°-Schritten gedreht werden.",
+      suggestedAction: "QR-Codes lassen sich nur in 90°-Schritten drehen.",
     });
   }
 
@@ -102,7 +104,33 @@ export function buildAndVerifyQrGeometry(input: QrGeometryInput): QrGeometryBuil
     });
   }
 
-  if (issues.some((i) => i.severity === "blocker")) {
+  for (const hex of Object.values(input.colors ?? {})) {
+    if (isHexColour(hex)) continue;
+    issues.push({
+      code: "CORE.VALIDATION_FAILED",
+      severity: "blocker",
+      fieldPaths: ["/parameters/materials"],
+      messageKey: "Eine Farbe des QR-Codes ist ungültig. Wähle die Farben neu aus.",
+    });
+    break;
+  }
+
+  // The library only throws when the content does not fit into the largest code
+  let qr: ReturnType<typeof QRCode.create> | null = null;
+  if (!issues.some((i) => i.severity === "blocker")) {
+    try {
+      qr = QRCode.create(input.payload, { errorCorrectionLevel: input.errorCorrection });
+    } catch {
+      issues.push({
+        code: "LABEL.QR_TOO_LONG",
+        severity: "blocker",
+        fieldPaths: [`${input.fieldPathPrefix}/payload`],
+        messageKey: "Der Inhalt ist zu lang für einen QR-Code. Kürze ihn oder wähle eine niedrigere Fehlerkorrektur.",
+      });
+    }
+  }
+
+  if (!qr) {
     return {
       moduleCountN: 0,
       quietZoneModules,
@@ -114,7 +142,6 @@ export function buildAndVerifyQrGeometry(input: QrGeometryInput): QrGeometryBuil
     };
   }
 
-  const qr = QRCode.create(input.payload, { errorCorrectionLevel: input.errorCorrection });
   const N = qr.modules.size;
   const totalModules = N + quietZoneModules * 2; // N + 8 per Section 12 & DENSO WAVE
   const moduleWidthMm = input.frame.widthMm / totalModules;
@@ -235,7 +262,7 @@ export function buildAndVerifyQrGeometry(input: QrGeometryInput): QrGeometryBuil
       severity: "blocker",
       fieldPaths: [`${input.fieldPathPrefix}/payload`, `${input.fieldPathPrefix}/frame`],
       messageKey: "errors.label.qrDecodeFailed",
-      suggestedAction: "Der digitale Rücklesetest aus der Geometrie ist fehlgeschlagen. Prüfe Nutzlast und Größe.",
+      suggestedAction: "Der QR-Code lässt sich nicht zurücklesen. Mach ihn größer oder kürze den Inhalt.",
     });
   }
 

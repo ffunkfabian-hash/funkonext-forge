@@ -1,8 +1,10 @@
 import React from "react";
-import { SELECTABLE_LOCALES, accountStateLabel, issueUserText, mmText, moduleLabel, resolveSelectableLocale } from "@funkonext/contracts";
+import { PRINTER_PROFILES, SELECTABLE_LOCALES, accountStateLabel, issueUserText, mmText, moduleLabel, resolveSelectableLocale, textLocale, tr } from "@funkonext/contracts";
 import { Badge, Button, Card, DataTable, Dialog, NumberField, ParameterField, buildShareLinkPath, formatLongDateDe } from "@funkonext/ui/primitives";
-import { DeleteProjectDialog, OwnFilesCard } from "./DeleteContent.js";
+import { ConfirmDelete, DeleteProjectDialog, OwnFilesCard } from "./DeleteContent.js";
 import { apiRequest } from "./api.js";
+import { readSetting, writeSetting } from "./browser-settings.js";
+import { useOnce } from "./once.js";
 import { uploadCompressedExternalImage } from "./image-upload.js";
 
 /** Nur vollständig übersetzte Sprachen werden angeboten (siehe SELECTABLE_LOCALES in den Verträgen). */
@@ -30,7 +32,8 @@ function roleLabel(role?: string): string {
   return "Mitglied";
 }
 
-function submissionStateBadge(state: string): { tone: "ok" | "warn" | "error" | "neutral"; label: string } {
+function submissionStateBadge(state: string, publicationState?: string | null): { tone: "ok" | "warn" | "error" | "neutral"; label: string } {
+  if (state === "approved" && publicationState === "hidden") return { tone: "error", label: "Von der Moderation ausgeblendet" };
   if (state === "approved") return { tone: "ok", label: "Veröffentlicht" };
   if (state === "submitted" || state === "in_review") return { tone: "warn", label: "Wartet auf Prüfung" };
   if (state === "changes_requested") return { tone: "warn", label: "Änderung erbeten" };
@@ -113,7 +116,7 @@ export function MemberObjectsView() {
         rows={items}
         emptyText="Noch keine Gegenstände. Miss zum Beispiel ein Stuhlbein und speichere den Durchmesser, um passende Ersatzteile zu erstellen."
         columns={[
-          { key: "name", header: "Gegenstand", render: (r) => <strong>{r.name}</strong> },
+          { key: "name", header: "Gegenstand", render: (r) => <strong translate="no">{r.name}</strong> },
           { key: "vals", header: "Gemessen", render: (r) => <span className="fnx-tabular">{measuredValuesText(r.measuredValues)}</span> },
           { key: "ver", header: "Version", render: (r) => <span className="fnx-tabular">{r.versionNumber}</span> },
         ]}
@@ -139,6 +142,8 @@ export function MemberPublicProfileView({
 }) {
   const [data, setData] = React.useState<any>(null);
   const [error, setError] = React.useState("");
+  const [actionError, setActionError] = React.useState("");
+  const once = useOnce();
 
   const load = React.useCallback(async () => {
     setError("");
@@ -169,17 +174,26 @@ export function MemberPublicProfileView({
   const makes: any[] = data.makes || [];
   const isOwn = member.id === currentUserId;
 
-  const handleToggleFollow = async () => {
-    try {
+  /** A failed click is reported above the profile instead of replacing it. */
+  const act = (key: string, action: () => Promise<void>) =>
+    once(key, async () => {
+      setActionError("");
+      try {
+        await action();
+      } catch (err: any) {
+        setActionError(err.message);
+      }
+    });
+
+  const handleToggleFollow = () =>
+    act("follow", async () => {
       await apiRequest(`/community/makers/${encodeURIComponent(member.id)}/follow`, { method: "POST" });
       await load();
-    } catch (err: any) {
-      setError(err.message);
-    }
-  };
+    });
 
   return (
     <div style={{ display: "grid", gap: 18 }}>
+      {actionError && <Card role="alert">{actionError}</Card>}
       <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
         <Button size="sm" title="Zurück zur Community" onClick={() => onNavigate("/app/community")}>← Zurück</Button>
         {isOwn ? (
@@ -202,14 +216,14 @@ export function MemberPublicProfileView({
             </div>
             <div style={{ display: "grid", gap: 6 }}>
               <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-                <h1 style={{ margin: 0, fontSize: 26 }}>{member.displayName}</h1>
+                <h1 style={{ margin: 0, fontSize: 26 }} translate="no">{member.displayName}</h1>
                 <Badge tone={member.role === "admin" ? "warn" : "ok"}>{roleLabel(member.role)}</Badge>
               </div>
               <div style={{ fontSize: 13, color: "var(--fnx-text-muted)" }}>
-                Mitglied seit {new Date(member.createdAt).toLocaleDateString("de-DE", { month: "long", year: "numeric" })}
+                Mitglied seit {new Date(member.createdAt).toLocaleDateString(textLocale(), { month: "long", year: "numeric" })}
               </div>
               {member.bio ? (
-                <p style={{ margin: "4px 0 0", maxWidth: "62ch", whiteSpace: "pre-line" }}>{member.bio}</p>
+                <p style={{ margin: "4px 0 0", maxWidth: "62ch", whiteSpace: "pre-line" }} translate="no">{member.bio}</p>
               ) : (
                 <p style={{ margin: "4px 0 0", color: "var(--fnx-text-muted)", fontSize: 14 }}>
                   Noch keine Profilbeschreibung hinterlegt.
@@ -244,7 +258,7 @@ export function MemberPublicProfileView({
       </Card>
 
       <section style={{ display: "grid", gap: 14 }}>
-        <h2 style={{ margin: 0 }}>Veröffentlichte Projekte von {member.displayName} ({posts.length})</h2>
+        <h2 style={{ margin: 0 }}>Veröffentlichte Projekte ({posts.length})</h2>
         {posts.length === 0 ? (
           <Card>
             <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
@@ -269,14 +283,14 @@ export function MemberPublicProfileView({
                   <Badge tone="neutral">{p.category}</Badge>
                   <Badge tone="ok">{p.license}</Badge>
                 </div>
-                <h3 style={{ margin: "0 0 8px" }}>{p.title}</h3>
-                <p style={{ margin: "0 0 12px", color: "var(--fnx-text-muted)", whiteSpace: "pre-line", fontSize: 14.5 }}>
+                <h3 translate="no" style={{ margin: "0 0 8px" }}>{p.title}</h3>
+                <p translate="no" style={{ margin: "0 0 12px", color: "var(--fnx-text-muted)", whiteSpace: "pre-line", fontSize: 14.5 }}>
                   {p.description}
                 </p>
                 {Array.isArray(p.tags) && p.tags.length > 0 && (
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 12 }}>
                     {p.tags.map((tag: string) => (
-                      <span key={tag} style={{ fontSize: 12, padding: "2px 9px", borderRadius: 999, background: "var(--fnx-surface-muted)", color: "var(--fnx-text-muted)" }}>
+                      <span key={tag} translate="no" style={{ fontSize: 12, padding: "2px 9px", borderRadius: 999, background: "var(--fnx-surface-muted)", color: "var(--fnx-text-muted)" }}>
                         #{tag}
                       </span>
                     ))}
@@ -284,20 +298,25 @@ export function MemberPublicProfileView({
                 )}
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
                   <span style={{ fontSize: 12.5, color: "var(--fnx-text-muted)" }}>
-                    ♥ {p.likesCount} · Remixe {p.remixesCount} · {new Date(p.createdAt).toLocaleDateString("de-DE")}
+                    ♥ {p.likesCount} · Remixe {p.remixesCount} · {new Date(p.createdAt).toLocaleDateString(textLocale())}
                   </span>
                   <div style={{ display: "flex", gap: 8 }}>
-                    <Button size="sm" onClick={async () => { await apiRequest(`/community/posts/${p.id}/reactions`, { method: "POST" }); await load(); }}>
+                    <Button size="sm" aria-label={`Kommentare zu „${p.title}“, bisher ${p.commentsCount}`} onClick={() => onNavigate(`/app/community/posts/${encodeURIComponent(p.id)}`)}>
+                      💬 Kommentare ({p.commentsCount})
+                    </Button>
+                    <Button size="sm" onClick={() => act(`like:${p.id}`, async () => { await apiRequest(`/community/posts/${encodeURIComponent(p.id)}/reactions`, { method: "POST" }); await load(); })}>
                       ♥ Gefällt mir
                     </Button>
                     {p.postKind === "model_recipe" && (
                       <Button
                         size="sm"
                         variant="primary"
-                        onClick={async () => {
-                          const res = await apiRequest(`/community/posts/${encodeURIComponent(p.id)}/remix`, { method: "POST" });
-                          onOpenProject(res.projectId);
-                        }}
+                        onClick={() =>
+                          act("remix", async () => {
+                            const res = await apiRequest(`/community/posts/${encodeURIComponent(p.id)}/remix`, { method: "POST" });
+                            onOpenProject(res.projectId);
+                          })
+                        }
                       >
                         In mein Studio remixen
                       </Button>
@@ -320,8 +339,8 @@ export function MemberPublicProfileView({
                   <Badge>{c.category}</Badge>
                   <Badge tone="ok">{c.itemCount} Modelle</Badge>
                 </div>
-                <h3 style={{ margin: "0 0 4px", fontSize: 16 }}>{c.title}</h3>
-                <p style={{ margin: "0 0 8px", fontSize: 13, color: "var(--fnx-text-muted)" }}>{c.description || "Kuratierte Sammlung."}</p>
+                <h3 translate="no" style={{ margin: "0 0 4px", fontSize: 16 }}>{c.title}</h3>
+                <p translate={c.description ? "no" : undefined} style={{ margin: "0 0 8px", fontSize: 13, color: "var(--fnx-text-muted)" }}>{c.description || "Kuratierte Sammlung."}</p>
                 <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>♥ {c.likesCount} · 🔖 {c.savesCount}</div>
               </Card>
             ))}
@@ -346,9 +365,9 @@ export function MemberPublicProfileView({
                   <Badge tone={mk.fitRating === "perfect" ? "ok" : "warn"}>{mk.fitRating === "perfect" ? "✓ Passt perfekt" : mk.fitRating}</Badge>
                   <Badge>{mk.materialName} · {mmText(mk.nozzleMm)} mm</Badge>
                 </div>
-                <h4 style={{ margin: "0 0 4px" }}>{mk.targetTitle}</h4>
-                <div style={{ fontSize: 12.5, color: "var(--fnx-text-muted)" }}>Drucker: {mk.printerName}</div>
-                {mk.printNote && <p style={{ margin: "6px 0 0", fontSize: 13, color: "var(--fnx-text-muted)" }}>{mk.printNote}</p>}
+                <h4 style={{ margin: "0 0 4px" }} translate={mk.targetType === "community_post" ? "no" : undefined}>{mk.targetTitle}</h4>
+                <div style={{ fontSize: 12.5, color: "var(--fnx-text-muted)" }}>Drucker: <span translate="no">{mk.printerName}</span></div>
+                {mk.printNote && <p translate="no" style={{ margin: "6px 0 0", fontSize: 13, color: "var(--fnx-text-muted)" }}>{mk.printNote}</p>}
               </Card>
             ))}
           </div>
@@ -424,28 +443,36 @@ export function MemberSettingsView({
   const [codeProjectId, setCodeProjectId] = React.useState("");
   const [codeAllowRemix, setCodeAllowRemix] = React.useState(true);
   const [codeExpiryDays, setCodeExpiryDays] = React.useState("30");
+  const [loadProblem, setLoadProblem] = React.useState("");
   const [lastShareCode, setLastShareCode] = React.useState<{ code: string; url: string } | null>(null);
 
   React.useEffect(() => {
     setTab(initialTab);
   }, [initialTab]);
 
-  React.useEffect(() => {
-    setDisplayName(user.displayName || "");
-    setBio(user.bio || "");
-    setPrefLocale(resolveSelectableLocale(user.locale));
-    setPrefTheme(user.theme || "system");
-  }, [user]);
+  // Only when the stored value changes: a new picture or MFA also reloads the account, but must not undo typing
+  React.useEffect(() => setDisplayName(user.displayName || ""), [user.displayName]);
+  React.useEffect(() => setBio(user.bio || ""), [user.bio]);
+  React.useEffect(() => setPrefLocale(resolveSelectableLocale(user.locale)), [user.locale]);
+  React.useEffect(() => setPrefTheme(user.theme || "system"), [user.theme]);
 
   const loadAll = React.useCallback(async () => {
+    const missing: string[] = [];
+    /** One list that cannot be loaded must not look empty, nor hide the others. */
+    const list = (path: string, name: string) =>
+      apiRequest(path).catch(() => {
+        missing.push(name);
+        return {};
+      });
     const [sessRes, projRes, objRes, subRes, shareRes, pubRes] = await Promise.all([
-      apiRequest("/auth/sessions").catch(() => ({ sessions: [] })),
-      apiRequest("/projects").catch(() => ({ items: [] })),
-      apiRequest("/objects").catch(() => ({ items: [] })),
-      apiRequest("/community/submissions/own").catch(() => ({ items: [] })),
-      apiRequest("/shares/own").catch(() => ({ items: [] })),
+      list("/auth/sessions", "Sitzungen"),
+      list("/projects", "Projekte"),
+      list("/objects", "Gegenstände"),
+      list("/community/submissions/own", "Einreichungen"),
+      list("/shares/own", "Freigaben"),
       apiRequest(`/members/${encodeURIComponent(user.id)}/profile`).catch(() => null),
     ]);
+    setLoadProblem(missing.length > 0 ? `Nicht geladen werden konnten: ${missing.join(", ")}. Die Daten sind noch da.` : "");
     const projItems = projRes.items || [];
     setSessions(sessRes.sessions || []);
     setProjects(projItems);
@@ -498,7 +525,7 @@ export function MemberSettingsView({
           theme: prefTheme,
         }),
       });
-      onLocaleChange?.(prefLocale);
+      if (prefLocale !== resolveSelectableLocale(user.locale)) onLocaleChange?.(prefLocale);
       onThemeChange?.(prefTheme);
       setMsg("Profil & Einstellungen erfolgreich gespeichert.");
       onRefresh();
@@ -595,15 +622,12 @@ export function MemberSettingsView({
     }
   };
 
-  const withdrawSubmission = async (submissionId: string) => {
-    setMsg("");
-    try {
-      await apiRequest(`/community/submissions/${encodeURIComponent(submissionId)}/withdraw`, { method: "POST" });
-      setMsg("Einreichung zurückgezogen.");
-      await loadAll();
-    } catch (err: any) {
-      setMsg(err.message);
-    }
+  const [withdrawing, setWithdrawing] = React.useState<any>(null);
+  const withdrawSubmission = async (sub: any) => {
+    await apiRequest(`/community/submissions/${encodeURIComponent(sub.id)}/withdraw`, { method: "POST" });
+    setWithdrawing(null);
+    setMsg(sub.publicationState ? "Dein Beitrag ist nicht mehr öffentlich." : "Einreichung zurückgezogen.");
+    await loadAll();
   };
 
   const createDirectShare = async (e: React.FormEvent) => {
@@ -681,7 +705,13 @@ export function MemberSettingsView({
   };
 
   const exportPrivacy = async () => {
-    const data = await apiRequest("/privacy/export", { method: "POST" });
+    let data: unknown;
+    try {
+      data = await apiRequest("/privacy/export", { method: "POST" });
+    } catch (err: any) {
+      setMsg(err.message);
+      return;
+    }
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -720,11 +750,17 @@ export function MemberSettingsView({
   const filteredProjects = projects.filter((p) => {
     if (!projectFilter.trim()) return true;
     const q = projectFilter.trim().toLowerCase();
-    return String(p.title).toLowerCase().includes(q) || moduleLabel(p.moduleId).toLowerCase().includes(q);
+    return tr(String(p.title)).toLowerCase().includes(q) || tr(moduleLabel(p.moduleId)).toLowerCase().includes(q);
   });
 
   return (
     <div style={{ display: "grid", gap: 18 }}>
+      {loadProblem && (
+        <Card role="alert" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
+          <span>{loadProblem}</span>
+          <Button size="sm" onClick={() => void loadAll()}>Erneut versuchen</Button>
+        </Card>
+      )}
       {/* Profile Header Banner */}
       <Card>
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 18, justifyContent: "space-between" }}>
@@ -735,17 +771,17 @@ export function MemberSettingsView({
               </div>
               <label style={{ fontSize: 12, fontWeight: 700, color: "var(--fnx-accent)", cursor: "pointer" }}>
                 {uploadingAvatar ? "Lädt …" : "Bild ändern"}
-                <input type="file" accept="image/*" onChange={handleAvatarFile} disabled={uploadingAvatar} style={{ display: "none" }} />
+                <input type="file" accept="image/*" onChange={handleAvatarFile} disabled={uploadingAvatar} className="fnx-file-input" />
               </label>
             </div>
             <div style={{ display: "grid", gap: 5 }}>
               <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-                <h1 style={{ margin: 0, fontSize: 24 }}>{user.displayName}</h1>
+                <h1 style={{ margin: 0, fontSize: 24 }} translate="no">{user.displayName}</h1>
                 <Badge tone={user.role === "admin" ? "warn" : "ok"}>{roleLabel(user.role)}</Badge>
                 <Badge tone={user.accountState === "active" ? "ok" : "warn"}>{accountStateLabel(user.accountState)}</Badge>
               </div>
               <div style={{ color: "var(--fnx-text-muted)", fontSize: 14 }}>{user.email}</div>
-              {user.bio && <div style={{ fontSize: 14, maxWidth: "58ch", whiteSpace: "pre-line" }}>{user.bio}</div>}
+              {user.bio && <div style={{ fontSize: 14, maxWidth: "58ch", whiteSpace: "pre-line" }} translate="no">{user.bio}</div>}
               {onNavigate && (
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
                   <Button size="sm" onClick={() => onNavigate(`/app/members/${user.id}`)}>
@@ -985,7 +1021,7 @@ export function MemberSettingsView({
                       </div>
                       <label className="fnx-btn fnx-btn--sm" style={{ cursor: "pointer" }}>
                         {uploadingCover ? "Komprimiere & lade hoch …" : "Foto auswählen"}
-                        <input type="file" accept="image/*" onChange={handleCoverFile} disabled={uploadingCover} style={{ display: "none" }} />
+                        <input type="file" accept="image/*" onChange={handleCoverFile} disabled={uploadingCover} className="fnx-file-input" />
                       </label>
                     </div>
                     {shareCoverUrl && (
@@ -1073,7 +1109,7 @@ export function MemberSettingsView({
                 columns={[
                   { key: "proj", header: "Projekt", render: (s) => <strong>{s.projectTitle}</strong> },
                   { key: "code", header: "Code", render: (s) => <code>{s.shareCode}</code> },
-                  { key: "status", header: "Status", render: (s) => (s.revokedAt ? <Badge tone="error">Widerrufen</Badge> : <Badge tone="ok">Aktiv</Badge>) },
+                  { key: "status", header: "Status", render: (s) => (s.revokedAt ? <Badge tone="error">Widerrufen</Badge> : s.expiresAt && Date.parse(s.expiresAt) <= Date.now() ? <Badge>Abgelaufen</Badge> : <Badge tone="ok">Aktiv</Badge>) },
                   {
                     key: "act",
                     header: "Aktion",
@@ -1091,8 +1127,28 @@ export function MemberSettingsView({
           </div>
 
           {/* C) Eigene Community-Einreichungen */}
+          {withdrawing && (
+            <ConfirmDelete
+              title={`„${withdrawing.title}“ zurückziehen?`}
+              confirmLabel="Zurückziehen"
+              busyLabel="Wird zurückgezogen …"
+              onConfirm={() => withdrawSubmission(withdrawing)}
+              onClose={() => setWithdrawing(null)}
+            >
+              <p>
+                {withdrawing.publicationState
+                  ? "Der Beitrag verschwindet aus der Community. Dein Projekt bleibt erhalten, du kannst es jederzeit neu einreichen."
+                  : "Das Team prüft die Einreichung dann nicht mehr. Dein Projekt bleibt erhalten, du kannst es jederzeit neu einreichen."}
+              </p>
+            </ConfirmDelete>
+          )}
           <Card>
             <h2 style={{ marginTop: 0 }}>Meine Community-Einreichungen ({submissions.length})</h2>
+            {submissions.length > 0 && (
+              <p style={{ marginTop: 0 }}>
+                <a href="/app/decisions" onClick={(e) => { e.preventDefault(); onNavigate?.("/app/decisions"); }}>Entscheidungen der Moderation ansehen</a>
+              </p>
+            )}
             {submissions.length === 0 ? (
               <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
                 Noch keine Projekte zur Veröffentlichung eingereicht. Nutze das Formular oben, um dein erstes Projekt mit Beschreibung zu teilen.
@@ -1100,7 +1156,7 @@ export function MemberSettingsView({
             ) : (
               <div className="fnx-grid fnx-grid-2">
                 {submissions.map((sub) => {
-                  const st = submissionStateBadge(sub.submissionState);
+                  const st = submissionStateBadge(sub.submissionState, sub.publicationState);
                   return (
                     <div key={sub.id} className="fnx-feature-tile" style={{ display: "grid", gap: 8 }}>
                       {sub.coverImageUrl && <img className="fnx-cover-photo" style={{ maxHeight: 170, marginBottom: 0 }} src={sub.coverImageUrl} alt={`Druckfoto: ${sub.title}`} loading="lazy" />}
@@ -1111,24 +1167,24 @@ export function MemberSettingsView({
                           <Badge tone="neutral">{sub.license}</Badge>
                         </div>
                         <span style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>
-                          {new Date(sub.createdAt).toLocaleDateString("de-DE")}
+                          {new Date(sub.createdAt).toLocaleDateString(textLocale())}
                         </span>
                       </div>
-                      <strong style={{ fontSize: 16 }}>{sub.title}</strong>
-                      <p style={{ margin: 0, fontSize: 13.5, color: "var(--fnx-text-muted)", whiteSpace: "pre-line" }}>
+                      <strong translate="no" style={{ fontSize: 16 }}>{sub.title}</strong>
+                      <p translate="no" style={{ margin: 0, fontSize: 13.5, color: "var(--fnx-text-muted)", whiteSpace: "pre-line" }}>
                         {sub.description}
                       </p>
                       {Array.isArray(sub.tags) && sub.tags.length > 0 && (
                         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                           {sub.tags.map((t: string) => (
-                            <span key={t} style={{ fontSize: 11.5, opacity: 0.8 }}>#{t}</span>
+                            <span key={t} translate="no" style={{ fontSize: 11.5, opacity: 0.8 }}>#{t}</span>
                           ))}
                         </div>
                       )}
-                      {(sub.submissionState === "submitted" || sub.submissionState === "in_review") && (
+                      {["submitted", "in_review", "approved"].includes(sub.submissionState) && (
                         <div>
-                          <Button size="sm" variant="danger" onClick={() => withdrawSubmission(sub.id)}>
-                            Einreichung zurückziehen
+                          <Button size="sm" variant="danger" onClick={() => setWithdrawing(sub)}>
+                            {sub.publicationState ? "Beitrag zurückziehen" : "Einreichung zurückziehen"}
                           </Button>
                         </div>
                       )}
@@ -1150,6 +1206,7 @@ export function MemberSettingsView({
               className="fnx-input"
               style={{ maxWidth: 300 }}
               type="search"
+              aria-label="Projekte filtern"
               placeholder="Projekte filtern …"
               value={projectFilter}
               onChange={(e) => setProjectFilter(e.target.value)}
@@ -1171,7 +1228,7 @@ export function MemberSettingsView({
                       <Button size="sm" onClick={() => onNavigate(`/app/projects/${p.id}`)}>Öffnen</Button>
                     )}
                     <Button size="sm" variant="primary" onClick={() => selectProjectForSharing(p)}>Teilen →</Button>
-                    <Button size="sm" variant="danger" aria-label={`${p.title} löschen`} onClick={() => setProjectToDelete(p)}>Löschen</Button>
+                    <Button size="sm" variant="danger" aria-label={`„${p.title}“ löschen`} onClick={() => setProjectToDelete(p)}>Löschen</Button>
                   </div>
                 ),
               },
@@ -1222,6 +1279,8 @@ export function MemberSettingsView({
                   className="fnx-input fnx-tabular"
                   style={{ maxWidth: 260 }}
                   inputMode="numeric"
+                  aria-label="6-stelliger Code oder Recovery-Code"
+                  autoComplete="one-time-code"
                   placeholder="6-stelliger Code oder Recovery-Code"
                   value={mfaCode}
                   onChange={(e) => setMfaCode(e.target.value)}
@@ -1252,7 +1311,7 @@ export function MemberSettingsView({
               <div>
                 <strong>3. Aktuellen 6-stelligen Code aus der App eingeben:</strong>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
-                  <input className="fnx-input fnx-tabular" style={{ maxWidth: 220 }} inputMode="numeric" placeholder="123456" value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} />
+                  <input className="fnx-input fnx-tabular" style={{ maxWidth: 220 }} inputMode="numeric" aria-label="6-stelliger Code" autoComplete="one-time-code" placeholder="123456" value={mfaCode} onChange={(e) => setMfaCode(e.target.value)} />
                   <Button variant="primary" onClick={verifyMfa}>Code prüfen &amp; aktivieren</Button>
                 </div>
               </div>
@@ -1324,7 +1383,7 @@ export function MemberSettingsView({
               columns={[
                 { key: "id", header: "Sitzung", render: (s) => <code>{s.id.slice(0, 12)}</code> },
                 { key: "mfa", header: "MFA", render: (s) => <Badge tone={s.mfa_verified ? "ok" : "neutral"}>{s.mfa_verified ? "Verifiziert" : "Standard"}</Badge> },
-                { key: "created", header: "Erstellt", render: (s) => new Date(s.created_at).toLocaleString("de-DE") },
+                { key: "created", header: "Erstellt", render: (s) => new Date(s.created_at).toLocaleString(textLocale()) },
                 { key: "status", header: "Status", render: (s) => (s.revoked_at ? <Badge tone="error">Widerrufen</Badge> : <Badge tone="ok">Aktiv</Badge>) },
                 {
                   key: "act",
@@ -1342,6 +1401,9 @@ export function MemberSettingsView({
     </div>
   );
 }
+
+/** Sizes instead of models, as everywhere else. */
+const PROFILE_PRINTERS = ["universal-180", "generic-256", "generic-300"] as const;
 
 /**
  * Dedicated Settings Page (/app/settings) accessed from the bottom of the collapsible sidebar:
@@ -1375,9 +1437,10 @@ export function MemberAppSettingsView({
   const [profiles, setProfiles] = React.useState<any[]>([]);
   const [profName, setProfName] = React.useState("");
   const [profMaterial, setProfMaterial] = React.useState("PLA");
+  const [profPrinter, setProfPrinter] = React.useState<(typeof PROFILE_PRINTERS)[number]>("universal-180");
   const [profNozzle, setProfNozzle] = React.useState(0.4);
   const [profLayer, setProfLayer] = React.useState(0.2);
-  const [defaultExport, setDefaultExport] = React.useState(() => localStorage.getItem("fnx-default-export") || "3mf");
+  const [defaultExport, setDefaultExport] = React.useState(() => (readSetting("fnx-default-export") === "stl" ? "stl" : "3mf"));
   const [msg, setMsg] = React.useState("");
 
   const loadProfiles = React.useCallback(async () => {
@@ -1408,18 +1471,16 @@ export function MemberAppSettingsView({
     e.preventDefault();
     setMsg("");
     try {
-      const nozzleMm = profNozzle;
-      const layerHeightMm = profLayer;
+      const printer = PRINTER_PROFILES[profPrinter];
       await apiRequest("/print-profiles", {
         method: "POST",
         body: JSON.stringify({
           name: profName.trim(),
-          printerType: "FDM",
-          material: profMaterial,
-          nozzleDiameterMm: nozzleMm,
-          layerHeightMm,
-          lineWidthMm: Number((nozzleMm * 1.05).toFixed(2)),
-          bedSurface: "Textured PEI",
+          printerName: printer.name,
+          buildVolumeMm: printer.nominalVolumeMm,
+          materialName: profMaterial,
+          nozzleMm: profNozzle,
+          layerHeightMm: profLayer,
         }),
       });
       setProfName("");
@@ -1494,7 +1555,7 @@ export function MemberAppSettingsView({
                 value={defaultExport}
                 onChange={(e) => {
                   setDefaultExport(e.target.value);
-                  localStorage.setItem("fnx-default-export", e.target.value);
+                  writeSetting("fnx-default-export", e.target.value);
                   setMsg(`Standard-Exportformat auf ${e.target.value.toUpperCase()} gesetzt.`);
                 }}
               >
@@ -1525,6 +1586,13 @@ export function MemberAppSettingsView({
           <ParameterField id="pp-name" label="Profilname">
             <input id="pp-name" className="fnx-input" required value={profName} onChange={(e) => setProfName(e.target.value)} placeholder="z. B. Mein Drucker · PETG 0,4 mm" />
           </ParameterField>
+          <ParameterField id="pp-printer" label="Drucker">
+            <select id="pp-printer" className="fnx-select" value={profPrinter} onChange={(e) => setProfPrinter(e.target.value as typeof profPrinter)}>
+              {PROFILE_PRINTERS.map((id) => (
+                <option key={id} value={id}>{PRINTER_PROFILES[id].name}</option>
+              ))}
+            </select>
+          </ParameterField>
           <ParameterField id="pp-mat" label="Material">
             <select id="pp-mat" className="fnx-select" value={profMaterial} onChange={(e) => setProfMaterial(e.target.value)}>
               <option value="PLA">PLA</option>
@@ -1551,9 +1619,10 @@ export function MemberAppSettingsView({
           rows={profiles}
           emptyText="Noch keine eigenen Druckprofile angelegt."
           columns={[
-            { key: "name", header: "Profil", render: (p) => <strong>{p.name}</strong> },
-            { key: "mat", header: "Material", render: (p) => <Badge>{p.material}</Badge> },
-            { key: "noz", header: "Düse", render: (p) => <span className="fnx-tabular">{mmText(p.nozzleDiameterMm)} mm</span> },
+            { key: "name", header: "Profil", render: (p) => <strong translate="no">{p.name}</strong> },
+            { key: "mat", header: "Material", render: (p) => (p.materialName ? <Badge>{p.materialName}</Badge> : "–") },
+            { key: "printer", header: "Drucker", render: (p) => p.printerName },
+            { key: "noz", header: "Düse", render: (p) => <span className="fnx-tabular">{mmText(p.nozzleMm)} mm</span> },
             { key: "lay", header: "Schichthöhe", render: (p) => <span className="fnx-tabular">{mmText(p.layerHeightMm)} mm</span> },
           ]}
         />

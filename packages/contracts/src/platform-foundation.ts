@@ -258,6 +258,20 @@ export interface QualityGateSummary {
   calibrationFixtureAvailable: boolean;
 }
 
+/** For generators without a choice of printer: says so when a part is larger than a small print bed. */
+export function buildVolumeHint([dx, dy, dz]: [number, number, number]): StructuredIssue[] {
+  const [ux, uy, uz] = getPrinterProfile(DEFAULT_PRINTER_PROFILE_ID).usableVolumeMm;
+  if (((dx <= ux && dy <= uy) || (dy <= ux && dx <= uy)) && dz <= uz) return [];
+  return [
+    {
+      code: "CORE.BUILD_VOLUME_EXCEEDED",
+      severity: "warning",
+      fieldPaths: ["/parameters"],
+      messageKey: `Das Teil ist ${mmText(dx, 1)} × ${mmText(dy, 1)} × ${mmText(dz, 1)} mm groß. Auf ein kleines Druckbett (${printerBedText(DEFAULT_PRINTER_PROFILE_ID)}) passt es nicht. Prüfe, ob dein Drucker groß genug ist.`,
+    },
+  ];
+}
+
 /**
  * Shared G2 Printability Gate evaluating geometry dimensions, bed contact, wall thickness
  * and material compatibility against the selected printer & material profile (Audit Section 4).

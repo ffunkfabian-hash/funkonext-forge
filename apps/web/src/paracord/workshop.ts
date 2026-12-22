@@ -1,3 +1,4 @@
+import { textLocale } from "@funkonext/contracts";
 import { availablePatterns, cordState, defaultColors, lessonText, letters, maxMoves, preparationSteps, type CordBudget, type CordOpening } from "./patterns.js";
 import type { CordMove, CordPattern } from "./types.js";
 
@@ -7,8 +8,7 @@ export const storageKey = "fnx-paracord-patterns";
 export const maxSaved = 30;
 export const maxNameLength = 56;
 export const presets: Record<string, number> = { keyring: 8, zipper: 4, bracelet: 17 };
-const format = new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 });
-export const formatNumber = (value: number) => format.format(value);
+export const formatNumber = (value: number) => value.toLocaleString(textLocale(), { maximumFractionDigits: 2 });
 
 export const allowedColor = (color: unknown): color is string => typeof color === "string" && /^#[0-9a-f]{6}$/i.test(color);
 

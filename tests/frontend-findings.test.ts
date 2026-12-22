@@ -229,8 +229,8 @@ describe("F7 Texte und Sprachen", () => {
   });
 
   it("nur vollständig übersetzte Sprachen werden angeboten; andere gespeicherte Wahl fällt auf Deutsch zurück", () => {
-    expect(SELECTABLE_LOCALES).toEqual(["de"]);
-    expect(resolveSelectableLocale("en")).toBe("de");
+    expect(SELECTABLE_LOCALES).toEqual(["de", "en"]);
+    expect(resolveSelectableLocale("en")).toBe("en");
     expect(resolveSelectableLocale("nl")).toBe("de");
     expect(resolveSelectableLocale(null)).toBe("de");
     expect(resolveSelectableLocale("de")).toBe("de");

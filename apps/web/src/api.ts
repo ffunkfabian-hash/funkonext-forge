@@ -1,12 +1,48 @@
 import { friendlyErrorMessage } from "@funkonext/contracts";
 
 let csrfToken = "";
+let sessionUserId: string | null = null;
+let onSessionChanged: () => void = () => {};
 
-export function setCsrfToken(token: string | undefined) {
-  csrfToken = token || "";
+/** Takes the answer of `/auth/me`, or nothing after signing out. */
+export function setSession(me?: { csrfToken?: string; user?: { id: string } }) {
+  csrfToken = me?.csrfToken || "";
+  sessionUserId = me?.user?.id ?? null;
 }
 
+/** Called when the server no longer knows the session this page works with. */
+export function setSessionChangedHandler(handler: () => void) {
+  onSessionChanged = handler;
+}
+
+/** Signing in again in another tab replaces the token. Returns whether this page may go on with the new one. */
+async function renewCsrfToken(anyAccount: boolean): Promise<boolean> {
+  const me = await fetch("/api/v1/auth/me", { credentials: "include" }).then((r) => r.json()).catch(() => null);
+  if (!me?.csrfToken) return false;
+  if (!anyAccount && me.user?.id !== sessionUserId) {
+    onSessionChanged();
+    return false;
+  }
+  csrfToken = me.csrfToken;
+  return true;
+}
+
+const pendingWrites = new Map<string, Promise<any>>();
+
+/** A double click must not create two projects: while a change is on its way, asking for exactly the same one again waits for its answer. */
 export async function apiRequest<T = any>(path: string, init: RequestInit = {}): Promise<T> {
+  const method = (init.method ?? "GET").toUpperCase();
+  const comparable = init.body == null || typeof init.body === "string";
+  if (method === "GET" || method === "HEAD" || init.signal || !comparable) return send<T>(path, init, true);
+  const key = `${method} ${path} ${init.body ?? ""}`;
+  const pending = pendingWrites.get(key);
+  if (pending) return pending;
+  const request = send<T>(path, init, true).finally(() => pendingWrites.delete(key));
+  pendingWrites.set(key, request);
+  return request;
+}
+
+async function send<T>(path: string, init: RequestInit, mayRenew: boolean): Promise<T> {
   const headers = new Headers(init.headers);
   if (!(init.body instanceof FormData) && !headers.has("Content-Type") && init.body) {
     headers.set("Content-Type", "application/json");
@@ -32,6 +68,10 @@ export async function apiRequest<T = any>(path: string, init: RequestInit = {}):
     throw new Error("Der Server ist gerade nicht erreichbar. Bitte versuche es gleich noch einmal.");
   }
   if (!res.ok) {
+    if (res.status === 403 && data.code === "CORE.CSRF_INVALID" && mayRenew && (await renewCsrfToken(path === "/auth/logout"))) {
+      return send<T>(path, init, false);
+    }
+    if (res.status === 401 && data.code === "CORE.AUTH_REQUIRED" && sessionUserId) onSessionChanged();
     const err = new Error(friendlyErrorMessage(data.code, data.message) || `HTTP ${res.status}`);
     (err as Error & { code?: string; status?: number; serverState?: unknown }).code = data.code;
     (err as Error & { status?: number }).status = res.status;
@@ -41,18 +81,24 @@ export async function apiRequest<T = any>(path: string, init: RequestInit = {}):
   return data as T;
 }
 
-export function clearUserLocalRecovery(userId?: string | null) {
+/** Unsaved values of this member and of templates adapted without an account. Those of other accounts are not touched. */
+function ownDraftKeys(userId: string): string[] {
   try {
-    const keys = Object.keys(localStorage);
-    for (const k of keys) {
-      if (k.startsWith("fnx-draft:")) {
-        if (!userId || k.startsWith(`fnx-draft:${userId}:`)) {
-          localStorage.removeItem(k);
-        }
-      }
-    }
+    return Object.keys(localStorage).filter((k) => k.startsWith(`fnx-draft:${userId}:`) || k.startsWith("fnx-draft:guest"));
   } catch {
-    // ignore storage errors
+    return [];
+  }
+}
+
+export function countUnsavedDrafts(userId: string): number {
+  return ownDraftKeys(userId).filter((k) => k !== "fnx-draft:guest-pending").length;
+}
+
+export function clearUserLocalRecovery(userId: string) {
+  for (const k of ownDraftKeys(userId)) {
+    try {
+      localStorage.removeItem(k);
+    } catch {}
   }
 }
 

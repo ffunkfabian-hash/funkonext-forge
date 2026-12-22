@@ -96,14 +96,15 @@ export function GadgetsCreateView({
         </p>
       </div>
 
-      <div className="fnx-filter-bar" role="tablist" aria-label="Gadget-Familien">
-        <Button size="sm" variant={familyFilter === "all" ? "primary" : "default"} onClick={() => setFamilyFilter("all")}>
+      <div className="fnx-filter-bar" role="group" aria-label="Gadget-Familien">
+        <Button size="sm" aria-pressed={familyFilter === "all"} variant={familyFilter === "all" ? "primary" : "default"} onClick={() => setFamilyFilter("all")}>
           Alle ({templates.length})
         </Button>
         {Object.entries(FAMILY_LABELS).map(([id, label]) => (
           <Button
             key={id}
             size="sm"
+            aria-pressed={familyFilter === id}
             variant={familyFilter === id ? "primary" : "default"}
             onClick={() => setFamilyFilter(id)}
           >

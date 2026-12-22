@@ -1,287 +1,24 @@
 import React from "react";
 import { Badge, Button, Card, DataTable } from "@funkonext/ui/primitives";
+import { accountStateLabel, textLocale } from "@funkonext/contracts";
 import { apiRequest } from "./api.js";
+import { ConfirmDelete } from "./DeleteContent.js";
+import { SupportAdminPanel } from "./SupportAdminPanel.js";
 
-export function ModerationWorkspace() {
-  const [modTab, setModTab] = React.useState<"queue" | "safety" | "takedowns" | "collections">("queue");
-  const [queue, setQueue] = React.useState<any[]>([]);
-  const [safetyEvents, setSafetyEvents] = React.useState<any[]>([]);
-  const [takedowns, setTakedowns] = React.useState<any[]>([]);
-  const [userCols, setUserCols] = React.useState<any[]>([]);
-  const [labelsChecklist, setLabelsChecklist] = React.useState<Array<{ id: string; label: string; required: boolean }>>([]);
-  const [spareChecklist, setSpareChecklist] = React.useState<Array<{ id: string; label: string; required: boolean }>>([]);
-  const [msg, setMsg] = React.useState("");
+const ROLE_LABELS = { user: "Mitglied", moderator: "Moderation", admin: "Verwaltung" } as const;
+type Role = keyof typeof ROLE_LABELS;
 
-  const load = React.useCallback(async () => {
-    try {
-      const [qRes, sRes, tRes, cRes, chk, spChk] = await Promise.all([
-        apiRequest("/moderation/queue"),
-        apiRequest("/moderation/safety-events").catch(() => ({ items: [] })),
-        apiRequest("/moderation/takedown-reports").catch(() => ({ items: [] })),
-        apiRequest("/moderation/user-collections").catch(() => ({ items: [] })),
-        apiRequest("/moderation/checklist/labels").catch(() => ({ items: [] })),
-        apiRequest("/moderation/checklist/spare-parts").catch(() => ({ items: [] })),
-      ]);
-      setQueue(qRes.items || []);
-      setSafetyEvents(sRes.items || []);
-      setTakedowns(tRes.items || []);
-      setUserCols(cRes.items || []);
-      setLabelsChecklist(chk.items || []);
-      setSpareChecklist(spChk.items || []);
-    } catch (err: any) {
-      setMsg(err.message);
-    }
-  }, []);
-
-  React.useEffect(() => { load(); }, [load]);
-
-  const decide = async (c: any, action: "approve" | "reject") => {
-    try {
-      await apiRequest(`/moderation/cases/${encodeURIComponent(c.id)}/decide`, {
-        method: "POST",
-        body: JSON.stringify({
-          expectedVersionCounter: c.version_counter,
-          action,
-          authorMessage: action === "approve" ? "Geprüft und für die Community freigegeben." : "Bitte Angaben vervollständigen.",
-          internalNote: "Prüfung über Moderations-Warteschlange abgeschlossen.",
-        }),
-      });
-      setMsg(`Fall ${c.id.slice(0, 8)} entschieden (${action}).`);
-      await load();
-    } catch (err: any) {
-      setMsg(err.message);
-    }
-  };
-
-  const reviewSafety = async (eventId: string, status: "reviewed" | "dismissed") => {
-    try {
-      await apiRequest(`/moderation/safety-events/${encodeURIComponent(eventId)}/review`, {
-        method: "POST",
-        body: JSON.stringify({ status }),
-      });
-      setMsg(`Sicherheitsereignis als '${status}' markiert.`);
-      await load();
-    } catch (err: any) {
-      setMsg(err.message);
-    }
-  };
-
-  const resolveTakedown = async (reportId: string, status: "resolved" | "rejected") => {
-    try {
-      await apiRequest(`/moderation/takedown-reports/${encodeURIComponent(reportId)}/resolve`, {
-        method: "POST",
-        body: JSON.stringify({ status, resolutionNote: status === "resolved" ? "Geprüft und Maßnahme umgesetzt." : "Geprüft, kein Verstoß festgestellt." }),
-      });
-      setMsg(`DSA-Meldung abgeschlossen (${status}).`);
-      await load();
-    } catch (err: any) {
-      setMsg(err.message);
-    }
-  };
-
-  const moderateCollection = async (colId: string, status: "approved" | "hidden") => {
-    try {
-      await apiRequest(`/moderation/user-collections/${encodeURIComponent(colId)}/moderate`, {
-        method: "POST",
-        body: JSON.stringify({
-          status,
-          reason: status === "approved" ? "Geprüft und freigegeben." : "Aufgrund eines Regel- oder Markenverstoßes ausgeblendet.",
-        }),
-      });
-      setMsg(`Nutzer-Kollektion auf '${status}' gesetzt.`);
-      await load();
-    } catch (err: any) {
-      setMsg(err.message);
-    }
-  };
-
-  const openTakedownsCount = takedowns.filter((t) => t.status === "open").length;
-  const openSafetyCount = safetyEvents.filter((s) => s.status === "logged").length;
-  const flaggedColsCount = userCols.filter((c) => c.moderation_status === "under_review").length;
-
-  return (
-    <div style={{ display: "grid", gap: 16 }}>
-      <h1>Moderation &amp; Plattform-Sicherheit</h1>
-      <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
-        Unabhängige Prüfung unveränderlicher Einreichungs-Snapshots, Content-Guard-Sicherheitslog, öffentliche DSA-Rechtsverstoß-Meldungen &amp; Nutzer-Kollektionen.
-      </p>
-      <div className="fnx-tabs" role="tablist" aria-label="Moderationsbereiche">
-        <button type="button" role="tab" className="fnx-tab" aria-selected={modTab === "queue"} onClick={() => setModTab("queue")}>
-          Warteschlange ({queue.length})
-        </button>
-        <button type="button" role="tab" className="fnx-tab" aria-selected={modTab === "safety"} onClick={() => setModTab("safety")}>
-          Sicherheits-Log ({openSafetyCount} neu)
-        </button>
-        <button type="button" role="tab" className="fnx-tab" aria-selected={modTab === "takedowns"} onClick={() => setModTab("takedowns")}>
-          DSA-Meldungen ({openTakedownsCount} offen)
-        </button>
-        <button type="button" role="tab" className="fnx-tab" aria-selected={modTab === "collections"} onClick={() => setModTab("collections")}>
-          Nutzer-Kollektionen ({flaggedColsCount} in Prüfung)
-        </button>
-      </div>
-      {msg && <Card role="status">{msg}</Card>}
-
-      {modTab === "queue" && (
-        <>
-          <DataTable
-            rows={queue}
-            emptyText="Keine offenen Moderationsfälle in der Warteschlange."
-            columns={[
-              { key: "id", header: "Fall", render: (c) => <code>{c.id.slice(0, 8)}</code> },
-              { key: "type", header: "Typ", render: (c) => <Badge>{c.case_type}</Badge> },
-              {
-                key: "prio",
-                header: "Priorität",
-                render: (c) => (
-                  <Badge tone={c.priority === "urgent" ? "error" : c.priority === "high" ? "warn" : "neutral"}>
-                    {c.priority}
-                  </Badge>
-                ),
-              },
-              { key: "state", header: "Zustand", render: (c) => <Badge tone={c.case_state === "decided" ? "ok" : "warn"}>{c.case_state}</Badge> },
-              { key: "cat", header: "Kategorie / Modul", render: (c) => c.module_id || c.category || "—" },
-              {
-                key: "actions",
-                header: "Aktionen",
-                render: (c) =>
-                  c.case_type === "submission" && c.case_state !== "decided" ? (
-                    <div style={{ display: "flex", gap: 6 }}>
-                      <Button size="sm" variant="primary" onClick={() => decide(c, "approve")}>Freigeben</Button>
-                      <Button size="sm" variant="danger" onClick={() => decide(c, "reject")}>Ablehnen</Button>
-                    </div>
-                  ) : (
-                    "—"
-                  ),
-              },
-            ]}
-          />
-
-          {labelsChecklist.length > 0 && (
-            <Card>
-              <h2 style={{ marginTop: 0, fontSize: 16 }}>Fach-Prüfliste: Beschriftungen &amp; Schilder (labels@1.0.0)</h2>
-              <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 6, fontSize: 14 }}>
-                {labelsChecklist.map((item) => (
-                  <li key={item.id}>
-                    <strong>{item.required ? "[Pflicht]" : "[Optional]"}</strong> {item.label}
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          )}
-
-          {spareChecklist.length > 0 && (
-            <Card>
-              <h2 style={{ marginTop: 0, fontSize: 16 }}>Fach-Prüfliste: Kleine Ersatzteile (spare-parts@1.0.0)</h2>
-              <ul style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 6, fontSize: 14 }}>
-                {spareChecklist.map((item) => (
-                  <li key={item.id}>
-                    <strong>{item.required ? "[Pflicht]" : "[Optional]"}</strong> {item.label}
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          )}
-        </>
-      )}
-
-      {modTab === "safety" && (
-        <DataTable
-          rows={safetyEvents}
-          emptyText="Noch keine Sicherheits- oder Content-Guard-Ereignisse protokolliert."
-          columns={[
-            { key: "time", header: "Zeit", render: (e) => new Date(e.created_at).toLocaleString("de-DE") },
-            {
-              key: "sev",
-              header: "Stufe",
-              render: (e) => (
-                <Badge tone={e.severity === "blocked" ? "error" : "warn"}>
-                  {e.severity === "blocked" ? "Blockiert" : e.severity === "review_flag" ? "Verdacht" : "Marken-Hinweis"}
-                </Badge>
-              ),
-            },
-            { key: "rule", header: "Regel / Bereich", render: (e) => <span><code>{e.matched_rule}</code> ({e.surface})</span> },
-            { key: "actor", header: "Nutzer", render: (e) => e.actor_name || e.actor_email || "Gast" },
-            { key: "snip", header: "Auszug", render: (e) => <code style={{ fontSize: 12 }}>{e.snippet}</code> },
-            {
-              key: "act",
-              header: "Status / Aktion",
-              render: (e) =>
-                e.status === "logged" ? (
-                  <div style={{ display: "flex", gap: 6 }}>
-                    <Button size="sm" variant="primary" onClick={() => reviewSafety(e.id, "reviewed")}>Geprüft</Button>
-                    <Button size="sm" onClick={() => reviewSafety(e.id, "dismissed")}>Fehlalarm</Button>
-                  </div>
-                ) : (
-                  <Badge tone="ok">{e.status}</Badge>
-                ),
-            },
-          ]}
-        />
-      )}
-
-      {modTab === "takedowns" && (
-        <DataTable
-          rows={takedowns}
-          emptyText="Keine öffentlichen Notice-and-Takedown-Meldungen (DSA) eingegangen."
-          columns={[
-            { key: "ref", header: "Aktenzeichen", render: (t) => <code>{t.reference_code}</code> },
-            { key: "cat", header: "Grund", render: (t) => <Badge tone={t.reason_category === "extremism" ? "error" : "warn"}>{t.reason_category}</Badge> },
-            { key: "rep", header: "Meldende Stelle", render: (t) => <span><strong>{t.reporter_name}</strong> ({t.reporter_email})</span> },
-            { key: "target", header: "Ziel", render: (t) => <span style={{ fontSize: 13 }}>{t.target_url_or_slug}</span> },
-            { key: "desc", header: "Begründung", render: (t) => <span style={{ fontSize: 12.5 }}>{String(t.description).slice(0, 120)}</span> },
-            {
-              key: "act",
-              header: "Status / Aktion",
-              render: (t) =>
-                t.status === "open" ? (
-                  <div style={{ display: "flex", gap: 6 }}>
-                    <Button size="sm" variant="primary" onClick={() => resolveTakedown(t.id, "resolved")}>Erledigt</Button>
-                    <Button size="sm" variant="danger" onClick={() => resolveTakedown(t.id, "rejected")}>Abgelehnt</Button>
-                  </div>
-                ) : (
-                  <Badge tone="ok">{t.status}</Badge>
-                ),
-            },
-          ]}
-        />
-      )}
-
-      {modTab === "collections" && (
-        <DataTable
-          rows={userCols}
-          emptyText="Noch keine Nutzer-Kollektionen angelegt."
-          columns={[
-            { key: "title", header: "Kollektion", render: (c) => <strong>{c.title}</strong> },
-            { key: "owner", header: "Autor", render: (c) => c.owner_name },
-            { key: "vis", header: "Sichtbarkeit", render: (c) => <Badge>{c.visibility}</Badge> },
-            {
-              key: "mod",
-              header: "Prüfstatus",
-              render: (c) => (
-                <Badge tone={c.moderation_status === "approved" ? "ok" : c.moderation_status === "hidden" ? "error" : "warn"}>
-                  {c.moderation_status}
-                </Badge>
-              ),
-            },
-            {
-              key: "act",
-              header: "Steuerung",
-              render: (c) => (
-                <div style={{ display: "flex", gap: 6 }}>
-                  {c.moderation_status !== "approved" && (
-                    <Button size="sm" variant="primary" onClick={() => moderateCollection(c.id, "approved")}>Freigeben</Button>
-                  )}
-                  {c.moderation_status !== "hidden" && (
-                    <Button size="sm" variant="danger" onClick={() => moderateCollection(c.id, "hidden")}>Ausblenden</Button>
-                  )}
-                </div>
-              ),
-            },
-          ]}
-        />
-      )}
-    </div>
-  );
+type Counts = Array<{ status: string; count: number }>;
+function operationTiles(ops: { jobCounts: Counts; mailCounts: Counts; outboxPending: number }): Array<[string, number, string]> {
+  const count = (list: Counts, ...states: string[]) => list.reduce((sum, c) => sum + (states.includes(c.status) ? Number(c.count) : 0), 0);
+  return [
+    ["Druckdateien in Arbeit", count(ops.jobCounts, "queued", "running"), "Steigt die Zahl ständig, kommt der Server nicht hinterher."],
+    ["Druckdateien fehlgeschlagen", count(ops.jobCounts, "failed"), "Die Gründe stehen im Protokoll des Servers."],
+    ["E-Mails warten", count(ops.mailCounts, "queued"), "Werden automatisch verschickt."],
+    ["E-Mails fehlgeschlagen", count(ops.mailCounts, "failed"), "Bitte die Zugangsdaten für den E-Mail-Versand prüfen."],
+    ["E-Mails nur gespeichert", count(ops.mailCounts, "dev_captured"), "Entwicklungsmodus: Es wird nichts verschickt."],
+    ["Interne Ereignisse offen", ops.outboxPending, "Werden vom Hintergrunddienst verarbeitet."],
+  ];
 }
 
 export function AdminWorkspace() {
@@ -289,19 +26,18 @@ export function AdminWorkspace() {
   const [users, setUsers] = React.useState<any[]>([]);
   const [modules, setModules] = React.useState<any[]>([]);
   const [standards, setStandards] = React.useState<any[]>([]);
-  const [tickets, setTickets] = React.useState<any[]>([]);
   const [ops, setOps] = React.useState<any>(null);
   const [rightsLog, setRightsLog] = React.useState<any[]>([]);
   const [safetyLog, setSafetyLog] = React.useState<any[]>([]);
   const [audit, setAudit] = React.useState<any[]>([]);
   const [msg, setMsg] = React.useState("");
+  const [asking, setAsking] = React.useState<{ title: string; text: string; confirmLabel: string; run: () => Promise<void> } | null>(null);
 
   const loadTab = React.useCallback((active: typeof tab) => {
     setMsg("");
     if (active === "users") apiRequest("/admin/users").then((r) => setUsers(r.items || [])).catch((e) => setMsg(e.message));
     if (active === "modules") apiRequest("/admin/modules").then((r) => setModules(r.items || [])).catch((e) => setMsg(e.message));
     if (active === "standards") apiRequest("/admin/standards").then((r) => setStandards(r.items || [])).catch((e) => setMsg(e.message));
-    if (active === "support") apiRequest("/admin/support/tickets").then((r) => setTickets(r.items || [])).catch((e) => setMsg(e.message));
     if (active === "ops") apiRequest("/admin/operations").then(setOps).catch((e) => setMsg(e.message));
     if (active === "safety") {
       apiRequest("/admin/rights-confirmations").then((r) => setRightsLog(r.items || [])).catch((e) => setMsg(e.message));
@@ -314,31 +50,36 @@ export function AdminWorkspace() {
     loadTab(tab);
   }, [tab, loadTab]);
 
-  const changeRole = async (userId: string, role: "user" | "moderator" | "admin") => {
-    try {
-      await apiRequest(`/admin/users/${encodeURIComponent(userId)}/role`, {
-        method: "POST",
-        body: JSON.stringify({ role, reason: "Rollenänderung über Admin-Konsole" }),
-      });
-      setMsg(`Rolle erfolgreich auf '${role}' geändert.`);
-      loadTab("users");
-    } catch (err: any) {
-      setMsg(err.message);
-    }
-  };
+  const changeRole = (u: any, role: Role) =>
+    setAsking({
+      title: `${u.display_name} die Rolle „${ROLE_LABELS[role]}“ geben?`,
+      text: role === "admin" ? "Die Verwaltung darf alles, auch Konten sperren und Rollen ändern." : role === "moderator" ? "Die Moderation darf Einreichungen prüfen und Inhalte ausblenden." : "Das Konto verliert alle Rechte für Moderation und Verwaltung.",
+      confirmLabel: "Rolle ändern",
+      run: async () => {
+        await apiRequest(`/admin/users/${encodeURIComponent(u.id)}/role`, {
+          method: "POST",
+          body: JSON.stringify({ role, reason: "Rollenänderung über Admin-Konsole" }),
+        });
+        loadTab("users");
+        setMsg(`${u.display_name} hat jetzt die Rolle „${ROLE_LABELS[role]}“.`);
+      },
+    });
 
-  const toggleState = async (u: any) => {
-    const nextState = u.account_state === "suspended" ? "active" : "suspended";
-    try {
-      await apiRequest(`/admin/users/${encodeURIComponent(u.id)}/state`, {
-        method: "POST",
-        body: JSON.stringify({ state: nextState, reason: "Statusänderung über Admin-Konsole" }),
-      });
-      setMsg(`Kontostatus für ${u.email} auf '${nextState}' gesetzt.`);
-      loadTab("users");
-    } catch (err: any) {
-      setMsg(err.message);
-    }
+  const toggleState = (u: any) => {
+    const suspended = u.account_state === "suspended";
+    setAsking({
+      title: suspended ? `Konto von ${u.display_name} entsperren?` : `Konto von ${u.display_name} sperren?`,
+      text: suspended ? "Die Person kann sich danach wieder anmelden." : "Die Person kann sich nicht mehr anmelden, bis du das Konto entsperrst. Ihre Inhalte bleiben erhalten.",
+      confirmLabel: suspended ? "Entsperren" : "Sperren",
+      run: async () => {
+        await apiRequest(`/admin/users/${encodeURIComponent(u.id)}/state`, {
+          method: "POST",
+          body: JSON.stringify({ state: suspended ? "active" : "suspended", reason: "Statusänderung über Admin-Konsole" }),
+        });
+        loadTab("users");
+        setMsg(suspended ? "Konto entsperrt." : "Konto gesperrt.");
+      },
+    });
   };
 
   const toggleModule = async (m: any) => {
@@ -363,8 +104,8 @@ export function AdminWorkspace() {
             ["users", "Nutzer & Rechte"],
             ["modules", "Module & Releases"],
             ["standards", "Referenzregister"],
-            ["support", "Support-Tickets"],
-            ["ops", "Betrieb & Outbox"],
+            ["support", "Support-Anfragen"],
+            ["ops", "Betrieb"],
             ["safety", "Rechte & Sicherheit"],
             ["audit", "Audit-Protokoll"],
           ] as const
@@ -375,6 +116,17 @@ export function AdminWorkspace() {
         ))}
       </div>
       {msg && <Card role="status">{msg}</Card>}
+      {asking && (
+        <ConfirmDelete
+          title={asking.title}
+          confirmLabel={asking.confirmLabel}
+          busyLabel="Wird gespeichert …"
+          onConfirm={async () => { await asking.run(); setAsking(null); }}
+          onClose={() => setAsking(null)}
+        >
+          <p>{asking.text}</p>
+        </ConfirmDelete>
+      )}
 
       {tab === "users" && (
         <DataTable
@@ -391,16 +143,14 @@ export function AdminWorkspace() {
                   className="fnx-select"
                   style={{ minHeight: 34, width: "auto", padding: "2px 8px", fontSize: 13 }}
                   value={u.role}
-                  onChange={(e) => changeRole(u.id, e.target.value as "user" | "moderator" | "admin")}
+                  onChange={(e) => changeRole(u, e.target.value as Role)}
                 >
-                  <option value="user">user</option>
-                  <option value="moderator">moderator</option>
-                  <option value="admin">admin</option>
+                  {Object.entries(ROLE_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                 </select>
               ),
             },
-            { key: "state", header: "Zustand", render: (u) => <Badge tone={u.account_state === "active" ? "ok" : "warn"}>{u.account_state}</Badge> },
-            { key: "mfa", header: "MFA", render: (u) => <Badge tone={u.mfa_enabled ? "ok" : "neutral"}>{u.mfa_enabled ? "Aktiv" : "Aus"}</Badge> },
+            { key: "state", header: "Zustand", render: (u) => <Badge tone={u.account_state === "active" ? "ok" : "warn"}>{accountStateLabel(u.account_state)}</Badge> },
+            { key: "mfa", header: "Zwei-Faktor", render: (u) => <Badge tone={u.mfa_enabled ? "ok" : "neutral"}>{u.mfa_enabled ? "Aktiv" : "Aus"}</Badge> },
             {
               key: "actions",
               header: "Aktion",
@@ -447,37 +197,17 @@ export function AdminWorkspace() {
         />
       )}
 
-      {tab === "support" && (
-        <DataTable
-          rows={tickets}
-          emptyText="Keine Support-Tickets vorhanden."
-          columns={[
-            { key: "id", header: "Ticket", render: (t) => <code>{String(t.id).slice(0, 8)}</code> },
-            { key: "cat", header: "Kategorie", render: (t) => <Badge>{t.category}</Badge> },
-            { key: "sub", header: "Betreff", render: (t) => <strong>{t.subject}</strong> },
-            { key: "status", header: "Status", render: (t) => <Badge tone={t.status === "resolved" ? "ok" : "warn"}>{t.status}</Badge> },
-          ]}
-        />
-      )}
+      {tab === "support" && <SupportAdminPanel />}
 
       {tab === "ops" && ops && (
-        <div style={{ display: "grid", gap: 14 }}>
-          <div className="fnx-feature-grid" style={{ marginTop: 0 }}>
-            {Object.entries(ops).map(([k, v]) => (
-              <div key={k} className="fnx-feature-tile">
-                <div style={{ fontSize: 12, color: "var(--fnx-text-muted)", textTransform: "uppercase" }}>{k}</div>
-                <div className="fnx-tabular" style={{ fontSize: 18, fontWeight: 800, marginTop: 4 }}>
-                  {typeof v === "object" ? JSON.stringify(v) : String(v)}
-                </div>
-              </div>
-            ))}
-          </div>
-          <Card>
-            <details>
-              <summary style={{ cursor: "pointer", fontWeight: 700 }}>Rohdaten (JSON)</summary>
-              <pre style={{ margin: "12px 0 0", overflowX: "auto" }}>{JSON.stringify(ops, null, 2)}</pre>
-            </details>
-          </Card>
+        <div className="fnx-feature-grid" style={{ marginTop: 0 }}>
+          {operationTiles(ops).map(([label, value, hint]) => (
+            <div key={label} className="fnx-feature-tile">
+              <div style={{ fontSize: 13, color: "var(--fnx-text-muted)" }}>{label}</div>
+              <div className="fnx-tabular" style={{ fontSize: 22, fontWeight: 800, margin: "4px 0" }}>{value.toLocaleString(textLocale())}</div>
+              <div style={{ fontSize: 12.5, color: "var(--fnx-text-muted)" }}>{hint}</div>
+            </div>
+          ))}
         </div>
       )}
 
@@ -489,7 +219,7 @@ export function AdminWorkspace() {
               rows={safetyLog}
               emptyText="Keine Sicherheitsereignisse verzeichnet."
               columns={[
-                { key: "time", header: "Zeit", render: (e) => new Date(e.created_at).toLocaleString("de-DE") },
+                { key: "time", header: "Zeit", render: (e) => new Date(e.created_at).toLocaleString(textLocale()) },
                 { key: "sev", header: "Stufe", render: (e) => <Badge tone={e.severity === "blocked" ? "error" : "warn"}>{e.severity}</Badge> },
                 { key: "rule", header: "Regel", render: (e) => <code>{e.matched_rule}</code> },
                 { key: "surface", header: "Bereich", render: (e) => e.surface },
@@ -503,7 +233,7 @@ export function AdminWorkspace() {
               rows={rightsLog}
               emptyText="Noch keine Rechtebestätigungen protokolliert."
               columns={[
-                { key: "time", header: "Zeit", render: (r) => new Date(r.confirmed_at).toLocaleString("de-DE") },
+                { key: "time", header: "Zeit", render: (r) => new Date(r.confirmed_at).toLocaleString(textLocale()) },
                 { key: "user", header: "Nutzer", render: (r) => <span>{r.display_name} ({r.email})</span> },
                 { key: "action", header: "Vorgang", render: (r) => <Badge>{r.action_type}</Badge> },
                 { key: "ver", header: "Erklärungs-Version", render: (r) => <code>{r.rights_statement_version}</code> },

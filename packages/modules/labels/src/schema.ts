@@ -1,7 +1,7 @@
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import type { ErrorObject } from "ajv";
-import { OUTLINE_SHAPES, drawingOutline, type StructuredIssue } from "@funkonext/contracts";
+import { OUTLINE_SHAPES, drawingOutline, mmText, type StructuredIssue } from "@funkonext/contracts";
 import type { LabelParameters } from "./types.js";
 
 const ajv = new Ajv2020({ strict: true, allErrors: true, allowUnionTypes: true });
@@ -398,7 +398,7 @@ function mapSchemaErrors(errors: ErrorObject[] | null | undefined): StructuredIs
     fieldPaths: [e.instancePath || "/parameters"],
     messageKey: "errors.label.schemaInvalid",
     messageParams: { detail: e.message || "Ungültige Parameter" },
-    suggestedAction: "Prüfe die markierten Felder im Beschriftungsparametervertrag.",
+    suggestedAction: "Prüfe die markierten Felder: Ein Wert fehlt oder ist nicht erlaubt.",
   }));
 }
 
@@ -406,6 +406,9 @@ export function computeCountersinkDepthMm(holeDiameterMm: number, countersinkDia
   const halfRad = ((fullAngleDeg / 2) * Math.PI) / 180;
   return (countersinkDiameterMm - holeDiameterMm) / (2 * Math.tan(halfRad));
 }
+
+/** Material that must remain between the slot of a desk stand and the table. */
+const MIN_STAND_FLOOR_MM = 0.6;
 
 export function validateLabelsParameters(raw: unknown): { valid: boolean; data?: LabelParameters; issues: StructuredIssue[] } {
   if (!compiledValidator(raw)) {
@@ -428,7 +431,7 @@ export function validateLabelsParameters(raw: unknown): { valid: boolean; data?:
       severity: "blocker",
       fieldPaths: ["/parameters/family", "/parameters/mounting/kind"],
       messageKey: "errors.label.mountingFamilyMismatch",
-      suggestedAction: `Befestigung '${p.mounting.kind}' ist für Schildfamilie '${p.family}' nicht zulässig.`,
+      suggestedAction: "Diese Befestigung passt nicht zu dieser Art von Schild. Wähle eine andere Befestigung oder eine andere Schildart.",
     });
   }
 
@@ -439,7 +442,7 @@ export function validateLabelsParameters(raw: unknown): { valid: boolean; data?:
         severity: "blocker",
         fieldPaths: ["/parameters/marking/mode"],
         messageKey: "errors.label.stencilThroughCut",
-        suggestedAction: "Schablonen erfordern den Beschriftungsmodus 'through_cut'.",
+        suggestedAction: "Bei einer Schablone wird die Beschriftung immer ganz durchgeschnitten. Ändere die Beschriftungsart oder die Schildart.",
       });
     }
     if (!p.stencil) {
@@ -456,7 +459,7 @@ export function validateLabelsParameters(raw: unknown): { valid: boolean; data?:
         severity: "blocker",
         fieldPaths: ["/parameters/layout/border"],
         messageKey: "errors.label.stencilBorderForbidden",
-        suggestedAction: "Ein Konturrahmen ist im Schablonenmodus nicht zulässig.",
+        suggestedAction: "Eine Schablone kann keinen Rahmen haben. Schalte den Rahmen aus.",
       });
     }
   } else {
@@ -507,7 +510,7 @@ export function validateLabelsParameters(raw: unknown): { valid: boolean; data?:
         severity: "blocker",
         fieldPaths: ["/parameters/size/heightMm"],
         messageKey: "errors.label.hexagonAspect",
-        suggestedAction: `Beim regelmäßigen Sechseck entspricht heightMm ≈ widthMm × 0,866 (${expectedH.toFixed(2)} mm).`,
+        suggestedAction: `Bei einem Sechseck hängt die Höhe von der Breite ab. Stelle die Höhe auf ${mmText(expectedH)} mm.`,
       });
     }
   }
@@ -526,7 +529,7 @@ export function validateLabelsParameters(raw: unknown): { valid: boolean; data?:
       severity: "blocker",
       fieldPaths: ["/parameters/outline/kind"],
       messageKey: "errors.label.insertHolderOutline",
-      suggestedAction: "Einschubhalter sind in Version 1 auf rechteckige und abgerundete rechteckige Schilder begrenzt.",
+      suggestedAction: "Ein Einschubhalter geht nur mit rechteckigen Schildern. Wähle als Form ein Rechteck, auch mit runden Ecken.",
     });
   }
 
@@ -538,7 +541,7 @@ export function validateLabelsParameters(raw: unknown): { valid: boolean; data?:
         severity: "blocker",
         fieldPaths: [`/parameters/textBlocks/${idx}/minFontSizeMm`],
         messageKey: "errors.label.minFontMustBeNull",
-        suggestedAction: "Bei fitMode='fixed' muss minFontSizeMm null sein.",
+        suggestedAction: "Bei fester Schriftgröße gibt es keine kleinste Schriftgröße. Lösche diesen Wert oder lass die Schrift automatisch verkleinern.",
       });
     }
     if (tb.fitMode === "shrink_to_fit" && (tb.minFontSizeMm === null || tb.minFontSizeMm <= 0 || tb.minFontSizeMm > tb.fontSizeMm)) {
@@ -547,7 +550,7 @@ export function validateLabelsParameters(raw: unknown): { valid: boolean; data?:
         severity: "blocker",
         fieldPaths: [`/parameters/textBlocks/${idx}/minFontSizeMm`],
         messageKey: "errors.label.minFontRequired",
-        suggestedAction: "Bei fitMode='shrink_to_fit' muss minFontSizeMm positiv und ≤ fontSizeMm sein.",
+        suggestedAction: "Die kleinste Schriftgröße muss größer als 0 und höchstens so groß wie die Schriftgröße sein.",
       });
     }
   });
@@ -559,7 +562,7 @@ export function validateLabelsParameters(raw: unknown): { valid: boolean; data?:
       severity: "blocker",
       fieldPaths: ["/parameters/marking/mode", "/parameters/qrBlocks"],
       messageKey: "errors.label.qrModeForbidden",
-      suggestedAction: "QR-Codes sind nur in den Modi 'raised' und 'flush_inlay' zulässig.",
+      suggestedAction: "QR-Codes gehen nur mit erhabener oder bündig eingelegter Beschriftung. Ändere die Beschriftungsart oder entferne den QR-Code.",
     });
   }
 
@@ -705,7 +708,18 @@ export function validateLabelsParameters(raw: unknown): { valid: boolean; data?:
         severity: "blocker",
         fieldPaths: ["/parameters/mounting/baseDepthMm", "/parameters/mounting/slotDepthMm", "/parameters/mounting/angleDeg"],
         messageKey: "errors.label.standBaseTooShallow",
-        suggestedAction: "Standfläche (baseDepthMm) ist zu kurz für die geneigte Einstecktiefe und Wandstärke.",
+        suggestedAction: "Der Standfuß ist zu kurz für dieses Schild. Mach ihn tiefer, stelle das Schild steiler oder verringere die Einstecktiefe.",
+      });
+    }
+    // The slot is as wide as the sign, so its lower edge dips below the stop when the sign leans back
+    const underSlotMm = p.mounting.baseThicknessMm - (slotThickness / 2) * Math.cos(rad);
+    if (underSlotMm < MIN_STAND_FLOOR_MM) {
+      issues.push({
+        code: "LABEL.STAND_BASE_TOO_THIN",
+        severity: "blocker",
+        fieldPaths: ["/parameters/mounting/baseThicknessMm", "/parameters/size/thicknessMm", "/parameters/mounting/angleDeg"],
+        messageKey: "Der Schlitz für das Schild schneidet den Standfuß durch oder lässt zu wenig Boden stehen. Mach das Schild dünner, stelle es steiler oder wähle den Standfuß dicker.",
+        messageParams: { remainingMm: Number(underSlotMm.toFixed(2)), requiredMm: MIN_STAND_FLOOR_MM },
       });
     }
     if (verticalProj < 2.5) {

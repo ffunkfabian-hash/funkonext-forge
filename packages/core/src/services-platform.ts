@@ -28,10 +28,12 @@ export function buildCommunityPostThumbnailUrl(postId: string, snapshotDigest: s
 }
 import type { ForgeDatabase } from "./db.js";
 import { extractUserTextFromParameters, type SafetyService } from "./content-guard.js";
+import { germanDateTime } from "./dates.js";
+import { invalidInput } from "./errors.js";
 import type { IdentityService } from "./identity.js";
 import type { AuthActor, PolicyService } from "./policy.js";
 import type { ModuleRegistry } from "./registry.js";
-import type { ProjectService, ReferenceObjectService } from "./services-workspace.js";
+import type { ProjectService, ReferenceObjectService, ReferenceSnapshot } from "./services-workspace.js";
 import type { ObjectStore } from "./storage.js";
 import { thumbnailKey } from "./render-fingerprint.js";
 import { sha256Hex } from "./storage.js";
@@ -97,33 +99,62 @@ export class AuditService {
   }
 }
 
+interface NotificationInput {
+  kind: string;
+  title: string;
+  body: string;
+  link?: string | null;
+  /** The member it names. It disappears together with that member. */
+  actorId?: string;
+}
+
+function insertNotification(db: ForgeDatabase, userId: string, input: NotificationInput, now = new Date().toISOString()): string {
+  const id = randomUUID();
+  db.db
+    .prepare("INSERT INTO notifications (id, user_id, actor_id, kind, title, body, link, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(id, userId, input.actorId ?? null, input.kind, input.title, input.body, input.link ?? null, now);
+  return id;
+}
+
+/** Earlier notifications about restrictions carry the date as the database stores it. */
+const RAW_DATE = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/g;
+
 export class NotificationService {
   constructor(private readonly db: ForgeDatabase, private readonly policy: PolicyService) {}
 
-  public notify(userId: string, input: { kind: string; title: string; body: string; link?: string | null }) {
-    const id = randomUUID();
-    this.db.db
-      .prepare(
-        `INSERT INTO notifications (id, user_id, kind, title, body, link, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(id, userId, input.kind, input.title, input.body, input.link ?? null, new Date().toISOString());
-    return id;
+  public notify(userId: string, input: NotificationInput) {
+    return insertNotification(this.db, userId, input);
   }
 
   public listOwn(actor: AuthActor) {
     this.policy.assert(actor, "account.manage.own");
-    return this.db.db
-      .prepare("SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 100")
-      .all(actor.userId!);
+    const rows = this.db.db
+      .prepare("SELECT id, kind, title, body, link, read_at, created_at FROM notifications WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 100")
+      .all(actor.userId!) as Array<Record<string, unknown>>;
+    return rows.map((r) => ({ ...r, body: String(r.body).replace(RAW_DATE, germanDateTime) }));
+  }
+
+  public countUnread(actor: AuthActor) {
+    this.policy.assert(actor, "account.manage.own");
+    const row = this.db.db.prepare("SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read_at IS NULL").get(actor.userId!) as { n: number };
+    return { unread: Number(row.n) };
   }
 
   public markRead(actor: AuthActor, notificationId: string) {
     this.policy.assert(actor, "account.manage.own");
     this.db.db
-      .prepare("UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ?")
+      .prepare("UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL")
       .run(new Date().toISOString(), notificationId, actor.userId!);
     return { ok: true };
+  }
+
+  /** Marks everything as read. `upTo` is the newest one on the page: what arrived since then has not been seen yet. */
+  public markAllRead(actor: AuthActor, upTo?: string | null) {
+    this.policy.assert(actor, "account.manage.own");
+    this.db.db
+      .prepare("UPDATE notifications SET read_at = ?1 WHERE user_id = ?2 AND read_at IS NULL AND created_at <= COALESCE(?3, ?1)")
+      .run(new Date().toISOString(), actor.userId!, upTo || null);
+    return this.countUnread(actor);
   }
 }
 
@@ -324,12 +355,18 @@ export function normalizeCatalogSubcategory(rawSub: string, category: string, sl
 export class CatalogService {
   private virtualEntries: VirtualCatalogEntry[] = [];
   private virtualBySlug = new Map<string, VirtualCatalogEntry>();
+  private searchTranslator: ((text: string) => string | null) | null = null;
 
   constructor(
     private readonly db: ForgeDatabase,
     private readonly policy: PolicyService,
     private readonly audit: AuditService
   ) {}
+
+  /** Lets visitors search in another language: turns a German catalog text into theirs, null if it is unknown. */
+  public setSearchTranslator(translate: (text: string) => string | null): void {
+    this.searchTranslator = translate;
+  }
 
   public registerVirtualCatalogEntries(entries: VirtualCatalogEntry[]): void {
     this.virtualEntries = entries.map((e) => ({ ...e, approximateDimensionsMm: dimensionsText(e.approximateDimensionsMm) }));
@@ -345,7 +382,9 @@ export class CatalogService {
     const now = new Date().toISOString();
     const full: ReferenceStandardEntry = { ...entry, revisionId, createdAt: now };
     const check = validateReferenceStandardEntry(full);
-    if (!check.valid) throw new Error("CORE.STANDARD_INVALID: " + JSON.stringify(check.issues));
+    if (!check.valid) {
+      throw invalidInput("CORE.STANDARD_INVALID: Der Eintrag ist unvollständig oder enthält ungültige Werte.", check.issues);
+    }
 
     this.db.db
       .prepare(
@@ -529,6 +568,8 @@ export class CatalogService {
     category?: string;
     subcategory?: string;
     q?: string;
+    /** Also search the translated texts */
+    translated?: boolean;
     sort?: "recommended" | "for_you" | "top" | "popular" | "newest";
     page?: number;
     /** At most 100, so that a request cannot fetch the whole catalog. "all" is for the server itself. */
@@ -659,10 +700,12 @@ export class CatalogService {
     const catFilter = (opts?.category || "").trim();
     const subFilter = currentSubcategory((opts?.subcategory || "").trim());
     const q = (opts?.q || "").trim().toLowerCase();
+    const translate = opts?.translated ? this.searchTranslator : null;
     const filtered = combined.filter((item) => {
       if (catFilter && catFilter !== "all" && item.category !== catFilter) return false;
       if (subFilter && subFilter !== "all" && item.subcategory !== subFilter) return false;
       if (!q) return true;
+      if (translate && [item.title, item.category, item.subcategory, item.summary, item.useCase].some((text) => translate(text)?.toLowerCase().includes(q))) return true;
       return (
         item.title.toLowerCase().includes(q) ||
         item.summary.toLowerCase().includes(q) ||
@@ -793,7 +836,7 @@ export class CatalogService {
   }
 
   /** Picks a genuinely random published catalog model (respects optional category, subcategory, search q & excludeSlug) */
-  public getRandomPublicCollection(opts?: { category?: string; subcategory?: string; q?: string; excludeSlug?: string }) {
+  public getRandomPublicCollection(opts?: { category?: string; subcategory?: string; q?: string; translated?: boolean; excludeSlug?: string }) {
     const dbRows = this.db.db
       .prepare(
         `SELECT slug, module_id, title, summary, use_case, category, approximate_dimensions_mm
@@ -843,11 +886,13 @@ export class CatalogService {
     const catFilter = (opts?.category || "").trim();
     const subFilter = currentSubcategory((opts?.subcategory || "").trim());
     const q = (opts?.q || "").trim().toLowerCase();
+    const translate = opts?.translated ? this.searchTranslator : null;
     const excl = (opts?.excludeSlug || "").trim();
     let matching = pool.filter((it) => {
       if (catFilter && catFilter !== "all" && it.category !== catFilter) return false;
       if (subFilter && subFilter !== "all" && it.subcategory !== subFilter) return false;
       if (!q) return true;
+      if (translate && [it.title, it.category, it.subcategory, it.summary, it.useCase].some((text) => translate(text)?.toLowerCase().includes(q))) return true;
       return (
         it.title.toLowerCase().includes(q) ||
         it.summary.toLowerCase().includes(q) ||
@@ -1082,6 +1127,38 @@ export class CatalogService {
   }
 }
 
+const MAX_COMMENT_CHARS = 2000;
+const MAX_APPEAL_CHARS = 4000;
+const COMMENTS_PER_PAGE = 20;
+
+const postPath = (postId: string) => `/app/community/posts/${encodeURIComponent(postId)}`;
+const decisionPath = (decisionId: string) => `/app/decisions?id=${encodeURIComponent(decisionId)}`;
+const OWN_COLLECTIONS_PATH = "/app/community?tab=saved";
+
+function readCollectionTitle(raw: unknown): string {
+  const title = String(raw ?? "").trim();
+  if (title.length < 2 || title.length > 90) {
+    throw new Error("CORE.COLLECTION_TITLE_INVALID: Titel der Kollektion muss zwischen 2 und 90 Zeichen lang sein.");
+  }
+  return title;
+}
+
+function openCollectionReview(db: ForgeDatabase, collectionId: string, ownerId: string, urgent: boolean, now: string): void {
+  const open = db.db
+    .prepare(
+      `SELECT 1 FROM moderation_cases
+       WHERE target_id = ? AND category = 'user_collection_review' AND case_state NOT IN ('decided', 'closed')`
+    )
+    .get(collectionId);
+  if (open) return;
+  db.db
+    .prepare(
+      `INSERT INTO moderation_cases (id, case_type, target_id, subject_author_id, category, priority, case_state, created_at, updated_at)
+       VALUES (?, 'report', ?, ?, 'user_collection_review', ?, 'open', ?, ?)`
+    )
+    .run(randomUUID(), collectionId, ownerId, urgent ? "urgent" : "high", now, now);
+}
+
 export class CommunityService {
   constructor(
     private readonly db: ForgeDatabase,
@@ -1116,7 +1193,7 @@ export class CommunityService {
     if (this.safety && (input.requireRightsConfirmation || input.rightsConfirmed === false)) {
       this.safety.assertRightsConfirmed(input.rightsConfirmed, "die Community-Veröffentlichung");
     }
-    const proj = this.projects.getProject(actor, input.projectId);
+    const proj = this.projects.openProject(actor, input.projectId);
     if (proj.ownerId !== actor.userId) {
       throw new Error("CORE.FORBIDDEN_OWNERSHIP: Nur eigene Projekte dürfen eingereicht werden.");
     }
@@ -1230,6 +1307,15 @@ export class CommunityService {
         )
         .run(caseId, submissionId, actor.userId!, rev.moduleId, input.category, casePriority, now, now);
 
+      // The changes the moderation asked for are here, nobody waits for the earlier case any more
+      this.db.db
+        .prepare(
+          `UPDATE moderation_cases SET case_state = 'closed', version_counter = version_counter + 1, updated_at = ?
+           WHERE case_type = 'submission' AND case_state = 'awaiting_author'
+             AND target_id IN (SELECT id FROM community_submissions WHERE project_id = ? AND author_id = ?)`
+        )
+        .run(now, input.projectId, actor.userId!);
+
       if (this.safety && input.rightsConfirmed === true) {
         this.safety.recordRightsConfirmation(actor, "community_submit", submissionId);
       }
@@ -1252,9 +1338,6 @@ export class CommunityService {
       .get(submissionId) as { author_id: string; submission_state: SubmissionState } | undefined;
     if (!row) throw new Error("CORE.SUBMISSION_NOT_FOUND");
     if (row.author_id !== actor.userId) throw new Error("CORE.FORBIDDEN_OWNERSHIP");
-    if (row.submission_state === "approved") {
-      throw new Error("CORE.SUBMISSION_ALREADY_APPROVED: Verwende Rücknahme der Veröffentlichung.");
-    }
     const now = new Date().toISOString();
     this.db.transaction(() => {
       this.db.db
@@ -1263,6 +1346,10 @@ export class CommunityService {
       this.db.db
         .prepare("UPDATE moderation_cases SET case_state = 'closed', updated_at = ? WHERE target_id = ? AND case_type = 'submission'")
         .run(now, submissionId);
+      const post = this.db.db
+        .prepare("UPDATE community_posts SET publication_state = 'withdrawn', updated_at = ? WHERE submission_id = ? AND publication_state != 'withdrawn' RETURNING id")
+        .get(now, submissionId) as { id: string } | undefined;
+      if (post) emitEvent(this.db, "PublicationChanged", post.id, { postId: post.id, publicationState: "withdrawn" });
     });
     return { submissionState: "withdrawn" as SubmissionState };
   }
@@ -1271,8 +1358,9 @@ export class CommunityService {
     this.policy.assert(actor, "account.manage.own");
     const rows = this.db.db
       .prepare(
-        `SELECT s.*, p.title as project_title, p.module_id
+        `SELECT s.*, p.title as project_title, p.module_id, cp.id as post_id, cp.publication_state
          FROM community_submissions s LEFT JOIN projects p ON p.id = s.project_id
+         LEFT JOIN community_posts cp ON cp.submission_id = s.id
          WHERE s.author_id = ? ORDER BY s.created_at DESC LIMIT 100`
       )
       .all(actor.userId!) as Array<Record<string, unknown>>;
@@ -1289,6 +1377,8 @@ export class CommunityService {
       license: String(r.license),
       coverImageUrl: String(r.cover_image_url || ""),
       submissionState: String(r.submission_state) as SubmissionState,
+      postId: r.post_id ? String(r.post_id) : null,
+      publicationState: r.publication_state ? String(r.publication_state) : null,
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
     }));
@@ -1477,7 +1567,7 @@ export class CommunityService {
       photoUrl?: string;
     }
   ) {
-    this.policy.assert(actor, "community.contribute");
+    this.policy.assert(actor, "community.contribute", { restrictionScope: "community_post" });
     const targetType = input.targetType === "community_post" ? "community_post" : "catalog_model";
     const targetId = String(input.targetId || "").trim();
     if (!targetId) throw new Error("CORE.TARGET_REQUIRED: Zielmodell fehlt.");
@@ -1526,18 +1616,14 @@ export class CommunityService {
       .run(id, actor.userId!, targetType, targetId, printerName, materialName, nozzleMm, fitRating, printNote, photoUrl, now);
 
     if (postAuthorId && postAuthorId !== actor.userId) {
-      this.db.db
-        .prepare("INSERT INTO notifications (id, user_id, actor_id, kind, title, body, link, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(
-          randomUUID(),
-          postAuthorId,
-          actor.userId!,
-          "community.new_make",
-          "Dein 3D-Modell wurde nachgedruckt!",
-          `${actorName} hat „${targetTitle}“ auf ${printerName} (${materialName}) gedruckt.`,
-          "/app/community",
-          now
-        );
+      const notification = {
+        kind: "community.new_make",
+        title: "Dein 3D-Modell wurde nachgedruckt!",
+        body: `${actorName} hat „${targetTitle}“ auf ${printerName} (${materialName}) gedruckt.`,
+        link: postPath(targetId),
+        actorId: actor.userId!,
+      };
+      insertNotification(this.db, postAuthorId, notification, now);
     }
 
     return {
@@ -1627,11 +1713,12 @@ export class CommunityService {
         targetThumbnailUrl = d?.thumbnailUrl ?? "";
         targetCategory = d?.category || "";
       } else {
-        const p = this.db.db
-          .prepare("SELECT title, category, cover_image_url, snapshot_digest FROM community_posts WHERE id = ?")
-          .get(targetId) as { title: string; category: string; cover_image_url: string; snapshot_digest: string } | undefined;
+        const found = this.db.db
+          .prepare("SELECT title, category, cover_image_url, snapshot_digest, publication_state FROM community_posts WHERE id = ?")
+          .get(targetId) as { title: string; category: string; cover_image_url: string; snapshot_digest: string; publication_state: string } | undefined;
+        const p = found?.publication_state === "published" ? found : undefined;
         targetExists = Boolean(p);
-        targetTitle = p ? p.title || targetId : "Gelöschter Beitrag";
+        targetTitle = p ? p.title || targetId : !found ? "Gelöschter Beitrag" : "Nicht mehr veröffentlichter Beitrag";
         targetThumbnailUrl = p ? p.cover_image_url || buildCommunityPostThumbnailUrl(targetId, p.snapshot_digest) : "";
         targetCategory = p?.category || "";
       }
@@ -1670,16 +1757,18 @@ export class CommunityService {
       category?: string;
       moduleId?: string;
       q?: string;
+      postId?: string;
     }
   ) {
     this.policy.assert(actor, "community.read");
     const rows = this.db.db
       .prepare(
-        `SELECT p.*, u.display_name as author_name
+        `SELECT p.*, u.display_name as author_name,
+                (SELECT COUNT(*) FROM community_comments c WHERE c.post_id = p.id AND c.hidden_at IS NULL) AS comments_count
          FROM community_posts p JOIN users u ON u.id = p.author_id
-         WHERE p.publication_state = 'published' ORDER BY p.created_at DESC`
+         WHERE p.publication_state = 'published' AND (?1 IS NULL OR p.id = ?1) ORDER BY p.created_at DESC`
       )
-      .all() as Array<Record<string, unknown>>;
+      .all(opts?.postId ?? null) as Array<Record<string, unknown>>;
 
     const likedSet = new Set(
       (
@@ -1773,6 +1862,7 @@ export class CommunityService {
         remixesCount: Number(r.remixes_count),
         savesCount: saveCounts.get(id) || 0,
         makesCount,
+        commentsCount: Number(r.comments_count),
         perfectFitPct,
         originPostId,
         originTitle,
@@ -1834,6 +1924,12 @@ export class CommunityService {
       filtered.sort((a, b) => score(b) - score(a));
     }
     return filtered;
+  }
+
+  public getPublishedPost(actor: AuthActor, postId: string) {
+    const [post] = this.listPublishedPosts(actor, { postId });
+    if (!post) throw new Error("CORE.POST_NOT_FOUND: Diesen Beitrag gibt es nicht mehr oder er ist gerade nicht sichtbar.");
+    return post;
   }
 
   /**
@@ -1911,16 +2007,89 @@ export class CommunityService {
   public addComment(actor: AuthActor, postId: string, body: string) {
     this.policy.assert(actor, "community.comment", { restrictionScope: "community_comment" });
     const post = this.db.db
-      .prepare("SELECT id FROM community_posts WHERE id = ? AND publication_state = 'published'")
-      .get(postId);
-    if (!post) throw new Error("CORE.POST_NOT_FOUND");
-    this.safety?.checkAndLog(actor, "community_comment", [body], { targetId: postId });
+      .prepare("SELECT author_id, title FROM community_posts WHERE id = ? AND publication_state = 'published'")
+      .get(postId) as { author_id: string; title: string } | undefined;
+    if (!post) throw new Error("CORE.POST_NOT_FOUND: Diesen Beitrag gibt es nicht mehr oder er ist gerade nicht sichtbar.");
+    const text = String(body ?? "").trim();
+    if (!text || text.length > MAX_COMMENT_CHARS) {
+      throw invalidInput(`CORE.COMMENT_INVALID: Ein Kommentar braucht zwischen 1 und ${MAX_COMMENT_CHARS} Zeichen.`);
+    }
+    this.safety?.checkAndLog(actor, "community_comment", [text], { targetId: postId });
     const id = randomUUID();
     const now = new Date().toISOString();
-    this.db.db
-      .prepare("INSERT INTO community_comments (id, post_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)")
-      .run(id, postId, actor.userId!, body.trim(), now);
-    return { commentId: id, createdAt: now };
+    const { display_name: authorName } = this.db.db.prepare("SELECT display_name FROM users WHERE id = ?").get(actor.userId!) as { display_name: string };
+    this.db.transaction(() => {
+      this.db.db
+        .prepare("INSERT INTO community_comments (id, post_id, author_id, body, created_at) VALUES (?, ?, ?, ?, ?)")
+        .run(id, postId, actor.userId!, text, now);
+      if (post.author_id === actor.userId) return;
+      // One unread notification per person and post is enough, however much that person writes
+      const link = postPath(postId);
+      const waiting = this.db.db
+        .prepare("SELECT 1 FROM notifications WHERE user_id = ? AND actor_id = ? AND kind = 'community.new_comment' AND link = ? AND read_at IS NULL")
+        .get(post.author_id, actor.userId!, link);
+      if (waiting) return;
+      insertNotification(this.db, post.author_id, {
+        kind: "community.new_comment",
+        title: "Neuer Kommentar zu deinem Modell",
+        body: `${authorName} hat „${post.title}“ kommentiert.`,
+        link,
+        actorId: actor.userId!,
+      }, now);
+    });
+    return { commentId: id, createdAt: now, comment: { id, authorId: actor.userId!, authorName, body: text, createdAt: now, isOwn: true } };
+  }
+
+  /** Comments below a published post, newest first. `cursor` comes from the page before. */
+  public listComments(actor: AuthActor, postId: string, cursor?: string) {
+    this.policy.assert(actor, "community.read");
+    if (!this.db.db.prepare("SELECT 1 FROM community_posts WHERE id = ? AND publication_state = 'published'").get(postId)) {
+      throw new Error("CORE.POST_NOT_FOUND: Diesen Beitrag gibt es nicht mehr oder er ist gerade nicht sichtbar.");
+    }
+    const at = cursor ? cursor.indexOf("_") : -1;
+    const [time, id] = cursor && at > 0 ? [cursor.slice(0, at), cursor.slice(at + 1)] : [null, null];
+    const rows = this.db.db
+      .prepare(
+        `SELECT c.id, c.author_id, u.display_name, c.body, c.created_at
+         FROM community_comments c JOIN users u ON u.id = c.author_id
+         WHERE c.post_id = ?1 AND c.hidden_at IS NULL AND (?2 IS NULL OR (c.created_at, c.id) < (?2, ?3))
+         ORDER BY c.created_at DESC, c.id DESC LIMIT ${COMMENTS_PER_PAGE + 1}`
+      )
+      .all(postId, time, id) as Array<{ id: string; author_id: string; display_name: string; body: string; created_at: string }>;
+    const page = rows.slice(0, COMMENTS_PER_PAGE);
+    const last = page[page.length - 1];
+    const total = this.db.db.prepare("SELECT COUNT(*) AS n FROM community_comments WHERE post_id = ? AND hidden_at IS NULL").get(postId) as { n: number };
+    const restriction = this.policy.hasActiveRestriction(actor.userId!, "community_comment");
+    return {
+      items: page.map((r) => ({
+        id: r.id,
+        authorId: r.author_id,
+        authorName: r.display_name,
+        body: r.body,
+        createdAt: r.created_at,
+        isOwn: r.author_id === actor.userId,
+      })),
+      total: Number(total.n),
+      nextCursor: rows.length > page.length && last ? `${last.created_at}_${last.id}` : null,
+      maxChars: MAX_COMMENT_CHARS,
+      /** Set while this member may not write comments */
+      restrictedUntil: restriction.active ? restriction.endsAt! : null,
+    };
+  }
+
+  /** Members delete their own comments for good. Those of others are up to the moderation, which leaves a decision behind. */
+  public deleteComment(actor: AuthActor, commentId: string) {
+    this.policy.assert(actor, "account.manage.own");
+    const row = this.db.db.prepare("SELECT author_id FROM community_comments WHERE id = ?").get(commentId) as { author_id: string } | undefined;
+    if (!row) throw new Error("CORE.COMMENT_NOT_FOUND: Diesen Kommentar gibt es nicht mehr.");
+    if (row.author_id !== actor.userId) throw new Error("CORE.FORBIDDEN_OWNERSHIP: Du kannst nur deine eigenen Kommentare löschen.");
+    this.db.transaction(() => {
+      this.db.db.prepare("DELETE FROM community_comments WHERE id = ?").run(commentId);
+      this.db.db
+        .prepare("UPDATE moderation_cases SET case_state = 'closed', updated_at = ? WHERE target_id = ? AND case_state != 'decided'")
+        .run(new Date().toISOString(), commentId);
+    });
+    return { deleted: true, id: commentId };
   }
 
   public toggleReaction(actor: AuthActor, postId: string, reaction = "like") {
@@ -1928,6 +2097,9 @@ export class CommunityService {
     const existing = this.db.db
       .prepare("SELECT 1 FROM community_reactions WHERE post_id = ? AND user_id = ? AND reaction = ?")
       .get(postId, actor.userId!, reaction);
+    if (!existing && !this.db.db.prepare("SELECT 1 FROM community_posts WHERE id = ? AND publication_state = 'published'").get(postId)) {
+      throw new Error("CORE.POST_NOT_FOUND");
+    }
     let active: boolean;
     this.db.transaction(() => {
       if (existing) {
@@ -2028,12 +2200,9 @@ export class CommunityService {
       requireRightsConfirmation?: boolean;
     }
   ) {
-    this.policy.assert(actor, "community.contribute");
-    const title = String(input.title || "").trim();
-    if (title.length < 2 || title.length > 90) {
-      throw new Error("CORE.COLLECTION_TITLE_INVALID: Titel der Kollektion muss zwischen 2 und 90 Zeichen lang sein.");
-    }
     const visibility = input.visibility === "private" ? "private" : "public";
+    this.policy.assert(actor, "community.contribute", visibility === "public" ? { restrictionScope: "community_post" } : {});
+    const title = readCollectionTitle(input.title);
     if (visibility === "public" && this.safety && (input.requireRightsConfirmation || input.rightsConfirmed === false)) {
       this.safety.assertRightsConfirmed(input.rightsConfirmed, "die Veröffentlichung deiner Kollektion");
     }
@@ -2043,7 +2212,7 @@ export class CommunityService {
     const safetyResult = this.safety?.checkAndLog(
       actor,
       "user_collection",
-      [title, desc, ...(input.tags || [])],
+      [title, desc, input.category, ...(input.tags || [])],
       { targetId: id, logTrademark: visibility === "public" }
     );
     const needsModReview =
@@ -2090,14 +2259,7 @@ export class CommunityService {
         this.safety.recordRightsConfirmation(actor, "user_collection_publish", id);
       }
 
-      if (needsModReview) {
-        this.db.db
-          .prepare(
-            `INSERT INTO moderation_cases (id, case_type, target_id, subject_author_id, category, priority, case_state, created_at, updated_at)
-             VALUES (?, 'report', ?, ?, 'user_collection_review', ?, 'open', ?, ?)`
-          )
-          .run(randomUUID(), id, actor.userId!, safetyResult?.requiresReview ? "urgent" : "high", now, now);
-      }
+      if (needsModReview) openCollectionReview(this.db, id, actor.userId!, Boolean(safetyResult?.requiresReview), now);
     });
 
     return {
@@ -2132,36 +2294,45 @@ export class CommunityService {
     if (String(row.owner_id) !== actor.userId) {
       throw new Error("CORE.FORBIDDEN_OWNERSHIP: Nur eigene Kollektionen dürfen bearbeitet werden.");
     }
-    const nextTitle = input.title !== undefined ? input.title.trim() : String(row.title);
+    const nextTitle = input.title !== undefined ? readCollectionTitle(input.title) : String(row.title);
     const nextDesc = input.description !== undefined ? input.description.trim().slice(0, 1200) : String(row.description);
     const nextCat = input.category !== undefined ? input.category.trim() : String(row.category);
     const nextVis = input.visibility === "private" || input.visibility === "public" ? input.visibility : String(row.visibility);
+    const tags = JSON.parse(String(row.tags_json || "[]")) as string[];
+    if (nextVis === "public") this.policy.assert(actor, "community.contribute", { restrictionScope: "community_post" });
 
     if (nextVis === "public" && String(row.visibility) !== "public" && this.safety && (input.requireRightsConfirmation || input.rightsConfirmed === false)) {
       this.safety.assertRightsConfirmed(input.rightsConfirmed, "die Veröffentlichung deiner Kollektion");
     }
 
-    const safetyResult = this.safety?.checkAndLog(actor, "user_collection", [nextTitle, nextDesc], {
+    const safetyResult = this.safety?.checkAndLog(actor, "user_collection", [nextTitle, nextDesc, nextCat, ...tags], {
       targetId: collectionId,
       logTrademark: nextVis === "public",
     });
     const prevModStatus = String(row.moderation_status || "approved");
-    const nextModStatus =
-      prevModStatus === "hidden"
-        ? "hidden"
-        : nextVis === "public" && (safetyResult?.requiresReview || safetyResult?.hasTrademarkNotice)
-          ? "under_review"
-          : "approved";
+    // What the moderation has approved stays approved until somebody changes it. Only the moderation ends a review.
+    const changed =
+      nextTitle !== String(row.title) || nextDesc !== String(row.description) || nextCat !== String(row.category) || nextVis !== String(row.visibility);
+    const flagged = Boolean(safetyResult?.requiresReview || safetyResult?.hasTrademarkNotice);
+    // Renamed for a moment and published again would otherwise get around an open legal notice
+    const noticed = nextVis === "public" && changed && legalNotices(this.db, "collection", [collectionId], nextTitle).some((n) => n.status === "open");
+    const nextModStatus = prevModStatus === "approved" && nextVis === "public" && (flagged || noticed) && changed ? "under_review" : prevModStatus;
     const nextModReason =
-      nextModStatus === "under_review"
+      nextModStatus === "under_review" && flagged
         ? (safetyResult?.issues || []).map((i) => i.messageKey).join(" ").slice(0, 500)
         : String(row.moderation_reason || "");
+    const now = new Date().toISOString();
 
-    this.db.db
-      .prepare(
-        "UPDATE user_collections SET title = ?, description = ?, category = ?, visibility = ?, moderation_status = ?, moderation_reason = ?, updated_at = ? WHERE id = ?"
-      )
-      .run(nextTitle, nextDesc, nextCat, nextVis, nextModStatus, nextModReason, new Date().toISOString(), collectionId);
+    this.db.transaction(() => {
+      this.db.db
+        .prepare(
+          "UPDATE user_collections SET title = ?, description = ?, category = ?, visibility = ?, moderation_status = ?, moderation_reason = ?, updated_at = ? WHERE id = ?"
+        )
+        .run(nextTitle, nextDesc, nextCat, nextVis, nextModStatus, nextModReason, now, collectionId);
+      if (nextModStatus === "under_review" && nextVis === "public") {
+        openCollectionReview(this.db, collectionId, actor.userId!, Boolean(safetyResult?.requiresReview), now);
+      }
+    });
     if (nextVis === "public" && this.safety && input.rightsConfirmed === true) {
       this.safety.recordRightsConfirmation(actor, "user_collection_publish", collectionId);
     }
@@ -2195,6 +2366,7 @@ export class CommunityService {
     const row = this.db.db.prepare("SELECT owner_id FROM user_collections WHERE id = ?").get(collectionId) as { owner_id: string } | undefined;
     if (!row) throw new Error("CORE.COLLECTION_NOT_FOUND: Kollektion nicht gefunden.");
     if (row.owner_id !== actor.userId) throw new Error("CORE.FORBIDDEN_OWNERSHIP: Nur eigene Kollektionen dürfen erweitert werden.");
+    this.safety?.checkAndLog(actor, "user_collection", [input.note], { targetId: collectionId });
     const now = new Date().toISOString();
     const id = randomUUID();
     this.db.db
@@ -2480,16 +2652,30 @@ export class CommunityService {
 
   public reportContent(
     actor: AuthActor,
-    input: { targetType: "post" | "comment" | "profile" | "collection" | "catalog_model" | "make"; targetId: string; reason: string; details?: string }
+    input: { targetType: "post" | "comment" | "profile" | "collection" | "catalog_model" | "make"; targetId: string; reason: string; details?: string },
+    catalog: CatalogService
   ) {
     this.policy.assert(actor, "community.report");
-    const reportId = randomUUID();
     const now = new Date().toISOString();
     const existingCase = this.db.db
-      .prepare("SELECT id FROM moderation_cases WHERE case_type = 'report' AND target_id = ? AND case_state NOT IN ('decided','closed')")
-      .get(input.targetId) as { id: string } | undefined;
+      .prepare(
+        `SELECT id FROM moderation_cases
+         WHERE case_type = 'report' AND target_id = ?1 AND (category = ?2 OR (?2 = 'collection' AND category = 'user_collection_review'))
+           AND case_state NOT IN ('decided','closed')`
+      )
+      .get(input.targetId, input.targetType) as { id: string } | undefined;
 
     const caseId = existingCase?.id ?? randomUUID();
+    // A report filed under the wrong kind would give the moderation a case it cannot act on
+    const known =
+      input.targetType === "catalog_model"
+        ? catalog.getPublicCollectionDetail(input.targetId)
+        : this.db.db.prepare(`SELECT 1 FROM ${REPORTABLE_TABLES[input.targetType]} WHERE id = ?`).get(input.targetId);
+    if (!known) throw new Error("CORE.REPORT_TARGET_NOT_FOUND: Diesen Inhalt gibt es nicht mehr.");
+    const ownReport = existingCase
+      ? (this.db.db.prepare("SELECT id FROM community_reports WHERE case_id = ? AND reporter_id = ?").get(existingCase.id, actor.userId!) as { id: string } | undefined)
+      : undefined;
+    const reportId = ownReport?.id ?? randomUUID();
     let subjectAuthorId: string | null = null;
     if (input.targetType === "post") {
       const p = this.db.db.prepare("SELECT author_id FROM community_posts WHERE id = ?").get(input.targetId) as { author_id: string } | undefined;
@@ -2521,6 +2707,13 @@ export class CommunityService {
              VALUES (?, 'report', ?, ?, ?, ?, 'open', ?, ?)`
           )
           .run(caseId, input.targetId, subjectAuthorId, input.targetType, priority, now, now);
+      } else if (priority === "urgent") {
+        this.db.db.prepare("UPDATE moderation_cases SET priority = 'urgent', updated_at = ? WHERE id = ? AND priority != 'urgent'").run(now, caseId);
+      }
+      // One member counts once per case, however often they write
+      if (ownReport) {
+        this.db.db.prepare("UPDATE community_reports SET reason = ?, details = ? WHERE id = ?").run(input.reason, input.details ?? "", reportId);
+        return;
       }
       this.db.db
         .prepare(
@@ -2533,6 +2726,107 @@ export class CommunityService {
   }
 }
 
+const REPORTABLE_TABLES = {
+  post: "community_posts",
+  comment: "community_comments",
+  profile: "users",
+  collection: "user_collections",
+  make: "community_makes",
+} as const;
+
+/** What a report can be about and how the moderation takes it out of sight. */
+const HIDE_REPORTED: Record<string, string> = {
+  comment: "UPDATE community_comments SET hidden_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND hidden_at IS NULL",
+  make: "UPDATE community_makes SET moderation_status = 'hidden' WHERE id = ? AND moderation_status != 'hidden'",
+};
+
+/** What a case shows of its content, by kind. Comments and makes are named after the model they belong to. */
+const CASE_CONTENT: Record<string, string> = {
+  submission: `SELECT s.title, s.description AS text, s.author_id, s.snapshot_json, p.publication_state AS state
+               FROM community_submissions s LEFT JOIN community_posts p ON p.submission_id = s.id WHERE s.id = ?`,
+  post: "SELECT title, description AS text, author_id, snapshot_json, publication_state AS state FROM community_posts WHERE id = ?",
+  comment: `SELECT p.title, c.body AS text, c.author_id, CASE WHEN c.hidden_at IS NULL THEN 'published' ELSE 'hidden' END AS state
+            FROM community_comments c JOIN community_posts p ON p.id = c.post_id WHERE c.id = ?`,
+  make: `SELECT COALESCE(p.title, e.title) AS title, m.print_note AS text, m.author_id,
+                CASE m.moderation_status WHEN 'hidden' THEN 'hidden' ELSE 'published' END AS state
+         FROM community_makes m
+         LEFT JOIN community_posts p ON m.target_type = 'community_post' AND p.id = m.target_id
+         LEFT JOIN public_catalog_entries e ON m.target_type = 'catalog_model' AND e.slug = m.target_id
+         WHERE m.id = ?`,
+  collection: `SELECT title, description AS text, owner_id AS author_id,
+                      CASE WHEN moderation_status = 'hidden' THEN 'hidden'
+                           WHEN visibility = 'public' AND moderation_status = 'approved' THEN 'published' ELSE 'unpublished' END AS state
+               FROM user_collections WHERE id = ?`,
+  profile: "SELECT display_name AS title, profile_bio AS text, id AS author_id FROM users WHERE id = ?",
+  catalog_model: "SELECT title, summary AS text FROM public_catalog_entries WHERE slug = ?",
+};
+
+/** The part of a frozen submission from which its model can be built. */
+interface CommunitySnapshot {
+  moduleId: string;
+  moduleVersion: string;
+  parameters: Record<string, unknown>;
+  referenceObjectSnapshots?: ReferenceSnapshot[];
+}
+
+/** Decisions that take something away from the member, who may appeal against them. */
+const ADVERSE_ACTIONS = new Set(["reject", "request_changes", "hide"]);
+/** How a decision is stored that found its content hidden already. Overturning it alone brings nothing back. */
+const ALREADY_HIDDEN = "already_hidden";
+
+/** What becomes of the content once an appeal is granted. */
+export type AppealEffect = "restored" | "review" | "resubmit" | "visible" | "still_hidden" | "gone";
+
+const APPEAL_EFFECT_TEXTS: Record<AppealEffect, string> = {
+  restored: "Dein Inhalt ist wieder sichtbar.",
+  review: "Du hast den Inhalt seit der Entscheidung geändert. Das Team sieht ihn sich noch einmal an, danach ist er wieder sichtbar.",
+  resubmit: "Du kannst dein Modell jetzt noch einmal einreichen.",
+  visible: "Dein Inhalt ist sichtbar.",
+  still_hidden: "Dein Inhalt bleibt vorerst ausgeblendet, weil es dazu noch eine andere Entscheidung oder eine Rechtsmeldung gibt.",
+  gone: "Der Inhalt wurde inzwischen zurückgezogen oder gelöscht.",
+};
+
+/** Catalog models have a page of their own and are never content of a member. */
+const CATALOG_PAGE = /\/collections\/[^/?#\s]+/;
+const comparable = (text: string) => text.normalize("NFKC").toLocaleLowerCase("de").replace(/\s+/g, " ").trim();
+/** Names an address or an id, so nobody has to guess from the title. */
+const isAddress = (target: string) => /[/]|[0-9a-f]{8}-[0-9a-f]{4}-/i.test(target);
+/** Whole words only: "Haken" is not meant by "Wandhaken". */
+const hasWords = (text: string, words: string) => {
+  for (let at = text.indexOf(words); at >= 0; at = text.indexOf(words, at + 1)) {
+    if (!/[\p{L}\p{N}]$/u.test(text.slice(0, at)) && !/^[\p{L}\p{N}]/u.test(text.slice(at + words.length))) return true;
+  }
+  return false;
+};
+
+/**
+ * Legal notices about this content that were not turned down. They name an address, an id or, as the form allows, just
+ * the title. A title can belong to several things, so it only counts until somebody has read the notice and closed it.
+ * One about a post covers what is written below it.
+ */
+function legalNotices(db: ForgeDatabase, kind: string, ids: string[], title: string): Array<{ reference_code: string; status: string }> {
+  const more: Record<string, string> = {
+    comment: "SELECT post_id AS id FROM community_comments WHERE id = ?",
+    make: "SELECT target_id AS id FROM community_makes WHERE id = ? AND target_type = 'community_post'",
+    collection: "SELECT slug AS id FROM user_collections WHERE id = ?",
+  };
+  const also = more[kind] ? (db.db.prepare(more[kind]!).get(ids[0]!) as { id: string } | undefined) : undefined;
+  const names = [...ids, ...(also ? [also.id] : [])].map(comparable);
+  const name = comparable(title);
+  const notices = db.db
+    .prepare("SELECT reference_code, status, target_url_or_slug AS target FROM takedown_reports WHERE status != 'rejected'")
+    .all() as Array<{ reference_code: string; status: string; target: string }>;
+  return notices.filter((n) => {
+    const target = comparable(n.target);
+    return names.some((id) => target.includes(id)) || (n.status === "open" && name !== "" && !isAddress(target) && hasWords(target, name));
+  });
+}
+
+const isOpenAppeal = (state: unknown) => state === "submitted" || state === "in_review";
+
+const alreadyDecided = () =>
+  Object.assign(new Error("CORE.MODERATION_CONFLICT: Dieser Fall wurde inzwischen bearbeitet. Bitte lade die Liste neu."), { statusCode: 409 });
+
 export class ModerationService {
   constructor(
     private readonly db: ForgeDatabase,
@@ -2544,20 +2838,293 @@ export class ModerationService {
   public listQueue(actor: AuthActor, filters: { caseType?: string; state?: string; moduleId?: string } = {}) {
     this.policy.assert(actor, "moderation.access");
     const rows = this.db.db
-      .prepare("SELECT * FROM moderation_cases ORDER BY created_at ASC")
+      .prepare(
+        `SELECT c.*,
+                COALESCE(s.title, p.title, uc.title, substr(cm.body, 1, 200), substr(mk.print_note, 1, 200)) AS target_title,
+                COALESCE(p.id, sp.id) AS post_id,
+                COALESCE(p.publication_state, sp.publication_state) AS post_state,
+                (SELECT json_group_array(json_object('reason', r.reason, 'details', r.details, 'createdAt', r.created_at))
+                   FROM community_reports r WHERE r.case_id = c.id) AS reports_json
+         FROM moderation_cases c
+         LEFT JOIN community_submissions s ON c.case_type = 'submission' AND s.id = c.target_id
+         LEFT JOIN community_posts sp ON sp.submission_id = s.id
+         LEFT JOIN community_posts p ON c.case_type = 'report' AND p.id = c.target_id
+         LEFT JOIN user_collections uc ON uc.id = c.target_id
+         LEFT JOIN community_comments cm ON cm.id = c.target_id
+         LEFT JOIN community_makes mk ON mk.id = c.target_id
+         ORDER BY c.created_at ASC`
+      )
       .all() as Array<Record<string, unknown>>;
-    return rows.filter((r) => {
-      if (filters.caseType && r.case_type !== filters.caseType) return false;
-      if (filters.state && r.case_state !== filters.state) return false;
-      if (filters.moduleId && r.module_id !== filters.moduleId) return false;
-      return true;
+    return rows
+      .filter((r) => {
+        if (filters.caseType && r.case_type !== filters.caseType) return false;
+        if (filters.state && r.case_state !== filters.state) return false;
+        if (filters.moduleId && r.module_id !== filters.moduleId) return false;
+        return true;
+      })
+      // Who reported something is nobody's business here, only why
+      .map(({ reports_json, ...r }): Record<string, unknown> => ({
+        ...r,
+        // What others wrote can give them away, so nobody reads it about their own content
+        reports: r.subject_author_id === actor.userId ? [] : JSON.parse(String(reports_json)),
+      }));
+  }
+
+  /** What a case is about, so that nobody has to decide on something they have not seen. */
+  public getCase(actor: AuthActor, caseId: string) {
+    const { row, kind, content, snapshot } = this.loadCase(actor, caseId);
+    const authorId = content?.author_id ?? row.subject_author_id;
+    const isOwn = Boolean(authorId) && authorId === actor.userId;
+    // Who reported something is nobody's business here, only why. About their own content nobody reads that either.
+    const reports = isOwn ? [] : this.db.db
+      .prepare("SELECT reason, details, created_at AS createdAt FROM community_reports WHERE case_id = ? ORDER BY created_at")
+      .all(caseId) as Array<{ reason: string; details: string; createdAt: string }>;
+    const author = authorId
+      ? (this.db.db.prepare("SELECT display_name FROM users WHERE id = ?").get(String(authorId)) as { display_name: string } | undefined)
+      : undefined;
+    return {
+      caseId,
+      caseType: String(row.case_type),
+      kind,
+      caseState: String(row.case_state),
+      versionCounter: Number(row.version_counter),
+      createdAt: String(row.created_at),
+      title: String(content?.title ?? ""),
+      text: String(content?.text ?? ""),
+      authorId: authorId ? String(authorId) : null,
+      authorName: author?.display_name ?? "",
+      isOwn,
+      moduleId: snapshot?.moduleId ?? null,
+      moduleVersion: snapshot?.moduleVersion ?? null,
+      parameters: snapshot?.parameters ?? null,
+      publicationState: content?.state ? String(content.state) : null,
+      reports,
+    };
+  }
+
+  /** The model a case is about, as it was handed in and with the rights of its author, whose files it may contain. */
+  public getCaseModel(actor: AuthActor, caseId: string) {
+    const { content, snapshot } = this.loadCase(actor, caseId);
+    if (!content || !snapshot?.parameters) {
+      throw Object.assign(new Error("CORE.CASE_WITHOUT_MODEL: Zu diesem Fall gibt es kein 3D-Modell."), { statusCode: 404 });
+    }
+    return { ...snapshot, authorId: String(content.author_id) };
+  }
+
+  private loadCase(actor: AuthActor, caseId: string) {
+    this.policy.assert(actor, "moderation.access");
+    const row = this.db.db.prepare("SELECT * FROM moderation_cases WHERE id = ?").get(caseId) as Record<string, unknown> | undefined;
+    if (!row) throw new Error("CORE.CASE_NOT_FOUND");
+    const { kind, content } = this.contentOf(row);
+    const snapshot = content?.snapshot_json ? (JSON.parse(String(content.snapshot_json)) as CommunitySnapshot) : null;
+    return { row, kind, content, snapshot };
+  }
+
+  private contentOf(caseRow: Record<string, unknown>) {
+    const kind =
+      caseRow.case_type === "submission" ? "submission" : caseRow.category === "user_collection_review" ? "collection" : String(caseRow.category);
+    const content = CASE_CONTENT[kind]
+      ? (this.db.db.prepare(CASE_CONTENT[kind]!).get(String(caseRow.target_id)) as Record<string, unknown> | undefined)
+      : undefined;
+    return { kind, content };
+  }
+
+  /** Community posts in every state, those with open reports first. */
+  public listPostsForModeration(actor: AuthActor) {
+    this.policy.assert(actor, "moderation.access");
+    const rows = this.db.db
+      .prepare(
+        `SELECT p.id, p.submission_id, p.title, p.category, p.module_id, p.author_id, u.display_name AS author_name, p.publication_state,
+                p.created_at, p.updated_at,
+                (SELECT COUNT(*) FROM community_reports r JOIN moderation_cases c ON c.id = r.case_id
+                  WHERE r.target_id = p.id AND c.case_state NOT IN ('decided', 'closed')) AS open_reports
+         FROM community_posts p JOIN users u ON u.id = p.author_id
+         ORDER BY open_reports > 0 DESC, p.created_at DESC LIMIT 200`
+      )
+      .all() as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      submissionId: String(r.submission_id),
+      title: String(r.title),
+      category: String(r.category),
+      moduleId: String(r.module_id),
+      authorId: String(r.author_id),
+      authorName: String(r.author_name),
+      publicationState: String(r.publication_state),
+      openReports: Number(r.open_reports),
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    }));
+  }
+
+  /** Hides a published post or shows a hidden one again. A post its author has withdrawn stays withdrawn. */
+  public setPostVisibility(actor: AuthActor, postId: string, input: { state: "hidden" | "published"; reason?: string }, reportCaseId?: string) {
+    this.policy.assert(actor, "submission.review");
+    const post = this.db.db
+      .prepare("SELECT id, submission_id, author_id, title, module_id, snapshot_digest, publication_state FROM community_posts WHERE id = ?")
+      .get(postId) as
+      | { id: string; submission_id: string; author_id: string; title: string; module_id: string; snapshot_digest: string; publication_state: string }
+      | undefined;
+    if (!post) throw new Error("CORE.POST_NOT_FOUND");
+    this.policy.assert(actor, "submission.review", { moduleScope: post.module_id });
+    if (post.author_id === actor.userId) {
+      throw new Error("CORE.SELF_MODERATION_FORBIDDEN: Eigene Beiträge dürfen nicht selbst moderiert werden.");
+    }
+    if (post.publication_state === "withdrawn") {
+      throw Object.assign(new Error("CORE.POST_WITHDRAWN: Dieser Beitrag wurde vom Mitglied selbst zurückgezogen."), { statusCode: 409 });
+    }
+    const state = input.state === "hidden" ? "hidden" : "published";
+    const reason = String(input.reason ?? "").trim().slice(0, 500);
+    if (post.publication_state === state) return { id: postId, publicationState: state, reason, decisionId: null };
+
+    if (state === "published") this.assertNoOpenNotice("post", [post.id, post.submission_id], post.title);
+
+    const decisionId = randomUUID();
+    const now = new Date().toISOString();
+    this.db.transaction(() => {
+      // The member may appeal against a decision, and decisions belong to a case
+      const caseId = this.closeOrCreateCase(postId, post.author_id, "post", now, post.module_id, reportCaseId);
+      this.applyPostState(postId, state, now);
+      // Showing it again overrules an earlier rejection, otherwise the two would contradict each other
+      if (state === "published") {
+        this.db.db.prepare("UPDATE community_submissions SET submission_state = 'approved', updated_at = ? WHERE id = ?").run(now, post.submission_id);
+      }
+      this.recordDecision(actor, { decisionId, caseId, targetVersion: post.snapshot_digest, action: state === "hidden" ? "hide" : "show", effect: state, authorMessage: reason, now });
+      this.notifications.notify(post.author_id, {
+        kind: "post_moderation",
+        title: `Beitrag „${post.title}“: ${state === "hidden" ? "Ausgeblendet" : "Wieder sichtbar"}`,
+        body:
+          reason ||
+          (state === "hidden" ? "Dein Beitrag wurde durch die Moderation ausgeblendet." : "Dein Beitrag wurde geprüft und ist wieder in der Community sichtbar."),
+        link: state === "hidden" ? decisionPath(decisionId) : postPath(postId),
+      });
+      this.audit.record(actor, {
+        action: `moderation.post.${state}`,
+        resourceType: "community_post",
+        resourceId: postId,
+        caseId,
+        summary: `Beitrag '${post.title}' -> ${state}${reason ? ` (${reason})` : ""}`,
+      });
     });
+    return { id: postId, publicationState: state, reason, decisionId };
+  }
+
+  /** Decides a case that came from reports: takes the content out of sight or leaves it as it is. */
+  public resolveReportCase(
+    actor: AuthActor,
+    caseId: string,
+    input: { action: "hide" | "dismiss"; expectedVersionCounter: number; authorMessage?: string; internalNote?: string }
+  ) {
+    this.policy.assert(actor, "submission.review");
+    const row = this.db.db.prepare("SELECT * FROM moderation_cases WHERE id = ? AND case_type = 'report'").get(caseId) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) throw new Error("CORE.CASE_NOT_FOUND");
+    this.policy.assert(actor, "submission.review", { moduleScope: this.moduleOfCase(row) });
+    if (String(row.category).startsWith("takedown:")) {
+      throw invalidInput("CORE.CASE_IS_TAKEDOWN: Diesen Fall schließt du über die Meldung unter „DSA-Meldungen“ ab.");
+    }
+    if (row.subject_author_id === actor.userId) {
+      throw new Error("CORE.SELF_MODERATION_FORBIDDEN: Meldungen zu eigenen Inhalten dürfen nicht selbst entschieden werden.");
+    }
+    if (["decided", "closed"].includes(String(row.case_state)) || Number(row.version_counter) !== input.expectedVersionCounter) throw alreadyDecided();
+
+    const targetId = String(row.target_id);
+    const kind = row.category === "user_collection_review" ? "collection" : String(row.category);
+    const hide = input.action === "hide";
+    const message = String(input.authorMessage ?? "").trim().slice(0, 500);
+    if (hide && !["post", "collection", ...Object.keys(HIDE_REPORTED)].includes(kind)) {
+      throw invalidInput("CORE.CASE_NOTHING_TO_HIDE: Profile und Katalogmodelle lassen sich hier nicht ausblenden. Nutze dafür eine Einschränkung oder den Katalog.");
+    }
+    const post = kind === "post" ? (this.db.db.prepare("SELECT publication_state FROM community_posts WHERE id = ?").get(targetId) as { publication_state: string } | undefined) : undefined;
+    const collection = kind === "collection" ? (this.db.db.prepare("SELECT moderation_status FROM user_collections WHERE id = ?").get(targetId) as { moderation_status: string } | undefined) : undefined;
+
+    // These two carry their own notification, audit entry and decision
+    if (hide && post?.publication_state === "published") {
+      const { decisionId } = this.setPostVisibility(actor, targetId, { state: "hidden", reason: message }, caseId);
+      if (input.internalNote) this.db.db.prepare("UPDATE moderation_decisions SET internal_note = ? WHERE id = ?").run(input.internalNote.slice(0, 2000), decisionId);
+      return { caseId, action: input.action, caseState: "decided", decisionId };
+    }
+    const decisionId = randomUUID();
+    const now = new Date().toISOString();
+    const collectionChanges = collection && (hide ? collection.moderation_status !== "hidden" : collection.moderation_status === "under_review");
+    if (collectionChanges) {
+      this.moderateUserCollection(actor, targetId, { status: hide ? "hidden" : "approved", reason: message }, { decisionId, now });
+    }
+
+    this.db.transaction(() => {
+      this.db.db
+        .prepare("UPDATE moderation_cases SET case_state = 'decided', version_counter = version_counter + 1, updated_at = ? WHERE id = ?")
+        .run(now, caseId);
+      const changed = hide && HIDE_REPORTED[kind] ? Number(this.db.db.prepare(HIDE_REPORTED[kind]!).run(targetId).changes) : 0;
+      this.recordDecision(actor, {
+        decisionId,
+        caseId,
+        targetVersion: targetId,
+        action: input.action,
+        effect: !hide ? "none" : changed || collectionChanges ? "hidden" : ALREADY_HIDDEN,
+        authorMessage: hide ? message : "",
+        internalNote: input.internalNote,
+        now,
+      });
+      if (changed && row.subject_author_id) {
+        this.notifications.notify(String(row.subject_author_id), {
+          kind: "content_moderation",
+          title: kind === "comment" ? "Dein Kommentar wurde ausgeblendet" : "Dein Nachdruck wurde ausgeblendet",
+          body: message || "Die Moderation hat den Inhalt nach einer Meldung ausgeblendet.",
+          link: decisionPath(decisionId),
+        });
+      }
+      this.audit.record(actor, {
+        action: `moderation.report.${input.action}`,
+        resourceType: "moderation_case",
+        resourceId: caseId,
+        caseId,
+        summary: `Meldung zu ${kind} ${targetId} -> ${hide ? "ausgeblendet" : "kein Verstoß"}`,
+      });
+    });
+    return { caseId, action: input.action, caseState: "decided", decisionId };
+  }
+
+  /** Cases from reports carry no module of their own: it is the one of the reported post, or of the post or model below the comment or print. */
+  private moduleOfCase(row: Record<string, unknown>): string | undefined {
+    if (row.module_id) return String(row.module_id);
+    const found = this.db.db
+      .prepare(
+        `SELECT module_id FROM community_posts WHERE id = ?1
+           OR id = (SELECT post_id FROM community_comments WHERE id = ?1)
+           OR id = (SELECT target_id FROM community_makes WHERE id = ?1 AND target_type = 'community_post')
+         UNION ALL
+         SELECT module_id FROM public_catalog_entries WHERE slug = ?1
+           OR slug = (SELECT target_id FROM community_makes WHERE id = ?1 AND target_type = 'catalog_model')
+         LIMIT 1`
+      )
+      .get(String(row.target_id)) as { module_id: string } | undefined;
+    return found?.module_id;
+  }
+
+  private applyPostState(postId: string, state: "published" | "hidden", now: string): void {
+    this.db.db.prepare("UPDATE community_posts SET publication_state = ?, updated_at = ? WHERE id = ?").run(state, now, postId);
+    emitEvent(this.db, "PublicationChanged", postId, { postId, publicationState: state });
+  }
+
+  private recordDecision(
+    actor: AuthActor,
+    d: { decisionId: string; caseId: string; targetVersion: string; action: string; effect: string; authorMessage: string; internalNote?: string; now: string }
+  ): void {
+    this.db.db
+      .prepare(
+        `INSERT INTO moderation_decisions (id, case_id, actor_id, target_version, rule_version, action, effect, author_message, internal_note, created_at)
+         VALUES (?, ?, ?, ?, '1.0', ?, ?, ?, ?, ?)`
+      )
+      .run(d.decisionId, d.caseId, actor.userId!, d.targetVersion, d.action, d.effect, d.authorMessage, (d.internalNote ?? "").slice(0, 2000), d.now);
   }
 
   public claimCase(actor: AuthActor, caseId: string, leaseMinutes = 20) {
     this.policy.assert(actor, "submission.review");
     const row = this.db.db.prepare("SELECT * FROM moderation_cases WHERE id = ?").get(caseId) as Record<string, unknown> | undefined;
     if (!row) throw new Error("CORE.CASE_NOT_FOUND");
+    this.policy.assert(actor, "submission.review", { moduleScope: this.moduleOfCase(row) });
     const now = new Date();
     if (row.assigned_to && row.assigned_to !== actor.userId && row.lock_expires_at && String(row.lock_expires_at) > now.toISOString()) {
       throw new Error("CORE.CASE_LOCKED: Fall ist aktuell durch eine andere Person in Bearbeitung.");
@@ -2637,10 +3204,17 @@ export class ModerationService {
           caseId,
           input.expectedVersionCounter
         );
-      if (casRes.changes !== 1) throw new Error("CORE.MODERATION_CONFLICT");
+      if (casRes.changes !== 1) throw alreadyDecided();
+
+      const existingPost = this.db.db
+        .prepare("SELECT id, publication_state FROM community_posts WHERE submission_id = ?")
+        .get(String(sub.id)) as { id: string; publication_state: string } | undefined;
+      // Handing on the case of a published post leaves it published, so the submission stays approved until the decision
+      const staysPublished = input.action === "escalate" && existingPost?.publication_state === "published";
+      if (existingPost && input.action === "approve") this.assertNoOpenNotice("submission", [String(sub.id), existingPost.id], String(sub.title));
 
       const nextSubState: SubmissionState =
-        input.action === "approve"
+        input.action === "approve" || staysPublished
           ? "approved"
           : input.action === "request_changes"
             ? "changes_requested"
@@ -2671,7 +3245,13 @@ export class ModerationService {
           now
         );
 
-      if (input.action === "approve") {
+      if (existingPost && (input.action === "reject" || input.action === "request_changes")) {
+        if (existingPost.publication_state === "published") this.applyPostState(existingPost.id, "hidden", now);
+      } else if (existingPost && input.action === "approve") {
+        createdPostId = existingPost.id;
+        this.db.db.prepare("UPDATE community_posts SET public_catalog_recommended = ? WHERE id = ?").run(input.recommendPublicCatalog ? 1 : 0, existingPost.id);
+        this.applyPostState(existingPost.id, "published", now);
+      } else if (input.action === "approve") {
         createdPostId = randomUUID();
         const snap = JSON.parse(String(sub.snapshot_json)) as { moduleId: string };
         // F38: publicCatalogRecommended ONLY flags recommendation — NEVER publishes to public guest catalog!
@@ -2712,8 +3292,8 @@ export class ModerationService {
       this.notifications.notify(String(sub.author_id), {
         kind: "submission_decision",
         title: `Prüfentscheidung zu „${String(sub.title)}“`,
-        body: input.authorMessage,
-        link: "/app/community",
+        body: input.authorMessage.trim() || (input.action === "escalate" ? "Dein Modell wird noch einmal genauer geprüft." : "Die Moderation hat über dein Modell entschieden."),
+        link: createdPostId ? postPath(createdPostId) : decisionPath(decisionId),
       });
 
       this.audit.record(actor, {
@@ -2739,7 +3319,7 @@ export class ModerationService {
       scopes: RestrictionScope[];
       durationHours: number;
       reason: string;
-      startsAt?: Date;
+      startsAt?: Date | string;
     }
   ) {
     const isAdmin = this.policy.authorize(actor, "community.restrict.extended").allowed;
@@ -2755,7 +3335,8 @@ export class ModerationService {
       throw new Error("CORE.MOD_CANNOT_RESTRICT_TEAM: Maßnahmen gegen Teammitglieder müssen administrativ eskaliert werden.");
     }
 
-    const starts = input.startsAt ?? new Date();
+    const starts = input.startsAt ? new Date(input.startsAt) : new Date();
+    if (Number.isNaN(starts.getTime())) throw invalidInput("CORE.VALIDATION_FAILED: Der Beginn der Einschränkung ist kein gültiges Datum.");
     const ends = new Date(starts.getTime() + input.durationHours * 3600_000);
 
     // Check configured moderator max restriction hours (default 24h) across ALL restrictions for same (user_id, case_key) (F37!)
@@ -2804,8 +3385,8 @@ export class ModerationService {
     this.notifications.notify(input.targetUserId, {
       kind: "community_restriction",
       title: "Befristete Community-Einschränkung",
-      body: `${input.reason} (bis ${ends.toISOString()}). Deine privaten Projekte und Exporte bleiben vollständig nutzbar.`,
-      link: "/app/community",
+      body: `${input.reason} (bis ${germanDateTime(ends.toISOString())}). Deine privaten Projekte und Exporte bleiben vollständig nutzbar.`,
+      link: "/app/decisions",
     });
 
     this.audit.record(actor, {
@@ -2821,9 +3402,19 @@ export class ModerationService {
   public fileAppeal(actor: AuthActor, decisionId: string, reason: string) {
     this.policy.assert(actor, "account.manage.own");
     const dec = this.db.db
-      .prepare("SELECT id, actor_id FROM moderation_decisions WHERE id = ?")
-      .get(decisionId) as { id: string; actor_id: string } | undefined;
+      .prepare(
+        `SELECT d.id, d.actor_id FROM moderation_decisions d JOIN moderation_cases c ON c.id = d.case_id
+         WHERE d.id = ? AND c.subject_author_id = ?`
+      )
+      .get(decisionId, actor.userId!) as { id: string; actor_id: string } | undefined;
     if (!dec) throw new Error("CORE.DECISION_NOT_FOUND");
+    const text = String(reason ?? "").trim();
+    if (!text || text.length > MAX_APPEAL_CHARS) {
+      throw invalidInput(`CORE.APPEAL_INVALID: Bitte begründe deinen Einspruch mit höchstens ${MAX_APPEAL_CHARS} Zeichen.`);
+    }
+    if (this.db.db.prepare("SELECT 1 FROM moderation_appeals WHERE decision_id = ? AND appellant_id = ?").get(decisionId, actor.userId!)) {
+      throw Object.assign(new Error("CORE.APPEAL_ALREADY_FILED: Zu dieser Entscheidung hast du schon Einspruch eingelegt."), { statusCode: 409 });
+    }
     const id = randomUUID();
     const now = new Date().toISOString();
     this.db.db
@@ -2831,7 +3422,7 @@ export class ModerationService {
         `INSERT INTO moderation_appeals (id, appellant_id, decision_id, original_decider_id, reason, appeal_state, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, 'submitted', ?, ?)`
       )
-      .run(id, actor.userId!, decisionId, dec.actor_id, reason.trim(), now, now);
+      .run(id, actor.userId!, decisionId, dec.actor_id, text, now, now);
     return { appealId: id, appealState: "submitted" };
   }
 
@@ -2848,34 +3439,266 @@ export class ModerationService {
       .prepare("SELECT * FROM moderation_appeals WHERE id = ?")
       .get(appealId) as Record<string, unknown> | undefined;
     if (!row) throw new Error("CORE.APPEAL_NOT_FOUND");
+    const caseRow = this.caseOfDecision(String(row.decision_id));
+    this.policy.assert(actor, "appeal.review", { moduleScope: this.moduleOfCase(caseRow) });
+    if (!isOpenAppeal(row.appeal_state)) {
+      throw Object.assign(new Error("CORE.APPEAL_ALREADY_DECIDED: Über diesen Einspruch wurde schon entschieden."), { statusCode: 409 });
+    }
     if (String(row.appellant_id) === actor.userId || String(row.original_decider_id) === actor.userId) {
       throw new Error(
         "CORE.APPEAL_CONFLICT_OF_INTEREST: Einsprüche müssen von einer unabhängigen Person entschieden werden (weder Einspruchsteller noch ursprünglicher Entscheider)."
       );
     }
+    const note = String(input.decisionNote ?? "").trim();
+    if (!note) throw invalidInput("CORE.APPEAL_NOTE_REQUIRED: Bitte begründe deine Entscheidung. Das Mitglied liest diesen Text.");
     const now = new Date().toISOString();
-    this.db.db
+    const overturned = input.outcome === "overturned";
+    let effect: AppealEffect | null = null;
+
+    this.db.transaction(() => {
+      this.db.db
+        .prepare(
+          `UPDATE moderation_appeals SET appeal_state = ?, decided_by = ?, decision_note = ?, internal_note = ?, updated_at = ?
+           WHERE id = ?`
+        )
+        .run(input.outcome, actor.userId!, note, input.internalNote ?? "", now, appealId);
+      if (overturned) {
+        effect = this.effectOfAppeal(caseRow, String(row.decision_id));
+        if (effect === "restored" || effect === "review") this.restoreContent(caseRow, effect, now);
+      }
+
+      this.notifications.notify(String(row.appellant_id), {
+        kind: "appeal_decision",
+        title: overturned ? "Dein Einspruch war erfolgreich" : "Dein Einspruch wurde abgelehnt",
+        body: effect ? `${note}\n\n${APPEAL_EFFECT_TEXTS[effect]}` : note,
+        link: decisionPath(String(row.decision_id)),
+      });
+
+      this.audit.record(actor, {
+        action: `appeal.${input.outcome}`,
+        resourceType: "moderation_appeal",
+        resourceId: appealId,
+        caseId: String(caseRow.id),
+        summary: `Einspruch ${appealId} -> ${input.outcome}${effect === "restored" ? " (Inhalt wieder sichtbar)" : effect === "review" ? " (geänderter Inhalt in Prüfung)" : ""}`,
+        metadata: effect ? { effect } : {},
+      });
+    });
+
+    return { appealId, outcome: input.outcome, effect: effect as AppealEffect | null };
+  }
+
+  private caseOfDecision(decisionId: string): Record<string, unknown> {
+    return this.db.db
+      .prepare("SELECT c.* FROM moderation_cases c JOIN moderation_decisions d ON d.case_id = c.id WHERE d.id = ?")
+      .get(decisionId) as Record<string, unknown>;
+  }
+
+  /** A published submission and its post are the same content, moderated under either id. */
+  private targetIds(caseRow: Record<string, unknown>): string[] {
+    const id = String(caseRow.target_id);
+    const rows = this.db.db.prepare("SELECT id, submission_id FROM community_posts WHERE id = ?1 OR submission_id = ?1").all(id) as Array<{
+      id: string;
+      submission_id: string;
+    }>;
+    return [...new Set([id, ...rows.flatMap((r) => [r.id, r.submission_id])])];
+  }
+
+  /** Decisions on this content since the moderation last let it be seen, oldest first. */
+  private decisionsInForce(targetIds: string[]) {
+    const rows = this.db.db
       .prepare(
-        `UPDATE moderation_appeals SET appeal_state = ?, decided_by = ?, decision_note = ?, internal_note = ?, updated_at = ?
-         WHERE id = ?`
+        `SELECT d.id, d.action, d.effect, d.actor_id, d.created_at,
+                EXISTS (SELECT 1 FROM moderation_appeals a WHERE a.decision_id = d.id AND a.appeal_state = 'overturned') AS overturned
+         FROM moderation_decisions d JOIN moderation_cases c ON c.id = d.case_id
+         WHERE c.target_id IN (${targetIds.map(() => "?").join(", ")}) AND d.action != 'dismiss'
+         ORDER BY d.created_at, d.rowid`
       )
-      .run(input.outcome, actor.userId!, input.decisionNote, input.internalNote ?? "", now, appealId);
+      .all(...targetIds) as Array<{ id: string; action: string; effect: string; actor_id: string; created_at: string; overturned: number }>;
+    return rows.slice(rows.findLastIndex((d) => d.action === "show" || d.action === "approve") + 1);
+  }
 
-    this.notifications.notify(String(row.appellant_id), {
-      kind: "appeal_decision",
-      title: `Einspruchsentscheidung: ${input.outcome === "overturned" ? "Stattgegeben" : "Aufrechterhalten"}`,
-      body: input.decisionNote,
-      link: "/app/community",
-    });
+  /**
+   * What granting an appeal against this decision means for the content. It comes back only if this decision is the one
+   * thing that still hides it: no other decision and no legal notice. What its author has changed since is reviewed first.
+   */
+  private effectOfAppeal(caseRow: Record<string, unknown>, decisionId: string): AppealEffect {
+    const { kind, content } = this.contentOf(caseRow);
+    if (!content) return "gone";
+    if (kind === "submission") {
+      const sub = this.db.db.prepare("SELECT submission_state FROM community_submissions WHERE id = ?").get(String(caseRow.target_id)) as { submission_state: string };
+      if (sub.submission_state === "withdrawn") return "gone";
+      if (!content.state) return ["rejected", "changes_requested"].includes(sub.submission_state) ? "resubmit" : "still_hidden";
+    }
+    if (content.state === "withdrawn" || content.state === "archived") return "gone";
+    if (content.state === "published") return "visible";
+    if (content.state !== "hidden") return "still_hidden";
 
-    this.audit.record(actor, {
-      action: `appeal.${input.outcome}`,
-      resourceType: "moderation_appeal",
-      resourceId: appealId,
-      summary: `Einspruch ${appealId} -> ${input.outcome}`,
-    });
+    const ids = this.targetIds(caseRow);
+    const decisions = this.decisionsInForce(ids);
+    const at = decisions.findIndex((d) => d.id === decisionId);
+    const freeOfOthers = decisions.every((d, i) => i === at || d.overturned || (d.action === "escalate" && i < at));
+    const hiddenByThese = decisions.some((d) => ADVERSE_ACTIONS.has(d.action) && d.effect !== ALREADY_HIDDEN);
+    if (at < 0 || !freeOfOthers || !hiddenByThese || legalNotices(this.db, kind, ids, String(content.title ?? "")).length > 0) return "still_hidden";
+    if (kind === "collection") {
+      // A private one is checked when it is published
+      const col = this.db.db.prepare("SELECT visibility, updated_at FROM user_collections WHERE id = ?").get(ids[0]!) as { visibility: string; updated_at: string };
+      if (col.visibility === "public" && col.updated_at > decisions[at]!.created_at) return "review";
+    }
+    return "restored";
+  }
 
-    return { appealId, outcome: input.outcome };
+  /** Showing something again that somebody has filed an open legal notice about would settle that notice in passing. */
+  private assertNoOpenNotice(kind: string, ids: string[], title: string): void {
+    const open = legalNotices(this.db, kind, ids, title).find((n) => n.status === "open");
+    if (!open) return;
+    throw Object.assign(
+      new Error(`CORE.LEGAL_NOTICE_OPEN: Dazu gibt es die offene Rechtsmeldung ${open.reference_code}. Schließ sie bitte zuerst unter „Rechtsmeldungen“ ab.`),
+      { statusCode: 409 }
+    );
+  }
+
+  /** Open legal notices that point to nothing we know, such as the address of a list, a profile or a few words. */
+  private vagueNotices(): string[] {
+    const rows = this.db.db.prepare("SELECT target_url_or_slug AS target FROM takedown_reports WHERE status = 'open' ORDER BY created_at").all() as Array<{ target: string }>;
+    const known = this.db.db.prepare(
+      `SELECT 1 FROM community_posts WHERE id = ?1 OR submission_id = ?1 UNION ALL SELECT 1 FROM community_comments WHERE id = ?1
+       UNION ALL SELECT 1 FROM community_makes WHERE id = ?1 UNION ALL SELECT 1 FROM user_collections WHERE id = ?1 OR slug = ?1
+       UNION ALL SELECT 1 FROM public_catalog_entries WHERE slug = ?1 LIMIT 1`
+    );
+    return rows
+      .map((r) => r.target.trim())
+      .filter((target) => !CATALOG_PAGE.test(target) && !target.split(/[\s/?#&=,;]+/).some((part) => part && known.get(part)));
+  }
+
+  /** Only for content that `effectOfAppeal` has found to be hidden by nothing else. */
+  private restoreContent(caseRow: Record<string, unknown>, effect: "restored" | "review", now: string): void {
+    const { kind } = this.contentOf(caseRow);
+    const id = String(caseRow.target_id);
+    if (kind === "comment") {
+      this.db.db.prepare("UPDATE community_comments SET hidden_at = NULL WHERE id = ?").run(id);
+    } else if (kind === "make") {
+      this.db.db.prepare("UPDATE community_makes SET moderation_status = 'approved' WHERE id = ?").run(id);
+    } else if (kind === "collection" && effect === "review") {
+      this.db.db.prepare("UPDATE user_collections SET moderation_status = 'under_review', moderation_reason = '', updated_at = ? WHERE id = ?").run(now, id);
+      openCollectionReview(this.db, id, String(caseRow.subject_author_id), false, now);
+    } else if (kind === "collection") {
+      this.db.db.prepare("UPDATE user_collections SET moderation_status = 'approved', moderation_reason = '', updated_at = ? WHERE id = ?").run(now, id);
+    } else {
+      const post = this.db.db.prepare("SELECT id, submission_id FROM community_posts WHERE id = ?1 OR submission_id = ?1").get(id) as { id: string; submission_id: string };
+      this.applyPostState(post.id, "published", now);
+      this.db.db.prepare("UPDATE community_submissions SET submission_state = 'approved', updated_at = ? WHERE id = ?").run(now, post.submission_id);
+      this.db.db
+        .prepare("UPDATE moderation_cases SET case_state = 'decided', version_counter = version_counter + 1, updated_at = ? WHERE id = ?")
+        .run(now, String(caseRow.id));
+    }
+  }
+
+  /** What the moderation decided about a member's content, without internal notes and without who reported or decided it. */
+  public listOwnDecisions(actor: AuthActor) {
+    this.policy.assert(actor, "account.manage.own");
+    const rows = this.db.db
+      .prepare(
+        `SELECT c.case_type, c.category, c.target_id, d.id AS decision_id, d.action, d.author_message, d.created_at AS decided_at,
+                a.appeal_state, a.reason, a.decision_note, a.created_at AS appealed_at, a.updated_at AS answered_at
+         FROM moderation_decisions d JOIN moderation_cases c ON c.id = d.case_id
+         LEFT JOIN moderation_appeals a ON a.decision_id = d.id AND a.appellant_id = ?1
+         WHERE c.subject_author_id = ?1 AND d.action != 'dismiss'
+         ORDER BY d.created_at DESC, d.rowid DESC LIMIT 100`
+      )
+      .all(actor.userId!) as Array<Record<string, unknown>>;
+    const now = new Date().toISOString();
+    const restrictions = this.db.db
+      .prepare("SELECT id, scopes_json, reason, ends_at FROM community_restrictions WHERE user_id = ? AND revoked_at IS NULL AND ends_at > ? ORDER BY ends_at")
+      .all(actor.userId!, now) as Array<{ id: string; scopes_json: string; reason: string; ends_at: string }>;
+    return {
+      items: rows.map((r) => {
+        const { kind, content } = this.contentOf(r);
+        const state = content?.state ? String(content.state) : null;
+        const inForce = () => this.decisionsInForce(this.targetIds(r)).some((d) => d.id === r.decision_id);
+        return {
+          decisionId: String(r.decision_id),
+          kind,
+          title: String(content?.title ?? ""),
+          text: kind === "comment" || kind === "make" ? String(content?.text ?? "") : "",
+          contentState: content ? state ?? "unpublished" : "deleted",
+          action: String(r.action),
+          message: String(r.author_message),
+          decidedAt: String(r.decided_at),
+          canAppeal:
+            ADVERSE_ACTIONS.has(String(r.action)) && !r.appeal_state && Boolean(content) && state !== "published" && state !== "withdrawn" && inForce(),
+          appeal: r.appeal_state
+            ? {
+                state: isOpenAppeal(r.appeal_state) ? "open" : String(r.appeal_state),
+                reason: String(r.reason),
+                filedAt: String(r.appealed_at),
+                answer: String(r.decision_note),
+                answeredAt: isOpenAppeal(r.appeal_state) ? null : String(r.answered_at),
+              }
+            : null,
+        };
+      }),
+      restrictions: restrictions.map((r) => ({ id: r.id, scopes: JSON.parse(r.scopes_json) as string[], reason: r.reason, endsAt: r.ends_at })),
+      maxAppealChars: MAX_APPEAL_CHARS,
+    };
+  }
+
+  /** Appeals this person is responsible for, open ones first. */
+  public listAppeals(actor: AuthActor) {
+    this.policy.assert(actor, "appeal.review");
+    const rows = this.db.db
+      .prepare(
+        `SELECT c.*, a.id AS appeal_id, a.appellant_id, a.original_decider_id, a.reason, a.appeal_state, a.decision_note, a.created_at AS appealed_at,
+                a.updated_at AS answered_at, d.id AS decision_id, d.action, d.author_message, d.internal_note, d.created_at AS decided_at,
+                u.display_name AS appellant_name
+         FROM moderation_appeals a
+         JOIN moderation_decisions d ON d.id = a.decision_id
+         JOIN moderation_cases c ON c.id = d.case_id
+         JOIN users u ON u.id = a.appellant_id
+         ORDER BY a.appeal_state IN ('submitted', 'in_review') DESC,
+                  CASE WHEN a.appeal_state IN ('submitted', 'in_review') THEN a.created_at END, a.created_at DESC
+         LIMIT 200`
+      )
+      .all() as Array<Record<string, unknown>>;
+    const vagueNotices = this.vagueNotices();
+    return rows
+      .filter((r) => this.policy.authorize(actor, "appeal.review", { moduleScope: this.moduleOfCase(r) }).allowed)
+      .map((r) => {
+        const { kind, content } = this.contentOf(r);
+        const open = isOpenAppeal(r.appeal_state);
+        const conflict = r.appellant_id === actor.userId ? "appellant" : r.original_decider_id === actor.userId ? "decider" : null;
+        const effectIfGranted = open ? this.effectOfAppeal(r, String(r.decision_id)) : null;
+        return {
+          appealId: String(r.appeal_id),
+          state: open ? "open" : String(r.appeal_state),
+          appellantName: String(r.appellant_name),
+          reason: String(r.reason),
+          filedAt: String(r.appealed_at),
+          answer: String(r.decision_note),
+          answeredAt: open ? null : String(r.answered_at),
+          caseId: String(r.id),
+          kind,
+          title: String(content?.title ?? ""),
+          text: String(content?.text ?? ""),
+          hasModel: Boolean(content?.snapshot_json),
+          contentState: content ? String(content.state ?? "unpublished") : "deleted",
+          decision: {
+            action: String(r.action),
+            message: String(r.author_message),
+            // Written for the team, not for the person it is about
+            internalNote: conflict === "appellant" ? "" : String(r.internal_note),
+            decidedAt: String(r.decided_at),
+          },
+          /** Why this person may not decide it */
+          conflict,
+          /** Allowed, because a small team may have nobody else, but worth knowing */
+          alsoDecided:
+            open && !conflict &&
+            this.decisionsInForce(this.targetIds(r)).some((d) => ADVERSE_ACTIONS.has(d.action) && d.id !== r.decision_id && d.actor_id === actor.userId),
+          effectIfGranted,
+          /** Open legal notices that do not say clearly what they are about, so somebody has to read them first */
+          vagueNotices: effectIfGranted === "restored" || effectIfGranted === "review" ? vagueNotices : [],
+        };
+      });
   }
 
   public getAuthorVisibleDecision(decisionId: string) {
@@ -2903,31 +3726,54 @@ export class ModerationService {
       .all();
   }
 
+  /** `report` is given while a case is being decided, which then records the decision itself. */
   public moderateUserCollection(
     actor: AuthActor,
     collectionId: string,
-    input: { status: "approved" | "hidden" | "under_review"; reason?: string }
+    input: { status: "approved" | "hidden" | "under_review"; reason?: string },
+    report?: { decisionId: string; now: string }
   ) {
     this.policy.assert(actor, "moderation.access");
     const row = this.db.db
-      .prepare("SELECT id, owner_id, title FROM user_collections WHERE id = ?")
-      .get(collectionId) as { id: string; owner_id: string; title: string } | undefined;
+      .prepare("SELECT id, owner_id, title, moderation_status FROM user_collections WHERE id = ?")
+      .get(collectionId) as { id: string; owner_id: string; title: string; moderation_status: string } | undefined;
     if (!row) throw new Error("CORE.COLLECTION_NOT_FOUND: Nutzer-Kollektion nicht gefunden.");
+    if (row.owner_id === actor.userId) {
+      throw new Error("CORE.SELF_MODERATION_FORBIDDEN: Eigene Kollektionen dürfen nicht selbst moderiert werden.");
+    }
     const nextStatus =
       input.status === "hidden" || input.status === "under_review" ? input.status : "approved";
     const reason = String(input.reason || "").trim().slice(0, 500);
-    const now = new Date().toISOString();
+    if (row.moderation_status === nextStatus) return { id: collectionId, moderationStatus: nextStatus, reason };
+    if (nextStatus === "approved") this.assertNoOpenNotice("collection", [collectionId], row.title);
+    const now = report?.now ?? new Date().toISOString();
+    const decisionId = report?.decisionId ?? randomUUID();
 
     this.db.transaction(() => {
       this.db.db
         .prepare("UPDATE user_collections SET moderation_status = ?, moderation_reason = ?, updated_at = ? WHERE id = ?")
         .run(nextStatus, reason, now, collectionId);
 
-      this.db.db
-        .prepare(
-          "UPDATE moderation_cases SET case_state = 'decided', updated_at = ? WHERE target_id = ? AND category = 'user_collection_review' AND case_state != 'decided'"
-        )
-        .run(now, collectionId);
+      if (nextStatus !== "under_review") {
+        // The member may appeal against a decision, and decisions belong to a case
+        if (!report) {
+          const caseId = this.closeOrCreateCase(collectionId, row.owner_id, "collection", now);
+          this.recordDecision(actor, {
+            decisionId,
+            caseId,
+            targetVersion: collectionId,
+            action: nextStatus === "hidden" ? "hide" : "show",
+            effect: nextStatus === "hidden" ? "hidden" : "published",
+            authorMessage: reason,
+            now,
+          });
+        }
+        this.db.db
+          .prepare(
+            "UPDATE moderation_cases SET case_state = 'decided', updated_at = ? WHERE target_id = ? AND category = 'user_collection_review' AND case_state != 'decided'"
+          )
+          .run(now, collectionId);
+      }
 
       this.notifications.notify(row.owner_id, {
         kind: "collection_moderation",
@@ -2935,9 +3781,11 @@ export class ModerationService {
         body:
           reason ||
           (nextStatus === "approved"
-            ? "Deine Kollektion wurde geprüft und ist öffentlich sichtbar."
-            : "Deine Kollektion wurde durch die Moderation ausgeblendet."),
-        link: "/app/community",
+            ? "Deine Kollektion wurde geprüft und freigegeben."
+            : nextStatus === "hidden"
+              ? "Deine Kollektion wurde durch die Moderation ausgeblendet."
+              : "Deine Kollektion wird noch einmal geprüft."),
+        link: nextStatus === "hidden" ? decisionPath(decisionId) : OWN_COLLECTIONS_PATH,
       });
 
       this.audit.record(actor, {
@@ -2950,7 +3798,66 @@ export class ModerationService {
 
     return { id: collectionId, moderationStatus: nextStatus, reason };
   }
+
+  /** Decides the open report about this content, or opens a decided one. Legal notices stay out of this: they are closed on their own. */
+  private closeOrCreateCase(targetId: string, authorId: string, category: string, now: string, moduleId: string | null = null, reportCaseId?: string): string {
+    const open = reportCaseId
+      ? { id: reportCaseId }
+      : (this.db.db
+          .prepare(
+            "SELECT id FROM moderation_cases WHERE case_type = 'report' AND target_id = ? AND category NOT LIKE 'takedown:%' AND case_state NOT IN ('decided', 'closed')"
+          )
+          .get(targetId) as { id: string } | undefined);
+    if (open) {
+      this.db.db.prepare("UPDATE moderation_cases SET case_state = 'decided', version_counter = version_counter + 1, updated_at = ? WHERE id = ?").run(now, open.id);
+      return open.id;
+    }
+    const id = randomUUID();
+    this.db.db
+      .prepare(
+        `INSERT INTO moderation_cases (id, case_type, target_id, subject_author_id, module_id, category, case_state, created_at, updated_at)
+         VALUES (?, 'report', ?, ?, ?, ?, 'decided', ?, ?)`
+      )
+      .run(id, targetId, authorId, moduleId, category, now, now);
+    return id;
+  }
 }
+
+/** Open requests come first, those that wait for the team before those that wait for the member. */
+const TICKET_ORDER = ["open", "in_progress", "waiting_user", "resolved", "closed"];
+const MAX_TICKET_SUBJECT_CHARS = 200;
+const MAX_TICKET_TEXT_CHARS = 5000;
+/** Kept in one column and sent as a whole */
+const MAX_TICKET_MESSAGES = 200;
+
+const ticketMissing = () => new Error("CORE.TICKET_NOT_FOUND: Diese Anfrage gibt es nicht.");
+
+function readTicketText(raw: unknown, what: string, maxChars: number): string {
+  const text = String(raw ?? "").trim();
+  if (!text) throw invalidInput(`CORE.TICKET_INVALID: Bitte fülle noch das Feld „${what}“ aus.`);
+  if (text.length > maxChars) throw invalidInput(`CORE.TICKET_INVALID: „${what}“ ist zu lang (höchstens ${maxChars} Zeichen).`);
+  return text;
+}
+
+/** The part of a request its member may see. Internal notes are not in it. */
+function readTicket(row: Record<string, unknown>) {
+  const messages = JSON.parse(String(row.messages_json)) as Array<{ authorRole: string; body: string; createdAt: string }>;
+  return {
+    id: String(row.id),
+    category: String(row.category),
+    subject: String(row.subject),
+    status: String(row.status),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+    sharedProject: row.shared_project_id ? { id: String(row.shared_project_id), title: String(row.shared_project_title) } : null,
+    messages: messages.map((m) => ({ from: m.authorRole === "support" ? "support" : "member", body: m.body, createdAt: m.createdAt })),
+  };
+}
+
+const TICKETS_WITH_PROJECT = `SELECT t.*, p.id AS shared_project_id, p.title AS shared_project_title, u.display_name AS member_name, u.email AS member_email
+  FROM support_tickets t JOIN users u ON u.id = t.user_id
+  LEFT JOIN project_shares s ON s.id = t.project_share_id AND s.revoked_at IS NULL
+  LEFT JOIN projects p ON p.id = s.project_id`;
 
 export class SupportService {
   constructor(
@@ -2965,6 +3872,8 @@ export class SupportService {
     input: { category: string; subject: string; body: string; shareProjectId?: string; shareRevisionId?: string }
   ) {
     this.policy.assert(actor, "support.contact");
+    const subject = readTicketText(input.subject, "Betreff", MAX_TICKET_SUBJECT_CHARS);
+    const body = readTicketText(input.body, "Nachricht", MAX_TICKET_TEXT_CHARS);
     const ticketId = randomUUID();
     const now = new Date().toISOString();
     let projectShareId: string | null = null;
@@ -2987,10 +3896,10 @@ export class SupportService {
         ticketId,
         actor.userId!,
         input.category,
-        input.subject.trim(),
-        input.body.trim(),
+        subject,
+        body,
         projectShareId,
-        JSON.stringify([{ authorRole: actor.role, body: input.body.trim(), createdAt: now }]),
+        JSON.stringify([{ authorRole: actor.role, body, createdAt: now }]),
         now,
         now
       );
@@ -3000,45 +3909,98 @@ export class SupportService {
 
   public listOwnTickets(actor: AuthActor) {
     this.policy.assert(actor, "support.contact");
-    return this.db.db
-      .prepare(
-        `SELECT id, category, subject, body, status, priority, project_share_id, messages_json, created_at, updated_at
-         FROM support_tickets WHERE user_id = ? ORDER BY updated_at DESC`
-      )
-      .all(actor.userId!);
+    const rows = this.db.db.prepare(`${TICKETS_WITH_PROJECT} WHERE t.user_id = ? ORDER BY t.updated_at DESC`).all(actor.userId!) as Array<Record<string, unknown>>;
+    return rows.map(readTicket);
+  }
+
+  /** The member writes again. A request that was answered or done is open again with that. */
+  public replyAsMember(actor: AuthActor, ticketId: string, rawBody: unknown) {
+    this.policy.assert(actor, "support.contact");
+    const body = readTicketText(rawBody, "Nachricht", MAX_TICKET_TEXT_CHARS);
+    const now = new Date().toISOString();
+    this.db.transaction(() => {
+      const row = this.db.db.prepare("SELECT status, messages_json FROM support_tickets WHERE id = ? AND user_id = ?").get(ticketId, actor.userId!) as
+        | { status: string; messages_json: string }
+        | undefined;
+      if (!row) throw ticketMissing();
+      if (row.status === "closed") {
+        throw Object.assign(new Error("CORE.TICKET_CLOSED: Diese Anfrage ist abgeschlossen. Schreib uns dafür bitte eine neue."), { statusCode: 409 });
+      }
+      const messages = JSON.parse(row.messages_json) as unknown[];
+      if (messages.length >= MAX_TICKET_MESSAGES) {
+        throw Object.assign(new Error("CORE.TICKET_FULL: Dieser Verlauf ist voll. Schreib uns dafür bitte eine neue Anfrage."), { statusCode: 409 });
+      }
+      messages.push({ authorRole: actor.role, body, createdAt: now });
+      const status = row.status === "waiting_user" || row.status === "resolved" ? "open" : row.status;
+      this.db.db.prepare("UPDATE support_tickets SET status = ?, messages_json = ?, updated_at = ? WHERE id = ?").run(status, JSON.stringify(messages), now, ticketId);
+    });
+    const row = this.db.db.prepare(`${TICKETS_WITH_PROJECT} WHERE t.id = ?`).get(ticketId) as Record<string, unknown>;
+    return { ticket: readTicket(row) };
   }
 
   public listAllTickets(actor: AuthActor) {
     this.policy.assert(actor, "support.manage");
-    return this.db.db.prepare("SELECT * FROM support_tickets ORDER BY updated_at DESC").all();
+    const rows = this.db.db.prepare(`${TICKETS_WITH_PROJECT} ORDER BY t.updated_at DESC`).all() as Array<Record<string, unknown>>;
+    const names = new Map((this.db.db.prepare("SELECT id, display_name FROM users WHERE role != 'user'").all() as Array<{ id: string; display_name: string }>).map((u) => [u.id, u.display_name]));
+    return rows
+      .map((r) => ({
+        ...readTicket(r),
+        memberId: String(r.user_id),
+        memberName: String(r.member_name),
+        memberEmail: String(r.member_email),
+        internalNotes: (JSON.parse(String(r.internal_notes_json)) as Array<{ actorId: string; note: string; createdAt: string }>).map((n) => ({
+          authorName: names.get(n.actorId) ?? "Ehemaliges Teammitglied",
+          note: n.note,
+          createdAt: n.createdAt,
+        })),
+      }))
+      .sort((a, b) => TICKET_ORDER.indexOf(a.status) - TICKET_ORDER.indexOf(b.status));
   }
 
+  /** Answers a request with a new status, or only leaves a note for the team. `seenMessages` is how many messages the answer is based on. */
   public replyAsAdmin(
     actor: AuthActor,
     ticketId: string,
-    input: { status: "in_progress" | "waiting_user" | "resolved" | "closed"; publicReply: string; internalNote?: string }
+    input: { status?: "in_progress" | "waiting_user" | "resolved" | "closed"; publicReply?: string; internalNote?: string; seenMessages?: number }
   ) {
     this.policy.assert(actor, "support.manage");
-    const row = this.db.db.prepare("SELECT * FROM support_tickets WHERE id = ?").get(ticketId) as Record<string, unknown> | undefined;
-    if (!row) throw new Error("CORE.TICKET_NOT_FOUND");
+    const reply = String(input.publicReply ?? "").trim();
+    const note = String(input.internalNote ?? "").trim();
+    if (reply ? !input.status : !note || input.status) {
+      throw invalidInput("CORE.TICKET_REPLY_REQUIRED: Eine Antwort braucht einen Text und einen Stand. Eine interne Notiz ändert den Stand nicht.");
+    }
+    let status = input.status ?? "";
     const now = new Date().toISOString();
-    const messages = JSON.parse(String(row.messages_json)) as Array<Record<string, unknown>>;
-    messages.push({ authorRole: "support", body: input.publicReply, createdAt: now });
-    const internalNotes = JSON.parse(String(row.internal_notes_json)) as Array<Record<string, unknown>>;
-    if (input.internalNote) internalNotes.push({ actorId: actor.userId, note: input.internalNote, createdAt: now });
+    this.db.transaction(() => {
+      const row = this.db.db.prepare("SELECT * FROM support_tickets WHERE id = ?").get(ticketId) as Record<string, unknown> | undefined;
+      if (!row) throw ticketMissing();
+      const messages = JSON.parse(String(row.messages_json)) as Array<Record<string, unknown>>;
+      if (input.seenMessages !== undefined && input.seenMessages !== messages.length) {
+        throw Object.assign(new Error("CORE.TICKET_CONFLICT: Inzwischen ist eine neue Nachricht da. Lies sie bitte zuerst; dein Text bleibt stehen."), { statusCode: 409 });
+      }
+      if (reply) messages.push({ authorRole: "support", body: reply, createdAt: now });
+      const internalNotes = JSON.parse(String(row.internal_notes_json)) as Array<Record<string, unknown>>;
+      if (note) internalNotes.push({ actorId: actor.userId, note, createdAt: now });
+      status ||= String(row.status);
 
-    this.db.db
-      .prepare("UPDATE support_tickets SET status = ?, messages_json = ?, internal_notes_json = ?, updated_at = ? WHERE id = ?")
-      .run(input.status, JSON.stringify(messages), JSON.stringify(internalNotes), now, ticketId);
+      this.db.db
+        .prepare("UPDATE support_tickets SET status = ?, messages_json = ?, internal_notes_json = ?, updated_at = ? WHERE id = ?")
+        .run(status, JSON.stringify(messages), JSON.stringify(internalNotes), reply ? now : String(row.updated_at), ticketId);
 
-    this.notifications.notify(String(row.user_id), {
-      kind: "support_reply",
-      title: `Antwort zu Ticket „${String(row.subject)}“`,
-      body: input.publicReply,
-      link: "/app/support",
+      // Nobody needs the project any more once the request is done with
+      if (status === "closed") {
+        this.db.db.prepare("UPDATE project_shares SET revoked_at = ? WHERE support_ticket_id = ? AND revoked_at IS NULL").run(now, ticketId);
+      }
+
+      if (!reply) return;
+      this.notifications.notify(String(row.user_id), {
+        kind: "support_reply",
+        title: `Antwort auf deine Anfrage „${String(row.subject)}“`,
+        body: reply,
+        link: `/app/support?id=${encodeURIComponent(ticketId)}`,
+      });
     });
-
-    return { ok: true, status: input.status };
+    return { ok: true, status };
   }
 }
 

@@ -72,17 +72,51 @@ export interface ComputeJob {
   name: TaskName;
   input: unknown[];
 }
-export type ComputeReply = { ready: true } | { value: unknown } | { error: { message: string; code?: unknown; issues?: unknown } };
+export type ComputeReply = { ready: true } | { value: unknown } | { crash: string } | { error: { name: string; message: string; stack?: string; code?: unknown; issues?: unknown } };
+
+/**
+ * The geometry kernel has crashed, not just refused a model. It goes on answering afterwards, but with what the crash
+ * left behind in its memory: after a few of them no model can be built anymore.
+ */
+export const isKernelCrash = (err: unknown): boolean =>
+  err instanceof Error && (err.name === "RuntimeError" || err.message.startsWith("Aborted("));
+
+/** The kernel cannot be loaded a second time within a thread. Measured: it survived seven crashes, not the eighth. */
+const MAX_KERNEL_CRASHES = 3;
+
+const failedError = () =>
+  Object.assign(new Error("CORE.GEOMETRY_FAILED: Die Berechnung ist abgebrochen. Bitte vereinfache das Modell und versuche es erneut."), { statusCode: 500 });
+
+/** What was computed, for the log: never the input itself, which belongs to the member. */
+const describeJob = ({ name, input }: ComputeJob) => {
+  const { moduleId } = (input[0] ?? {}) as { moduleId?: unknown };
+  return typeof moduleId === "string" ? `${name} ${moduleId}` : name;
+};
 
 /** Computes in the server's own thread. Nothing else is answered meanwhile. */
 export class LocalCompute implements Compute {
   public readonly parallel = false;
   private last: Promise<unknown> = Promise.resolve();
 
-  constructor(private readonly tasks: ComputeTasks) {}
+  private crashes = 0;
+
+  /** `onKernelBroken` is called when only a new process can help. */
+  constructor(
+    private readonly tasks: ComputeTasks,
+    private readonly onKernelBroken?: () => void
+  ) {}
 
   public run<K extends TaskName>(name: K, input: TaskInput<K>, priority: Priority = "interactive"): Promise<TaskOutput<K>> {
-    const start = async (): Promise<TaskOutput<K>> => (await (this.tasks[name] as (...args: unknown[]) => unknown)(...input)) as TaskOutput<K>;
+    const start = async (): Promise<TaskOutput<K>> => {
+      try {
+        return (await (this.tasks[name] as (...args: unknown[]) => unknown)(...input)) as TaskOutput<K>;
+      } catch (err) {
+        if (!isKernelCrash(err)) throw err;
+        console.error(`[compute] Geometrie-Kern abgestürzt (${describeJob({ name, input })}):`, (err as Error).message);
+        if (++this.crashes === MAX_KERNEL_CRASHES) this.onKernelBroken?.();
+        throw failedError();
+      }
+    };
     if (priority === "interactive") return start();
     // Pictures one at a time, with a pause in between for everything else the server has to answer
     const job = this.last.catch(() => {}).then(() => new Promise((resolve) => setImmediate(resolve))).then(start);
@@ -120,9 +154,9 @@ export class ThreadedCompute implements Compute {
   constructor(
     threads: number,
     tasks: ComputeTasks,
-    private readonly options: { timeoutMs?: number; startTimeoutMs?: number; retryMs?: number; entry?: URL } = {}
+    private readonly options: { timeoutMs?: number; startTimeoutMs?: number; retryMs?: number; entry?: URL; onKernelBroken?: () => void } = {}
   ) {
-    this.local = new LocalCompute(tasks);
+    this.local = new LocalCompute(tasks, options.onKernelBroken);
     this.slots = Array.from({ length: threads }, () => ({ worker: null, ready: false, job: null, retryAt: 0 }));
     for (const slot of this.slots) this.start(slot);
   }
@@ -158,6 +192,11 @@ export class ThreadedCompute implements Compute {
       if ("ready" in reply) {
         clearTimeout(startTimer);
         slot.ready = true;
+      } else if ("crash" in reply) {
+        // Not to be used again. Its exit answers this job and starts a new thread for those that are waiting.
+        reason = new Error(`Geometrie-Kern abgestürzt (${slot.job ? describeJob(slot.job) : "ohne Auftrag"}): ${reply.crash}`);
+        void worker.terminate();
+        return;
       } else if ("error" in reply) this.finish(slot, (job) => job.reject(Object.assign(new Error(reply.error.message), reply.error)));
       else this.finish(slot, (job) => job.resolve(reply.value));
       this.pump();
@@ -169,7 +208,7 @@ export class ThreadedCompute implements Compute {
       clearTimeout(startTimer);
       const started = slot.ready;
       Object.assign(slot, { worker: null, ready: false });
-      this.finish(slot, (job) => job.reject(this.closed ? closedError() : new Error("CORE.GEOMETRY_FAILED: Die Berechnung ist abgebrochen. Bitte vereinfache das Modell und versuche es erneut.")));
+      this.finish(slot, (job) => job.reject(this.closed ? closedError() : failedError()));
       if (this.closed) return;
       console.error("[compute] Rechen-Thread beendet:", reason?.message ?? "ohne Meldung");
       if (started) return this.pump();

@@ -1,8 +1,10 @@
 import React from "react";
-import { categoryLabel, mmText, moduleLabel } from "@funkonext/contracts";
+import { categoryLabel, isTranslating, mmText, moduleLabel } from "@funkonext/contracts";
 import { resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import { Badge, Button, Card, Dialog, ParameterField } from "@funkonext/ui/primitives";
 import { apiRequest } from "./api.js";
+import { ConfirmDelete } from "./DeleteContent.js";
+import { useOnce } from "./once.js";
 import { uploadCompressedExternalImage } from "./image-upload.js";
 
 const REPORT_REASONS = [
@@ -37,7 +39,7 @@ const FIT_RATING_LABELS: Record<string, { label: string; tone: "ok" | "warn" | "
 };
 
 export interface ReportTarget {
-  targetType: "post" | "collection" | "catalog_model" | "profile" | "make";
+  targetType: "post" | "collection" | "catalog_model" | "profile" | "make" | "comment";
   targetId: string;
   label: string;
 }
@@ -111,7 +113,7 @@ export function LogMakeModal({
           <Button size="sm" onClick={onClose} aria-label="Schließen">✕</Button>
         </div>
         <p style={{ margin: "0 0 12px", fontSize: 13.5, color: "var(--fnx-text-muted)" }}>
-          Teile deine echten Druckwerte für <strong>{target.title}</strong> mit der Community (strukturiertes Feedback ohne Kommentarspalte):
+          Teile deine echten Druckwerte für <strong>{target.title}</strong> mit der Community.
         </p>
         {error && <p role="alert" style={{ color: "var(--fnx-error)", fontSize: 13 }}>{error}</p>}
         <form onSubmit={submit} style={{ display: "grid", gap: 10 }}>
@@ -354,7 +356,7 @@ export function AddToCollectionModal({
             <strong style={{ fontSize: 13 }}>Bestehende Kollektion wählen:</strong>
             {collections.map((c) => (
               <Button key={c.id} size="sm" disabled={busy} onClick={() => addToExisting(c.id, c.title)} style={{ justifyContent: "space-between" }}>
-                <span>{c.title} ({c.itemCount} Modelle)</span>
+                <span><span translate="no">{c.title}</span> ({c.itemCount} Modelle)</span>
                 <Badge tone={c.visibility === "public" ? "ok" : "neutral"}>
                   {c.visibility === "public" ? "Öffentlich" : "Privat"}
                 </Badge>
@@ -369,17 +371,18 @@ export function AddToCollectionModal({
             className="fnx-input"
             maxLength={90}
             required
+            aria-label="Titel der neuen Kollektion"
             placeholder="z. B. Meine Werkstatt-Favoriten"
             value={newTitle}
             onChange={(e) => setNewTitle(e.target.value)}
           />
           <div className="fnx-grid fnx-grid-2">
-            <select className="fnx-select" value={newCat} onChange={(e) => setNewCat(e.target.value)}>
+            <select className="fnx-select" aria-label="Kategorie" value={newCat} onChange={(e) => setNewCat(e.target.value)}>
               {CATEGORIES.map((c) => (
                 <option key={c} value={c}>{c}</option>
               ))}
             </select>
-            <select className="fnx-select" value={newVis} onChange={(e) => setNewVis(e.target.value as any)}>
+            <select className="fnx-select" aria-label="Sichtbarkeit" value={newVis} onChange={(e) => setNewVis(e.target.value as any)}>
               <option value="public">Öffentlich (Community)</option>
               <option value="private">Privat (nur ich)</option>
             </select>
@@ -411,14 +414,18 @@ export function CommunityHubView({
   onOpenMember,
   onOpenCatalogSlug,
   onShareOwn,
+  onNavigate,
+  initialTab = "for_you",
 }: {
   currentUserId: string;
   onOpenProject: (projectId: string) => void;
   onOpenMember?: (userId: string) => void;
   onOpenCatalogSlug?: (slug: string) => void;
   onShareOwn?: () => void;
+  onNavigate?: (path: string) => void;
+  initialTab?: HubTab;
 }) {
-  const [tab, setTab] = React.useState<HubTab>("for_you");
+  const [tab, setTab] = React.useState<HubTab>(initialTab);
   const [search, setSearch] = React.useState("");
   const [categoryFilter, setCategoryFilter] = React.useState("all");
   const [moduleFilter, setModuleFilter] = React.useState("all");
@@ -450,6 +457,8 @@ export function CommunityHubView({
   const [addColTarget, setAddColTarget] = React.useState<AddToCollectionTarget | null>(null);
   const [logMakeTarget, setLogMakeTarget] = React.useState<LogMakeTarget | null>(null);
   const [msg, setMsg] = React.useState("");
+  const [toDelete, setToDelete] = React.useState<{ title: string; path: string; done: string } | null>(null);
+  const once = useOnce();
 
   // Nur die zuletzt gestartete Abfrage darf die Anzeige setzen (späte Antworten alter Suchen werden verworfen).
   const loadSeq = React.useRef(0);
@@ -512,43 +521,56 @@ export function CommunityHubView({
     }
   };
 
-  const handleTogglePostLike = async (postId: string) => {
-    await apiRequest(`/community/posts/${encodeURIComponent(postId)}/reactions`, { method: "POST" });
-    await load();
-    if (openColDetail) await openCollection(openColDetail.id);
-  };
-
-  const handleToggleColLike = async (colId: string) => {
-    await apiRequest(`/community/collections/${encodeURIComponent(colId)}/like`, { method: "POST" });
-    await load();
-    if (openColDetail?.id === colId) await openCollection(colId);
-  };
-
-  const handleToggleSave = async (itemType: "catalog_model" | "community_post" | "user_collection", targetId: string) => {
-    const res = await apiRequest("/community/saved/toggle", {
-      method: "POST",
-      body: JSON.stringify({ itemType, targetId }),
+  /** A second click on the same button waits for the first, and a failure is shown instead of lost. */
+  const act = (key: string, action: () => Promise<void>) =>
+    once(key, async () => {
+      try {
+        await action();
+      } catch (err: any) {
+        setMsg(err.message);
+      }
     });
-    setMsg(res.active ? "In deiner Merkliste gespeichert." : "Aus deiner Merkliste entfernt.");
-    await load();
-    if (openColDetail) await openCollection(openColDetail.id);
-  };
 
-  const handleToggleFollow = async (targetUserId: string, name?: string) => {
-    try {
+  const handleTogglePostLike = (postId: string) =>
+    act(`like:${postId}`, async () => {
+      await apiRequest(`/community/posts/${encodeURIComponent(postId)}/reactions`, { method: "POST" });
+      await load();
+      if (openColDetail) await openCollection(openColDetail.id);
+    });
+
+  const handleToggleColLike = (colId: string) =>
+    act(`like:${colId}`, async () => {
+      await apiRequest(`/community/collections/${encodeURIComponent(colId)}/like`, { method: "POST" });
+      await load();
+      if (openColDetail?.id === colId) await openCollection(colId);
+    });
+
+  const handleToggleSave = (itemType: "catalog_model" | "community_post" | "user_collection", targetId: string) =>
+    act(`save:${itemType}:${targetId}`, async () => {
+      const res = await apiRequest("/community/saved/toggle", {
+        method: "POST",
+        body: JSON.stringify({ itemType, targetId }),
+      });
+      setMsg(res.active ? "In deiner Merkliste gespeichert." : "Aus deiner Merkliste entfernt.");
+      await load();
+      if (openColDetail) await openCollection(openColDetail.id);
+    });
+
+  const handleToggleFollow = (targetUserId: string, name?: string) =>
+    act(`follow:${targetUserId}`, async () => {
       const res = await apiRequest(`/community/makers/${encodeURIComponent(targetUserId)}/follow`, { method: "POST" });
       setMsg(res.following ? `Du folgst jetzt ${name || "diesem Maker"}!` : `Du folgst ${name || "diesem Maker"} nicht mehr.`);
       await load();
-    } catch (err: any) {
-      setMsg(err.message);
-    }
-  };
+    });
 
   const handleOpenRandom = async () => {
     try {
       const qs = new URLSearchParams();
       if (categoryFilter !== "all" && categoryFilter !== "Allgemein") qs.set("category", categoryFilter);
-      if (search.trim()) qs.set("q", search.trim());
+      if (search.trim()) {
+        qs.set("q", search.trim());
+        if (isTranslating()) qs.set("lang", "en");
+      }
       const res = await apiRequest(`/public/collections/random${qs.toString() ? `?${qs.toString()}` : ""}`);
       if (res?.item?.slug && onOpenCatalogSlug) {
         onOpenCatalogSlug(res.item.slug);
@@ -558,14 +580,11 @@ export function CommunityHubView({
     }
   };
 
-  const handleRemix = async (postId: string) => {
-    try {
+  const handleRemix = (postId: string) =>
+    act("remix", async () => {
       const res = await apiRequest(`/community/posts/${encodeURIComponent(postId)}/remix`, { method: "POST" });
       onOpenProject(res.projectId);
-    } catch (err: any) {
-      setMsg(err.message);
-    }
-  };
+    });
 
   const handleCreateCollection = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -609,13 +628,18 @@ export function CommunityHubView({
         <div>
           <h1 style={{ margin: "0 0 4px" }}>Community &amp; Entdecken</h1>
           <p style={{ margin: 0, color: "var(--fnx-text-muted)" }}>
-            Für-dich-Feed, gefolgte Maker, echte Druck-Galerie (Makes mit Drucker &amp; Passform), Nutzer-Kollektionen &amp; Merkliste — komplett ohne Kommentare.
+            Entdecke Modelle und Nachdrucke anderer Mitglieder, sammle sie in Kollektionen oder zeige deine eigenen.
           </p>
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
           {onOpenCatalogSlug && (
             <Button size="sm" onClick={handleOpenRandom}>
               🎲 Zufällig
+            </Button>
+          )}
+          {onNavigate && (
+            <Button size="sm" onClick={() => onNavigate("/app/decisions")}>
+              Entscheidungen zu deinen Inhalten
             </Button>
           )}
           <Button size="sm" onClick={() => setCreateColOpen((v) => !v)}>
@@ -633,6 +657,22 @@ export function CommunityHubView({
         <Card role="status" style={{ padding: "10px 14px", borderColor: "var(--fnx-accent)" }}>
           {msg}
         </Card>
+      )}
+
+      {toDelete && (
+        <ConfirmDelete
+          title={toDelete.title}
+          confirmLabel="Endgültig löschen"
+          onClose={() => setToDelete(null)}
+          onConfirm={async () => {
+            await apiRequest(toDelete.path, { method: "DELETE" });
+            setToDelete(null);
+            setMsg(toDelete.done);
+            await load();
+          }}
+        >
+          <p>Das lässt sich nicht rückgängig machen. Die Modelle selbst bleiben erhalten.</p>
+        </ConfirmDelete>
       )}
 
       {/* Create Own User Collection Form */}
@@ -718,7 +758,7 @@ export function CommunityHubView({
           <input
             type="search"
             className="fnx-input fnx-search-input"
-            placeholder="Suchen nach Modell, Kollektion, Autor oder Tag …"
+            placeholder="Modell, Autor oder Tag …"
             aria-label="Community durchsuchen"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -750,10 +790,10 @@ export function CommunityHubView({
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
             <Button size="sm" onClick={() => setOpenColDetail(null)}>← Zurück</Button>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-              <Button size="sm" variant={openColDetail.likedByMe ? "primary" : "default"} onClick={() => handleToggleColLike(openColDetail.id)}>
+              <Button size="sm" aria-pressed={Boolean(openColDetail.likedByMe)} variant={openColDetail.likedByMe ? "primary" : "default"} onClick={() => handleToggleColLike(openColDetail.id)}>
                 ♥ {openColDetail.likesCount}
               </Button>
-              <Button size="sm" variant={openColDetail.savedByMe ? "primary" : "default"} onClick={() => handleToggleSave("user_collection", openColDetail.id)}>
+              <Button size="sm" aria-pressed={Boolean(openColDetail.savedByMe)} variant={openColDetail.savedByMe ? "primary" : "default"} onClick={() => handleToggleSave("user_collection", openColDetail.id)}>
                 {openColDetail.savedByMe ? "🔖 Gespeichert" : "🔖 Ganze Kollektion speichern"}
               </Button>
               <Button
@@ -777,10 +817,10 @@ export function CommunityHubView({
               <Badge tone="ok">{openColDetail.items?.length || 0} Modelle</Badge>
               <Badge>{openColDetail.visibility === "public" ? "Öffentlich" : "Privat"}</Badge>
             </div>
-            <h2 style={{ margin: "0 0 4px" }}>{openColDetail.title}</h2>
-            <p style={{ margin: "0 0 6px", color: "var(--fnx-text-muted)", fontSize: 14 }}>{openColDetail.description || "Kuratierte Nutzer-Sammlung."}</p>
+            <h2 translate="no" style={{ margin: "0 0 4px" }}>{openColDetail.title}</h2>
+            <p translate={openColDetail.description ? "no" : undefined} style={{ margin: "0 0 6px", color: "var(--fnx-text-muted)", fontSize: 14 }}>{openColDetail.description || "Kuratierte Nutzer-Sammlung."}</p>
             <div style={{ fontSize: 12.5, color: "var(--fnx-text-muted)" }}>
-              Erstellt von <strong>{openColDetail.ownerName}</strong> · ♥ {openColDetail.likesCount} · 🔖 {openColDetail.savesCount}× gespeichert
+              Erstellt von <strong translate="no">{openColDetail.ownerName}</strong> · ♥ {openColDetail.likesCount} · 🔖 {openColDetail.savesCount}× gespeichert
             </div>
           </div>
 
@@ -823,14 +863,16 @@ export function CommunityHubView({
                       <Button
                         size="sm"
                         variant="danger"
-                        onClick={async () => {
-                          await apiRequest(`/community/collections/${encodeURIComponent(openColDetail.id)}/items`, {
-                            method: "DELETE",
-                            body: JSON.stringify({ itemType: it.itemType, targetId: it.targetId }),
-                          });
-                          await openCollection(openColDetail.id);
-                          await load();
-                        }}
+                        onClick={() =>
+                          act(`remove:${it.targetId}`, async () => {
+                            await apiRequest(`/community/collections/${encodeURIComponent(openColDetail.id)}/items`, {
+                              method: "DELETE",
+                              body: JSON.stringify({ itemType: it.itemType, targetId: it.targetId }),
+                            });
+                            await openCollection(openColDetail.id);
+                            await load();
+                          })
+                        }
                       >
                         Entfernen
                       </Button>
@@ -858,13 +900,13 @@ export function CommunityHubView({
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 6 }}>
                       {onOpenMember ? (
                         <a href={`/app/members/${m.id}`} style={{ fontWeight: 700, fontSize: 14 }} onClick={(e) => { e.preventDefault(); onOpenMember(m.id); }}>
-                          {m.displayName}
+                          <span translate="no">{m.displayName}</span>
                         </a>
                       ) : (
-                        <strong>{m.displayName}</strong>
+                        <strong translate="no">{m.displayName}</strong>
                       )}
                       {!m.isSelf && (
-                        <Button size="sm" variant={m.followedByMe ? "primary" : "default"} onClick={() => handleToggleFollow(m.id, m.displayName)}>
+                        <Button size="sm" aria-pressed={Boolean(m.followedByMe)} variant={m.followedByMe ? "primary" : "default"} onClick={() => handleToggleFollow(m.id, m.displayName)}>
                           {m.followedByMe ? "✓ Gefolgt" : "+ Folgen"}
                         </Button>
                       )}
@@ -922,8 +964,8 @@ export function CommunityHubView({
                       </Badge>
                     )}
                   </div>
-                  <h3 style={{ margin: "0 0 6px" }}>{p.title}</h3>
-                  <p style={{ fontSize: 13.5, color: "var(--fnx-text-muted)", whiteSpace: "pre-line", margin: "0 0 10px" }}>
+                  <h3 translate="no" style={{ margin: "0 0 6px" }}>{p.title}</h3>
+                  <p translate="no" style={{ fontSize: 13.5, color: "var(--fnx-text-muted)", whiteSpace: "pre-line", margin: "0 0 10px" }}>
                     {p.description}
                   </p>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6, fontSize: 12.5, color: "var(--fnx-text-muted)", marginBottom: 10 }}>
@@ -931,27 +973,32 @@ export function CommunityHubView({
                       Von{" "}
                       {onOpenMember ? (
                         <a href={`/app/members/${p.authorId}`} style={{ fontWeight: 700 }} onClick={(e) => { e.preventDefault(); onOpenMember(p.authorId); }}>
-                          {p.authorName}
+                          <span translate="no">{p.authorName}</span>
                         </a>
                       ) : (
-                        <strong>{p.authorName}</strong>
+                        <strong translate="no">{p.authorName}</strong>
                       )}{" "}
                       · ♥ {p.likesCount} · 🖨️ {p.makesCount || 0} · 🔀 {p.remixesCount}
                     </span>
                     {p.authorId !== currentUserId && (
-                      <Button size="sm" variant={p.authorFollowedByMe ? "primary" : "default"} onClick={() => handleToggleFollow(p.authorId, p.authorName)}>
+                      <Button size="sm" aria-pressed={Boolean(p.authorFollowedByMe)} variant={p.authorFollowedByMe ? "primary" : "default"} onClick={() => handleToggleFollow(p.authorId, p.authorName)}>
                         {p.authorFollowedByMe ? "✓ Gefolgt" : "+ Folgen"}
                       </Button>
                     )}
                   </div>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                    <Button size="sm" variant={p.likedByMe ? "primary" : "default"} onClick={() => handleTogglePostLike(p.id)}>
+                    <Button size="sm" aria-pressed={Boolean(p.likedByMe)} variant={p.likedByMe ? "primary" : "default"} onClick={() => handleTogglePostLike(p.id)}>
                       ♥ {p.likesCount}
                     </Button>
+                    {onNavigate && (
+                      <Button size="sm" aria-label={`Kommentare zu „${p.title}“, bisher ${p.commentsCount}`} onClick={() => onNavigate(`/app/community/posts/${encodeURIComponent(p.id)}`)}>
+                        💬 Kommentare ({p.commentsCount})
+                      </Button>
+                    )}
                     <Button size="sm" onClick={() => setLogMakeTarget({ targetType: "community_post", targetId: p.id, title: p.title })}>
                       🖨️ Gedruckt
                     </Button>
-                    <Button size="sm" variant={p.savedByMe ? "primary" : "default"} onClick={() => handleToggleSave("community_post", p.id)}>
+                    <Button size="sm" aria-pressed={Boolean(p.savedByMe)} variant={p.savedByMe ? "primary" : "default"} onClick={() => handleToggleSave("community_post", p.id)}>
                       {p.savedByMe ? "🔖 Gespeichert" : "🔖 Speichern"}
                     </Button>
                     <Button size="sm" onClick={() => setAddColTarget({ itemType: "community_post", targetId: p.id, title: p.title })}>
@@ -989,15 +1036,15 @@ export function CommunityHubView({
                       <Badge>{c.category}</Badge>
                       <Badge tone="ok">{c.itemCount} Modelle</Badge>
                     </div>
-                    <h3 style={{ margin: "0 0 6px" }}>{c.title}</h3>
-                    <p style={{ margin: "0 0 10px", fontSize: 13, color: "var(--fnx-text-muted)" }}>{c.description || "Kuratierte Community-Sammlung."}</p>
+                    <h3 translate="no" style={{ margin: "0 0 6px" }}>{c.title}</h3>
+                    <p translate={c.description ? "no" : undefined} style={{ margin: "0 0 10px", fontSize: 13, color: "var(--fnx-text-muted)" }}>{c.description || "Kuratierte Community-Sammlung."}</p>
                     <div style={{ fontSize: 12, color: "var(--fnx-text-muted)", marginBottom: 10 }}>
-                      Von <strong>{c.ownerName}</strong> · ♥ {c.likesCount} · 🔖 {c.savesCount}
+                      Von <strong translate="no">{c.ownerName}</strong> · ♥ {c.likesCount} · 🔖 {c.savesCount}
                     </div>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                       <Button size="sm" variant="primary" onClick={() => openCollection(c.id)}>Öffnen</Button>
-                      <Button size="sm" variant={c.likedByMe ? "primary" : "default"} onClick={() => handleToggleColLike(c.id)}>♥ {c.likesCount}</Button>
-                      <Button size="sm" variant={c.savedByMe ? "primary" : "default"} onClick={() => handleToggleSave("user_collection", c.id)}>
+                      <Button size="sm" aria-pressed={Boolean(c.likedByMe)} variant={c.likedByMe ? "primary" : "default"} onClick={() => handleToggleColLike(c.id)}>♥ {c.likesCount}</Button>
+                      <Button size="sm" aria-pressed={Boolean(c.savedByMe)} variant={c.savedByMe ? "primary" : "default"} onClick={() => handleToggleSave("user_collection", c.id)}>
                         {c.savedByMe ? "🔖 Gespeichert" : "🔖 Speichern"}
                       </Button>
                     </div>
@@ -1009,7 +1056,7 @@ export function CommunityHubView({
         </div>
       )}
 
-      {/* TAB: DRUCK-GALERIE (MAKES — echte Nachdrucke mit Drucker, Material & Passform, ohne Kommentare!) */}
+      {/* TAB: DRUCK-GALERIE (MAKES — echte Nachdrucke mit Drucker, Material & Passform) */}
       {!openColDetail && tab === "makes" && (
         <div style={{ display: "grid", gap: 14 }}>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
@@ -1059,20 +1106,20 @@ export function CommunityHubView({
                       <Badge tone={fit.tone}>{fit.label}</Badge>
                       <Badge>{mk.materialName} · {mmText(mk.nozzleMm)} mm</Badge>
                     </div>
-                    <h3 style={{ margin: "0 0 4px", fontSize: 16 }}>{mk.targetTitle}</h3>
+                    <h3 style={{ margin: "0 0 4px", fontSize: 16 }} translate={mk.targetType === "community_post" ? "no" : undefined}>{mk.targetTitle}</h3>
                     <div style={{ fontSize: 12.5, color: "var(--fnx-text-muted)", marginBottom: 6 }}>
                       Gedruckt von{" "}
                       {onOpenMember ? (
                         <a href={`/app/members/${mk.authorId}`} style={{ fontWeight: 700 }} onClick={(e) => { e.preventDefault(); onOpenMember(mk.authorId); }}>
-                          {mk.authorName}
+                          <span translate="no">{mk.authorName}</span>
                         </a>
                       ) : (
-                        <strong>{mk.authorName}</strong>
+                        <strong translate="no">{mk.authorName}</strong>
                       )}{" "}
-                      auf <strong>{mk.printerName}</strong>
+                      auf <strong translate="no">{mk.printerName}</strong>
                     </div>
                     {mk.printNote && (
-                      <p style={{ margin: "0 0 10px", fontSize: 13, color: "var(--fnx-text-muted)" }}>{mk.printNote}</p>
+                      <p translate="no" style={{ margin: "0 0 10px", fontSize: 13, color: "var(--fnx-text-muted)" }}>{mk.printNote}</p>
                     )}
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                       {mk.targetExists && mk.targetType === "catalog_model" && onOpenCatalogSlug && (
@@ -1085,11 +1132,13 @@ export function CommunityHubView({
                         <Button
                           size="sm"
                           variant="danger"
-                          onClick={async () => {
-                            await apiRequest(`/community/makes/${encodeURIComponent(mk.id)}`, { method: "DELETE" });
-                            setMsg("Nachdruck entfernt.");
-                            await load();
-                          }}
+                          onClick={() =>
+                            setToDelete({
+                              title: `Nachdruck von „${mk.targetTitle}“ löschen?`,
+                              path: `/community/makes/${encodeURIComponent(mk.id)}`,
+                              done: "Nachdruck entfernt.",
+                            })
+                          }
                         >
                           Löschen
                         </Button>
@@ -1136,17 +1185,17 @@ export function CommunityHubView({
                     <Badge tone="ok">{c.itemCount} Modelle</Badge>
                     {c.visibility === "private" && <Badge tone="warn">Privat</Badge>}
                   </div>
-                  <h3 style={{ margin: "0 0 6px" }}>{c.title}</h3>
-                  <p style={{ margin: "0 0 10px", fontSize: 13.5, color: "var(--fnx-text-muted)" }}>
+                  <h3 translate="no" style={{ margin: "0 0 6px" }}>{c.title}</h3>
+                  <p translate={c.description ? "no" : undefined} style={{ margin: "0 0 10px", fontSize: 13.5, color: "var(--fnx-text-muted)" }}>
                     {c.description || "Von der Community zusammengestellte Kollektion."}
                   </p>
                   <div style={{ fontSize: 12.5, color: "var(--fnx-text-muted)", marginBottom: 10 }}>
-                    Von <strong>{c.ownerName}</strong> · ♥ {c.likesCount} · 🔖 {c.savesCount}× gespeichert
+                    Von <strong translate="no">{c.ownerName}</strong> · ♥ {c.likesCount} · 🔖 {c.savesCount}× gespeichert
                   </div>
                   <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                     <Button size="sm" variant="primary" onClick={() => openCollection(c.id)}>Modelle ansehen</Button>
-                    <Button size="sm" variant={c.likedByMe ? "primary" : "default"} onClick={() => handleToggleColLike(c.id)}>♥ {c.likesCount}</Button>
-                    <Button size="sm" variant={c.savedByMe ? "primary" : "default"} onClick={() => handleToggleSave("user_collection", c.id)}>
+                    <Button size="sm" aria-pressed={Boolean(c.likedByMe)} variant={c.likedByMe ? "primary" : "default"} onClick={() => handleToggleColLike(c.id)}>♥ {c.likesCount}</Button>
+                    <Button size="sm" aria-pressed={Boolean(c.savedByMe)} variant={c.savedByMe ? "primary" : "default"} onClick={() => handleToggleSave("user_collection", c.id)}>
                       {c.savedByMe ? "🔖 Gespeichert" : "🔖 Speichern"}
                     </Button>
                     <Button size="sm" title="Kollektion melden" onClick={() => setReportTarget({ targetType: "collection", targetId: c.id, label: `Kollektion: ${c.title}` })}>
@@ -1180,16 +1229,19 @@ export function CommunityHubView({
                       {c.moderationStatus === "under_review" && <Badge tone="warn">⏳ In Moderationsprüfung</Badge>}
                       {c.moderationStatus === "hidden" && <Badge tone="error">🚫 Ausgeblendet</Badge>}
                     </div>
-                    <h3 style={{ margin: "0 0 6px" }}>{c.title}</h3>
+                    <h3 translate="no" style={{ margin: "0 0 6px" }}>{c.title}</h3>
                     <div style={{ display: "flex", gap: 6 }}>
                       <Button size="sm" variant="primary" onClick={() => openCollection(c.id)}>Verwalten</Button>
                       <Button
                         size="sm"
                         variant="danger"
-                        onClick={async () => {
-                          await apiRequest(`/community/collections/${encodeURIComponent(c.id)}`, { method: "DELETE" });
-                          await load();
-                        }}
+                        onClick={() =>
+                          setToDelete({
+                            title: `Kollektion „${c.title}“ endgültig löschen?`,
+                            path: `/community/collections/${encodeURIComponent(c.id)}`,
+                            done: `Kollektion „${c.title}“ gelöscht.`,
+                          })
+                        }
                       >
                         Löschen
                       </Button>
@@ -1208,9 +1260,9 @@ export function CommunityHubView({
               <div className="fnx-grid fnx-grid-3">
                 {savedData.userCollections.map((c) => (
                   <Card key={c.id}>
-                    <h3 style={{ margin: "0 0 4px" }}>{c.title}</h3>
+                    <h3 translate="no" style={{ margin: "0 0 4px" }}>{c.title}</h3>
                     <div style={{ fontSize: 12.5, color: "var(--fnx-text-muted)", marginBottom: 10 }}>
-                      Von <strong>{c.ownerName}</strong> · {c.itemCount} Modelle
+                      Von <strong translate="no">{c.ownerName}</strong> · {c.itemCount} Modelle
                     </div>
                     <div style={{ display: "flex", gap: 6 }}>
                       <Button size="sm" variant="primary" onClick={() => openCollection(c.id)}>Öffnen</Button>
@@ -1256,7 +1308,7 @@ export function CommunityHubView({
                         <img src={p.coverImageUrl || p.thumbnailUrl} alt={`3D-Vorschau: ${p.title}`} loading="lazy" decoding="async" />
                       </div>
                     ) : null}
-                    <h4 style={{ margin: "0 0 6px" }}>{p.title}</h4>
+                    <h4 translate="no" style={{ margin: "0 0 6px" }}>{p.title}</h4>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                       <Button size="sm" variant="primary" onClick={() => handleRemix(p.id)}>Remixen</Button>
                       <Button size="sm" onClick={() => handleToggleSave("community_post", p.id)}>Entfernen</Button>

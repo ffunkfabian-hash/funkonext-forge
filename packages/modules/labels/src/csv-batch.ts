@@ -278,7 +278,7 @@ export async function runLabelsCsvBatch(
     rowKeyColumn?: string;
   }
 ) {
-  const proj = platform.projects.getProject(actor, input.projectId);
+  const proj = platform.projects.openProject(actor, input.projectId);
   const rev = platform.projects.getAccessibleRevision(proj, input.baseRevisionId);
   const revId = rev.revisionId;
   if (rev.moduleId !== "labels") {

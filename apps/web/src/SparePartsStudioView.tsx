@@ -2,7 +2,7 @@ import React from "react";
 import { resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import { mmText } from "@funkonext/contracts";
 import type { GeometryResult, LocaleCode } from "@funkonext/contracts";
-import { Badge, Button, Card, DimensionInput, ParameterField } from "@funkonext/ui/primitives";
+import { Badge, Button, Card, DimensionInput, NumberField, ParameterField } from "@funkonext/ui/primitives";
 import { apiRequest } from "./api.js";
 
 /**
@@ -89,23 +89,23 @@ export function SparePartsCreateView({
   );
 }
 
-function SpareMeasurementDiagram({ family, variant }: { family: string; variant: string }) {
+function MeasuringHint({ family, variant }: { family: string; variant: string }) {
   const hint =
     variant === "d_shaft_knob"
-      ? "D-Welle: Nenndurchmesser D über Kreisbogen UND Höhe über die Abflachung (flatHeightMm, nicht Sehnenbreite!) messen."
+      ? "Miss die Welle zweimal: einmal den runden Durchmesser und einmal von der flachen Seite bis zum gegenüberliegenden Rand."
       : variant === "bridge_handle"
-        ? "Bügelgriff: Lochmittenabstand (Mitte-zu-Mitte) und freier Bohrungs-Ø getrennt vom Griffquerschnitt."
+        ? "Miss den Abstand der beiden Schraubenlöcher von Mitte zu Mitte und den Durchmesser der Löcher. Die Schrauben gehen von oben durch den ganzen Griff: Du brauchst die Gesamthöhe plus die Dicke der Front und etwa 5 mm für die Mutter."
         : family === "plug"
-          ? "Stopfen (männlich): Freien Innendurchmesser / lichte Öffnung und verfügbare Einstecktiefe messen."
-          : "Aufnahme (weiblich): Außenkontur des Gegenstücks und verfügbare Aufstecklänge an mehreren Stellen prüfen.";
+          ? "Miss innen, wie weit die Öffnung ist und wie tief der Stopfen hinein darf."
+          : "Miss das Gegenstück außen an mehreren Stellen und prüfe, wie weit das neue Teil aufgesteckt werden kann.";
 
   return (
     <div
       role="note"
-      aria-label="Messgrafik und Bezugshinweis"
+      aria-label="Hinweis zum Messen"
       style={{ padding: 10, borderRadius: 10, background: "var(--fnx-surface-muted)", border: "1px solid var(--fnx-border)", fontSize: 13 }}
     >
-      <strong>Messbezug ({family} · {variant}):</strong> {hint}
+      <strong>So misst du richtig:</strong> {hint}
     </div>
   );
 }
@@ -190,7 +190,7 @@ export function SparePartsParameterPanel({
 
   return (
     <div style={{ display: "grid", gap: 14 }}>
-      <SpareMeasurementDiagram family={params.family} variant={params.variant} />
+      <MeasuringHint family={params.family} variant={params.variant} />
 
       {/* CAP VARIANT SWITCHER */}
       {params.family === "cap" && (
@@ -232,8 +232,8 @@ export function SparePartsParameterPanel({
             >
               <option value="__design__">Frei gewählte Konstruktionswerte (keine Objektmessung)</option>
               {objects.map((o) => (
-                <option key={o.current_revision_id} value={o.current_revision_id}>
-                  Gegenstand: {o.name} ({o.measurement_schema_id})
+                <option key={o.currentRevisionId} value={o.currentRevisionId}>
+                  Gegenstand: {o.name}
                 </option>
               ))}
             </select>
@@ -276,10 +276,10 @@ export function SparePartsParameterPanel({
           )}
 
           {/* FIT DEFINITION */}
-          <strong style={{ marginTop: 4 }}>2. Passung ({iface.fitDefinition.matingRole === "female" ? "weibliche Aufnahme" : "männliches Einsteckteil"})</strong>
+          <strong style={{ marginTop: 4 }}>2. Passung ({iface.fitDefinition.matingRole === "female" ? "wird aufgesteckt" : "wird eingesteckt"})</strong>
 
           {iface.fitDefinition.kind === "cylindrical" && (
-            <ParameterField id="sp-clr-basis" label="Passungsbasis (Umrechnung ohne Geometrieänderung)">
+            <ParameterField id="sp-clr-basis" label="Spiel angeben als">
               <select
                 id="sp-clr-basis"
                 className="fnx-select"
@@ -297,8 +297,8 @@ export function SparePartsParameterPanel({
                   });
                 }}
               >
-                <option value="diametral">Spiel über Durchmesser (diametral)</option>
-                <option value="radial">Radiales Spiel pro Seite (radial, c_d = 2 × c_r)</option>
+                <option value="diametral">Gesamt, über den Durchmesser</option>
+                <option value="radial">Pro Seite (die Hälfte)</option>
               </select>
             </ParameterField>
           )}
@@ -308,10 +308,10 @@ export function SparePartsParameterPanel({
               id="sp-clr-val"
               label={
                 iface.fitDefinition.clearance.basis === "diametral"
-                  ? "Spiel diametral"
+                  ? "Spiel gesamt"
                   : iface.fitDefinition.clearance.basis === "radial"
-                    ? "Spiel radial (pro Seite)"
-                    : "Normal-Konturspiel pro Seite"
+                    ? "Spiel pro Seite"
+                    : "Spiel pro Seite"
               }
               fieldPath="/parameters/interface/fitDefinition/clearance/valueMm"
               valueMm={iface.fitDefinition.clearance.valueMm}
@@ -323,7 +323,7 @@ export function SparePartsParameterPanel({
             />
             <DimensionInput
               id="sp-ax-clr"
-              label="Axiales Spiel"
+              label="Luft am Ende"
               fieldPath="/parameters/interface/fitDefinition/axialClearanceMm"
               valueMm={iface.fitDefinition.axialClearanceMm}
               locale={locale}
@@ -337,7 +337,7 @@ export function SparePartsParameterPanel({
           {iface.engagementDepthMm !== undefined && (
             <DimensionInput
               id="sp-eng"
-              label="Nominelle Überdeckung / Einstecktiefe"
+              label="Einstecktiefe"
               fieldPath="/parameters/interface/engagementDepthMm"
               valueMm={iface.engagementDepthMm}
               locale={locale}
@@ -354,7 +354,7 @@ export function SparePartsParameterPanel({
                 checked={Boolean(iface.allowNegativeInterference)}
                 onChange={(e) => patch((d) => { d.interface.allowNegativeInterference = e.target.checked; })}
               />
-              <span>Negative Überdeckung ausdrücklich zulassen (ohne Presspassungsgarantie)</span>
+              <span>Teil enger als das Gegenstück erlauben (klemmt, kann beim Einstecken brechen)</span>
             </label>
           )}
         </div>
@@ -362,7 +362,7 @@ export function SparePartsParameterPanel({
 
       {/* FAMILY BODY PARAMETERS */}
       <div style={{ display: "grid", gap: 10 }}>
-        <h2 style={{ margin: 0, fontSize: 16 }}>3. Körper &amp; Funktionsmaße (mm)</h2>
+        <h2 style={{ margin: 0, fontSize: 16 }}>3. Form und Maße</h2>
 
         {params.family === "cap" && (
           <>
@@ -381,25 +381,25 @@ export function SparePartsParameterPanel({
               )}
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-              <DimensionInput id="sp-lead-l" label="Einführfase (axial)" fieldPath="/parameters/body/leadInAxialLengthMm" valueMm={params.body.leadInAxialLengthMm} locale={locale} min={0} max={10} step={0.1} onChangeMm={(v) => patch((d) => { d.body.leadInAxialLengthMm = v; })} />
-              <DimensionInput id="sp-ocham" label="Außenfase (45°)" fieldPath="/parameters/body/outerEdgeChamferMm" valueMm={params.body.outerEdgeChamferMm} locale={locale} min={0} max={8} step={0.1} onChangeMm={(v) => patch((d) => { d.body.outerEdgeChamferMm = v; })} />
+              <DimensionInput id="sp-lead-l" label="Schräge am Eingang" fieldPath="/parameters/body/leadInAxialLengthMm" valueMm={params.body.leadInAxialLengthMm} locale={locale} min={0} max={10} step={0.1} onChangeMm={(v) => patch((d) => { d.body.leadInAxialLengthMm = v; })} />
+              <DimensionInput id="sp-ocham" label="Abgeschrägte Außenkante" fieldPath="/parameters/body/outerEdgeChamferMm" valueMm={params.body.outerEdgeChamferMm} locale={locale} min={0} max={8} step={0.1} onChangeMm={(v) => patch((d) => { d.body.outerEdgeChamferMm = v; })} />
             </div>
           </>
         )}
 
         {params.family === "plug" && (
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-            <DimensionInput id="sp-fo" label="Flansch-Überstand" fieldPath="/parameters/body/flangeOverhangMm" valueMm={params.body.flangeOverhangMm} locale={locale} min={0} max={30} onChangeMm={(v) => patch((d) => { d.body.flangeOverhangMm = v; })} />
-            <DimensionInput id="sp-ft" label="Flanschdicke" fieldPath="/parameters/body/flangeThicknessMm" valueMm={params.body.flangeThicknessMm} locale={locale} min={0} max={20} onChangeMm={(v) => patch((d) => { d.body.flangeThicknessMm = v; })} />
-            <DimensionInput id="sp-pl" label="Spitzen-Einführfase" fieldPath="/parameters/body/leadInAxialLengthMm" valueMm={params.body.leadInAxialLengthMm} locale={locale} min={0} max={10} step={0.1} onChangeMm={(v) => patch((d) => { d.body.leadInAxialLengthMm = v; })} />
+            <DimensionInput id="sp-fo" label="Überstand des Rands" fieldPath="/parameters/body/flangeOverhangMm" valueMm={params.body.flangeOverhangMm} locale={locale} min={0} max={30} onChangeMm={(v) => patch((d) => { d.body.flangeOverhangMm = v; })} />
+            <DimensionInput id="sp-ft" label="Dicke des Rands" fieldPath="/parameters/body/flangeThicknessMm" valueMm={params.body.flangeThicknessMm} locale={locale} min={0} max={20} onChangeMm={(v) => patch((d) => { d.body.flangeThicknessMm = v; })} />
+            <DimensionInput id="sp-pl" label="Schräge an der Spitze" fieldPath="/parameters/body/leadInAxialLengthMm" valueMm={params.body.leadInAxialLengthMm} locale={locale} min={0} max={10} step={0.1} onChangeMm={(v) => patch((d) => { d.body.leadInAxialLengthMm = v; })} />
           </div>
         )}
 
         {params.family === "foot" && (
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-            <DimensionInput id="sp-fw" label="Mantelwand" fieldPath="/parameters/body/wallThicknessMm" valueMm={params.body.wallThicknessMm} locale={locale} min={0.8} max={20} onChangeMm={(v) => patch((d) => { d.body.wallThicknessMm = v; })} />
+            <DimensionInput id="sp-fw" label="Wandstärke" fieldPath="/parameters/body/wallThicknessMm" valueMm={params.body.wallThicknessMm} locale={locale} min={0.8} max={20} onChangeMm={(v) => patch((d) => { d.body.wallThicknessMm = v; })} />
             <DimensionInput id="sp-fs" label="Sohlendicke" fieldPath="/parameters/body/soleThicknessMm" valueMm={params.body.soleThicknessMm} locale={locale} min={1} max={40} onChangeMm={(v) => patch((d) => { d.body.soleThicknessMm = v; })} />
-            <DimensionInput id="sp-fe" label="Standflächen-Verbreiterung" fieldPath="/parameters/body/soleExtraWidthMm" valueMm={params.body.soleExtraWidthMm} locale={locale} min={0} max={30} onChangeMm={(v) => patch((d) => { d.body.soleExtraWidthMm = v; })} />
+            <DimensionInput id="sp-fe" label="Breitere Standfläche" fieldPath="/parameters/body/soleExtraWidthMm" valueMm={params.body.soleExtraWidthMm} locale={locale} min={0} max={30} onChangeMm={(v) => patch((d) => { d.body.soleExtraWidthMm = v; })} />
           </div>
         )}
 
@@ -416,15 +416,17 @@ export function SparePartsParameterPanel({
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
             <DimensionInput id="sp-kod" label="Knopf-Außen-Ø" fieldPath="/parameters/body/outerDiameterMm" valueMm={params.body.outerDiameterMm} locale={locale} min={10} max={140} onChangeMm={(v) => patch((d) => { d.body.outerDiameterMm = v; })} />
             <DimensionInput id="sp-kh" label="Knopf-Gesamthöhe" fieldPath="/parameters/body/totalHeightMm" valueMm={params.body.totalHeightMm} locale={locale} min={8} max={100} onChangeMm={(v) => patch((d) => { d.body.totalHeightMm = v; })} />
-            <DimensionInput id="sp-kr" label="Griffrippen-Anzahl" fieldPath="/parameters/body/gripRibCount" valueMm={params.body.gripRibCount} locale={locale} min={0} max={36} step={1} onChangeMm={(v) => patch((d) => { d.body.gripRibCount = Math.round(v); })} />
+            <ParameterField id="sp-kr" label="Anzahl der Griffrippen">
+              <NumberField id="sp-kr" value={params.body.gripRibCount} min={0} max={36} step={1} integer onValue={(v) => patch((d) => { d.body.gripRibCount = v; })} />
+            </ParameterField>
             <DimensionInput id="sp-krd" label="Rippentiefe (außen)" fieldPath="/parameters/body/gripRibDepthMm" valueMm={params.body.gripRibDepthMm} locale={locale} min={0} max={4} step={0.1} onChangeMm={(v) => patch((d) => { d.body.gripRibDepthMm = v; })} />
           </div>
         )}
 
         {params.family === "handle" && params.variant === "bridge_handle" && (
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-            <DimensionInput id="sp-hcd" label="Lochmittenabstand" fieldPath="/parameters/body/holeCenterDistanceMm" valueMm={params.body.holeCenterDistanceMm} locale={locale} min={18} max={240} onChangeMm={(v) => patch((d) => { d.body.holeCenterDistanceMm = v; })} />
-            <DimensionInput id="sp-hd" label="Bohrungs-Ø" fieldPath="/parameters/body/holeDiameterMm" valueMm={params.body.holeDiameterMm} locale={locale} min={2} max={20} onChangeMm={(v) => patch((d) => { d.body.holeDiameterMm = v; })} />
+            <DimensionInput id="sp-hcd" label="Lochabstand (Mitte bis Mitte)" fieldPath="/parameters/body/holeCenterDistanceMm" valueMm={params.body.holeCenterDistanceMm} locale={locale} min={18} max={240} onChangeMm={(v) => patch((d) => { d.body.holeCenterDistanceMm = v; })} />
+            <DimensionInput id="sp-hd" label="Lochdurchmesser" fieldPath="/parameters/body/holeDiameterMm" valueMm={params.body.holeDiameterMm} locale={locale} min={2} max={20} onChangeMm={(v) => patch((d) => { d.body.holeDiameterMm = v; })} />
             <DimensionInput id="sp-gw" label="Griffbreite" fieldPath="/parameters/body/gripWidthMm" valueMm={params.body.gripWidthMm} locale={locale} min={6} max={50} onChangeMm={(v) => patch((d) => { d.body.gripWidthMm = v; })} />
             <DimensionInput id="sp-gt" label="Griffdicke" fieldPath="/parameters/body/gripThicknessMm" valueMm={params.body.gripThicknessMm} locale={locale} min={5} max={35} onChangeMm={(v) => patch((d) => { d.body.gripThicknessMm = v; })} />
           </div>
@@ -436,32 +438,32 @@ export function SparePartsParameterPanel({
             checked={Boolean(params.includeCounterpartReference)}
             onChange={(e) => patch((d) => { d.includeCounterpartReference = e.target.checked; })}
           />
-          <span>Gegenstück als Referenz anzeigen (nur Vorschau, nie im STL/3MF-Export)</span>
+          <span>Gegenstück mit anzeigen (nur in der Vorschau, wird nicht mitgedruckt)</span>
         </label>
       </div>
 
       {/* DERIVED FUNCTIONAL READOUT (Section 12) */}
       {Object.keys(derived).length > 0 && (
         <div style={{ padding: 10, borderRadius: 10, border: "1px solid var(--fnx-border)", fontSize: 13, display: "grid", gap: 4 }}>
-          <strong>Abgeleitete Funktionsmaße</strong>
+          <strong>Daraus berechnet</strong>
           <div className="fnx-tabular" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
             {derived.innerDiameterMm !== undefined && <span>Innen-Ø: {mmText(derived.innerDiameterMm)} mm</span>}
             {derived.plugOuterDiameterMm !== undefined && <span>Stopfen-Ø: {mmText(derived.plugOuterDiameterMm)} mm</span>}
             {derived.outerDiameterMm !== undefined && <span>Außen-Ø: {mmText(derived.outerDiameterMm)} mm</span>}
             {derived.wallThicknessMm !== undefined && <span>Wand/Seite: {mmText(derived.wallThicknessMm)} mm</span>}
-            {derived.cavityDepthMm !== undefined && <span>Kavitätstiefe: {mmText(derived.cavityDepthMm)} mm</span>}
-            {derived.straightFitZoneLengthMm !== undefined && <span>Gerade Passzone: {mmText(derived.straightFitZoneLengthMm)} mm</span>}
+            {derived.cavityDepthMm !== undefined && <span>Tiefe innen: {mmText(derived.cavityDepthMm)} mm</span>}
+            {derived.straightFitZoneLengthMm !== undefined && <span>Führungslänge: {mmText(derived.straightFitZoneLengthMm)} mm</span>}
             {derived.totalHeightMm !== undefined && <span>Gesamthöhe: {mmText(derived.totalHeightMm)} mm</span>}
             {derived.holeCenterDistanceMm !== undefined && <span>Lochabstand: {mmText(derived.holeCenterDistanceMm)} mm</span>}
           </div>
           {derived.uncertaintyClearanceRangeMm && (
             <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>
-              Messunsicherheit-Spielbereich: {mmText(derived.uncertaintyClearanceRangeMm.minClearanceMm)} … {mmText(derived.uncertaintyClearanceRangeMm.maxClearanceMm)} mm ({derived.uncertaintyClearanceRangeMm.note})
+              Spiel mit Messungenauigkeit: {mmText(derived.uncertaintyClearanceRangeMm.minClearanceMm)} … {mmText(derived.uncertaintyClearanceRangeMm.maxClearanceMm)} mm ({derived.uncertaintyClearanceRangeMm.note})
             </div>
           )}
           {advancedMode && derived.tessellationBudget && (
             <div style={{ fontSize: 12, color: "var(--fnx-text-muted)" }}>
-              Tessellierung ({derived.tessellationBudget.circularSegments} Segmente): Sehnenabweichung {mmText(derived.tessellationBudget.chordalErrorMm, 4)} mm · min. freie Öffnung {mmText(derived.tessellationBudget.minClearInscribedDiameterMm)} mm
+              Rundungen aus {derived.tessellationBudget.circularSegments} Ecken · Abweichung vom Kreis {mmText(derived.tessellationBudget.chordalErrorMm, 4)} mm · engste Stelle {mmText(derived.tessellationBudget.minClearInscribedDiameterMm)} mm
             </div>
           )}
         </div>
@@ -492,7 +494,7 @@ export function SparePartsFitTestPanel({
     apiRequest("/print-profiles")
       .then((r) => {
         setProfiles(r.items || []);
-        if (r.items?.[0]?.current_revision_id) setProfileRevId(r.items[0].current_revision_id);
+        if (r.items?.[0]?.currentRevisionId) setProfileRevId(r.items[0].currentRevisionId);
       })
       .catch(() => {});
   }, []);
@@ -524,7 +526,7 @@ export function SparePartsFitTestPanel({
         }),
       });
       setFitTest(res);
-      setMsg(`Versionsgebundene Passprobe ${res.fitTestId.slice(0, 8)} erstellt (Basisspiel ${fitDef.clearance.valueMm} mm, ${basis}).`);
+      setMsg(`Passprobe angelegt (eingestelltes Spiel: ${mmText(fitDef.clearance.valueMm)} mm). Wähle unten eine Variante.`);
     } catch (e: any) {
       setMsg(e.message);
     } finally {
@@ -554,16 +556,16 @@ export function SparePartsFitTestPanel({
     <Card>
       <div style={{ display: "grid", gap: 10 }}>
         <div>
-          <h2 style={{ margin: 0, fontSize: 17 }}>Passung prüfen (versionsgebundene Passprobe)</h2>
+          <h2 style={{ margin: 0, fontSize: 17 }}>Passung prüfen mit einer Passprobe</h2>
           <p style={{ margin: "4px 0 0", fontSize: 13, color: "var(--fnx-text-muted)" }}>
-            Erzeugt drei kleine Probestücke: 0,10 mm enger, wie eingestellt und 0,10 mm weiter. So findest du das passende Spiel für deinen Drucker.
+            Legt drei Varianten an: 0,10 mm enger, wie eingestellt und 0,10 mm weiter. Übernimm eine davon, lade sie herunter und drucke sie zur Probe. Passt sie nicht, nimm die nächste.
           </p>
         </div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
           <select className="fnx-select" style={{ width: "auto" }} value={profileRevId} onChange={(e) => setProfileRevId(e.target.value)} aria-label="Druckprofil für Passprobe">
-            <option value="">Ohne Druckprofil (geometrische Vorab-Probe)</option>
+            <option value="">Ohne Druckprofil</option>
             {profiles.map((pr) => (
-              <option key={pr.current_revision_id} value={pr.current_revision_id}>{pr.name}</option>
+              <option key={pr.currentRevisionId} value={pr.currentRevisionId}>{pr.name}</option>
             ))}
           </select>
           <Button size="sm" variant="primary" disabled={busy} onClick={createFitTest}>Passprobe anlegen</Button>
@@ -573,7 +575,7 @@ export function SparePartsFitTestPanel({
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
             {fitTest.variants.map((v: any) => (
               <Button key={v.id} size="sm" disabled={busy} onClick={() => applyVariant(v.id)}>
-                {v.label} → {v.resolvedTargetMm} mm übernehmen
+                {v.label}: Spiel {mmText(v.resolvedTargetMm)} mm übernehmen
               </Button>
             ))}
           </div>

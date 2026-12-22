@@ -386,7 +386,7 @@ describe("8, 10 and 11: stamps and moulds", () => {
   it("roller patterns end with the roller", async () => {
     for (const rollerPattern of ["honeycomb", "brick_wall", "waves", "stars", "ribs", "text_repeat"]) {
       for (const lengthOrHeightMm of [64, 95, 130]) {
-        const r = await build("stamp-craft", craft({ craftKind: "pattern_roller", outputMode: "head_only", rollerPattern, lengthOrHeightMm, diameterOrWidthMm: 44 }));
+        const r = await build("stamp-craft", craft({ craftKind: "pattern_roller", outputMode: "sleeve_only", rollerPattern, lengthOrHeightMm, diameterOrWidthMm: 44 }));
         const { min, max } = solid(r.parts.find((p) => p.partId === "pattern_roller_sleeve")!).boundingBox();
         expect(min[2], `${rollerPattern} ${lengthOrHeightMm}`).toBeGreaterThanOrEqual(-0.001);
         expect(max[2] - min[2], `${rollerPattern} ${lengthOrHeightMm}`).toBeCloseTo(lengthOrHeightMm, 2);

@@ -1,3 +1,4 @@
+import { tr } from "@funkonext/contracts";
 import { cordState, endName, maxMoves } from "./patterns.js";
 import { bandIndex } from "./two.js";
 import { crossingOptions, knotOptions, workbenchStepName, type BenchOption } from "./workbench-state.js";
@@ -71,9 +72,9 @@ export class CordWorkbench {
     this.grips = grips;
     const loopTarget = document.createElement("button");
     loopTarget.type = "button";
-    loopTarget.textContent = "Schlaufe";
+    loopTarget.textContent = tr("Schlaufe");
     loopTarget.className = "fnx-cord-loop";
-    loopTarget.setAttribute("aria-label", "Durch die Schlaufe fädeln");
+    loopTarget.setAttribute("aria-label", tr("Durch die Schlaufe fädeln"));
     loopTarget.hidden = true;
     loopTarget.addEventListener("click", () => this.threadLoop());
     this.loopTarget = loopTarget;
@@ -438,11 +439,11 @@ export class CordWorkbench {
     this.buttons = Array.from({ length: pattern.strands }, (_, index) => {
       const node = document.createElement("button");
       node.type = "button";
-      node.textContent = this.name(index);
+      node.textContent = tr(this.name(index));
       node.className = "fnx-cord-grip";
       node.dataset.grip = String(index);
-      const cardinal = ["hinten", "rechts", "vorn", "links"][placement.order.indexOf(index)];
-      node.setAttribute("aria-label", "Ende " + this.name(index) + (pattern.type === "round" ? ", " + cardinal : ""));
+      const cardinal = ["hinten", "rechts", "vorn", "links"][placement.order.indexOf(index)] ?? "";
+      node.setAttribute("aria-label", `${tr(`Ende ${this.name(index)}`)}${pattern.type === "round" ? `, ${tr(cardinal)}` : ""}`);
       node.title = node.getAttribute("aria-label")!;
       node.style.setProperty("--cord-color", colors[bandIndex(pattern, index)] ?? "#888");
       node.disabled = moves.length >= maxMoves || (knots && Boolean(pending) && index !== working);

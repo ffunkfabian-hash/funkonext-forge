@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url";
 import { ForgePlatform } from "@funkonext/core";
 import {
   registerBrickBuilderModule,
@@ -24,7 +25,7 @@ export async function runWorkerPass(platform: ForgePlatform): Promise<{ processe
   return { processedEvents: pendingEvents.length };
 }
 
-if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, "/")}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dbPath = process.env.FORGE_DB_PATH || "./data/funkonext-forge.sqlite";
   const storageDir = process.env.FORGE_STORAGE_DIR || "./data/private-store";
   const platform = new ForgePlatform({ dbPath, storageDir });

@@ -107,15 +107,11 @@ export const patterns = {
   },
 } satisfies Record<string, CordPattern>;
 
-export type PatternId = keyof typeof patterns;
-
 export const freePatterns = {
   freeFlat: { ...patterns.foldedFlat, free: true, name: "Frei am Ring flechten", recipe: [], factor: 6.8 },
   freeRound: { ...patterns.whipcord, free: true, name: "Frei rund flechten", recipe: [] },
   freeKnots: { ...patterns.reef, free: true, name: "Frei mit zwei Enden knüpfen", recipe: [] },
 } satisfies Record<string, CordPattern>;
-
-export type FreePatternId = keyof typeof freePatterns;
 
 /** All patterns by id, the 13 techniques and the three free set-ups. */
 export const availablePatterns: Record<string, CordPattern> = { ...patterns, ...freePatterns };

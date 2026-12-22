@@ -101,6 +101,9 @@
 .fnx-cab-grid2, .fnx-cab-grid3 { display: grid; gap: 8px; }
 .fnx-cab-grid2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .fnx-cab-grid3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+/* Drei Maße nebeneinander: ohne schmalere Ränder wären dreistellige Werte abgeschnitten */
+.fnx-cab-grid3 .fnx-input { padding-inline: 6px; }
+.fnx-cab-grid3 .fnx-unit-badge { padding-inline: 4px; }
 .fnx-cab-colors, .fnx-cab-choice { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .fnx-cab-colors legend, .fnx-cab-choice legend { font-size: 13px; font-weight: 650; margin-bottom: 4px; padding: 0; }
 .fnx-cab-colors label, .fnx-cab-choice label {
@@ -164,3 +167,4 @@
   .fnx-cab-grid2, .fnx-cab-grid3 { grid-template-columns: minmax(0, 1fr); }
   .fnx-cab-toolbar .fnx-btn, .fnx-cab-filebuttons .fnx-btn { flex: 1 1 auto; }
 }
+.fnx-cab-savestate { align-self: center; font-size: 13px; color: var(--fnx-text-muted); }

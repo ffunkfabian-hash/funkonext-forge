@@ -98,9 +98,9 @@ const EN: Dict = {
   "nav.collections": "Collections",
   "nav.faq": "FAQ",
   "nav.login": "Sign in",
-  "nav.register": "Register for free",
+  "nav.register": "Sign up for free",
   "nav.logout": "Sign out",
-  "nav.app": "My Workspace",
+  "nav.app": "My studio",
   "nav.createLabels": "Labels & Signs",
   "nav.createSpareParts": "Spare Parts",
   "spare.title": "Small Spare Parts",
@@ -130,25 +130,25 @@ const EN: Dict = {
   "labels.term.visibleTextHeight": "Visible character height",
   "nav.projects": "Projects",
   "nav.library": "Library",
-  "nav.objects": "My Objects",
+  "nav.objects": "My objects",
   "nav.profiles": "Print Profiles",
   "nav.batches": "Batches",
   "nav.exports": "Exports",
   "nav.community": "Community",
   "nav.support": "Support",
-  "nav.settings": "Account & Security",
+  "nav.settings": "Account & security",
   "nav.moderation": "Moderation",
   "nav.admin": "Administration",
   "theme.system": "System",
   "theme.light": "Light",
   "theme.dark": "Dark",
-  "home.hero.title": "Precise 3D-printable parts without CAD friction",
+  "home.hero.title": "3D-printed parts that fit, no CAD needed",
   "home.hero.subtitle":
-    "Design dimensionally accurate labels, signs, and small spare parts on one shared, free foundation — with clear millimeter units, immutable revisions, and genuine STL/3MF export.",
-  "home.hero.ctaPrimary": "Browse and customize templates",
-  "home.hero.ctaSecondary": "Create free account",
+    "Pick a template, adjust size, text and colors, and download the print file: signs, hinged boxes, spare parts and more. Free and without an account.",
+  "home.hero.ctaPrimary": "Pick a template and customize it",
+  "home.hero.ctaSecondary": "Create account",
   "home.free.badge": "100% free · No subscription · No watermarks",
-  "collections.title": "Public Collections",
+  "collections.title": "Public collections",
   "collections.subtitle": "Curated public previews. Sign in to customize your own private copy.",
   "collections.customize": "Customize for free",
   "collections.resume": "Continue customizing",
@@ -156,7 +156,7 @@ const EN: Dict = {
   "collections.back": "Back to collections",
   "collections.publicNotice":
     "Public catalog preview without editor or print file download. After signing in for free, this template opens as your own private project.",
-  "faq.title": "Frequently Asked Questions (FAQ)",
+  "faq.title": "Frequently asked questions (FAQ)",
   "auth.login.title": "Sign in to Funkonext Forge",
   "auth.register.title": "Create a free account",
   "auth.verify.pending": "Please verify your email address first to unlock creation features.",
@@ -362,11 +362,10 @@ export function translate(locale: LocaleCode, key: string, overrides?: Record<st
 }
 
 /**
- * Sprachen, die in der Sprachauswahl angeboten werden: nur vollständig übersetzte.
- * EN/FR/ES/NL bleiben in TRANSLATIONS erhalten, werden aber erst angeboten, wenn sie komplett sind
- * (dann hier ergänzen).
+ * Sprachen, die in der Sprachauswahl angeboten werden: nur vollständig übersetzte. Englisch steht in
+ * packages/contracts/src/locales/en.json; tests/i18n.test.ts prüft, dass dort kein Text fehlt.
  */
-export const SELECTABLE_LOCALES: readonly LocaleCode[] = ["de"];
+export const SELECTABLE_LOCALES: readonly LocaleCode[] = ["de", "en"];
 
 /** Gespeicherte Sprachwahl -> angebotene Sprache; alles andere fällt auf Deutsch zurück. */
 export function resolveSelectableLocale(saved: string | null | undefined): LocaleCode {

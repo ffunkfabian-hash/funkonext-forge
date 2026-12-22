@@ -1,3 +1,4 @@
+import { isTranslating, textLocale } from "@funkonext/contracts";
 /**
  * Reine Hilfsfunktionen der Oberfläche (ohne React, ohne DOM) – einzeln testbar.
  */
@@ -15,12 +16,14 @@ export function parseNumberInput(raw: string): number | null {
   const s = raw.trim().replace(/\s+/g, "");
   if (s === "") return null;
   if (!/^[+-]?(\d+([.,]\d*)?|[.,]\d+)$/.test(s)) return null;
+  // In English that is one thousand five hundred, not one and a half. Better ask again than print the wrong size.
+  if (isTranslating() && /^[+-]?[1-9]\d{0,2},\d{3}$/.test(s)) return null;
   const n = Number(s.replace(",", "."));
   return Number.isFinite(n) ? n : null;
 }
 
-/** Anzeigetext für einen Zahlenwert (deutsches Komma, höchstens `maxDecimals` Nachkommastellen). */
-export function formatNumberInput(value: number, maxDecimals = 4, separator: "," | "." = ","): string {
+/** Anzeigetext für einen Zahlenwert (Dezimaltrenner der gewählten Sprache, höchstens `maxDecimals` Nachkommastellen). */
+export function formatNumberInput(value: number, maxDecimals = 4, separator: "," | "." = isTranslating() ? "." : ","): string {
   if (!Number.isFinite(value)) return "";
   const rounded = Number(value.toFixed(maxDecimals));
   return String(rounded).replace(".", separator);
@@ -187,6 +190,9 @@ const STATIC_ROUTES = new Set([
   "/app/community",
   "/app/profile",
   "/app/settings",
+  "/app/notifications",
+  "/app/decisions",
+  "/app/support",
   "/app/create/labels",
   "/app/create/spare-parts",
   "/app/create/swap-tags",
@@ -207,6 +213,7 @@ export function isKnownRoute(pathname: string): boolean {
   if (/^\/collections\/[^/]+$/.test(p)) return true;
   if (/^\/app\/projects\/[^/]+$/.test(p)) return true;
   if (/^\/app\/members\/[^/]+$/.test(p)) return true;
+  if (/^\/app\/community\/posts\/[^/]+$/.test(p)) return true;
   if (p === "/moderation" || p.startsWith("/moderation/")) return true;
   if (p === "/admin" || p.startsWith("/admin/")) return true;
   return false;
@@ -254,7 +261,7 @@ export function readShareCode(search: string): string | null {
 export function formatLongDateDe(iso: string | null | undefined): string {
   if (!iso) return "";
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" });
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString(textLocale(), { day: "numeric", month: "long", year: "numeric" });
 }
 
 /**

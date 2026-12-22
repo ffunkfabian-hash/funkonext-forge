@@ -3,6 +3,7 @@ import path from "node:path";
 import {
   DevCapturedMailTransport,
   HttpApiMailTransport,
+  RateLimiter,
   SupabaseBackedObjectStore,
   SupabaseSqliteSync,
   UnavailableMailTransport,
@@ -95,7 +96,13 @@ const { app, platform, maintainThumbnails } = createApiApp({
   storageDir,
   objectStore: cloudStore,
   mailTransport,
+  onKernelBroken: () => {
+    console.error("[compute] Der Geometrie-Kern ist nach mehreren Abstürzen unbrauchbar. Der Server beendet sich, damit er frisch startet.");
+    void shutdown("Neustart", 1);
+  },
 });
+const interrupted = platform.exports.failInterruptedJobs();
+if (interrupted > 0) console.log(`[api] ${interrupted} Exporte vom letzten Lauf als unterbrochen vermerkt.`);
 
 // Automatically persist SQLite snapshot to private Supabase bucket after mutating requests
 if (cloudSync) {
@@ -111,12 +118,15 @@ if (cloudSync) {
 
 // Always registered: as the first process in a container, Node ignores SIGTERM without a handler and gets killed
 const stopping = new AbortController();
-const shutdown = async (signal: string) => {
+let ending = false;
+const shutdown = async (signal: string, exitCode = 0) => {
+  if (ending) return;
+  ending = true;
   stopping.abort();
   // First let running requests finish and accept no new ones: what they write belongs into the last snapshot
   await Promise.race([app.close(), new Promise((resolve) => setTimeout(resolve, 8000))]);
   if (cloudSync) {
-    console.log(`[api] ${signal} empfangen — sichere letzten Stand nach Supabase …`);
+    console.log(`[api] ${signal} — sichere letzten Stand nach Supabase …`);
     try {
       await cloudSync.pushSnapshotNow(platform.db);
       console.log("[cloud-sync] Abschluss-Snapshot erfolgreich gesichert.");
@@ -125,7 +135,8 @@ const shutdown = async (signal: string) => {
     }
   }
   platform.close();
-  process.exit(0);
+  // Anything but 0 tells the host to start the server again
+  process.exit(exitCode);
 };
 process.once("SIGTERM", () => { void shutdown("SIGTERM"); });
 process.once("SIGINT", () => { void shutdown("SIGINT"); });
@@ -163,6 +174,8 @@ if (existsSync(indexHtmlPath)) {
   const indexHtmlTemplate = readFileSync(indexHtmlPath, "utf8");
   const contentSecurityPolicy = buildContentSecurityPolicy(indexHtmlTemplate, process.env.CLOUDINARY_CLOUD_NAME?.trim());
   const compressedAssets = new Map<string, Buffer>();
+  // Looking up title and description searches the whole catalog
+  const pageLimit = new RateLimiter(600, 60_000, "CORE.RATE_LIMIT");
   app.setNotFoundHandler(async (req, reply) => {
     if (req.url.startsWith("/api/")) {
       return reply.code(404).send({ code: "CORE.NOT_FOUND", message: "API-Endpunkt nicht gefunden." });
@@ -200,6 +213,12 @@ if (existsSync(indexHtmlPath)) {
     }
 
     // Dynamic server-side SEO tags (title, description, canonical, OG, Twitter Card, JSON-LD & real 404 status)
+    if (!pageLimit.isBelow(req.clientIp)) {
+      // The page itself still works, only without a title of its own
+      reply.header("Cache-Control", "private, no-store").header("Content-Security-Policy", contentSecurityPolicy);
+      return reply.type("text/html; charset=utf-8").send(indexHtmlTemplate);
+    }
+    pageLimit.hit(req.clientIp);
     const baseUrl = resolvePublicBaseUrl(req.headers, publicAppUrl);
     const seo = resolveRouteSeo(platform, req.url, baseUrl);
     const html = injectSeoIntoHtml(indexHtmlTemplate, seo);

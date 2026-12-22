@@ -1,5 +1,5 @@
 import React from "react";
-import { symbolLoops, type LibraryShape, type SymbolEntry } from "@funkonext/contracts";
+import { isTranslating, symbolLoops, type LibraryShape, type SymbolEntry } from "@funkonext/contracts";
 import { Button } from "@funkonext/ui/primitives";
 import { apiRequest } from "./api.js";
 
@@ -15,6 +15,13 @@ export function ShapeButton<S extends PickedShape>({ shape, onPick }: { shape: S
     </button>
   );
 }
+
+/** The ids carry the English name: "e-red-heart" is "Red heart". */
+const symbolLabel = ({ id, label }: SymbolEntry) => {
+  if (!isTranslating()) return label;
+  const name = id.slice(2).replaceAll("-", " ");
+  return name.charAt(0).toUpperCase() + name.slice(1);
+};
 
 interface Found { key: string; total: number; shapes: Array<PickedShape & { id: string }> }
 
@@ -34,7 +41,7 @@ export function SymbolResults({ query, group, othersFound, onPick }: { query: st
     const timer = setTimeout(() => {
       apiRequest<{ total: number; items: SymbolEntry[] }>(`/public/symbols?${key}&offset=${known.length}`)
         .then(({ total, items }) => {
-          if (!gone) setFound({ key, total, shapes: [...known, ...items.map(({ id, label, ratio, path }) => ({ id, label, ratio, loops: symbolLoops(path) }))] });
+          if (!gone) setFound({ key, total, shapes: [...known, ...items.map((entry) => ({ id: entry.id, label: symbolLabel(entry), ratio: entry.ratio, loops: symbolLoops(entry.path) }))] });
         })
         .catch(() => { if (!gone) setFailed(true); });
     }, query && count === 1 ? 250 : 0);
