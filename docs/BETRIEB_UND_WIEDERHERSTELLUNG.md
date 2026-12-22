@@ -2,6 +2,7 @@
 
 ## 1. Umgebungen (Entwicklung, Test, Produktion)
 - **Entwicklung:** `FORGE_DB_PATH=./data/funkonext-forge.sqlite`, `FORGE_STORAGE_DIR=./data/private-store`, `DevCapturedMailTransport` (Mails landen nachvollziehbar in `email_outbox`, ohne Falschbehauptung eines produktiven Versands).
+- **Lokal starten (Windows):** `Funkonext-Forge-starten.bat` doppelklicken. Dahinter steckt `scripts/start-local.ts`: Es legt beim ersten Mal je ein Konto für Admin, Moderator und Mitglied an und zeigt E-Mail, Passwort und den aktuellen Anmeldecode im Startfenster. Die Passwörter sind zufällig und stehen nur in `data/testkonten.json`; wer die Datei löscht, bekommt beim nächsten Start neue. Mit `NODE_ENV=production`, auf Render oder mit Cloud-Sicherung entstehen keine Testkonten.
 - **Test:** In-Memory SQLite + `MemoryPrivateObjectStore` + `Vitest` + Headless Chrome E2E.
 - **Produktion (vor Live-Schaltung bereitzustellen):**
   - Relationale Datenbank (SQLite auf persistentem Volume mit regelmäßigen Snapshots oder Postgres-Adapter).
