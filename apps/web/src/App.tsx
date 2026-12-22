@@ -39,13 +39,11 @@ import {
   LanguageMenu,
   LockIcon,
   LogInIcon,
-  LogOutIcon,
   MenuIcon,
   MonitorIcon,
   MoonIcon,
   RulerIcon,
   ServerIcon,
-  SettingsIcon,
   ShieldIcon,
   SlidersIcon,
   SunIcon,
@@ -54,6 +52,8 @@ import {
   WrenchIcon,
   MessageIcon,
 } from "./Icons.js";
+import { AccountMenu } from "./AccountMenu.js";
+import { AppLink } from "./member-parts.js";
 import { NotificationBell } from "./NotificationBell.js";
 import { MeshBackground } from "./MeshBackground.js";
 import {
@@ -911,12 +911,6 @@ export function App() {
 
   const hasModRole = isMember && (auth.user?.role === "moderator" || auth.user?.role === "admin");
   const hasAdminRole = isMember && auth.user?.role === "admin";
-  const userInitials = (auth.user?.displayName || auth.user?.email || "?")
-    .split(/\s+/)
-    .map((p: string) => p[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
 
   // Guest guard on protected routes (F03)
   const isProtectedRoute = route.startsWith("/app") || route.startsWith("/moderation") || route.startsWith("/admin");
@@ -1014,78 +1008,9 @@ export function App() {
             </nav>
           </div>
 
-          {/* Sidebar Footer: Profile + Settings + Auth */}
+          {/* On a phone the top bar has no room for the theme */}
           <div className="fnx-sidebar-footer">
-            {auth.authenticated ? (
-              <>
-                <a
-                  className="fnx-sidebar-profile"
-                  href="/app/profile"
-                  aria-current={route === "/app/profile" ? "page" : undefined}
-                  title="Mein Profil & Projekte teilen"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate("/app/profile");
-                  }}
-                >
-                  <span className="fnx-avatar" aria-hidden="true">
-                    {auth.user?.avatarUrl ? <img src={auth.user.avatarUrl} alt="" /> : userInitials}
-                  </span>
-                  <div className="fnx-side-hide" style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ fontSize: 13.5, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      <span translate="no">{auth.user?.displayName}</span>
-                    </div>
-                    <div style={{ fontSize: 11.5, color: "var(--fnx-text-muted)" }}>
-                      {auth.user?.role === "admin" ? "Administrator" : auth.user?.role === "moderator" ? "Moderator" : "Mein Profil"}
-                    </div>
-                  </div>
-                </a>
-                <a
-                  className="fnx-side-item"
-                  href="/app/settings"
-                  aria-current={route === "/app/settings" ? "page" : undefined}
-                  title="Einstellungen"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    navigate("/app/settings");
-                  }}
-                >
-                  <SettingsIcon />
-                  <span className="fnx-nav-text">Einstellungen</span>
-                </a>
-                <button
-                  type="button"
-                  className="fnx-side-item"
-                  title={t("nav.logout")}
-                  onClick={handleLogout}
-                >
-                  <LogOutIcon />
-                  <span className="fnx-nav-text">{t("nav.logout")}</span>
-                </button>
-              </>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="fnx-side-item"
-                  title={t("nav.login")}
-                  onClick={() => navigate("/auth/login")}
-                >
-                  <LogInIcon />
-                  <span className="fnx-nav-text">{t("nav.login")}</span>
-                </button>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  style={{ width: "100%", padding: sidebarCollapsed ? "0 8px" : undefined }}
-                  title={t("nav.register")}
-                  onClick={() => navigate("/auth/register")}
-                >
-                  <UserIcon size={15} />
-                  <span className="fnx-side-hide">{t("nav.register")}</span>
-                </Button>
-              </>
-            )}
+            <ThemeSwitch theme={theme} onChange={setTheme} t={t} />
           </div>
         </aside>
 
@@ -1119,33 +1044,24 @@ export function App() {
               </a>
             </div>
 
-            {/* Top-Right Floating Badges: Language Flags & Theme Switcher */}
+            {/* Top right: notifications, language, theme and the own account or the way to one */}
             <div className="fnx-topbar-badges">
               {isMember && <NotificationBell key={auth.user.id} route={route} onNavigate={navigate} />}
               <LanguageMenu locale={locale} onChange={chooseLocale} />
-
-              <div role="group" aria-label="Darstellung" className="fnx-pill-group">
-                {(
-                  [
-                    ["light", <SunIcon key="l" />],
-                    ["dark", <MoonIcon key="d" />],
-                    ["system", <MonitorIcon key="s" />],
-                  ] as const
-                ).map(([m, icon]) => (
-                  <button
-                    key={m}
-                    type="button"
-                    className="fnx-icon-btn"
-                    data-theme-btn={m}
-                    aria-pressed={theme === m}
-                    aria-label={t(`theme.${m}`)}
-                    title={t(`theme.${m}`)}
-                    onClick={() => setTheme(m)}
-                  >
-                    {icon}
-                  </button>
-                ))}
-              </div>
+              <ThemeSwitch theme={theme} onChange={setTheme} t={t} />
+              {auth.authenticated && auth.user ? (
+                <AccountMenu user={auth.user} route={route} onNavigate={navigate} onLogout={handleLogout} />
+              ) : authChecked && (
+                <>
+                  <AppLink to="/auth/login" onNavigate={navigate} className="fnx-btn fnx-btn--sm fnx-top-login" aria-current={route === "/auth/login" ? "page" : undefined}>
+                    {t("nav.login")}
+                  </AppLink>
+                  <AppLink to="/auth/register" onNavigate={navigate} className="fnx-btn fnx-btn--primary fnx-btn--sm" aria-current={route === "/auth/register" ? "page" : undefined}>
+                    <span className="fnx-top-long">{t("nav.register")}</span>
+                    <span className="fnx-top-short">Registrieren</span>
+                  </AppLink>
+                </>
+              )}
             </div>
           </header>
 
@@ -2085,6 +2001,33 @@ export function App() {
         </div>
       </div>
     </>
+  );
+}
+
+function ThemeSwitch({ theme, onChange, t }: { theme: ThemeMode; onChange: (next: ThemeMode) => void; t: (key: string) => string }) {
+  return (
+    <div role="group" aria-label="Darstellung" className="fnx-pill-group fnx-theme-switch">
+      {(
+        [
+          ["light", <SunIcon key="l" />],
+          ["dark", <MoonIcon key="d" />],
+          ["system", <MonitorIcon key="s" />],
+        ] as const
+      ).map(([mode, icon]) => (
+        <button
+          key={mode}
+          type="button"
+          className="fnx-icon-btn"
+          data-theme-btn={mode}
+          aria-pressed={theme === mode}
+          aria-label={t(`theme.${mode}`)}
+          title={t(`theme.${mode}`)}
+          onClick={() => onChange(mode)}
+        >
+          {icon}
+        </button>
+      ))}
+    </div>
   );
 }
 

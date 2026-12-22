@@ -1,2 +1,4 @@
 # Runs inside Linux containers, also when the image is built on Windows
 *.sh text eol=lf
+# cmd.exe misreads labels in files with Unix line ends
+*.bat text eol=crlf

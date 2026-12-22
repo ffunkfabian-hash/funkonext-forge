@@ -997,7 +997,20 @@ try {
   const drafts = () => evalJs(`Object.keys(localStorage).filter(k => k.startsWith("fnx-draft:"))`) as Promise<string[]>;
   await evalJs(`localStorage.setItem("fnx-draft:e2e:test", "secret-draft")`);
   const draftsBefore = await drafts();
-  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Abmelden")).click()`);
+  const accountMenu = {
+    corner: await evalJs(`(() => {
+      const box = document.querySelector("[data-account-trigger]").getBoundingClientRect();
+      return box.top < 60 && document.documentElement.clientWidth - box.right < 40;
+    })()`),
+    opened: await evalJs(`document.querySelector("[data-account-trigger]").click()`).then(() => waitFor(`document.querySelector("#fnx-account-menu") ? true : null`, 4000)),
+    closed: await evalJs(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))`).then(() => waitFor(`document.querySelector("#fnx-account-menu") ? null : true`, 4000)),
+    focusBack: await evalJs(`document.activeElement === document.querySelector("[data-account-trigger]")`),
+  };
+  console.log("7. ACCOUNT MENU IN THE TOP RIGHT CORNER:", JSON.stringify(accountMenu));
+  if (!Object.values(accountMenu).every((ok) => ok === true)) throw new Error("Kontomenü oben rechts fehlt oder schließt nicht mit Escape");
+  await evalJs(`document.querySelector("[data-account-trigger]").click()`);
+  await waitFor(`document.querySelector("#fnx-account-menu") ? true : null`, 4000);
+  await evalJs(`[...document.querySelectorAll("#fnx-account-menu button")].find(b => b.textContent.includes("Abmelden")).click()`);
   const logoutAsked = await waitFor(`document.querySelector("#fnx-logout-title") ? true : null`, 4000);
   if (draftsBefore.length < 2 || !logoutAsked) throw new Error("Abmelden fragt trotz ungespeicherter Entwürfe nicht nach");
   await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent === "Verwerfen und abmelden").click()`);

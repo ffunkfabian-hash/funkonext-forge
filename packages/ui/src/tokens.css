@@ -145,12 +145,9 @@ h1, h2, h3 { overflow-wrap: break-word; hyphens: auto; }
   color: var(--fnx-text-muted); padding: 10px 10px 4px; opacity: 0.8;
 }
 .fnx-sidebar.is-collapsed .fnx-sidebar-section { display: none; }
-.fnx-sidebar-footer {
-  flex: none; padding: 10px; border-top: 1px solid var(--fnx-border);
-  display: grid; gap: 6px; background: var(--fnx-surface-muted);
-}
+.fnx-sidebar-footer { display: none; }
 .fnx-nav { display: flex; flex-direction: column; gap: 4px; }
-.fnx-nav-link, .fnx-side-item {
+.fnx-nav-link {
   display: flex; align-items: center; gap: 11px;
   min-height: 40px; padding: 0 12px; border-radius: 11px;
   color: var(--fnx-text-muted); text-decoration: none; font-size: 14px; font-weight: 600;
@@ -158,30 +155,19 @@ h1, h2, h3 { overflow-wrap: break-word; hyphens: auto; }
   transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
   white-space: nowrap; overflow: hidden;
 }
-.fnx-nav-link svg, .fnx-side-item svg { flex-shrink: 0; }
-.fnx-nav-link:hover, .fnx-side-item:hover { color: var(--fnx-text); background: var(--fnx-surface); border-color: var(--fnx-border); }
-.fnx-nav-link[aria-current="page"], .fnx-side-item[aria-current="page"] {
+.fnx-nav-link svg { flex-shrink: 0; }
+.fnx-nav-link:hover { color: var(--fnx-text); background: var(--fnx-surface); border-color: var(--fnx-border); }
+.fnx-nav-link[aria-current="page"] {
   background: linear-gradient(135deg, rgba(249, 115, 22, 0.22) 0%, rgba(234, 88, 12, 0.14) 100%);
   border-color: rgba(249, 115, 22, 0.45);
   color: var(--fnx-accent);
 }
-.fnx-sidebar.is-collapsed .fnx-nav-link,
-.fnx-sidebar.is-collapsed .fnx-side-item {
+.fnx-sidebar.is-collapsed .fnx-nav-link {
   justify-content: center; padding: 0; gap: 0;
 }
 .fnx-sidebar.is-collapsed .fnx-nav-text {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
 }
-.fnx-sidebar.is-collapsed .fnx-side-hide { display: none; }
-
-.fnx-sidebar-profile {
-  display: flex; align-items: center; gap: 10px;
-  padding: 7px 9px; border-radius: 12px;
-  background: var(--fnx-surface); border: 1px solid var(--fnx-border);
-  color: var(--fnx-text); text-decoration: none; transition: border-color 140ms ease;
-}
-.fnx-sidebar-profile:hover, .fnx-sidebar-profile[aria-current="page"] { border-color: var(--fnx-accent); }
-.fnx-sidebar.is-collapsed .fnx-sidebar-profile { justify-content: center; padding: 6px; }
 
 .fnx-shell-body {
   flex: 1 1 auto; min-width: 0;
@@ -216,14 +202,11 @@ h1, h2, h3 { overflow-wrap: break-word; hyphens: auto; }
   }
   .fnx-sidebar.is-mobile-open { transform: translateX(0); }
   .fnx-sidebar.is-collapsed .fnx-brand-label,
-  .fnx-sidebar.is-collapsed .fnx-sidebar-section,
-  .fnx-sidebar.is-collapsed .fnx-side-hide { display: initial; }
-  .fnx-sidebar.is-collapsed .fnx-nav-link,
-  .fnx-sidebar.is-collapsed .fnx-side-item { justify-content: flex-start; padding: 0 12px; gap: 11px; }
+  .fnx-sidebar.is-collapsed .fnx-sidebar-section { display: initial; }
+  .fnx-sidebar.is-collapsed .fnx-nav-link { justify-content: flex-start; padding: 0 12px; gap: 11px; }
   .fnx-sidebar.is-collapsed .fnx-nav-text { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
   .fnx-sidebar.is-collapsed .fnx-sidebar-top { justify-content: space-between; padding: 14px; }
-  .fnx-sidebar.is-collapsed .fnx-sidebar-profile { justify-content: flex-start; padding: 7px 9px; }
-  .fnx-nav-link, .fnx-side-item { min-height: 44px; font-size: 15px; }
+  .fnx-nav-link { min-height: 44px; font-size: 15px; }
   .fnx-sidebar-backdrop.is-open {
     display: block; position: fixed; inset: 0; z-index: 35;
     background: rgba(5, 8, 15, 0.56); backdrop-filter: blur(3px);
@@ -333,10 +316,18 @@ h1, h2, h3 { overflow-wrap: break-word; hyphens: auto; }
   display: inline-flex; align-items: center; gap: 8px;
   height: 40px; padding: 3px 12px 3px 4px; border-radius: 999px;
   border: 1px solid var(--fnx-border-strong); background: var(--fnx-surface);
-  color: var(--fnx-text); text-decoration: none; font-size: 13.5px; font-weight: 700;
+  color: var(--fnx-text); font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer;
   transition: border-color 140ms ease, background 140ms ease;
 }
-.fnx-profile-pill:hover, .fnx-profile-pill[aria-current="page"] { border-color: var(--fnx-accent); background: var(--fnx-accent-soft); }
+.fnx-profile-name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fnx-account-menu { min-width: 210px; max-width: min(300px, calc(100vw - 20px)); }
+.fnx-account-menu .fnx-lang-item { min-height: 40px; text-decoration: none; }
+.fnx-account-menu .fnx-lang-item[aria-current="page"] { background: var(--fnx-accent-soft); color: var(--fnx-accent); }
+.fnx-account-head { display: grid; padding: 6px 10px 9px; margin-bottom: 4px; border-bottom: 1px solid var(--fnx-border); font-size: 13.5px; overflow-wrap: anywhere; }
+.fnx-account-head span { font-size: 12px; color: var(--fnx-text-muted); }
+.fnx-topbar .fnx-btn { min-height: 40px; text-decoration: none; white-space: nowrap; }
+.fnx-top-short { display: none; }
+.fnx-profile-pill:hover, .fnx-profile-pill[aria-expanded="true"] { border-color: var(--fnx-accent); background: var(--fnx-accent-soft); }
 .fnx-avatar {
   display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 999px;
   background: var(--fnx-grad-accent);
@@ -1801,11 +1792,20 @@ label:has(> .fnx-file-input:focus-visible) { outline: 3px solid var(--fnx-focus)
 .fnx-bell { position: relative; text-decoration: none; flex: none; }
 .fnx-bell[aria-current="page"] { color: var(--fnx-accent); }
 .fnx-bell-count { position: absolute; top: 1px; right: 0; min-width: 18px; padding: 0 4px; border-radius: 999px; background: var(--fnx-grad-accent); color: var(--fnx-on-accent); font-size: 11px; font-weight: 800; line-height: 18px; text-align: center; }
-/* With the bell, a phone has no room for the name beside the logo and for all three themes. The settings offer every theme. */
-@media (max-width: 420px) {
-  .fnx-topbar:has(.fnx-bell) .fnx-brand-short { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .fnx-topbar:has(.fnx-bell) [data-theme-btn="system"], .fnx-topbar:has(.fnx-bell) .fnx-lang-trigger > svg:last-child { display: none; }
+/* Below this width the theme moves into the menu, so that the account keeps its place in the corner */
+@media (max-width: 760px) {
+  .fnx-topbar .fnx-theme-switch, .fnx-profile-name, .fnx-top-long { display: none; }
+  .fnx-top-short { display: inline; }
+  .fnx-profile-pill { padding: 3px 5px; }
+  .fnx-sidebar-footer { display: flex; justify-content: center; flex: none; padding: 10px; border-top: 1px solid var(--fnx-border); background: var(--fnx-surface-muted); }
 }
+@media (max-width: 420px) {
+  .fnx-topbar:has(.fnx-top-login) .fnx-brand-short { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .fnx-topbar .fnx-btn { padding: 0 10px; }
+  .fnx-topbar .fnx-lang-trigger > svg:last-child { display: none; }
+}
+/* The bar at the bottom offers the sign-in there */
+@media (max-width: 350px) { .fnx-topbar .fnx-top-login { display: none; } }
 .fnx-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .fnx-page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
 .fnx-page-head h1 { margin: 0; font-size: clamp(24px, 7.6vw, 32px); }
