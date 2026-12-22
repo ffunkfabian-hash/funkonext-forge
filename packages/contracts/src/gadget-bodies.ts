@@ -55,5 +55,5 @@ export type SlideGrip = "light" | "standard" | "firm";
 export const SLIDE_GRIPS: Record<SlideGrip, { label: string; mm: number }> = {
   light: { label: "Leicht", mm: 0.14 },
   standard: { label: "Normal", mm: 0.22 },
-  firm: { label: "Fest", mm: 0.3 },
+  firm: { label: "Fest sitzend", mm: 0.3 },
 };

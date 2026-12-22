@@ -59,7 +59,7 @@ export function Badge({
 export function SaveStatus({
   status,
 }: {
-  status: "idle" | "dirty" | "saving" | "saved" | "offline" | "conflict";
+  status: "idle" | "dirty" | "saving" | "saved" | "offline" | "failed" | "conflict";
 }) {
   const map: Record<typeof status, { label: string; tone: "neutral" | "ok" | "warn" | "error" }> = {
     idle: { label: "Bereit", tone: "neutral" },
@@ -67,6 +67,7 @@ export function SaveStatus({
     saving: { label: "Wird gespeichert …", tone: "neutral" },
     saved: { label: "Im Konto gespeichert", tone: "ok" },
     offline: { label: "Offline · Lokal vorgemerkt", tone: "warn" },
+    failed: { label: "Speichern fehlgeschlagen · Lokal vorgemerkt", tone: "error" },
     conflict: { label: "Konflikt erkannt", tone: "error" },
   };
   const info = map[status];

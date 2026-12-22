@@ -5,6 +5,7 @@ import type {
   SessionRole,
   StoredRole,
 } from "@funkonext/contracts";
+import { germanDateTime } from "./dates.js";
 import type { ForgeDatabase } from "./db.js";
 
 export interface AuthActor {
@@ -274,7 +275,7 @@ export class PolicyService {
     }
 
     // Scoped moderator module check when applicable
-    if (effectiveRole === "moderator" && ctx.moduleScope && capability === "submission.review") {
+    if (effectiveRole === "moderator" && ctx.moduleScope && (capability === "submission.review" || capability === "appeal.review")) {
       const scopes = JSON.parse(live.moderator_scopes_json) as { modules?: string[] };
       if (scopes.modules && scopes.modules.length > 0 && !scopes.modules.includes(ctx.moduleScope)) {
         return {
@@ -292,7 +293,7 @@ export class PolicyService {
         return {
           allowed: false,
           code: "CORE.COMMUNITY_RESTRICTED",
-          reason: `Befristete Community-Einschränkung bis ${restr.endsAt}: ${restr.reason}`,
+          reason: `Befristete Community-Einschränkung bis ${germanDateTime(restr.endsAt!)}: ${restr.reason}`,
         };
       }
     }
@@ -361,7 +362,7 @@ export class PolicyService {
         byCode.push(share.revision_id);
         continue;
       }
-      if (share.purpose === "support_access" && (actor.role === "admin" || actor.role === "moderator")) {
+      if (share.purpose === "support_access" && this.authorize(actor, "support.manage").allowed) {
         // Only if actor has verified MFA and share is bound to a ticket
         if (actor.mfaEnabled && actor.mfaVerified && share.support_ticket_id) {
           byGrant.push(share.revision_id);

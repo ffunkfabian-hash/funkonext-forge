@@ -474,8 +474,6 @@ const sameCentre = (from: Frame[], to: Frame[]) => {
   return near(a.x, b.x) && near(a.y, b.y);
 };
 
-export const readDrawing = normalizeDrawing;
-
 /* ---- Signs: shapes, texts, logos and QR codes with a frame in millimetres around the centre of the sign ---- */
 
 type LabelParams = Record<string, any>;

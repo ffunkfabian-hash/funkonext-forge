@@ -322,16 +322,20 @@ try {
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
   await evalJs(`document.querySelector('[data-theme-btn="dark"]').click()`);
   const darkTheme = await evalJs(`document.documentElement.dataset.theme`);
-  // Sprachauswahl bietet nur vollständig übersetzte Sprachen an (derzeit nur Deutsch); eine gespeicherte andere Wahl fällt auf Deutsch zurück.
+  // Deutsch und Englisch stehen zur Wahl; der Wechsel wirkt sofort und bleibt nach dem Neuladen, eine unbekannte Sprache fällt auf Deutsch zurück.
   await evalJs(`document.querySelector('[data-lang-trigger="true"]').click()`);
   await waitFor(`Boolean(document.querySelector('[data-lang-option="de"]'))`);
   const offeredLangs = await evalJs(`[...document.querySelectorAll('[data-lang-option]')].map(e => e.getAttribute('data-lang-option'))`);
-  await evalJs(`document.querySelector('[data-lang-option="de"]').click()`);
-  await evalJs(`localStorage.setItem("fnx-locale", "en")`);
+  const navLabel = `[...document.querySelectorAll(".fnx-nav-link")][1]?.textContent?.trim()`;
+  await evalJs(`document.querySelector('[data-lang-option="en"]').click()`);
+  const enNow = await waitFor(`${navLabel} === "Collections" && document.documentElement.lang === "en"`);
   await cdp("Page.navigate", { url: `${baseUrl}/` }, sessionId);
-  const deFallback = await waitFor(`[...document.querySelectorAll(".fnx-nav-link")][1]?.textContent?.trim() === "Kollektionen"`);
-  console.log("4. THEME & I18N:", JSON.stringify({ darkTheme, offeredLangs, deFallback: Boolean(deFallback) }));
-  if (darkTheme !== "dark" || JSON.stringify(offeredLangs) !== JSON.stringify(["de"]) || !deFallback) {
+  const enKept = await waitFor(`${navLabel} === "Collections"`);
+  await evalJs(`localStorage.setItem("fnx-locale", "fr")`);
+  await cdp("Page.navigate", { url: `${baseUrl}/` }, sessionId);
+  const deFallback = await waitFor(`${navLabel} === "Kollektionen"`);
+  console.log("4. THEME & I18N:", JSON.stringify({ darkTheme, offeredLangs, enNow: Boolean(enNow), enKept: Boolean(enKept), deFallback: Boolean(deFallback) }));
+  if (darkTheme !== "dark" || JSON.stringify(offeredLangs) !== JSON.stringify(["de", "en"]) || !enNow || !enKept || !deFallback) {
     throw new Error("Theme oder Sprachauswahl fehlgeschlagen");
   }
 
@@ -403,7 +407,7 @@ try {
     if (!location.pathname.startsWith("/app/projects/")) return null;
     const dims = document.querySelector("figure")?.innerText || "";
     const hasFamily = Boolean(document.querySelector("#lbl-family"));
-    const hasCsv = document.body.innerText.includes("CSV-Serienerstellung");
+    const hasCsv = document.body.innerText.includes("aus einer Tabelle");
     if (!hasFamily || !hasCsv || !dims.includes("80 mm")) return null;
     return { path: location.pathname, hasFamily, hasCsv };
   })()`, 12000);
@@ -487,18 +491,43 @@ try {
   console.log("6e. SPARE-PARTS CREATE ROUTE (/app/create/spare-parts) TEMPLATES:", spareTemplatesLoaded);
   if (spareTemplatesLoaded !== 6) throw new Error("Erwartete 6 Ersatzteil-Vorlagen, erhalten: " + spareTemplatesLoaded);
 
+  // An own object and an own print profile first: the editor offers both
+  const fillAndSave = async (path: string, field: string, value: string, button: string) => {
+    await cdp("Page.navigate", { url: `${baseUrl}${path}` }, sessionId);
+    await waitFor(`Boolean(document.querySelector("${field}"))`, 8000);
+    await evalJs(`(() => {
+      const input = document.querySelector("${field}");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, "${value}");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await evalJs(`[...document.querySelectorAll("button")].find((b) => b.textContent.includes("${button}")).click()`);
+    if (!(await waitFor(`[...document.querySelectorAll("main strong")].some((e) => e.textContent === "${value}")`, 8000))) {
+      throw new Error(`„${value}“ ließ sich nicht speichern: ` + (await evalJs(`document.querySelector("main").innerText.slice(0, 300)`)));
+    }
+  };
+  await fillAndSave("/app/objects", "#obj-name", "Prüfstab", "Gegenstand speichern");
+  await fillAndSave("/app/settings", "#pp-name", "Prüfdrucker", "Druckprofil speichern");
+  await cdp("Page.navigate", { url: `${baseUrl}/app/create/spare-parts` }, sessionId);
+  await waitFor(`[...document.querySelectorAll("button")].some((b) => b.textContent.includes("Vorlage anpassen"))`, 10000);
+
   await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Vorlage anpassen")).click()`);
   const spareEditorLoaded = await waitFor(`(() => {
     if (!location.pathname.startsWith("/app/projects/")) return null;
     const text = document.body.innerText;
     const hasVariant = Boolean(document.querySelector("#sp-variant"));
-    const hasDerived = text.includes("Innen-Ø: 12,3 mm") && text.includes("Gerade Passzone: 17,4 mm");
+    const hasDerived = text.includes("Innen-Ø: 12,3 mm") && text.includes("Führungslänge: 17,4 mm");
     const hasFitPanel = text.includes("Passung prüfen");
     if (!hasVariant || !hasDerived || !hasFitPanel) return null;
     return { path: location.pathname, hasVariant, hasDerived, hasFitPanel };
   })()`, 12000);
   console.log("6f. SPARE-PARTS EDITOR SHELL + DERIVED DIMS + FIT-TEST PANEL:", JSON.stringify(spareEditorLoaded));
   if (!spareEditorLoaded) throw new Error("Spare-Parts-EditorShell wurde nicht korrekt geladen");
+  const ownChoices = await waitFor(`(() => {
+    const value = (select, text) => [...(document.querySelector(select)?.options ?? [])].find((o) => o.text.includes(text))?.getAttribute("value");
+    return value("#sp-src", "Prüfstab") && value('[aria-label="Druckprofil für Passprobe"]', "Prüfdrucker") ? true : null;
+  })()`, 8000);
+  console.log("6f-2. EIGENER GEGENSTAND UND EIGENES DRUCKPROFIL WÄHLBAR:", Boolean(ownChoices));
+  if (!ownChoices) throw new Error("Eigener Gegenstand oder eigenes Druckprofil fehlt im Ersatzteil-Editor");
 
   // 6g. Vertical Collection Category Tiles (12 Collections) -> Click Tile -> Subcategory Chips + Share Modal!
   await cdp("Page.navigate", { url: `${baseUrl}/collections` }, sessionId);
@@ -662,8 +691,8 @@ try {
   const dinWifiStudio = await waitFor(`(() => {
     if (!location.pathname.startsWith("/app/projects/")) return null;
     const t = document.body.innerText;
-    const hasQrPass = t.includes("Digitaler QR-Rücklesetest bestanden");
-    const hasCsv = t.includes("CSV-Serienerstellung");
+    const hasQrPass = t.includes("QR-Code geprüft: lesbar");
+    const hasCsv = t.includes("aus einer Tabelle");
     return hasQrPass && hasCsv ? { hasQrPass, hasCsv } : null;
   })()`, 12000);
   console.log("6m-2b. DIN WIFI-QR STUDIO + DIGITAL READBACK + CSV BATCH:", JSON.stringify(dinWifiStudio));
@@ -950,7 +979,7 @@ try {
   const orgCsvOk = await waitFor(`(() => {
     if (!location.pathname.startsWith("/app/projects/")) return null;
     const t = document.body.innerText;
-    return t.includes("CSV-Serienerstellung") && t.includes("Kabel-Markierer") ? true : null;
+    return t.includes("aus einer Tabelle") && t.includes("Kabel-Markierer") ? true : null;
   })()`, 12000);
   console.log("6m-3b. ORGANIZER STUDIO CSV BATCH PANEL:", Boolean(orgCsvOk));
   if (!orgCsvOk) throw new Error("Organizer Studio CSV-Serienpanel fehlt");
@@ -964,12 +993,18 @@ try {
   console.log("6n. COMMUNITY HUB (FÜR DICH / GEFOLGT / TOP / DRUCK-GALERIE / EMPFEHLUNGEN / KOLLEKTIONEN / GESPEICHERT):", Boolean(commOk));
   if (!commOk) throw new Error("Community-Hub Tabs fehlen");
 
-  // Trigger a draft key and verify logout purges it (F18)
+  // Logout asks because of the unsaved drafts from above, then deletes them, but none of another member (F18)
+  const drafts = () => evalJs(`Object.keys(localStorage).filter(k => k.startsWith("fnx-draft:"))`) as Promise<string[]>;
   await evalJs(`localStorage.setItem("fnx-draft:e2e:test", "secret-draft")`);
+  const draftsBefore = await drafts();
   await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Abmelden")).click()`);
-  await waitFor(`location.pathname === "/"`);
-  const draftAfterLogout = await evalJs(`Object.keys(localStorage).filter(k => k.startsWith("fnx-draft:"))`);
-  console.log("7. F18 LOCAL DRAFTS AFTER LOGOUT:", JSON.stringify(draftAfterLogout));
+  const logoutAsked = await waitFor(`document.querySelector("#fnx-logout-title") ? true : null`, 4000);
+  if (draftsBefore.length < 2 || !logoutAsked) throw new Error("Abmelden fragt trotz ungespeicherter Entwürfe nicht nach");
+  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent === "Verwerfen und abmelden").click()`);
+  const loggedOut = await waitFor(`location.pathname === "/" ? true : null`);
+  const draftsAfter = await drafts();
+  console.log("7. F18 LOCAL DRAFTS AFTER LOGOUT:", JSON.stringify({ before: draftsBefore.length, after: draftsAfter }));
+  if (!loggedOut || draftsAfter.join() !== "fnx-draft:e2e:test") throw new Error("Abmelden löscht nicht genau die eigenen Entwürfe");
 
   console.log(`ERRORS SUMMARY: exceptions=${exceptions.length} consoleErrors=${consoleErrors.length}`);
   if (exceptions.length || consoleErrors.length) {

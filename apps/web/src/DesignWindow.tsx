@@ -1,5 +1,5 @@
 import React from "react";
-import { SHAPE_CATEGORIES, SHAPE_LIBRARY, SPECIAL_CHARACTERS, SYMBOL_GROUPS, drawingOutline, mmText } from "@funkonext/contracts";
+import { SHAPE_CATEGORIES, SHAPE_LIBRARY, SPECIAL_CHARACTERS, SYMBOL_GROUPS, drawingOutline, mmText, tr } from "@funkonext/contracts";
 import { Button, Dialog, ParameterField, clampNumber, evaluateNumberInput, formatNumberInput } from "@funkonext/ui/primitives";
 import { apiRequest } from "./api.js";
 import { DEFAULT_FONT_ID, FontPicker } from "./FontPicker.js";
@@ -758,7 +758,7 @@ export function DesignWindow<V>({
   const showPoints = editLoops.reduce((n, l) => n + l.length, 0) <= 240;
   const activeTool = TOOLS.find((t) => t.id === tool)!;
   const found = search.trim()
-    ? SHAPE_LIBRARY.filter((s) => `${s.label} ${s.category}`.toLowerCase().includes(search.trim().toLowerCase()))
+    ? SHAPE_LIBRARY.filter((s) => `${tr(s.label)} ${tr(s.category)}`.toLowerCase().includes(search.trim().toLowerCase()))
     : SHAPE_LIBRARY.filter((s) => s.category === category);
   const gridLines = (from: number, to: number) => {
     const out: number[] = [];
@@ -947,7 +947,7 @@ export function DesignWindow<V>({
           <input className="fnx-input" type="search" placeholder="Suchen, z. B. Hund" aria-label="Formen suchen" value={search} onChange={(e) => setSearch(e.target.value)} />
           {!search.trim() && (
             <select className="fnx-select" aria-label="Gruppe" value={category} onChange={(e) => setCategory(e.target.value)}>
-              <optgroup label="Formen">{SHAPE_CATEGORIES.map((c) => <option key={c}>{c}</option>)}</optgroup>
+              <optgroup label="Formen">{SHAPE_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}</optgroup>
               {SYMBOL_GROUPS.map(({ label, groups }) => (
                 <optgroup key={label} label={label}>{groups.map((g) => <option key={g} value={`${label}: ${g}`}>{g}</option>)}</optgroup>
               ))}

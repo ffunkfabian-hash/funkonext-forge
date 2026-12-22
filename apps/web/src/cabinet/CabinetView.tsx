@@ -37,10 +37,12 @@ import {
   type CabinetRoom,
   type GeometryPart,
   type GeometryResult,
+  textLocale,
+  tr,
 } from "@funkonext/contracts";
 import { Button, Dialog, NumberField, ParameterField, Viewport3D } from "@funkonext/ui";
 import { apiRequest } from "../api.js";
-import { loadGuestDraft, saveGuestDraft } from "../guest-draft.js";
+import { clearGuestDraft, loadGuestDraft, saveGuestDraft } from "../guest-draft.js";
 import {
   acceptPlan,
   addModule,
@@ -121,9 +123,32 @@ function readProjectId(): string | null {
   return id && /^[A-Za-z0-9-]{8,64}$/.test(id) ? id : null;
 }
 
-export function CabinetView({ isMember, onNavigate }: { isMember: boolean; onNavigate: (path: string) => void }) {
+interface CabinetDraft {
+  parameters: unknown;
+  revisionCounter: number;
+}
+
+/** Unsaved values of a plan from the account, kept in this browser under the same key as in the studio. */
+const draftKey = (userId: string, projectId: string) => `fnx-draft:${userId}:${projectId}`;
+function readPlanDraft(userId: string, projectId: string): CabinetDraft | null {
+  try {
+    return JSON.parse(localStorage.getItem(draftKey(userId, projectId)) ?? "null");
+  } catch {
+    return null;
+  }
+}
+function writePlanDraft(userId: string, projectId: string, draft: CabinetDraft | null) {
+  try {
+    if (draft) localStorage.setItem(draftKey(userId, projectId), JSON.stringify(draft));
+    else localStorage.removeItem(draftKey(userId, projectId));
+  } catch {}
+}
+
+/** `userId` is null for visitors without an account. */
+export function CabinetView({ userId, onNavigate }: { userId: string | null; onNavigate: (path: string) => void }) {
+  const isMember = userId !== null;
   const [history, setHistory] = React.useState<CabinetHistory>(() => {
-    const draft = readProjectId() ? null : loadGuestDraft(DRAFT_SLUG, { moduleId: CABINET_MODULE_ID, moduleVersion: DRAFT_VERSION });
+    const draft = loadGuestDraft(DRAFT_SLUG, { moduleId: CABINET_MODULE_ID, moduleVersion: DRAFT_VERSION });
     const restored = draft ? parseCabinetPlan(draft.parameters) : null;
     return startHistory(restored?.ok ? restored.plan : CABINET_TEMPLATES[0]!.plan());
   });
@@ -140,7 +165,12 @@ export function CabinetView({ isMember, onNavigate }: { isMember: boolean; onNav
   const [roomOpen, setRoomOpen] = React.useState(false);
   const [printOpen, setPrintOpen] = React.useState(false);
   const [templateAsk, setTemplateAsk] = React.useState<string | null>(null);
-  const [project, setProject] = React.useState<{ id: string; revision: number } | null>(null);
+  /** The opened project with the plan as the account has it. `owner` stays when the session ends, so that later changes are kept too. */
+  const [project, setProject] = React.useState<{ id: string; owner: string; revision: number; saved: string } | null>(null);
+  /** Version in the account that is newer than the one this plan started from. */
+  const [conflict, setConflict] = React.useState<number | null>(null);
+  const planJson = JSON.stringify(plan);
+  const unsaved = project !== null && project.saved !== planJson;
   const [busy, setBusy] = React.useState("");
   const webgl = React.useMemo(() => browserHasWebGL(), []);
   const fileInput = React.useRef<HTMLInputElement | null>(null);
@@ -175,18 +205,39 @@ export function CabinetView({ isMember, onNavigate }: { isMember: boolean; onNav
   }, []);
   const commitChecked = commit;
 
-  // Gäste und noch nicht gespeicherte Pläne bleiben im Browser erhalten
+  // Gäste und noch nicht gespeicherte Pläne bleiben im Browser erhalten. Der unveränderte Startplan ist kein Entwurf.
+  const untouched = history.past.length === 0 && history.future.length === 0;
   React.useEffect(() => {
-    if (project) return;
+    if (project || untouched) return;
     const timer = setTimeout(() => saveGuestDraft(DRAFT_SLUG, { moduleId: CABINET_MODULE_ID, moduleVersion: DRAFT_VERSION, parameters: plan as unknown as Record<string, unknown> }), 400);
     return () => clearTimeout(timer);
-  }, [plan, project]);
+  }, [plan, project, untouched]);
+
+  // Nicht gespeicherte Änderungen an einem Projekt aus dem Konto ebenso
+  const signedIn = React.useRef(isMember);
+  signedIn.current = isMember;
+  const draftDiscarded = React.useRef(false);
+  React.useEffect(() => {
+    if (!project) return;
+    draftDiscarded.current = false;
+    const key = draftKey(project.owner, project.id);
+    // Only other tabs send this event: there the member signed out and discarded the changes
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === key) draftDiscarded.current = e.newValue === null;
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [project?.owner, project?.id]);
+  React.useEffect(() => {
+    if (!project || (draftDiscarded.current && !signedIn.current)) return;
+    writePlanDraft(project.owner, project.id, unsaved ? { parameters: plan, revisionCounter: project.revision } : null);
+  }, [plan, project, unsaved]);
 
   // Ein Projekt aus dem Konto öffnen
   React.useEffect(() => {
     const id = readProjectId();
     if (!id) return;
-    if (!isMember) {
+    if (userId === null) {
       setStatus("Melde dich an, um dieses Projekt aus deinem Konto zu öffnen.");
       return;
     }
@@ -199,17 +250,27 @@ export function CabinetView({ isMember, onNavigate }: { isMember: boolean; onNav
         const rev = res.project.revisions.find((r: { revisionId: string }) => r.revisionId === res.project.currentRevisionId) ?? res.project.revisions[0];
         const read = parseCabinetPlan(rev?.parameters);
         if (!read.ok) throw new Error(read.error);
-        setHistory(startHistory(read.plan));
-        setSelected(read.plan.items.find((it) => it.type !== "liner")?.id ?? null);
-        setProject({ id, revision: res.project.revisionCounter });
-        setStatus(`Projekt „${read.plan.name}“ geladen (Version ${res.project.revisionCounter}).`);
+        const revision = Number(res.project.revisionCounter);
+        const draft = readPlanDraft(userId, id);
+        const mine = draft ? parseCabinetPlan(draft.parameters) : null;
+        const edited = mine?.ok && JSON.stringify(mine.plan) !== JSON.stringify(read.plan) ? mine.plan : null;
+        // „Rückgängig“ führt zur gespeicherten Fassung zurück
+        setHistory(edited ? commitPlan(startHistory(read.plan), edited) : startHistory(read.plan));
+        setSelected((edited ?? read.plan).items.find((it) => it.type !== "liner")?.id ?? null);
+        setProject({ id, owner: userId, revision: edited ? draft!.revisionCounter : revision, saved: JSON.stringify(read.plan) });
+        setConflict(edited && draft!.revisionCounter !== revision ? revision : null);
+        setStatus(
+          edited
+            ? `Projekt „${read.plan.name}“ geladen, mit deinen letzten, noch nicht gespeicherten Änderungen.`
+            : `Projekt „${read.plan.name}“ geladen (Version ${revision}).`
+        );
       })
       .catch((err: Error) => !cancelled && setError(err.message))
       .finally(() => !cancelled && setBusy(""));
     return () => {
       cancelled = true;
     };
-  }, [isMember]);
+  }, [userId]);
 
   const undo = React.useCallback(() => setHistory(undoPlan), []);
   const redo = React.useCallback(() => setHistory(redoPlan), []);
@@ -347,9 +408,30 @@ export function CabinetView({ isMember, onNavigate }: { isMember: boolean; onNav
     setStatus(`${cabinetFileName(plan)} heruntergeladen.`);
   };
   const texts = (p: CabinetPlan) => [p.name, ...p.items.flatMap((it) => (it.type === "label" ? [it.name, it.label] : [it.name]))];
-  const saveProject = async () => {
+  const loadSavedVersion = async () => {
+    if (!project) return;
+    setBusy("load");
+    setError("");
+    try {
+      const res = await apiRequest(`/projects/${encodeURIComponent(project.id)}`);
+      const rev = res.project.revisions.find((r: { revisionId: string }) => r.revisionId === res.project.currentRevisionId) ?? res.project.revisions[0];
+      const read = parseCabinetPlan(rev?.parameters);
+      if (!read.ok) throw new Error(read.error);
+      setHistory((h) => commitPlan(h, read.plan));
+      setProject({ ...project, revision: res.project.revisionCounter, saved: JSON.stringify(read.plan) });
+      setConflict(null);
+      setStatus("Die Fassung aus deinem Konto ist geladen. Rückgängig holt deine Änderungen zurück.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Laden fehlgeschlagen.");
+    } finally {
+      setBusy("");
+    }
+  };
+  /** `basis` is the version in the account that the plan replaces. */
+  const saveProject = async (basis = project?.revision) => {
     setBusy("save");
     setError("");
+    setStatus("");
     try {
       if (!isMember) {
         // Alle Namen und Schildtexte in einer Anfrage
@@ -362,18 +444,22 @@ export function CabinetView({ isMember, onNavigate }: { isMember: boolean; onNav
       if (project) {
         const res = await apiRequest(`/projects/${encodeURIComponent(project.id)}/revisions`, {
           method: "POST",
-          body: JSON.stringify({ expectedRevisionCounter: project.revision, parameters }),
+          body: JSON.stringify({ expectedRevisionCounter: basis, parameters }),
         });
-        setProject({ id: project.id, revision: res.revisionCounter });
+        setProject({ ...project, revision: res.revisionCounter, saved: JSON.stringify(plan) });
+        setConflict(null);
         setStatus(`Im Konto gespeichert (Version ${res.revisionCounter}).`);
       } else {
         const res = await apiRequest("/projects", { method: "POST", body: JSON.stringify({ title: plan.name, moduleId: CABINET_MODULE_ID, parameters }) });
-        setProject({ id: res.projectId, revision: res.revisionCounter ?? 1 });
+        setProject({ id: res.projectId, owner: userId!, revision: res.revisionCounter ?? 1, saved: JSON.stringify(plan) });
+        clearGuestDraft(DRAFT_SLUG);
         window.history.replaceState(null, "", `/schrank?projekt=${encodeURIComponent(res.projectId)}`);
         setStatus("Im Konto gespeichert. Du findest den Plan unter „Meine Projekte“.");
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Speichern fehlgeschlagen.");
+      const newer = (err as { serverState?: { revisionCounter?: number } }).serverState?.revisionCounter;
+      if (project && newer) setConflict(newer);
+      else setError(err instanceof Error ? err.message : "Speichern fehlgeschlagen.");
     } finally {
       setBusy("");
     }
@@ -424,7 +510,7 @@ export function CabinetView({ isMember, onNavigate }: { isMember: boolean; onNav
 
   // ---------------------------------------------------------------- Ansicht
   const filteredModules = CABINET_MODULES.filter(
-    (m) => (category === "Alle" || m.category === category) && `${m.label} ${m.summary}`.toLowerCase().includes(query.trim().toLowerCase())
+    (m) => (category === "Alle" || m.category === category) && `${tr(m.label)} ${tr(m.summary)}`.toLowerCase().includes(query.trim().toLowerCase())
   );
   const readyText = problems.length === 0 ? "Bereit" : `${new Set(problems.map((p) => p.itemId)).size} prüfen`;
   const pad = Math.max(8, Math.round(Math.max(interior.w, interior.d) * 0.035));
@@ -472,7 +558,8 @@ export function CabinetView({ isMember, onNavigate }: { isMember: boolean; onNav
             }}
           />
           <Button onClick={downloadFile}>Datei herunterladen</Button>
-          <Button variant="primary" onClick={saveProject} disabled={busy === "save"}>
+          {project && <span className="fnx-cab-savestate">{unsaved ? "Nicht gespeicherte Änderungen" : "Gespeichert"}</span>}
+          <Button variant="primary" onClick={() => void saveProject()} disabled={busy === "save" || busy === "load"}>
             {busy === "save" ? "Speichert …" : "Projekt speichern"}
           </Button>
           {isMember ? (
@@ -489,6 +576,18 @@ export function CabinetView({ isMember, onNavigate }: { isMember: boolean; onNav
         <div className={problems.length ? "is-warn" : "is-ok"}><strong>{readyText}</strong><span>Druckprüfung</span></div>
         <div><strong>{mm(interior.w)} × {mm(interior.d)} mm</strong><span>nutzbar · {mm(plan.room.h)} mm hoch · {pieceCount} von höchstens {MAX_CABINET_PIECES} Teilen · {detailPercent} % der Dreiecksgrenze</span></div>
       </div>
+
+      {conflict !== null && (
+        <div className="fnx-cab-message is-error" role="alert">
+          <p style={{ margin: "0 0 8px" }}>
+            Dieser Plan wurde inzwischen anderswo gespeichert (Version {conflict}). Welche Fassung soll gelten? Die andere bleibt als frühere Version oder über „Rückgängig“ erhalten.
+          </p>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+            <Button size="sm" variant="primary" disabled={busy !== ""} onClick={() => void saveProject(conflict)}>Meine Fassung speichern</Button>
+            <Button size="sm" disabled={busy !== ""} onClick={() => void loadSavedVersion()}>Fassung aus dem Konto laden</Button>
+          </div>
+        </div>
+      )}
 
       {(status || error) && (
         <p className={`fnx-cab-message${error ? " is-error" : ""}`} role={error ? "alert" : "status"}>
@@ -680,7 +779,7 @@ export function CabinetView({ isMember, onNavigate }: { isMember: boolean; onNav
                       type="button"
                       className="fnx-cab-isolate"
                       aria-pressed={isolated === it.id}
-                      aria-label={`${it.name} isolieren`}
+                      aria-label={`„${it.name}“ isolieren`}
                       title="In der 3D-Montage nur dieses Modul zeigen"
                       onClick={() => {
                         setIsolated(isolated === it.id ? null : it.id);
@@ -963,7 +1062,7 @@ function PrintDialog({
       </fieldset>
       <p className="fnx-cab-help">
         Druckfläche {mm(bed.w)} × {mm(bed.d)} mm nutzbar · {kit.pieces.length} Teile auf {kit.plates.length} {kit.plates.length === 1 ? "Platte" : "Platten"}. Farbe 1–4 ordnest du im Slicer deinen Filamenten zu.
-        {" "}Ein Plan ergibt höchstens {MAX_CABINET_PIECES} Teile (Kacheln der Bodenmatte mitgezählt) und {MAX_CABINET_TRIANGLES.toLocaleString("de-DE")} Dreiecke (viele Fächer, Mulden und lange Schildtexte brauchen am meisten), das Druckbett muss nach Abzug des Rands mindestens {MIN_CABINET_BED_MM} × {MIN_CABINET_BED_MM} mm groß sein.
+        {" "}Ein Plan ergibt höchstens {MAX_CABINET_PIECES} Teile (Kacheln der Bodenmatte mitgezählt) und {MAX_CABINET_TRIANGLES.toLocaleString(textLocale())} Dreiecke (viele Fächer, Mulden und lange Schildtexte brauchen am meisten), das Druckbett muss nach Abzug des Rands mindestens {MIN_CABINET_BED_MM} × {MIN_CABINET_BED_MM} mm groß sein.
       </p>
 
       {kit.missing.length > 0 && (

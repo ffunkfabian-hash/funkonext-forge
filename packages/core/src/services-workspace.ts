@@ -40,6 +40,7 @@ import {
 import type { ForgeDatabase } from "./db.js";
 import { extractTextFromSvgBytes, extractUserTextFromParameters, type SafetyService } from "./content-guard.js";
 import { assertBatchSize } from "./csv.js";
+import { describeError, invalidInput, logUnexpectedError } from "./errors.js";
 import type { AuthActor, PolicyService } from "./policy.js";
 import { GeometryCache } from "./geometry-cache.js";
 import type { ModuleRegistry, PrivateGeometryData } from "./registry.js";
@@ -58,6 +59,67 @@ function revisionNotFound() {
   const err = new Error("CORE.REVISION_NOT_FOUND: Diese Projektversion existiert nicht oder ist nicht für dich freigegeben.");
   (err as Error & { statusCode?: number }).statusCode = 404;
   return err;
+}
+
+/** Expiry dates are compared as text, so only the one spelling of `toISOString` may be stored. */
+function readExpiry(value: unknown): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  const date = typeof value === "string" && /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/.test(value) ? new Date(value) : null;
+  if (!date || Number.isNaN(date.getTime())) {
+    throw invalidInput("CORE.SHARE_EXPIRY_INVALID: Das Ablaufdatum der Freigabe ist ungültig.");
+  }
+  return date.toISOString();
+}
+
+function forbidden(message: string): Error {
+  return Object.assign(new Error(message), { statusCode: 403 });
+}
+
+/** A revision of a print profile can be used by its owner, that of a system preset by everybody. */
+function mayUsePrintProfile(db: ForgeDatabase, ownerId: string, revisionId: string): boolean {
+  return Boolean(
+    db.db
+      .prepare(
+        `SELECT 1 FROM print_profile_revisions r JOIN print_profiles p ON p.id = r.print_profile_id
+         WHERE r.revision_id = ? AND (p.is_system_preset = 1 OR p.owner_id = ?)`
+      )
+      .get(revisionId, ownerId)
+  );
+}
+
+function assertUsablePrintProfile(db: ForgeDatabase, actor: AuthActor, revisionId: string | null | undefined): void {
+  if (revisionId && !mayUsePrintProfile(db, actor.userId ?? "", revisionId)) {
+    throw forbidden("CORE.PRINT_PROFILE_FORBIDDEN: Dieses Druckprofil gibt es nicht oder es gehört nicht dir.");
+  }
+}
+
+/** Styles without an owner come with the platform. */
+function mayUseStyle(db: ForgeDatabase, ownerId: string, revisionId: string): boolean {
+  return Boolean(
+    db.db
+      .prepare(
+        `SELECT 1 FROM style_preset_revisions r JOIN style_presets s ON s.id = r.style_preset_id
+         WHERE r.revision_id = ? AND (s.owner_id IS NULL OR s.owner_id = ?)`
+      )
+      .get(revisionId, ownerId)
+  );
+}
+
+function assertUsableStyle(db: ForgeDatabase, actor: AuthActor, revisionId: string | null | undefined): void {
+  if (revisionId && !mayUseStyle(db, actor.userId ?? "", revisionId)) {
+    throw forbidden("CORE.STYLE_FORBIDDEN: Diese Stilvorlage gibt es nicht oder sie gehört nicht dir.");
+  }
+}
+
+function assertMeasuredValues(values: Record<string, number>): void {
+  if (!values || typeof values !== "object" || Array.isArray(values)) {
+    throw invalidInput("CORE.NUMBER_INVALID: Bitte trage mindestens einen Messwert ein.");
+  }
+  for (const [k, v] of Object.entries(values)) {
+    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) {
+      throw invalidInput(`CORE.NUMBER_INVALID: Messwert '${k}' muss eine positive endliche Zahl in mm sein.`);
+    }
+  }
 }
 
 /** Building geometry takes a while, and the owner can delete the project in another tab meanwhile. */
@@ -203,11 +265,7 @@ export class ReferenceObjectService {
     }
   ) {
     this.policy.assert(actor, "objects.manage.own");
-    for (const [k, v] of Object.entries(input.measuredValues)) {
-      if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) {
-        throw new Error(`CORE.NUMBER_INVALID: Messwert '${k}' muss eine positive endliche Zahl in mm sein.`);
-      }
-    }
+    assertMeasuredValues(input.measuredValues);
     const id = randomUUID();
     const revisionId = randomUUID();
     const now = new Date().toISOString();
@@ -256,6 +314,7 @@ export class ReferenceObjectService {
       .get(referenceObjectId) as { id: string; owner_id: string; current_revision_id: string } | undefined;
     if (!obj) throw new Error("CORE.REF_OBJECT_NOT_FOUND");
     this.policy.assert(actor, "objects.manage.own", { ownerId: obj.owner_id });
+    assertMeasuredValues(input.measuredValues);
 
     const prev = this.db.db
       .prepare("SELECT * FROM reference_object_revisions WHERE revision_id = ?")
@@ -330,7 +389,7 @@ export class ReferenceObjectService {
   /**
    * Produces a privacy-safe publishable snapshot stripping private description, photos, and internal IDs (Section 19, F47).
    */
-  public buildPublishableSnapshot(revisionId: string) {
+  public buildPublishableSnapshot(revisionId: string): ReferenceSnapshot | null {
     const rev = this.db.db
       .prepare("SELECT * FROM reference_object_revisions WHERE revision_id = ?")
       .get(revisionId) as Record<string, unknown> | undefined;
@@ -469,7 +528,19 @@ export class StyleService {
   }
 }
 
+/** Measurements as a community submission carries them, without anything that leads back to the private object. */
+export interface ReferenceSnapshot {
+  snapshotId: string;
+  measurementSchemaId: string;
+  measuredValues: Record<string, number>;
+  measurementMethod: string;
+  uncertaintyMm: number | null;
+  sourceKind: SourceKind;
+}
+
 export interface GeometryInput {
+  /** For a frozen submission: the measurements its parameters refer to. */
+  referenceSnapshots?: ReferenceSnapshot[];
   requestId?: string;
   revisionId?: string;
   workingCopyToken?: string;
@@ -528,7 +599,15 @@ export class GeometryService {
     if (signal?.aborted) {
       throw new Error("CORE.GEOMETRY_ABORTED: Berechnung wurde abgebrochen.");
     }
-    const { request, privateData } = this.prepare(input);
+    const prepared = this.prepare(input);
+    const { request } = prepared;
+    const privateData = prepared.privateData && new Map(prepared.privateData);
+    for (const { snapshotId, sourceKind: _s, ...measured } of input.referenceSnapshots ?? []) {
+      // A submission names its measurements by ids of its own, which do not lead to an object of the author anymore
+      if (!privateData?.has(snapshotId)) continue;
+      const data = { sourceKind: "reference_object", referenceObjectRevisionId: snapshotId, ...measured, isUserMeasured: true };
+      privateData.set(snapshotId, { ok: true, data });
+    }
     // Never shared: what contains private data, whoever asks next might not be allowed to see it
     const res =
       request.purpose === "preview" && !privateData ? await this.buildShared(request) : await this.runner(request, privateData);
@@ -574,6 +653,7 @@ export class ProjectService {
   ) {}
 
   private buildDependencyManifest(
+    ownerId: string,
     moduleId: string,
     moduleVersion: string,
     referenceObjectRevisionIds: string[],
@@ -634,7 +714,7 @@ export class ProjectService {
     }
 
     let stylePresetSnapshot: Record<string, unknown> | null = null;
-    if (stylePresetRevisionId) {
+    if (stylePresetRevisionId && mayUseStyle(this.db, ownerId, stylePresetRevisionId)) {
       const sRow = this.db.db
         .prepare("SELECT * FROM style_preset_revisions WHERE revision_id = ?")
         .get(stylePresetRevisionId) as Record<string, unknown> | undefined;
@@ -649,7 +729,7 @@ export class ProjectService {
     }
 
     let printProfileSnapshot: Record<string, unknown> | null = null;
-    if (printProfileRevisionId) {
+    if (printProfileRevisionId && mayUsePrintProfile(this.db, ownerId, printProfileRevisionId)) {
       const pRow = this.db.db
         .prepare("SELECT * FROM print_profile_revisions WHERE revision_id = ?")
         .get(printProfileRevisionId) as Record<string, unknown> | undefined;
@@ -813,11 +893,13 @@ export class ProjectService {
     const refObjIds = this.resolveAndAssertOwnedRefObjectRevisions(actor, input.referenceObjectRevisionIds ?? [], params);
     const styleRevId = input.stylePresetRevisionId ?? null;
     const printRevId = input.printProfileRevisionId ?? null;
+    assertUsableStyle(this.db, actor, styleRevId);
+    assertUsablePrintProfile(this.db, actor, printRevId);
 
     const projectId = randomUUID();
     const revisionId = randomUUID();
     const now = new Date().toISOString();
-    const deps = this.buildDependencyManifest(impl.manifest.moduleId, impl.manifest.moduleVersion, refObjIds, styleRevId, printRevId, params);
+    const deps = this.buildDependencyManifest(actor.userId!, impl.manifest.moduleId, impl.manifest.moduleVersion, refObjIds, styleRevId, printRevId, params);
     const digest = computeInputDigest({
       moduleId: impl.manifest.moduleId,
       moduleVersion: impl.manifest.moduleVersion,
@@ -946,11 +1028,14 @@ export class ProjectService {
     );
     const styleRevId = input.stylePresetRevisionId !== undefined ? input.stylePresetRevisionId : parentRev.stylePresetRevisionId;
     const printRevId = input.printProfileRevisionId !== undefined ? input.printProfileRevisionId : parentRev.printProfileRevisionId;
+    // What the project already uses stays: its profile may have been deleted since
+    if (styleRevId !== parentRev.stylePresetRevisionId) assertUsableStyle(this.db, actor, styleRevId);
+    if (printRevId !== parentRev.printProfileRevisionId) assertUsablePrintProfile(this.db, actor, printRevId);
 
     const revisionId = randomUUID();
     const nextCounter = currentCounter + 1;
     const now = new Date().toISOString();
-    const deps = this.buildDependencyManifest(impl.manifest.moduleId, impl.manifest.moduleVersion, refObjIds, styleRevId, printRevId, input.parameters);
+    const deps = this.buildDependencyManifest(actor.userId!, impl.manifest.moduleId, impl.manifest.moduleVersion, refObjIds, styleRevId, printRevId, input.parameters);
     const digest = computeInputDigest({
       moduleId: impl.manifest.moduleId,
       moduleVersion: impl.manifest.moduleVersion,
@@ -1010,6 +1095,10 @@ export class ProjectService {
     return { projectId, revisionId, revisionCounter: nextCounter, inputDigest: digest, safetyNotices: safetyResult?.issues || [] };
   }
 
+  private stillUsable(revisionId: string | null, check: typeof mayUseStyle, actor: AuthActor): string | null {
+    return revisionId && check(this.db, actor.userId ?? "", revisionId) ? revisionId : null;
+  }
+
   /**
    * Restores a historical revision as a BRAND NEW revision, keeping full history intact (Section 16, F19).
    */
@@ -1027,8 +1116,8 @@ export class ProjectService {
       isAutosave: false,
       assetRefs: historical.assetRefs,
       referenceObjectRevisionIds: historical.referenceObjectRevisionIds,
-      stylePresetRevisionId: historical.stylePresetRevisionId,
-      printProfileRevisionId: historical.printProfileRevisionId,
+      stylePresetRevisionId: this.stillUsable(historical.stylePresetRevisionId, mayUseStyle, actor),
+      printProfileRevisionId: this.stillUsable(historical.printProfileRevisionId, mayUsePrintProfile, actor),
       moduleVersion: historical.moduleVersion,
     });
   }
@@ -1070,7 +1159,38 @@ export class ProjectService {
       }));
   }
 
+  /** The project with every version in full. Long histories are large; `openProject` is enough to work on a project. */
   public getProject(actor: AuthActor, projectId: string, opts: { shareCode?: string; revisionId?: string } = {}) {
+    const { rows, ...project } = this.loadProject(actor, projectId, opts, true);
+    return { ...project, revisions: rows.map((row) => this.mapRevisionRow(row)) };
+  }
+
+  /**
+   * The project with the values of its current version. Of the owner's older versions it only names what a list shows;
+   * `getAccessibleRevision` loads one of them. Somebody it is shared with gets the shared versions in full.
+   */
+  public openProject(actor: AuthActor, projectId: string, opts: { shareCode?: string; revisionId?: string } = {}) {
+    const { rows, ...project } = this.loadProject(actor, projectId, opts, false);
+    return {
+      ...project,
+      revisions: rows.map((row) => {
+        const head = {
+          projectId,
+          revisionId: String(row.revision_id),
+          parentRevisionId: row.parent_revision_id ? String(row.parent_revision_id) : null,
+          revisionNumber: Number(row.revision_number),
+          milestoneLabel: row.milestone_label ? String(row.milestone_label) : null,
+          isAutosave: Boolean(row.is_autosave),
+          moduleId: String(row.module_id),
+          moduleVersion: String(row.module_version),
+          createdAt: String(row.created_at),
+        };
+        return row.parameters_json === undefined ? head : { ...head, ...this.mapRevisionRow(row) };
+      }),
+    };
+  }
+
+  private loadProject(actor: AuthActor, projectId: string, opts: { shareCode?: string; revisionId?: string }, inFull: boolean) {
     const project = this.db.db.prepare("SELECT * FROM projects WHERE id = ?").get(projectId) as Record<string, unknown> | undefined;
     if (!project) {
       const err = new Error("CORE.PROJECT_NOT_FOUND");
@@ -1087,12 +1207,27 @@ export class ProjectService {
     const isOwner = String(project.owner_id) === actor.userId;
     // Share recipients only ever see the revisions that were shared with them, never the owner's newer work.
     const sharedIds = isOwner ? [] : this.policy.listSharedRevisionIds(actor, projectId, opts.revisionId, opts.shareCode);
-    const allRevRows = this.db.db
-      .prepare("SELECT * FROM project_revisions WHERE project_id = ? ORDER BY revision_number DESC")
-      .all(projectId) as Array<Record<string, unknown>>;
-    const revRows = isOwner
-      ? allRevRows
-      : sharedIds.flatMap((id) => allRevRows.filter((row) => String(row.revision_id) === id));
+    const oneRevision = this.db.db.prepare("SELECT * FROM project_revisions WHERE revision_id = ? AND project_id = ?");
+    let revRows: Array<Record<string, unknown>>;
+    if (!isOwner) {
+      revRows = sharedIds
+        .map((id) => oneRevision.get(id, projectId) as Record<string, unknown> | undefined)
+        .filter((row) => row !== undefined);
+    } else {
+      const columns = inFull
+        ? "*"
+        : "revision_id, parent_revision_id, revision_number, milestone_label, is_autosave, module_id, module_version, created_at";
+      revRows = this.db.db
+        .prepare(`SELECT ${columns} FROM project_revisions WHERE project_id = ? ORDER BY revision_number DESC`)
+        .all(projectId) as Array<Record<string, unknown>>;
+      if (!inFull) {
+        revRows = revRows.map((row) =>
+          row.revision_id === project.current_revision_id
+            ? (oneRevision.get(String(row.revision_id), projectId) as Record<string, unknown>)
+            : row
+        );
+      }
+    }
     if (revRows.length === 0) throw revisionNotFound();
 
     return {
@@ -1107,7 +1242,7 @@ export class ProjectService {
       revisionCounter: isOwner ? Number(project.revision_counter) : Number(revRows[0]!.revision_number),
       archivedAt: project.archived_at ? String(project.archived_at) : null,
       trashedAt: project.trashed_at ? String(project.trashed_at) : null,
-      revisions: revRows.map((row) => this.mapRevisionRow(row)),
+      rows: revRows,
     };
   }
 
@@ -1143,7 +1278,7 @@ export class ProjectService {
    * Builds a truly portable ProjectTransferPackage containing frozen snapshots & asset bytes (Section 9, F21).
    */
   public exportTransferPackage(actor: AuthActor, projectId: string, revisionId?: string): ProjectTransferPackage {
-    const proj = this.getProject(actor, projectId, { revisionId });
+    const proj = this.openProject(actor, projectId, { revisionId });
     const targetRevId = revisionId || proj.currentRevisionId;
     const revRow = this.db.db
       .prepare("SELECT * FROM project_revisions WHERE revision_id = ? AND project_id = ?")
@@ -1210,7 +1345,25 @@ export class ProjectService {
       (err as Error & { statusCode?: number }).statusCode = 400;
       throw err;
     }
-    const pkg = check.data;
+    const added = { storageKeys: [] as string[], assetIds: [] as string[], referenceObjectIds: [] as string[] };
+    try {
+      return this.importCheckedPackage(actor, check.data, added);
+    } catch (err) {
+      // No surrounding transaction: it would also undo the entry in the safety log that a rejected text leaves behind
+      this.db.transaction(() => {
+        for (const id of added.assetIds) this.db.db.prepare("DELETE FROM assets WHERE id = ?").run(id);
+        for (const id of added.referenceObjectIds) this.db.db.prepare("DELETE FROM reference_objects WHERE id = ?").run(id);
+      });
+      for (const key of added.storageKeys) this.store.delete(key);
+      throw err;
+    }
+  }
+
+  private importCheckedPackage(
+    actor: AuthActor,
+    pkg: ProjectTransferPackage,
+    added: { storageKeys: string[]; assetIds: string[]; referenceObjectIds: string[] }
+  ) {
     const impl = this.registry.get(pkg.revision.moduleId, pkg.revision.moduleVersion);
     if (!impl) {
       throw new Error(
@@ -1233,6 +1386,7 @@ export class ProjectService {
         throw new Error(`CORE.IMPORT_UNSAFE_ASSET: Asset ${asset.originalFilename} verletzt Sicherheitsregeln.`);
       }
       const stored = this.store.put("assets", val.sanitizedBytes);
+      added.storageKeys.push(stored.storageKey);
       const newAssetId = randomUUID();
       const now = new Date().toISOString();
       this.db.db
@@ -1241,6 +1395,7 @@ export class ProjectService {
            VALUES (?, ?, ?, ?, ?, ?, ?, 'project_import', 'Aus Projektpaket importiert', ?)`
         )
         .run(newAssetId, actor.userId!, stored.storageKey, asset.originalFilename, val.detectedMediaType, stored.size, stored.sha256, now);
+      added.assetIds.push(newAssetId);
       assetIdMap.set(asset.assetId, newAssetId);
       remappedAssetRefs.push({ assetId: newAssetId, sha256: stored.sha256, mediaType: val.detectedMediaType });
     }
@@ -1264,9 +1419,11 @@ export class ProjectService {
       const newObjId = randomUUID();
       const newRevId = randomUUID();
       const now = new Date().toISOString();
+      assertMeasuredValues(refDep.snapshot.measuredValues);
       this.db.db
         .prepare("INSERT INTO reference_objects (id, owner_id, name, current_revision_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
         .run(newObjId, actor.userId!, `Importiertes Referenzobjekt (${refDep.snapshot.measurementSchemaId})`, newRevId, now, now);
+      added.referenceObjectIds.push(newObjId);
       this.db.db
         .prepare(
           `INSERT INTO reference_object_revisions (revision_id, reference_object_id, owner_id, description, measurement_schema_id, measured_values_json, measurement_method, uncertainty_mm, evidence_asset_ids_json, source_kind, version_number, created_at)
@@ -1332,6 +1489,11 @@ export class ProjectService {
       | undefined;
     if (!project) throw new Error("CORE.PROJECT_NOT_FOUND");
     this.policy.assert(actor, "share.manage.own", { ownerId: project.owner_id });
+    const expiresAt = readExpiry(input.expiresAt);
+    const recipients = input.allowedRecipientIds ?? [];
+    if (!Array.isArray(recipients) || recipients.some((r) => typeof r !== "string")) {
+      throw invalidInput("CORE.SHARE_RECIPIENTS_INVALID: Die Liste der Empfänger ist ungültig.");
+    }
     const id = randomUUID();
     const shareCode = `FF-${randomBytes(5).toString("hex").toUpperCase()}`;
     const revId = this.getRevisionRow(projectId, input.revisionId || project.current_revision_id).revisionId;
@@ -1347,14 +1509,14 @@ export class ProjectService {
         revId,
         project.owner_id,
         shareCode,
-        JSON.stringify(input.allowedRecipientIds ?? []),
+        JSON.stringify(recipients),
         input.allowRemix ? 1 : 0,
         input.purpose ?? "member_share",
         input.supportTicketId ?? null,
-        input.expiresAt ?? null,
+        expiresAt,
         now
       );
-    return { shareId: id, shareCode, revisionId: revId, expiresAt: input.expiresAt ?? null };
+    return { shareId: id, shareCode, revisionId: revId, expiresAt };
   }
 
   public revokeShare(actor: AuthActor, shareId: string) {
@@ -1461,7 +1623,7 @@ export class ExportService {
       acceptedWarnings?: string[];
     }
   ) {
-    const proj = this.projects.getProject(actor, input.projectId);
+    const proj = this.projects.openProject(actor, input.projectId);
     this.policy.assert(actor, "project.export.own", { ownerId: proj.ownerId, resourceId: input.projectId });
     if (!this.store.available) {
       throw new Error("CORE.STORAGE_UNAVAILABLE: Export-Speicher ist nicht konfiguriert.");
@@ -1471,9 +1633,13 @@ export class ExportService {
       const existing = this.db.db
         .prepare("SELECT * FROM export_jobs WHERE owner_id = ? AND idempotency_key = ?")
         .get(actor.userId!, input.idempotencyKey) as Record<string, unknown> | undefined;
-      if (existing) {
+      // Asked again after a failure or once the file is gone, the member wants a new export and not the old outcome
+      const over =
+        existing && (["failed", "cancelled"].includes(String(existing.status)) || String(existing.expires_at ?? "9") <= new Date().toISOString());
+      if (existing && !over) {
         return this.mapJob(existing);
       }
+      if (existing) this.db.db.prepare("UPDATE export_jobs SET idempotency_key = NULL WHERE id = ?").run(String(existing.id));
     }
 
     const rev = this.projects.getAccessibleRevision(proj, input.revisionId);
@@ -1607,14 +1773,30 @@ export class ExportService {
         }
       });
     } catch (err) {
+      const { code, message, expected } = describeError(err);
+      if (!expected) logUnexpectedError(`Export ${jobId}`, err);
       this.db.db
         .prepare("UPDATE export_jobs SET status = 'failed', error_json = ?, updated_at = ? WHERE id = ?")
-        .run(JSON.stringify({ message: err instanceof Error ? err.message : String(err) }), new Date().toISOString(), jobId);
+        .run(JSON.stringify({ code, message }), new Date().toISOString(), jobId);
     }
 
     const finished = this.db.db.prepare("SELECT * FROM export_jobs WHERE id = ?").get(jobId) as Record<string, unknown> | undefined;
     if (!finished) throw projectDeletedMeanwhile();
     return this.mapJob(finished);
+  }
+
+  /** Exports run within one request, so after a restart nobody works on those that still say "running". */
+  public failInterruptedJobs(): number {
+    const res = this.db.db
+      .prepare(
+        `UPDATE export_jobs SET status = 'failed', error_json = ?, updated_at = ?
+         WHERE status IN ('queued', 'running', 'cancel_requested')`
+      )
+      .run(
+        JSON.stringify({ code: "CORE.EXPORT_INTERRUPTED", message: "Der Export wurde durch einen Neustart des Servers unterbrochen. Bitte starte ihn erneut." }),
+        new Date().toISOString()
+      );
+    return Number(res.changes);
   }
 
   public cancelJob(actor: AuthActor, jobId: string) {
@@ -1704,13 +1886,17 @@ export class FitTestService {
       variants: FitTestVariant[];
     }
   ) {
-    const proj = this.projects.getProject(actor, input.projectId);
+    const proj = this.projects.openProject(actor, input.projectId);
     this.policy.assert(actor, "fittests.manage.own", { ownerId: proj.ownerId });
 
     const fitCheck = validateFitDefinition(input.fitDefinition);
     if (!fitCheck.valid) {
-      throw new Error("CORE.FIT_DEFINITION_INVALID: " + JSON.stringify(fitCheck.issues));
+      throw invalidInput(
+        "CORE.FIT_DEFINITION_INVALID: Die Angaben zur Passung sind unvollständig oder liegen außerhalb des erlaubten Bereichs. Prüfe Spiel und axiales Spiel.",
+        fitCheck.issues
+      );
     }
+    assertUsablePrintProfile(this.db, actor, input.printProfileRevisionId);
 
     // Section 12: materialProfileRevisionId MUST match printProfileRevisionId's material (never a conflicting override!)
     if (input.printProfileRevisionId && input.materialProfileRevisionId) {
@@ -1736,7 +1922,10 @@ export class FitTestService {
     for (const v of input.variants) {
       const vCheck = validateFitTestVariant(v);
       if (!vCheck.valid) {
-        throw new Error("CORE.FIT_VARIANT_INVALID: " + JSON.stringify(vCheck.issues));
+        throw invalidInput(
+          "CORE.FIT_VARIANT_INVALID: Eine Variante der Passprobe ist ungültig. Erlaubt sind Abweichungen von −5 bis +5 mm.",
+          vCheck.issues
+        );
       }
       if (!ALLOWED_FIT_PATHS.has(v.delta.parameterPath)) {
         throw new Error(
@@ -1840,7 +2029,7 @@ export class FitTestService {
     if (!chosen) throw new Error("CORE.FIT_VARIANT_NOT_FOUND");
 
     const applied = applyFitDeltaToFitDefinition(fitDef, chosen.delta, { allowExplicitBasisConversion: false });
-    const proj = this.projects.getProject(actor, String(row.project_id));
+    const proj = this.projects.openProject(actor, String(row.project_id));
     const currentRev = this.projects.getAccessibleRevision(proj);
 
     const nextParams = structuredClone(currentRev.parameters);
@@ -2057,7 +2246,7 @@ export class BatchService {
   }
 
   private async processBatch(actor: AuthActor, input: BatchInput) {
-    const proj = this.projects.getProject(actor, input.projectId);
+    const proj = this.projects.openProject(actor, input.projectId);
     this.policy.assert(actor, "batches.manage.own", { ownerId: proj.ownerId });
     const baseRev = this.projects.getAccessibleRevision(proj, input.baseRevisionId);
     const baseRevId = baseRev.revisionId;
@@ -2123,31 +2312,41 @@ export class BatchService {
         continue;
       }
 
-      const geo = await this.geometry.execute({
-        requestId: `batch-${batchId}-${v.itemId}`,
-        revisionId: baseRevId,
-        actorUserId: actor.userId ?? undefined,
-        purpose: "export",
-        moduleId: baseRev.moduleId,
-        moduleVersion: baseRev.moduleVersion,
-        qualityProfile: "export",
-        parameters: mergedParams,
-      });
-
-      if (geo.issues.some((i) => i.severity === "blocker")) {
-        itemResults.push({ itemId: v.itemId, filename: v.filename, status: "failed", issues: geo.issues });
+      let geo: GeometryResult;
+      let bytes: Uint8Array;
+      try {
+        geo = await this.geometry.execute({
+          requestId: `batch-${batchId}-${v.itemId}`,
+          revisionId: baseRevId,
+          actorUserId: actor.userId ?? undefined,
+          purpose: "export",
+          moduleId: baseRev.moduleId,
+          moduleVersion: baseRev.moduleVersion,
+          qualityProfile: "export",
+          parameters: mergedParams,
+        });
+        if (geo.issues.some((i) => i.severity === "blocker")) {
+          itemResults.push({ itemId: v.itemId, filename: v.filename, status: "failed", issues: geo.issues });
+          continue;
+        }
+        bytes =
+          input.format === "3mf"
+            ? export3mf(geo.parts, {
+                title: v.filename,
+                revisionId: baseRevId,
+                engineVersion: geo.engineVersion,
+                inputDigest: geo.inputDigest,
+              })
+            : exportBinaryStl(geo.parts, `Funkonext Batch ${v.itemId}`);
+      } catch (err) {
+        // One model that cannot be built must not cost the others. While the server stops, all of them would fail.
+        const { code, message, expected } = describeError(err);
+        if (code === "CORE.GEOMETRY_ABORTED") throw err;
+        if (!expected) logUnexpectedError(`Serie ${batchId}`, err);
+        const issue: StructuredIssue = { code: code as StructuredIssue["code"], severity: "blocker", fieldPaths: [], messageKey: message };
+        itemResults.push({ itemId: v.itemId, filename: v.filename, status: "failed", issues: [issue] });
         continue;
       }
-
-      const bytes =
-        input.format === "3mf"
-          ? export3mf(geo.parts, {
-              title: v.filename,
-              revisionId: baseRevId,
-              engineVersion: geo.engineVersion,
-              inputDigest: geo.inputDigest,
-            })
-          : exportBinaryStl(geo.parts, `Funkonext Batch ${v.itemId}`);
 
       previous = { key, bytes, sha256: sha256Hex(bytes), filename: safeFile, parts: geo.parts };
       if (plateFiles) plateFiles.add(`items/${safeFile}`, bytes, layOut(geo, v.itemId, mergedParams));
@@ -2208,7 +2407,9 @@ export class BatchService {
       throw err;
     }
     this.policy.assert(actor, "batches.manage.own", { ownerId: String(row.owner_id) });
-    if (!row.artifact_storage_key) throw new Error("CORE.STORAGE_MISSING");
+    if (!row.artifact_storage_key) {
+      throw new Error("CORE.BATCH_EXPIRED: Das Archiv dieser Serie ist abgelaufen. Bitte starte die Serie erneut.");
+    }
     const bytes = this.store.get(String(row.artifact_storage_key));
     if (!bytes) throw new Error("CORE.STORAGE_MISSING");
     return {

@@ -62,6 +62,15 @@ export function ExportDialog({
   supportedFormats?: ExportFormat[];
 }) {
   const [format, setFormat] = React.useState<ExportFormat>("3mf");
+  // Starts with the format chosen in the settings, which may have changed since the last time
+  React.useEffect(() => {
+    if (!open) return;
+    let preferred: string | null = null;
+    try {
+      preferred = localStorage.getItem("fnx-default-export");
+    } catch {}
+    setFormat(preferred === "stl" ? "stl" : "3mf");
+  }, [open]);
   if (!open) return null;
   const labels: Record<ExportFormat, { title: string; desc: string }> = {
     stl: { title: "STL (Millimeter)", desc: "Ein einfarbiger Körper. Funktioniert mit jedem Slicer." },
@@ -128,7 +137,7 @@ export function EditorShell({
   title: string;
   moduleLabel: string;
   locale: LocaleCode;
-  saveStatus: "idle" | "dirty" | "saving" | "saved" | "offline" | "conflict";
+  saveStatus: "idle" | "dirty" | "saving" | "saved" | "offline" | "failed" | "conflict";
   geometry: GeometryResult | null;
   advancedMode: boolean;
   onToggleAdvanced: () => void;

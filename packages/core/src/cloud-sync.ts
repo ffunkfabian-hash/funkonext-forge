@@ -2,10 +2,14 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ForgeDatabase } from "./db.js";
+import { withTimeout } from "./http.js";
 import { LocalPrivateObjectStore, type ObjectStore, type StorageNamespace } from "./storage.js";
 
 const LIST_PAGE_SIZE = 1000;
 const OBJECT_NAMESPACES = ["assets", "exports", "batches", "public-media"] as const;
+/** Snapshots of the database can be large, on a slow line too. */
+const SUPABASE_TIMEOUT_MS = 120_000;
+const CLOUDINARY_TIMEOUT_MS = 30_000;
 const RETRY_DELAYS_MS = [500, 3000];
 
 export interface SupabaseStorageConfig {
@@ -35,7 +39,7 @@ export class SupabaseBackedObjectStore implements ObjectStore {
     this.rootDir = path.resolve(localDir);
     this.local = new LocalPrivateObjectStore(this.rootDir);
     this.baseUrl = cfg.supabaseUrl.replace(/\/rest\/v1\/?$/, "").replace(/\/+$/, "");
-    this.fetchFn = cfg.fetchImpl ?? fetch;
+    this.fetchFn = withTimeout(cfg.fetchImpl ?? fetch, SUPABASE_TIMEOUT_MS);
   }
 
   private authHeaders(contentType?: string): Record<string, string> {
@@ -437,7 +441,7 @@ export async function deleteCloudinaryImage(url: string, cfg: CloudinaryConfig):
   if (!publicId) return;
   const timestamp = String(Math.floor(Date.now() / 1000));
   const signature = createHash("sha1").update(`public_id=${publicId}&timestamp=${timestamp}${cfg.apiSecret}`, "utf8").digest("hex");
-  const res = await (cfg.fetchImpl ?? fetch)(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/image/destroy`, {
+  const res = await withTimeout(cfg.fetchImpl ?? fetch, CLOUDINARY_TIMEOUT_MS)(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/image/destroy`, {
     method: "POST",
     body: new URLSearchParams({ public_id: publicId, timestamp, api_key: cfg.apiKey, signature }),
   });
@@ -460,7 +464,7 @@ export async function uploadExternalImage(input: {
 
   if (input.cloudinary?.cloudName && input.cloudinary.apiKey && input.cloudinary.apiSecret) {
     const cfg = input.cloudinary;
-    const fetchFn = cfg.fetchImpl ?? fetch;
+    const fetchFn = withTimeout(cfg.fetchImpl ?? fetch, CLOUDINARY_TIMEOUT_MS);
     const timestamp = String(Math.floor(Date.now() / 1000));
     const folder = `funkonext-forge/${input.purpose}`;
     const toSign = `folder=${folder}&timestamp=${timestamp}${cfg.apiSecret}`;
@@ -476,14 +480,22 @@ export async function uploadExternalImage(input: {
     form.append("signature", signature);
 
     const endpoint = cfg.endpointOverride || `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/image/upload`;
-    const res = await fetchFn(endpoint, { method: "POST", body: form });
-    if (!res.ok) {
-      const txt = await res.text().catch(() => "");
-      throw new Error(`CORE.MEDIA_UPLOAD_FAILED: Externer Bild-Upload (Cloudinary) fehlgeschlagen (HTTP ${res.status}): ${txt.slice(0, 160)}`);
+    const failed = (reason: string) => {
+      console.error(`[media] Bild-Upload zu Cloudinary fehlgeschlagen: ${reason}`);
+      return Object.assign(new Error("CORE.MEDIA_UPLOAD_FAILED: Das Bild ließ sich gerade nicht hochladen. Bitte versuche es später erneut."), {
+        statusCode: 503,
+      });
+    };
+    let json: { secure_url?: string };
+    try {
+      const res = await fetchFn(endpoint, { method: "POST", body: form });
+      if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text().catch(() => "")).slice(0, 160)}`);
+      json = (await res.json()) as { secure_url?: string };
+    } catch (err) {
+      throw failed(err instanceof Error ? err.message : "unbekannt");
     }
-    const json = (await res.json()) as { secure_url?: string };
     if (!json.secure_url || !json.secure_url.startsWith("https://")) {
-      throw new Error("CORE.MEDIA_UPLOAD_FAILED: Externer Dienst lieferte keine gültige Bild-URL.");
+      throw failed("keine gültige Bildadresse");
     }
     return {
       provider: "cloudinary",

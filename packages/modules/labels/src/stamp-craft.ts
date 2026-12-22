@@ -542,6 +542,12 @@ function printedTextFields(p: StampCraftParameters): Array<"primaryText" | "seco
   }
 }
 
+/** Products with a choice of output, the default first; all others are always built complete. */
+const OUTPUT_MODES: Partial<Record<CraftKind, string[]>> = {
+  makers_mark: ["complete", "head_only", "handle_only", "coupling_test"],
+  pattern_roller: ["roller_with_handle", "sleeve_only", "embossing_folder"],
+};
+
 export function normalizeStampCraftParameters(raw: Record<string, unknown>): StampCraftParameters {
   const d = BASE_PARAMS;
   const mat = (raw.materials && typeof raw.materials === "object" ? raw.materials : {}) as Record<string, unknown>;
@@ -560,7 +566,7 @@ export function normalizeStampCraftParameters(raw: Record<string, unknown>): Sta
     depthOrThicknessMm: clampToBounds(raw.depthOrThicknessMm, d.depthOrThicknessMm, STAMP_CRAFT_PARAMETER_BOUNDS.depthOrThicknessMm),
     reliefDepthMm: clampToBounds(raw.reliefDepthMm, d.reliefDepthMm, STAMP_CRAFT_PARAMETER_BOUNDS.reliefDepthMm),
     clearanceMm: clampToBounds(raw.clearanceMm, d.clearanceMm, STAMP_CRAFT_PARAMETER_BOUNDS.clearanceMm),
-    outputMode: typeof raw.outputMode === "string" && raw.outputMode.trim() ? raw.outputMode.trim() : d.outputMode,
+    outputMode: d.outputMode,
     previewImpression: Boolean(raw.previewImpression),
     primaryText: typeof raw.primaryText === "string" ? raw.primaryText.slice(0, 32) : d.primaryText,
     secondaryText: typeof raw.secondaryText === "string" ? raw.secondaryText.slice(0, 32) : d.secondaryText,
@@ -586,6 +592,9 @@ export function normalizeStampCraftParameters(raw: Record<string, unknown>): Sta
       accentHex: normalizeHex(mat.accentHex, d.materials.accentHex),
     },
   };
+  // Each product has its own output modes; one left over from another product would drop the handle or leave nothing to build
+  const modes = OUTPUT_MODES[p.craftKind];
+  if (modes) p.outputMode = modes.find((mode) => mode === String(raw.outputMode).trim()) ?? modes[0]!;
   for (const [key, bounds] of Object.entries(craftKindBounds(p)) as Array<[keyof CraftSizeBounds, { min: number; max: number }]>) {
     p[key] = clampToBounds(p[key], bounds.min, bounds);
   }

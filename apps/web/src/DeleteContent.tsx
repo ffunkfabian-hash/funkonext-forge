@@ -1,3 +1,4 @@
+import { textLocale } from "@funkonext/contracts";
 import React from "react";
 import { Button, Card, DataTable, Dialog, formatLongDateDe } from "@funkonext/ui/primitives";
 import { apiRequest } from "./api.js";
@@ -36,13 +37,15 @@ function forgetLocalDraft(userId: string, projectId: string) {
   }
 }
 
-function ConfirmDelete({
+/** Asks before something is deleted for good. A failure stays visible in the dialog. */
+export function ConfirmDelete({
   title,
   confirmLabel,
   onConfirm,
   onClose,
   children,
   ready = true,
+  busyLabel = "Wird gelöscht …",
 }: {
   title: string;
   confirmLabel: string;
@@ -50,6 +53,7 @@ function ConfirmDelete({
   onClose: () => void;
   children?: React.ReactNode;
   ready?: boolean;
+  busyLabel?: string;
 }) {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState("");
@@ -70,7 +74,7 @@ function ConfirmDelete({
       {error && <p role="alert" style={{ color: "var(--fnx-error)" }}>{error}</p>}
       <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
         <Button data-autofocus disabled={busy} onClick={onClose}>Abbrechen</Button>
-        <Button variant="danger" disabled={busy || !ready} onClick={confirm}>{busy ? "Wird gelöscht …" : confirmLabel}</Button>
+        <Button variant="danger" disabled={busy || !ready} onClick={confirm}>{busy ? busyLabel : confirmLabel}</Button>
       </div>
     </Dialog>
   );
@@ -137,7 +141,7 @@ export function DeleteProjectDialog({
 function fileSize(bytes: number): string {
   return bytes < 1024 * 1024
     ? `${Math.max(1, Math.round(bytes / 1024))} KB`
-    : `${(bytes / 1024 / 1024).toLocaleString("de-DE", { maximumFractionDigits: 1 })} MB`;
+    : `${(bytes / 1024 / 1024).toLocaleString(textLocale(), { maximumFractionDigits: 1 })} MB`;
 }
 
 /** Uploaded files of the member. Files that a project still uses can only go together with it. */
@@ -174,7 +178,7 @@ export function OwnFilesCard({ refreshKey }: { refreshKey: unknown }) {
                     Benutzt in {quoted(f.usedBy.map((p) => p.title))}
                   </span>
                 ) : (
-                  <Button size="sm" variant="danger" aria-label={`${f.filename} löschen`} onClick={() => setTarget(f)}>Löschen</Button>
+                  <Button size="sm" variant="danger" aria-label={`„${f.filename}“ löschen`} onClick={() => setTarget(f)}>Löschen</Button>
                 ),
             },
           ]}

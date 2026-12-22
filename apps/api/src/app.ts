@@ -30,10 +30,13 @@ import {
   GUEST_ACTOR,
   RateLimiter,
   deleteCloudinaryImage,
+  describeError,
   extractUserTextFromParameters,
+  logUnexpectedError,
   sanitizeInternalReturnTarget,
   thumbnailKey,
   uploadExternalImage,
+  withTimeout,
   type AuthActor,
   type CloudinaryConfig,
   type GeometryInput,
@@ -85,10 +88,12 @@ import {
   CURATED_SPARE_PART_TEMPLATES,
   SPARE_MEASUREMENT_SCHEMAS,
 } from "@funkonext/module-spare-parts";
+import { createSearchTranslator } from "./search-translator.js";
 import { LIBRARY_MODULE_VERSION, getParametricCatalogLibrary } from "./catalog-library.js";
 import { registerCompression } from "./compression.js";
 import { LocalCompute, ThreadedCompute, createComputeTasks, type Compute, type Priority } from "./compute.js";
 import { registerModules } from "./modules.js";
+import { assertBody, describeBodyError, isBodyError, registerBodySchemas } from "./request-bodies.js";
 import { buildRobotsTxt, buildSitemapXml, parseValidHttpOrigin, resolvePublicBaseUrl } from "./seo.js";
 import { ThumbnailStore } from "./thumbnails.js";
 
@@ -134,6 +139,15 @@ function networkOf(ip: string): string {
   return `${groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(":")}::/64`;
 }
 
+/** Header values are limited to ASCII; browsers take the second name, which knows every character. */
+function contentDisposition(kind: "inline" | "attachment", filename: string): string {
+  // Halves of a surrogate pair cannot be encoded, control characters do not belong into a name
+  const name = filename.replace(/\p{Surrogate}|[\x00-\x1f\x7f]/gu, "") || "datei";
+  const ascii = name.normalize("NFKD").replace(/[^\x20-\x7e]/g, "").replace(/["\\]/g, "") || "datei";
+  const encoded = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `${kind}; filename="${ascii}"; filename*=UTF-8''${encoded}`;
+}
+
 /** The app is served from the same origin as the API; other sites get no access to member data. */
 function isAllowedOrigin(origin: string): boolean {
   const own = [process.env.PUBLIC_APP_URL, process.env.RENDER_EXTERNAL_URL, ...(process.env.FORGE_ALLOWED_ORIGINS ?? "").split(",")];
@@ -151,6 +165,8 @@ export interface ApiAppOptions extends PlatformOptions {
   platform?: ForgePlatform;
   /** Threads that compute models and pictures. With 0 the server does it itself and answers nobody meanwhile. */
   computeThreads?: number;
+  /** The geometry kernel in the server's own thread is beyond repair: only a restart brings the models back. */
+  onKernelBroken?: () => void;
   /** Folder that keeps the preview pictures of the catalog across restarts. */
   thumbnailDir?: string;
 }
@@ -159,9 +175,12 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   const platform = options.platform ?? new ForgePlatform(options);
   registerModules(platform);
   const tasks = createComputeTasks(platform);
-  const compute: Compute = options.computeThreads ? new ThreadedCompute(options.computeThreads, tasks) : new LocalCompute(tasks);
+  const compute: Compute = options.computeThreads
+    ? new ThreadedCompute(options.computeThreads, tasks, { onKernelBroken: options.onKernelBroken })
+    : new LocalCompute(tasks, options.onKernelBroken);
   platform.geometry.runner = (request, privateData) => compute.run("build", [request, privateData]);
   platform.catalog.registerVirtualCatalogEntries(getParametricCatalogLibrary());
+  platform.catalog.setSearchTranslator(createSearchTranslator());
   const app = Fastify({ logger: false, bodyLimit: 12 * 1024 * 1024 });
 
   app.addHook("onClose", () => compute.close());
@@ -178,6 +197,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   app.addHook("onRoute", (route) => {
     if (route.url.startsWith("/api/v1/auth/")) route.bodyLimit = 16 * 1024;
   });
+  registerBodySchemas(app);
 
   app.register(cookie);
   app.register(cors, { origin: (origin, done) => done(null, origin ? isAllowedOrigin(origin) : false), credentials: true });
@@ -195,6 +215,13 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     export: new RateLimiter(30, minute, "CORE.RATE_LIMIT", "Zu viele Exporte in kurzer Zeit. Bitte warte einen Moment."),
     login: new RateLimiter(60, 5 * minute, "CORE.RATE_LIMIT_LOGIN"),
     thumbnail: new RateLimiter(240, minute, "CORE.RATE_LIMIT", "Zu viele Vorschaubilder in kurzer Zeit. Bitte warte einen Moment."),
+    // Browsing the catalog takes a handful of requests per page, and a whole school can share one address
+    catalog: new RateLimiter(600, minute, "CORE.RATE_LIMIT", "Zu viele Anfragen in kurzer Zeit. Bitte warte einen Moment."),
+    sitemap: new RateLimiter(20, minute, "CORE.RATE_LIMIT", "Zu viele Anfragen in kurzer Zeit. Bitte warte einen Moment."),
+    upload: new RateLimiter(60, minute, "CORE.RATE_LIMIT", "Zu viele Dateien in kurzer Zeit. Bitte warte einen Moment."),
+    comment: new RateLimiter(20, 5 * minute, "CORE.RATE_LIMIT_COMMENT", "Du schreibst gerade sehr viele Kommentare. Bitte warte ein paar Minuten."),
+    report: new RateLimiter(20, 10 * minute, "CORE.RATE_LIMIT_REPORT", "Du hast gerade sehr viel gemeldet. Bitte warte ein paar Minuten, wir sehen uns alles an."),
+    support: new RateLimiter(20, 60 * minute, "CORE.RATE_LIMIT_SUPPORT", "Du hast uns gerade sehr oft geschrieben. Bitte warte etwas, wir lesen alle Nachrichten."),
     account: new RateLimiter(30, 60 * minute, "CORE.RATE_LIMIT", "Zu viele Anfragen von deinem Anschluss. Bitte versuche es später erneut."),
     // Schrank Forge: Ein Plan an der Dreiecksgrenze kostet den Rechen-Thread 0,7 s je 3D-Montage und 1,6 s je
     // Druckpaket, der schwerste andere Generator 0,36 s. Mit halb so vielen Ansichten und einem Fünftel der Exporte
@@ -203,8 +230,14 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     cabinetPackage: new RateLimiter(6, minute, "CABINET.RATE_LIMIT", "Zu viele Druckpakete in kurzer Zeit. Bitte warte eine Minute; einzelne Dateien lassen sich weiter laden."),
   };
 
+  // Members count one by one: several of them can share one address
+  const memberKey = (req: FastifyRequest) => (req.actor.userId ? `member:${req.actor.userId}` : req.clientIp);
+
   app.addHook("onRequest", async (req: FastifyRequest, reply: FastifyReply) => {
     req.requestId = randomUUID();
+    // "?q=a&q=b" arrives as a list, but every route expects one value
+    const query = req.query as Record<string, unknown>;
+    for (const key of Object.keys(query)) if (Array.isArray(query[key])) query[key] = query[key].at(-1);
     req.clientIp = resolveClientIp(req);
     reply.header("X-Request-Id", req.requestId);
     const token = req.cookies?.[SESSION_COOKIE];
@@ -243,17 +276,35 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
         });
       }
     }
+    assertBody(req);
   });
 
-  app.setErrorHandler((err: Error & { statusCode?: number; code?: string; issues?: unknown; serverState?: unknown }, req, reply) => {
-    const rawMsg = err.message || "Unbekannter Fehler";
-    const codeMatch = rawMsg.match(/^((?:CORE|LABEL|SPARE|BOX|CRAFT|BRICK|SWAP|GADGET|SIGN|ORG|GAME|CABINET)\.[A-Z0-9_]+):\s*(.*)$/);
-    const code = err.code || codeMatch?.[1] || "CORE.INTERNAL_ERROR";
-    // Fastify answers in English where a request does not even reach a route
-    const message = (err as { code?: string }).code === "FST_ERR_CTP_BODY_TOO_LARGE" ? "Die Datei oder Anfrage ist zu groß." : codeMatch?.[2] || rawMsg;
-    const status =
-      err.statusCode ||
-      (code.includes("AUTH_REQUIRED") || code.includes("INVALID_CREDENTIALS")
+  /** Fastify answers in English where a request does not even reach a route. */
+  const REJECTED_REQUESTS: Record<number, string> = {
+    400: "Die Anfrage ließ sich nicht lesen.",
+    413: "Die Datei oder Anfrage ist zu groß.",
+    415: "Dieses Format wird hier nicht unterstützt.",
+  };
+
+  app.setErrorHandler((raw: Error & { statusCode?: number; code?: string }, req, reply) => {
+    const err = (isBodyError(raw) ? describeBodyError(raw) : raw) as Error & {
+      statusCode?: number;
+      code?: string;
+      issues?: unknown;
+      serverState?: unknown;
+    };
+    const described = describeError(err);
+    let { code, message } = described;
+    let status = err.statusCode;
+    if (!described.expected && status && status < 500 && err.code?.startsWith("FST_")) {
+      code = err.code;
+      message = REJECTED_REQUESTS[status] ?? "Diese Anfrage ist so nicht möglich.";
+    } else if (!described.expected) {
+      status = 500;
+      logUnexpectedError(`${req.method} ${req.routeOptions.url ?? "unbekannte Route"} (requestId ${req.requestId})`, err);
+    }
+    status ??=
+      code.includes("AUTH_REQUIRED") || code.includes("INVALID_CREDENTIALS")
         ? 401
         : code.includes("FORBIDDEN") || code.includes("MFA_REQUIRED") || code.includes("CAP_EXCEEDED") || code.includes("LAST_ADMIN")
           ? 403
@@ -263,7 +314,9 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
               ? 409
               : code.includes("RATE_LIMIT")
                 ? 429
-                : 400);
+                : code === "CORE.STORAGE_UNAVAILABLE"
+                  ? 503
+                  : 400;
     // An image address may be kept for a year, but never the error that came instead of the image
     reply.removeHeader("ETag").header("Cache-Control", "no-store");
     reply.code(status).send({
@@ -290,6 +343,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     const baseUrl = resolvePublicBaseUrl(req.headers, process.env.PUBLIC_APP_URL);
     const now = Date.now();
     if (!cachedSitemap || cachedSitemap.baseUrl !== baseUrl || cachedSitemap.expiresAt < now) {
+      limits.sitemap.hit(req.clientIp);
       cachedSitemap = {
         baseUrl,
         expiresAt: now + 3600_000, // as long as the Cache-Control below
@@ -314,7 +368,8 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   app.get("/api/v1/openapi.json", async () => OPENAPI_SPEC);
 
   // === PUBLIC ROUTES (Guest-safe projection ONLY — F02) ===
-  app.get("/api/v1/public/home", async () => {
+  app.get("/api/v1/public/home", async (req) => {
+    limits.catalog.hit(memberKey(req));
     const q = platform.catalog.queryPublicCollections({ page: 1, limit: 6 });
     return {
       productName: "Funkonext Forge",
@@ -326,7 +381,8 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   });
 
   app.get("/api/v1/public/collections", async (req, reply) => {
-    const query = (req.query || {}) as { category?: string; subcategory?: string; q?: string; sort?: string; page?: string; limit?: string };
+    limits.catalog.hit(memberKey(req));
+    const query = (req.query || {}) as { category?: string; subcategory?: string; q?: string; lang?: string; sort?: string; page?: string; limit?: string };
     const viewerUserId = req.actor.userId || undefined;
     if (viewerUserId) reply.header("Cache-Control", "private, no-store");
     const sort =
@@ -341,6 +397,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
       category: query.category,
       subcategory: query.subcategory,
       q: query.q,
+      translated: query.lang === "en",
       sort,
       page: query.page ? Number(query.page) : 1,
       limit: query.limit ? Number(query.limit) : 48,
@@ -349,12 +406,14 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   });
 
   app.get("/api/v1/public/collections/random", async (req, reply) => {
-    const query = (req.query || {}) as { category?: string; subcategory?: string; q?: string; exclude?: string };
+    limits.catalog.hit(memberKey(req));
+    const query = (req.query || {}) as { category?: string; subcategory?: string; q?: string; lang?: string; exclude?: string };
     reply.header("Cache-Control", "no-store");
     const picked = platform.catalog.getRandomPublicCollection({
       category: query.category,
       subcategory: query.subcategory,
       q: query.q,
+      translated: query.lang === "en",
       excludeSlug: query.exclude,
     });
     if (!picked) {
@@ -369,15 +428,17 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
 
   /** Privacy-safe same-origin QR SVG endpoint for the Share Modal (never allows arbitrary external URLs!) */
   app.get("/api/v1/public/share-qr.svg", async (req, reply) => {
+    limits.catalog.hit(memberKey(req));
     const query = (req.query || {}) as { path?: string };
     const rawPath = String(query.path || "/").trim();
     const safePath = rawPath.startsWith("/") && !rawPath.startsWith("//") && !rawPath.includes("://") ? rawPath.slice(0, 260) : "/";
-    const baseUrl = resolvePublicBaseUrl(req.headers as Record<string, string | string[] | undefined>);
+    const baseUrl = resolvePublicBaseUrl(req.headers, process.env.PUBLIC_APP_URL);
     const fullUrl = `${baseUrl}${safePath}`;
     const svg = renderShareQrSvg(fullUrl);
     return reply
       .header("Content-Type", "image/svg+xml; charset=utf-8")
-      .header("Cache-Control", "public, max-age=86400")
+      // Without a configured address the code names the host of this request, which a shared cache must not hand to others
+      .header("Cache-Control", "private, max-age=86400")
       .send(svg);
   });
 
@@ -797,8 +858,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
       if (rejected) return reply.code(422).send({ code: "CABINET.PLAN_INVALID", message: rejected.suggestedAction, requestId: req.requestId });
       return reply.code(400).send({ code: "CORE.GEOMETRY_BLOCKED", message: "Export wegen Geometrie-Fehlern blockiert.", issues: file.issues, requestId: req.requestId });
     }
-    const ascii = file.fileName.normalize("NFKD").replace(/[^\x20-\x7e]/g, "").replace(/["\\]/g, "") || "schrank";
-    reply.header("Content-Disposition", `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(file.fileName)}`);
+    reply.header("Content-Disposition", contentDisposition("attachment", file.fileName));
     reply.header("X-Cabinet-Missing", String(file.missing));
     reply.type(file.fileName.endsWith(".zip") ? "application/zip" : "application/octet-stream");
     return reply.send(asBuffer(file.bytes));
@@ -1009,16 +1069,18 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   const resolvePublicOrigin = (req: FastifyRequest): string =>
     resolvePublicBaseUrl(req.headers, process.env.PUBLIC_APP_URL);
 
+  const googleFetch = withTimeout(fetch, 10_000);
+
   app.get("/api/v1/auth/google", async (req, reply) => {
     const clientId = process.env.GOOGLE_CLIENT_ID;
     const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
     if (!clientId || !clientSecret) {
       return reply.redirect("/auth/login?oauthError=google_not_configured");
     }
-    const { returnTo } = req.query as { returnTo?: string };
+    const { returnTo, locale } = req.query as { returnTo?: string; locale?: string };
     const safeReturnTo = sanitizeInternalReturnTarget(returnTo) || "/app";
     const state = randomBytes(24).toString("hex");
-    const cookiePayload = JSON.stringify({ state, returnTo: safeReturnTo });
+    const cookiePayload = JSON.stringify({ state, returnTo: safeReturnTo, locale });
     reply.setCookie(OAUTH_STATE_COOKIE, cookiePayload, {
       httpOnly: true,
       sameSite: "lax",
@@ -1052,10 +1114,12 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
 
     let expectedState = "";
     let safeReturnTo = "/app";
+    let locale: LocaleCode | undefined;
     try {
-      const parsed = JSON.parse(req.cookies?.[OAUTH_STATE_COOKIE] || "{}") as { state?: string; returnTo?: string };
+      const parsed = JSON.parse(req.cookies?.[OAUTH_STATE_COOKIE] || "{}") as { state?: string; returnTo?: string; locale?: LocaleCode };
       expectedState = String(parsed.state || "");
       safeReturnTo = sanitizeInternalReturnTarget(parsed.returnTo) || "/app";
+      locale = SUPPORTED_LOCALES.find((known) => known === parsed.locale);
     } catch {
       return reply.redirect("/auth/login?oauthError=invalid_state");
     }
@@ -1068,7 +1132,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
 
     try {
       const redirectUri = `${resolvePublicOrigin(req)}/api/v1/auth/google/callback`;
-      const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+      const tokenRes = await googleFetch("https://oauth2.googleapis.com/token", {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({
@@ -1087,7 +1151,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
         return reply.redirect("/auth/login?oauthError=token_exchange_failed");
       }
 
-      const userRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+      const userRes = await googleFetch("https://openidconnect.googleapis.com/v1/userinfo", {
         headers: { Authorization: `Bearer ${tokenJson.access_token}` },
       });
       if (!userRes.ok) {
@@ -1107,6 +1171,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
         email: profile.email,
         displayName: profile.name || profile.email.split("@")[0] || "Mitglied",
         googleSub: profile.sub,
+        locale,
         userAgent: String(req.headers["user-agent"] || ""),
       });
 
@@ -1118,7 +1183,8 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
         maxAge: 7 * 24 * 3600,
       });
       return reply.redirect(safeReturnTo);
-    } catch {
+    } catch (err) {
+      if (!describeError(err).expected) logUnexpectedError(`Google-Anmeldung (requestId ${req.requestId})`, err);
       return reply.redirect("/auth/login?oauthError=oauth_failed");
     }
   });
@@ -1305,7 +1371,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   app.get("/api/v1/projects/:projectId", async (req) => {
     const { projectId } = req.params as { projectId: string };
     const { shareCode, revisionId } = req.query as { shareCode?: string; revisionId?: string };
-    return { project: platform.projects.getProject(req.actor, projectId, { shareCode, revisionId }) };
+    return { project: platform.projects.openProject(req.actor, projectId, { shareCode, revisionId }) };
   });
 
   app.patch("/api/v1/projects/:projectId", async (req) => {
@@ -1334,6 +1400,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   });
 
   app.post("/api/v1/projects/:projectId/geometry/preview", async (req) => {
+    limits.preview.hit(memberKey(req));
     const { projectId } = req.params as { projectId: string };
     const body = (req.body || {}) as {
       parameters?: Record<string, unknown>;
@@ -1341,7 +1408,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
       shareCode?: string;
       qualityProfile?: "preview" | "standard";
     };
-    const proj = platform.projects.getProject(req.actor, projectId, { shareCode: body.shareCode });
+    const proj = platform.projects.openProject(req.actor, projectId, { shareCode: body.shareCode });
     const rev = platform.projects.getAccessibleRevision(proj, body.revisionId);
     const paramsToUse = body.parameters ?? rev.parameters;
     const safety = platform.safety.checkAndLog(
@@ -1366,6 +1433,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   });
 
   app.post("/api/v1/projects/:projectId/exports", async (req, reply) => {
+    limits.export.hit(memberKey(req));
     const { projectId } = req.params as { projectId: string };
     const body = req.body as Omit<Parameters<typeof platform.exports.createAndRunExport>[1], "projectId">;
     return reply.code(201).send(await platform.exports.createAndRunExport(req.actor, { ...body, projectId }));
@@ -1424,6 +1492,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
 
   app.post("/api/v1/media/upload", async (req, reply) => {
     platform.policy.assert(req.actor, "account.manage.own");
+    limits.upload.hit(memberKey(req));
     const q = req.query as { purpose?: string };
     const purpose = q.purpose === "avatar" ? "avatar" : "community_photo";
     const file = await req.file();
@@ -1477,6 +1546,8 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     return platform.deletion.deleteFile(req.actor, assetId);
   });
   app.post("/api/v1/assets", async (req, reply) => {
+    platform.policy.assert(req.actor, "library.manage.own");
+    limits.upload.hit(memberKey(req));
     const file = await req.file();
     if (!file) throw new Error("CORE.ASSET_MISSING: Keine Datei im Upload enthalten.");
     const buf = await file.toBuffer();
@@ -1499,7 +1570,10 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   app.get("/api/v1/assets/:assetId/content", async (req, reply) => {
     const { assetId } = req.params as { assetId: string };
     const asset = platform.assets.readAuthorizedBytes(req.actor, assetId);
-    reply.header("Content-Disposition", `inline; filename="${asset.filename}"`);
+    reply.header("Content-Disposition", contentDisposition("inline", asset.filename));
+    // Opened on its own, an uploaded drawing is a page of this site. It may show itself, but run and load nothing.
+    reply.header("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:");
+    reply.header("X-Content-Type-Options", "nosniff");
     reply.type(asset.mediaType);
     return reply.send(Buffer.from(asset.bytes));
   });
@@ -1521,6 +1595,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   });
 
   app.post("/api/v1/fit-tests", async (req, reply) => {
+    limits.preview.hit(memberKey(req));
     return reply.code(201).send(await platform.fitTests.create(req.actor, req.body as Parameters<typeof platform.fitTests.create>[1]));
   });
   app.post("/api/v1/fit-tests/:fitTestId/result", async (req) => {
@@ -1605,7 +1680,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
 
   app.post("/api/v1/labels/svg-report", async (req) => {
     platform.policy.assert(req.actor, "library.manage.own");
-    const body = req.body as { assetId?: string; svgText?: string };
+    const body = (req.body ?? {}) as { assetId?: string | null; svgText?: string | null };
     let svgText = body.svgText ?? "";
     if (body.assetId) {
       const asset = platform.assets.readAuthorizedBytes(req.actor, body.assetId);
@@ -1626,7 +1701,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
       manualOverrides?: CsvManualOverride[];
       rowKeyColumn?: string;
     };
-    const proj = platform.projects.getProject(req.actor, body.projectId);
+    const proj = platform.projects.openProject(req.actor, body.projectId);
     const rev = platform.projects.getAccessibleRevision(proj, body.baseRevisionId);
     return previewLabelsCsvBatch({
       baseParameters: rev.parameters as unknown as LabelParameters,
@@ -1653,7 +1728,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
       format?: "stl" | "3mf";
       mapping?: Record<string, string>;
     };
-    const proj = platform.projects.getProject(req.actor, id);
+    const proj = platform.projects.openProject(req.actor, id);
     const rev = platform.projects.getAccessibleRevision(proj, body.baseRevisionId);
     if (!isCsvBatchModule(rev.moduleId)) {
       return reply.code(400).send({
@@ -1870,9 +1945,24 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     const { postId } = req.params as { postId: string };
     return reply.code(201).send(platform.community.remixPost(req.actor, postId));
   });
+  app.get("/api/v1/community/posts/:postId", async (req) => {
+    const { postId } = req.params as { postId: string };
+    return { post: platform.community.getPublishedPost(req.actor, postId) };
+  });
+  app.get("/api/v1/community/posts/:postId/comments", async (req) => {
+    const { postId } = req.params as { postId: string };
+    const { cursor } = (req.query || {}) as { cursor?: string };
+    return platform.community.listComments(req.actor, postId, cursor ? String(cursor) : undefined);
+  });
+  app.delete("/api/v1/community/comments/:commentId", async (req) => {
+    const { commentId } = req.params as { commentId: string };
+    return platform.community.deleteComment(req.actor, commentId);
+  });
   app.post("/api/v1/community/posts/:postId/comments", async (req, reply) => {
     const { postId } = req.params as { postId: string };
     const { body } = req.body as { body: string };
+    platform.policy.assert(req.actor, "community.comment");
+    limits.comment.hit(memberKey(req));
     return reply.code(201).send(platform.community.addComment(req.actor, postId, body));
   });
   app.post("/api/v1/community/posts/:postId/reactions", async (req) => {
@@ -1880,21 +1970,38 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     return platform.community.toggleReaction(req.actor, postId);
   });
   app.post("/api/v1/community/reports", async (req, reply) => {
-    return reply.code(201).send(platform.community.reportContent(req.actor, req.body as Parameters<typeof platform.community.reportContent>[1]));
+    platform.policy.assert(req.actor, "community.report");
+    limits.report.hit(memberKey(req));
+    return reply.code(201).send(platform.community.reportContent(req.actor, req.body as Parameters<typeof platform.community.reportContent>[1], platform.catalog));
   });
   app.post("/api/v1/community/appeals", async (req, reply) => {
     const { decisionId, reason } = req.body as { decisionId: string; reason: string };
     return reply.code(201).send(platform.moderation.fileAppeal(req.actor, decisionId, reason));
   });
 
-  app.get("/api/v1/notifications", async (req) => ({ items: platform.notifications.listOwn(req.actor) }));
+  app.get("/api/v1/community/decisions/own", async (req) => platform.moderation.listOwnDecisions(req.actor));
+
+  app.get("/api/v1/notifications", async (req) => ({ items: platform.notifications.listOwn(req.actor), ...platform.notifications.countUnread(req.actor) }));
+  app.get("/api/v1/notifications/unread", async (req) => platform.notifications.countUnread(req.actor));
+  app.post("/api/v1/notifications/read-all", async (req) => {
+    const { upTo } = (req.body ?? {}) as { upTo?: string | null };
+    return platform.notifications.markAllRead(req.actor, upTo);
+  });
   app.post("/api/v1/notifications/:id/read", async (req) => {
     const { id } = req.params as { id: string };
     return platform.notifications.markRead(req.actor, id);
   });
 
   app.get("/api/v1/support/tickets", async (req) => ({ items: platform.support.listOwnTickets(req.actor) }));
+  app.post("/api/v1/support/tickets/:ticketId/messages", async (req, reply) => {
+    const { ticketId } = req.params as { ticketId: string };
+    platform.policy.assert(req.actor, "support.contact");
+    limits.support.hit(memberKey(req));
+    return reply.code(201).send(platform.support.replyAsMember(req.actor, ticketId, (req.body as { body: string }).body));
+  });
   app.post("/api/v1/support/tickets", async (req, reply) => {
+    platform.policy.assert(req.actor, "support.contact");
+    limits.support.hit(memberKey(req));
     return reply.code(201).send(platform.support.createTicket(req.actor, req.body as Parameters<typeof platform.support.createTicket>[1]));
   });
 
@@ -1902,6 +2009,25 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   app.get("/api/v1/moderation/queue", async (req) => ({
     items: platform.moderation.listQueue(req.actor, req.query as Record<string, string>),
   }));
+  app.get("/api/v1/moderation/cases/:caseId", async (req) => {
+    const { caseId } = req.params as { caseId: string };
+    return platform.moderation.getCase(req.actor, caseId);
+  });
+  app.post("/api/v1/moderation/cases/:caseId/preview", async (req) => {
+    const { caseId } = req.params as { caseId: string };
+    const model = platform.moderation.getCaseModel(req.actor, caseId);
+    limits.preview.hit(memberKey(req));
+    return platform.geometry.execute({
+      revisionId: `case:${caseId}`,
+      actorUserId: model.authorId,
+      purpose: "preview",
+      moduleId: model.moduleId,
+      moduleVersion: model.moduleVersion,
+      qualityProfile: "preview",
+      parameters: model.parameters,
+      referenceSnapshots: model.referenceObjectSnapshots,
+    });
+  });
   app.post("/api/v1/moderation/cases/:caseId/claim", async (req) => {
     const { caseId } = req.params as { caseId: string };
     return platform.moderation.claimCase(req.actor, caseId);
@@ -1910,9 +2036,21 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     const { caseId } = req.params as { caseId: string };
     return platform.moderation.decideSubmission(req.actor, caseId, req.body as Parameters<typeof platform.moderation.decideSubmission>[2]);
   });
+  app.post("/api/v1/moderation/cases/:caseId/resolve", async (req) => {
+    const { caseId } = req.params as { caseId: string };
+    return platform.moderation.resolveReportCase(req.actor, caseId, req.body as Parameters<typeof platform.moderation.resolveReportCase>[2]);
+  });
+  app.get("/api/v1/moderation/posts", async (req) => ({
+    items: platform.moderation.listPostsForModeration(req.actor),
+  }));
+  app.post("/api/v1/moderation/posts/:postId/visibility", async (req) => {
+    const { postId } = req.params as { postId: string };
+    return platform.moderation.setPostVisibility(req.actor, postId, req.body as Parameters<typeof platform.moderation.setPostVisibility>[2]);
+  });
   app.post("/api/v1/moderation/restrictions", async (req, reply) => {
     return reply.code(201).send(platform.moderation.issueRestriction(req.actor, req.body as Parameters<typeof platform.moderation.issueRestriction>[1]));
   });
+  app.get("/api/v1/moderation/appeals", async (req) => ({ items: platform.moderation.listAppeals(req.actor) }));
   app.post("/api/v1/moderation/appeals/:appealId/decide", async (req) => {
     const { appealId } = req.params as { appealId: string };
     return platform.moderation.decideAppeal(req.actor, appealId, req.body as Parameters<typeof platform.moderation.decideAppeal>[2]);

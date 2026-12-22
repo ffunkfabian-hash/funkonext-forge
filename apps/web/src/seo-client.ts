@@ -1,5 +1,5 @@
 import { resolveThumbnailUrl } from "@funkonext/ui/primitives";
-import type { LocaleCode } from "@funkonext/contracts";
+import { tr, type LocaleCode } from "@funkonext/contracts";
 
 /**
  * Client-side SPA SEO Synchronizer:
@@ -38,7 +38,8 @@ function upsertCanonical(href: string): void {
   el.setAttribute("href", href);
 }
 
-export function applyClientSeo(opts: ClientSeoUpdate): void {
+export function applyClientSeo(update: ClientSeoUpdate): void {
+  const opts = { ...update, title: tr(update.title), description: tr(update.description) };
   if (typeof document === "undefined" || typeof window === "undefined") return;
   const origin = window.location.origin;
   const canonicalUrl = opts.canonicalPath.startsWith("http")

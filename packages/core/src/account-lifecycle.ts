@@ -46,6 +46,11 @@ const PERSONAL_DATA: Array<[section: string, table: string, column: string]> = [
 
 /** Rows that belong to a member only through a parent record. */
 const DEPENDENT_DATA: Array<[section: string, sql: string]> = [
+  [
+    "moderationDecisions",
+    `SELECT d.id, c.case_type, c.category, c.target_id, d.action, d.effect, d.author_message, d.created_at
+     FROM moderation_decisions d JOIN moderation_cases c ON c.id = d.case_id WHERE c.subject_author_id = ? AND d.action != 'dismiss'`,
+  ],
   ["projectRevisions", "SELECT r.* FROM project_revisions r JOIN projects p ON p.id = r.project_id WHERE p.owner_id = ?"],
   ["collectionItems", "SELECT i.* FROM user_collection_items i JOIN user_collections c ON c.id = i.collection_id WHERE c.owner_id = ?"],
   [
@@ -71,6 +76,11 @@ const WITHHELD_COLUMNS = new Set([
   "artifact_storage_key",
   "internal_note",
   "internal_notes_json",
+  // Who on the team decided something
+  "original_decider_id",
+  "decided_by",
+  "issued_by",
+  "issued_by_role",
 ]);
 
 const DAY_MS = 24 * 3600_000;
@@ -84,6 +94,8 @@ export const RETENTION_DAYS = {
   safetyEvents: 365,
   /** Counted from the decision. Open reports stay. */
   closedTakedownReports: 3 * 365,
+  /** ZIP files of finished batches, as long as single exports */
+  batchArchives: 7,
 } as const;
 
 /** An uploaded photo waits this long for the post or print report it was meant for. */
@@ -176,6 +188,10 @@ export class AccountLifecycleService {
       "SELECT id, artifact_storage_key AS k FROM export_jobs WHERE expires_at <= ? AND artifact_storage_key IS NOT NULL",
       now.toISOString()
     );
+    const archives = this.all(
+      "SELECT id, artifact_storage_key AS k FROM batch_jobs WHERE created_at <= ? AND artifact_storage_key IS NOT NULL",
+      before(RETENTION_DAYS.batchArchives)
+    );
     let deleted = 0;
     this.db.transaction(() => {
       const run = (sql: string, ...args: string[]) => Number(this.db.db.prepare(sql).run(...args).changes);
@@ -188,10 +204,11 @@ export class AccountLifecycleService {
         before(RETENTION_DAYS.closedTakedownReports)
       );
       for (const { id } of downloads) deleted += run("UPDATE export_jobs SET artifact_storage_key = NULL WHERE id = ?", String(id));
+      for (const { id } of archives) deleted += run("UPDATE batch_jobs SET artifact_storage_key = NULL WHERE id = ?", String(id));
       run("UPDATE safety_events SET ip_hash = '' WHERE ip_hash != '' AND created_at < ?", ipHash);
       run("UPDATE takedown_reports SET ip_hash = '' WHERE ip_hash != '' AND created_at < ?", ipHash);
     });
-    for (const { k } of downloads) this.store.delete(String(k));
+    for (const { k } of [...downloads, ...archives]) this.store.delete(String(k));
     return { deleted };
   }
 

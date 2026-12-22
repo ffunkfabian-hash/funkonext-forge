@@ -7,9 +7,11 @@
   --fnx-surface-muted: #eef2f7;
   --fnx-border: #dce3ee;
   --fnx-border-strong: #c4cfdf;
+  /* Umrandung von Eingabefeldern: mindestens 3:1 auf allen Flächen */
+  --fnx-border-field: #7788a0;
   --fnx-text: #0f172a;
   --fnx-text-muted: #475569;
-  --fnx-accent: #c2410c;
+  --fnx-accent: #b0380a;
   --fnx-accent-hover: #9a3412;
   --fnx-accent-glow: rgba(234, 88, 12, 0.22);
   --fnx-accent-soft: rgba(234, 88, 12, 0.11);
@@ -19,9 +21,9 @@
   --fnx-grad-accent: linear-gradient(135deg, #c2410c 0%, #9a3412 100%);
   --fnx-grad-accent-hover: linear-gradient(135deg, #9a3412 0%, #7c2d12 100%);
   --fnx-focus: #ea580c;
-  --fnx-success: #15803d;
+  --fnx-success: #157539;
   --fnx-success-soft: #dcfce7;
-  --fnx-warn: #b45309;
+  --fnx-warn: #a34a07;
   --fnx-warn-soft: #fef3c7;
   --fnx-error: #b91c1c;
   --fnx-error-soft: #fee2e2;
@@ -50,6 +52,7 @@
   --fnx-surface-muted: #1b2436;
   --fnx-border: rgba(148, 163, 184, 0.18);
   --fnx-border-strong: rgba(148, 163, 184, 0.3);
+  --fnx-border-field: rgba(148, 163, 184, 0.62);
   --fnx-text: #f1f5f9;
   --fnx-text-muted: #94a3b8;
   --fnx-accent: #f97316;
@@ -407,7 +410,11 @@ h1, h2, h3 { overflow-wrap: break-word; hyphens: auto; }
 }
 .fnx-feature-grid {
   display: grid; gap: 12px; margin-top: 24px;
-  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+/* Vier Kacheln: nebeneinander oder zwei und zwei, nie drei und eine */
+@media (max-width: 1360px) {
+  .fnx-feature-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .fnx-feature-tile {
   padding: 14px 16px; border-radius: var(--fnx-radius-md);
@@ -478,11 +485,16 @@ h1, h2, h3 { overflow-wrap: break-word; hyphens: auto; }
   .fnx-btn { min-height: 44px; }
 }
 
+/* Unsichtbar, aber mit der Tastatur erreichbar; den Fokus zeigt die Beschriftung darum */
+.fnx-file-input { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+label:has(> .fnx-file-input) { position: relative; }
+label:has(> .fnx-file-input:focus-visible) { outline: 3px solid var(--fnx-focus); outline-offset: 2px; border-radius: 6px; }
+
 .fnx-field { display: grid; gap: 6px; font-size: 14px; min-width: 0; }
 .fnx-field label { font-weight: 600; color: var(--fnx-text); font-size: 13px; }
 .fnx-input, .fnx-select, .fnx-textarea {
   width: 100%; min-width: 0; min-height: 44px; padding: 8px 12px; border-radius: var(--fnx-radius-sm);
-  border: 1px solid var(--fnx-border-strong); background: var(--fnx-bg); color: var(--fnx-text); font: inherit;
+  border: 1px solid var(--fnx-border-field); background: var(--fnx-bg); color: var(--fnx-text); font: inherit;
   transition: border-color 140ms ease;
 }
 /* Prevent iOS Safari automatic page zoom when focusing inputs (< 16px triggers zoom!) */
@@ -525,6 +537,9 @@ h1, h2, h3 { overflow-wrap: break-word; hyphens: auto; }
 /* Wide screens: the preview fills the first screen and the page grows with the cards below it. The panels beside it stay in view. */
 @media (min-width: 1181px) {
   .fnx-editor-shell .fnx-viewport-wrap { flex: none; height: clamp(400px, calc(100dvh - 220px), 800px); }
+}
+/* Only with three columns: with the last panel in a row of its own, a sticky panel would slide over it */
+@media (min-width: 1401px) {
   .fnx-editor-shell > aside { position: sticky; top: 76px; max-height: max(360px, calc(100dvh - 168px)); }
 }
 .fnx-editor-shell--two-col {
@@ -542,12 +557,12 @@ h1, h2, h3 { overflow-wrap: break-word; hyphens: auto; }
   display: flex;
   flex-direction: column;
 }
-/* Tablet Landscape (901px..1180px): 2 columns, sticky CAD stage on the right */
-@media (max-width: 1180px) {
+/* Up to 1400px: 2 columns. Beside the navigation, a third one would leave the preview less room than the panels around it. */
+@media (max-width: 1400px) {
   .fnx-editor-shell {
     grid-template-columns: minmax(270px, 340px) minmax(0, 1fr);
   }
-  .fnx-editor-shell > aside { max-height: 72dvh; }
+  .fnx-editor-shell > aside { max-height: max(360px, calc(100dvh - 168px)); }
   /* Only with two columns: with a third panel below, the preview would stay on top of it */
   .fnx-editor-shell--two-col > section { position: sticky; top: 68px; }
   .fnx-editor-shell > aside:last-child { grid-column: 1 / -1; max-height: none; }
@@ -629,6 +644,7 @@ h1, h2, h3 { overflow-wrap: break-word; hyphens: auto; }
   backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
   pointer-events: auto;
 }
+.fnx-hud-views { flex-wrap: wrap; }
 .fnx-hud-btn {
   display: inline-flex; align-items: center; justify-content: center;
   min-width: 40px; height: 40px; padding: 0 9px; border: 0; border-radius: 7px;
@@ -779,6 +795,8 @@ h1, h2, h3 { overflow-wrap: break-word; hyphens: auto; }
 
 .fnx-dialog-backdrop { position: fixed; inset: 0; z-index: 80; background: rgba(5, 8, 15, 0.68); backdrop-filter: blur(4px); display: grid; place-items: center; padding: max(12px, env(safe-area-inset-top, 12px)) 12px max(12px, env(safe-area-inset-bottom, 12px)); }
 .fnx-dialog { width: min(520px, 100%); max-height: 88dvh; overflow-y: auto; -webkit-overflow-scrolling: touch; background: var(--fnx-surface); border: 1px solid var(--fnx-border-strong); border-radius: var(--fnx-radius-lg); padding: clamp(16px, 3vw, 24px); box-shadow: var(--fnx-shadow-md); }
+.fnx-dialog--wide { width: min(860px, 100%); }
+.fnx-case-preview .fnx-viewport-wrap { height: clamp(280px, 42dvh, 420px); }
 
 /* ============================================================================
  * PREMIUM DISCOVERY BAR, FULL-BLEED TILES (KACHELN) & EDITORIAL LISTS (LISTE)
@@ -1778,3 +1796,31 @@ h1, h2, h3 { overflow-wrap: break-word; hyphens: auto; }
 .fnx-color-plan { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--fnx-border); display: grid; gap: 6px; font-size: 13.5px; line-height: 1.45; }
 .fnx-color-plan ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
 .fnx-color-plan small { color: var(--fnx-text-muted); font-size: 12.5px; }
+
+/* ---- Notifications, comments, decisions and support ---- */
+.fnx-bell { position: relative; text-decoration: none; flex: none; }
+.fnx-bell[aria-current="page"] { color: var(--fnx-accent); }
+.fnx-bell-count { position: absolute; top: 1px; right: 0; min-width: 18px; padding: 0 4px; border-radius: 999px; background: var(--fnx-grad-accent); color: var(--fnx-on-accent); font-size: 11px; font-weight: 800; line-height: 18px; text-align: center; }
+/* With the bell, a phone has no room for the name beside the logo and for all three themes. The settings offer every theme. */
+@media (max-width: 420px) {
+  .fnx-topbar:has(.fnx-bell) .fnx-brand-short { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .fnx-topbar:has(.fnx-bell) [data-theme-btn="system"], .fnx-topbar:has(.fnx-bell) .fnx-lang-trigger > svg:last-child { display: none; }
+}
+.fnx-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.fnx-page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.fnx-page-head h1 { margin: 0; font-size: clamp(24px, 7.6vw, 32px); }
+/* Headings only get the focus so that screen readers continue there */
+:is(h1, h2)[tabindex="-1"]:focus-visible { outline: none; }
+.fnx-plain-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.fnx-meta-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13px; color: var(--fnx-text-muted); }
+.fnx-meta-row strong { color: var(--fnx-text); }
+.fnx-item-title { margin: 6px 0; font-size: 17px; overflow-wrap: anywhere; }
+.fnx-user-text { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fnx-quote { padding-left: 12px; border-left: 3px solid var(--fnx-border-strong); }
+.fnx-card--unread { border-color: var(--fnx-accent); }
+.fnx-inset { padding: 10px 14px; border: 1px solid var(--fnx-border); border-radius: var(--fnx-radius-md); background: var(--fnx-surface-muted); }
+.fnx-inset--support { border-left: 4px solid var(--fnx-accent); }
+.fnx-internal { border: 1px dashed var(--fnx-warn); }
+p.fnx-internal { padding: 8px 12px; border-radius: var(--fnx-radius-sm); }
+.fnx-post-detail { display: grid; gap: 16px; }
+@media (min-width: 900px) { .fnx-post-detail:has(> .fnx-cover-photo, > .fnx-preview-box) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }

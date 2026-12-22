@@ -43,3 +43,11 @@ Jedes neue Modul muss bestehen:
 2. `await platform.registry.runConformanceCheck(moduleId, moduleVersion)` -> `passed === true`.
 3. `npm run check:boundaries` + `npm run typecheck` + `npm test`.
 4. Einreichungs-, Remix- und öffentlicher Kollektions-Veröffentlichungsweg über `CommunityService` / `ModerationService` / `CatalogService`.
+
+## Texte in anderen Sprachen
+
+- Texte stehen auf Deutsch im Quelltext und sind zugleich der Schlüssel. Die Übersetzung setzt `packages/ui/src/i18n` beim Zeichnen ein; außerhalb von JSX (Seitentitel, eigenes DOM) nimmt man `tr("…")` aus `@funkonext/contracts`.
+- Neue Texte gehören in `packages/contracts/src/locales/en.json`, Titel und Beschreibungen von Katalogmodellen in `en-catalog.json`. Wechselnde Teile heißen `{0}`, `{1}` …; Emojis vorn und Pfeile hinten bleiben weg.
+- `npx tsx scripts/i18n-texts.ts` nennt fehlende Texte, `tests/i18n.test.ts` schlägt bei Lücken fehl.
+- Zahlen und Daten formatiert man mit `textLocale()` statt `"de-DE"`. Anzeigenamen, Kommentare und Nachrichten von Mitgliedern bekommen `translate="no"`.
+- `LegalPages.tsx` bleibt absichtlich deutsch.

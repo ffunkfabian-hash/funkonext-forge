@@ -1759,7 +1759,7 @@ function buildGadgets3dCatalog(): VirtualCatalogEntry[] {
   // 3. Shopping Cart Tokens (1€, 2€, 0.50€ × 20 icons × 2 carry = 120 items)
   const tokenIcons: Array<[string, string]> = [
     ["heart", "Herz"], ["star", "Stern"], ["paw", "Pfote"], ["bicycle", "Fahrrad"], ["football", "Fußball"],
-    ["leaf", "Blatt"], ["coffee", "Kaffee"], ["music", "Musik"], ["crown", "Krone"], ["bolt", "Blitz"],
+    ["leaf", "Laubblatt"], ["coffee", "Kaffee"], ["music", "Musik"], ["crown", "Krone"], ["bolt", "Blitz"],
     ["anchor", "Anker"], ["mountain", "Berge"], ["flower", "Blume"], ["sun", "Sonne"], ["home", "Haus"],
     ["wrench", "Werkzeug"], ["trophy", "Pokal"], ["smile", "Smiley"], ["diamond", "Diamant"], ["shield", "Wappen"],
   ];

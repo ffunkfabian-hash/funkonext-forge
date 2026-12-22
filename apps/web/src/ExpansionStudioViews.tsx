@@ -307,7 +307,10 @@ export function StampCraftParameterPanel({
       />
 
       <ParameterField id="sc-kind" label="Art">
-        <select id="sc-kind" className="fnx-select" value={kind} onChange={(e) => set("craftKind", e.target.value)}>
+        <select id="sc-kind" className="fnx-select" value={kind} onChange={(e) => {
+          const craftKind = e.target.value;
+          onChange({ ...params, craftKind, outputMode: craftKind === "pattern_roller" ? "roller_with_handle" : "complete" });
+        }}>
           {Object.entries(CRAFT_KIND_LABELS).map(([k, label]) => (
             <option key={k} value={k}>
               {label}

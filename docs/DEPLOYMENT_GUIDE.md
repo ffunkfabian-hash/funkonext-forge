@@ -5,7 +5,7 @@ Mit dieser Einrichtung betreibst du die **komplette** neue Plattform (**Web-App 
 ### Dein 0-€-Stack im Überblick
 | Aufgabe | Dienst (Free-Tarif) | Warum dieser Dienst? |
 |---|---|---|
-| **Code & Auto-Prüfung** | **GitHub + GitHub Actions** (0 €) | Speichert Code; prüft bei jedem Push alle 109 Tests (`.github/workflows/ci.yml`). |
+| **Code & Auto-Prüfung** | **GitHub + GitHub Actions** (0 €) | Speichert Code; prüft bei jedem Push alle Tests (`.github/workflows/ci.yml`). |
 | **Dauerhafte Daten & Uploads** | **Supabase Free** (0 €, 1 GB privater Storage) | Dein Supabase-Konto existiert schon! Speichert DB-Snapshots + private SVGs/Exporte dauerhaft im privaten Bucket `forge-private`. |
 | **Web-App & 3D-API-Server** | **Render Free (Frankfurt/EU)** (0 €) | Baut deine `Dockerfile` automatisch bei jedem `git push` auf `main` + kostenloses HTTPS. *(Hinweis: schläft nach 15 Min. Inaktivität kurz ein und wacht beim nächsten Besuch in ~20–30 Sek. mit allen Daten aus Supabase wieder auf.)* |
 | **Echte E-Mails (Registrierung)** | **Brevo Free** (0 €, 300 Mails/Tag, deutsche GmbH/EU) *oder* **Resend Free** | Sendet echte Bestätigungs- & Passwort-Reset-Links. |
@@ -121,7 +121,7 @@ Fertig! GitHub Actions prüft automatisch alle Tests, und Render baut und veröf
 
 ## Ehrliche Grenzen der 0-€-Variante
 - **Kaltstart nach Ruhepause:** Render Free legt den Container nach 15 Minuten ohne Besuch schlafen; der erste Aufruf danach dauert ca. 20–30 Sekunden (danach sofort schnell).
-- **Einzel-Instanz:** Der Supabase-Snapshot-Sync ist genau für **1 laufende Instanz** (Render Free) ausgelegt. Wenn die Plattform später stark wächst, kann auf einen bezahlten Always-On-Container + direktes Supabase PostgreSQL aufgerüstet werden.
+- **Einzel-Instanz:** Der Supabase-Snapshot-Sync ist genau für **1 laufende Instanz** (Render Free) ausgelegt. Render startet bei einem Deploy die neue Instanz, bevor die alte endet: Was Mitglieder in dieser kurzen Zeit speichern, kann verloren gehen. Lege Deploys deshalb in ruhige Zeiten. Wenn die Plattform später stark wächst, kann auf einen bezahlten Always-On-Container + direktes Supabase PostgreSQL aufgerüstet werden.
 
 ---
 

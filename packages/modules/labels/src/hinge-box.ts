@@ -488,6 +488,9 @@ function hingeSegmentCount(spanMm: number): number {
   return count;
 }
 
+/** Below this floor area the box is a solid block with a dent, not a box. */
+const MIN_INNER_AREA_MM2 = 20;
+
 const SNAP_FINGER_MM = 1.2;
 /** The finger is printed upright and bends across its layers, where PLA gives way well below its usual 2 to 3 % */
 const SNAP_FINGER_MAX_STRAIN = 0.015;
@@ -544,24 +547,23 @@ function buildHingeBoxGeometrySync(request: GeometryRequest, mod: ManifoldWasm):
   const issues: StructuredIssue[] = [...validation.issues];
   const inputDigest = computeInputDigest({ module: HINGE_BOX_MODULE_ID, version: HINGE_BOX_MODULE_VERSION, params: p });
 
-  if (!validation.valid) {
-    return {
-      requestId: request.requestId,
-      revisionId: request.revisionId,
-      inputDigest,
-      engineVersion: GEOMETRY_ENGINE_VERSION,
-      parts: [],
-      dimensionsMm: [0, 0, 0],
-      issues,
-      checks: {
-        schema: { area: "schema", status: "failed", notes: "Parameter ungültig." },
-        geometry: { area: "geometry", status: "failed", notes: "Übersprungen." },
-        slicer: { area: "slicer", status: "not_run", notes: "Noch nicht geslict." },
-        physical_print: { area: "physical_print", status: "not_run", notes: "Noch nicht gedruckt." },
-      },
-      durationMs: Date.now() - started,
-    };
-  }
+  const rejected = (): GeometryResult => ({
+    requestId: request.requestId,
+    revisionId: request.revisionId,
+    inputDigest,
+    engineVersion: GEOMETRY_ENGINE_VERSION,
+    parts: [],
+    dimensionsMm: [0, 0, 0],
+    issues,
+    checks: {
+      schema: { area: "schema", status: "failed", notes: "Parameter ungültig." },
+      geometry: { area: "geometry", status: "failed", notes: "Übersprungen." },
+      slicer: { area: "slicer", status: "not_run", notes: "Noch nicht geslict." },
+      physical_print: { area: "physical_print", status: "not_run", notes: "Noch nicht gedruckt." },
+    },
+    durationMs: Date.now() - started,
+  });
+  if (!validation.valid) return rejected();
 
   const { Manifold, CrossSection } = mod;
   const parts: GeometryPart[] = [];
@@ -609,6 +611,15 @@ function buildHingeBoxGeometrySync(request: GeometryRequest, mod: ManifoldWasm):
   const centerEdgeY = polyYAtX0(footprint);
   const outerCs = CrossSection.evenOdd([footprint]);
   const innerCs = outerCs.offset(-wall, "Round", 2, 16);
+  if (!isTest && innerCs.area() < MIN_INNER_AREA_MM2) {
+    issues.push({
+      code: "BOX.NO_INNER_SPACE",
+      severity: "blocker",
+      fieldPaths: ["/parameters/wallThicknessMm", "/parameters/depthMm", "/parameters/widthMm"],
+      messageKey: "Bei dieser Form, Größe und Wandstärke bleibt in der Box kein Platz. Mach die Wand dünner oder die Box größer.",
+    });
+    return rejected();
+  }
   const baseCavityWorld = !isTest
     ? Manifold.extrude(innerCs, baseH + 10, 1).translate([0, baseCenterY, 1.6])
     : null;
@@ -657,10 +668,9 @@ function buildHingeBoxGeometrySync(request: GeometryRequest, mod: ManifoldWasm):
     if (divs.length > 0) {
       // Cut to the inner outline (0.4 mm into the wall), otherwise straight dividers pierce the wall of round shapes
       const inside = Manifold.extrude(outerCs.offset(0.4 - wall, "Round", 2, 16), baseH, 1);
-      const mergedDivs = Manifold.union([baseShell, Manifold.union(divs).intersect(inside)]);
-      baseShell.delete?.();
-      for (const dv of divs) dv.delete?.();
-      baseShell = mergedDivs;
+      const fitted = Manifold.union(divs).intersect(inside);
+      // An empty solid inside a union that is itself joined later crashes the WASM core (Manifold 4.0.0)
+      if (!fitted.isEmpty()) baseShell = Manifold.union([baseShell, fitted]);
     }
   }
 

@@ -1,7 +1,8 @@
 import React from "react";
-import { CABINET_MODULE_ID, moduleLabel, issueUserText, type ExportFormat, type GeometryResult, type LocaleCode, type ReferenceCouponParameters } from "@funkonext/contracts";
+import { CABINET_MODULE_ID, moduleLabel, issueUserText, type ExportFormat, type GeometryResult, type LocaleCode, type ReferenceCouponParameters, textLocale } from "@funkonext/contracts";
 import { Badge, Button, Card, DimensionInput, EditorShell, ExportDialog, ParameterField } from "@funkonext/ui";
 import { apiRequest, duplicateProject } from "./api.js";
+import { useOnce } from "./once.js";
 import { issuesAfterPause } from "./full-check.js";
 import { withUniqueBlockIds } from "./design-model.js";
 import { HistoryButtons, HistoryProvider, useHistory, useHistoryShortcuts } from "./history.js";
@@ -46,11 +47,13 @@ export function StudioProjectView({
     showRevisionCounter(counter);
   };
   const [geometry, setGeometry] = React.useState<GeometryResult | null>(null);
-  const [saveStatus, setSaveStatus] = React.useState<"idle" | "dirty" | "saving" | "saved" | "offline" | "conflict">("idle");
+  const [saveStatus, setSaveStatus] = React.useState<"idle" | "dirty" | "saving" | "saved" | "offline" | "failed" | "conflict">("idle");
   const [advancedMode, setAdvancedMode] = React.useState(false);
   const [exportOpen, setExportOpen] = React.useState(false);
   const [exportBusy, setExportBusy] = React.useState(false);
   const [message, setMessage] = React.useState("");
+  const [previewError, setPreviewError] = React.useState("");
+  const once = useOnce();
   const [conflictState, setConflictState] = React.useState<any>(null);
   const [submitOpen, setSubmitOpen] = React.useState(false);
   const [submitRightsConfirmed, setSubmitRightsConfirmed] = React.useState(false);
@@ -144,10 +147,11 @@ export function StudioProjectView({
         const res = await preview("preview");
         if (ctrl.signal.aborted) return;
         setGeometry(res);
+        setPreviewError("");
         const issues = await issuesAfterPause(res.parts ?? [], ctrl.signal, () => preview("standard"));
         if (issues) setGeometry({ ...res, issues });
       } catch (err: any) {
-        if (err.name !== "AbortError") setMessage(err.message);
+        if (!ctrl.signal.aborted && err.name !== "AbortError") setPreviewError(err.message);
       }
     }, 140);
     return () => {
@@ -212,7 +216,8 @@ export function StudioProjectView({
         setSaveStatus("conflict");
         setConflictState(err.serverState);
       } else {
-        setSaveStatus("offline");
+        // Without a status there was no answer at all
+        setSaveStatus(err.status ? "failed" : "offline");
         setMessage(err.message);
       }
       return false;
@@ -291,14 +296,15 @@ export function StudioProjectView({
     }
   };
 
-  const duplicate = async () => {
-    setMessage("");
-    try {
-      onOpenProject(await duplicateProject({ title: project.title, moduleId: project.moduleId, parameters: params }));
-    } catch (err: any) {
-      setMessage(err.message);
-    }
-  };
+  const duplicate = () =>
+    once("duplicate", async () => {
+      setMessage("");
+      try {
+        onOpenProject(await duplicateProject({ title: project.title, moduleId: project.moduleId, parameters: params }));
+      } catch (err: any) {
+        setMessage(err.message);
+      }
+    });
   useHistoryShortcuts(history, () => { if (params && !readOnly && saveStatus !== "saving") void saveRevision(); });
 
   if (loadError) {
@@ -319,7 +325,7 @@ export function StudioProjectView({
   if (project.moduleId === CABINET_MODULE_ID) {
     return (
       <Card style={{ display: "grid", gap: 10 }}>
-        <h1 style={{ margin: 0, fontSize: 22 }}>{project.title}</h1>
+        <h1 translate="no" style={{ margin: 0, fontSize: 22 }}>{project.title}</h1>
         <p style={{ margin: 0 }}>Schrankpläne bearbeitest du in der Schrank Forge.</p>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <a className="fnx-btn fnx-btn--primary" href={`/schrank?projekt=${encodeURIComponent(project.id)}`}>In der Schrank Forge öffnen</a>
@@ -366,13 +372,19 @@ export function StudioProjectView({
               </span>
             </label>
             <div style={{ display: "flex", gap: 8 }}>
-              <Button size="sm" variant="primary" disabled={!submitRightsConfirmed} onClick={handleSubmitCommunity}>
+              <Button size="sm" variant="primary" disabled={!submitRightsConfirmed} onClick={() => void once("submit", handleSubmitCommunity)}>
                 Zur Prüfung einreichen →
               </Button>
               <Button size="sm" onClick={() => setSubmitOpen(false)}>Abbrechen</Button>
             </div>
           </div>
         </Card>
+      )}
+
+      {previewError && (
+        <div className="fnx-card" role="alert" style={{ padding: 12, borderColor: "var(--fnx-error)" }}>
+          Die Vorschau zeigt noch den vorigen Stand. {previewError}
+        </div>
       )}
 
       {message && (
@@ -531,7 +543,7 @@ export function StudioProjectView({
               <div>
                 <strong>Version {r.revisionNumber ?? project.revisions.length - idx}</strong>
                 <div style={{ fontSize: 12.5, color: "var(--fnx-text-muted)" }}>
-                  {new Date(r.createdAt).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })} Uhr
+                  {new Date(r.createdAt).toLocaleString(textLocale(), { dateStyle: "medium", timeStyle: "short" })}
                 </div>
               </div>
               {r.revisionId === project.currentRevisionId ? (

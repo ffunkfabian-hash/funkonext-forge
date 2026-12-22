@@ -1,5 +1,5 @@
 import type { GeometryPart, GeometryRequest, GeometryResult, StructuredIssue } from "@funkonext/contracts";
-import { computeCylindricalTargetDiameterMm, computePrismaticSignedOffsetMm, mmText } from "@funkonext/contracts";
+import { buildVolumeHint, computeCylindricalTargetDiameterMm, computePrismaticSignedOffsetMm, mmText } from "@funkonext/contracts";
 import {
   GEOMETRY_ENGINE_VERSION,
   buildGeometryPart,
@@ -10,6 +10,35 @@ import {
 } from "@funkonext/geometry";
 import { validateSparePartsParameters } from "./schema.js";
 import type { ResolvedReferenceMeasurement, SpareInterfaceSpec, SparePartsParameters } from "./types.js";
+
+const WALL_LABELS: Record<string, string> = {
+  wallThicknessMm: "Die Wand",
+  hollowWallMm: "Die Wand",
+  endThicknessMm: "Der Boden",
+  flangeThicknessMm: "Der Rand",
+  soleThicknessMm: "Die Sohle",
+  padThicknessMm: "Die Auflage",
+  gripWidthMm: "Der Griff",
+  gripThicknessMm: "Der Griff",
+};
+
+/** A printed line is about 0.4 mm wide: thinner walls are left out, single ones break easily. Zero means there is none. */
+function thinWallIssues(p: SparePartsParameters): StructuredIssue[] {
+  return Object.entries(p.body).flatMap(([key, value]): StructuredIssue[] => {
+    const label = WALL_LABELS[key];
+    if (!label || typeof value !== "number" || value <= 0 || value >= 0.8) return [];
+    const tooThin = value < 0.4;
+    return [
+      {
+        code: "SPARE.WALL_TOO_THIN",
+        severity: tooThin ? "blocker" : "warning",
+        fieldPaths: [`/parameters/body/${key}`],
+        messageKey: "errors.spare.wallTooThin",
+        suggestedAction: `${label} ist nur ${mmText(value)} mm dick. ${tooThin ? "So dünn kann kein üblicher Drucker drucken. Nimm mindestens 0,8 mm." : "Ab 0,8 mm hält es deutlich besser."}`,
+      },
+    ];
+  });
+}
 
 export type ReferenceObjectResolver = (
   referenceObjectRevisionId: string,
@@ -340,6 +369,8 @@ function buildSparePartsGeometrySync(
   if (!validation.valid || !validation.data) return makeFailure();
 
   const p = validation.data;
+  issues.push(...thinWallIssues(p));
+  if (issues.some((i) => i.severity === "blocker")) return makeFailure();
   // Section 14, Abnahme #25: Tight chordal error budget on export (96 segments for cylindrical fits)
   const segs = req.qualityProfile === "export" ? 96 : req.qualityProfile === "standard" ? 72 : 48;
   const isFitCoupon = req.purpose === "fit_test";
@@ -652,6 +683,15 @@ function buildSparePartsGeometrySync(
       recordUncertaintyRange(ref, p.interface.fitDefinition.clearance.valueMm, "normal_offset");
 
       let solid = wasm.Manifold.extrude(outerSec, totalHeight);
+      if (outerChamfer > 0.01 && outerChamfer < totalHeight / 3) {
+        // The outline is convex, so the hull around a narrower full-height and a wider shorter block has 45° edges
+        const insetSec = outerSec.offset(-outerChamfer, "Miter", 2.0, segs);
+        const inset = wasm.Manifold.extrude(insetSec, totalHeight);
+        const middle = wasm.Manifold.extrude(outerSec, totalHeight - 2 * outerChamfer).translate([0, 0, outerChamfer]);
+        solid.delete();
+        solid = wasm.Manifold.hull([inset, middle]);
+        insetSec.delete(); inset.delete(); middle.delete();
+      }
       const boreZ0 = isSleeve ? -0.5 : effectiveEndThick;
       const boreH = isSleeve ? totalHeight + 1.0 : effectiveCavityH + 0.5;
       const bore = wasm.Manifold.extrude(innerSec, boreH).translate([0, 0, boreZ0]);
@@ -1260,7 +1300,8 @@ function buildSparePartsGeometrySync(
       const halfSpan = centerDist / 2;
       const totalLen = centerDist + padLengthMm;
       const totalH = gripClearanceHeightMm + gripThicknessMm;
-      const postLen = Math.min(padLengthMm * 0.6, Math.max(6, gripThicknessMm));
+      // The screws go through the whole handle, so each post stands around its hole with at least 2 mm of wall
+      const postLen = Math.min(padLengthMm, Math.max(padLengthMm * 0.6, holeD + 4));
 
       derived.holeCenterDistanceMm = centerDist;
       derived.holeDiameterMm = holeD;
@@ -1272,11 +1313,10 @@ function buildSparePartsGeometrySync(
 
       const padL = wasm.Manifold.cube([padLengthMm, padWidthMm, padThicknessMm], true).translate([-halfSpan, 0, padThicknessMm / 2]);
       const padR = wasm.Manifold.cube([padLengthMm, padWidthMm, padThicknessMm], true).translate([halfSpan, 0, padThicknessMm / 2]);
-      const postOffset = halfSpan - padLengthMm / 2 + postLen / 2;
       const riserH = totalH - padThicknessMm;
-      const postL = wasm.Manifold.cube([postLen, gripWidthMm, riserH], true).translate([-postOffset, 0, padThicknessMm + riserH / 2]);
-      const postR = wasm.Manifold.cube([postLen, gripWidthMm, riserH], true).translate([postOffset, 0, padThicknessMm + riserH / 2]);
-      const topBarLen = postOffset * 2 + postLen;
+      const postL = wasm.Manifold.cube([postLen, gripWidthMm, riserH], true).translate([-halfSpan, 0, padThicknessMm + riserH / 2]);
+      const postR = wasm.Manifold.cube([postLen, gripWidthMm, riserH], true).translate([halfSpan, 0, padThicknessMm + riserH / 2]);
+      const topBarLen = centerDist + postLen;
       const topBar = wasm.Manifold.cube([topBarLen, gripWidthMm, gripThicknessMm], true).translate([0, 0, gripClearanceHeightMm + gripThicknessMm / 2]);
 
       let handleSolid = wasm.Manifold.union([padL, padR, postL, postR, topBar]);
@@ -1319,6 +1359,8 @@ function buildSparePartsGeometrySync(
   const dims: [number, number, number] = Number.isFinite(minX)
     ? [Number((maxX - minX).toFixed(3)), Number((maxY - minY).toFixed(3)), Number((maxZ - minZ).toFixed(3))]
     : [0, 0, 0];
+
+  issues.push(...buildVolumeHint(dims));
 
   const hasBlockers = issues.some((i) => i.severity === "blocker");
   const svgTopView = buildSpareSvgDiagram(`${p.family} (${p.variant})`, derived, bodyColor, svgOutline, svgInner);

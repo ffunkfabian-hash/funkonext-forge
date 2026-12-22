@@ -224,6 +224,36 @@ export function validateDinSignParameters(raw: Record<string, unknown>): Structu
       suggestedAction: "Für 90°-Senkbohrungen mindestens 2,2 mm Plattenstärke wählen, damit genug Restwand bleibt.",
     });
   }
+  if (p.wifiQrEnabled) {
+    if (p.signKind === "warning" || p.signKind === "prohibition") {
+      issues.push({
+        code: "SIGN.QR_NOT_ON_SIGN_KIND",
+        severity: "blocker",
+        fieldPaths: ["/parameters/wifiQrEnabled", "/parameters/signKind"],
+        messageKey: "Auf Warn- und Verbotszeichen lässt sich kein QR-Code scannen, weil das Dreieck oder der Schrägbalken stört. Schalte den QR-Code aus oder wähle ein Hinweisschild.",
+      });
+    }
+    if (!p.wifiSsid) {
+      issues.push({
+        code: "SIGN.WIFI_NAME_MISSING",
+        severity: "blocker",
+        fieldPaths: ["/parameters/wifiSsid"],
+        messageKey: "Für den WLAN-Code fehlt der Name des WLANs. Trage ihn genau so ein, wie er am Handy angezeigt wird.",
+      });
+    }
+    // WPA: 8 to 63 characters, or the raw key as 64 hex digits
+    const key = p.wifiPassword ?? "";
+    if (p.wifiSecurity === "WPA" && !(key.length >= 8 && key.length <= 63) && !/^[0-9a-f]{64}$/i.test(key)) {
+      issues.push({
+        code: "SIGN.WIFI_PASSWORD_INVALID",
+        severity: "blocker",
+        fieldPaths: ["/parameters/wifiPassword"],
+        messageKey: key
+          ? "Ein WLAN-Passwort mit WPA hat 8 bis 63 Zeichen. Trage das Passwort vollständig ein."
+          : "Für den WLAN-Code fehlt das Passwort. Trage es ein oder wähle „Offenes WLAN“, wenn es keines gibt.",
+      });
+    }
+  }
   const enteredWidthMm = readNum(raw.widthMm) ?? p.widthMm;
   if (enteredWidthMm < DIN_SIGN_PARAMETER_BOUNDS.widthMm.min || enteredWidthMm > DIN_SIGN_PARAMETER_BOUNDS.widthMm.max) {
     issues.push({
@@ -361,6 +391,26 @@ function buildDinSignGeometrySync(req: GeometryRequest, wasm: ManifoldWasm): Geo
   const p = normalizeDinSignParams(req.parameters);
   const issues = validateDinSignParameters(req.parameters);
   const inputDigest = computeInputDigest(p as unknown as Record<string, unknown>);
+
+  // A code nobody can scan or connect with is not built at all; sizes out of range still show the limited sign
+  if (issues.some((i) => /^SIGN\.(QR|WIFI)_/.test(i.code))) {
+    return {
+      requestId: req.requestId,
+      revisionId: req.revisionId,
+      inputDigest,
+      engineVersion: GEOMETRY_ENGINE_VERSION,
+      parts: [],
+      dimensionsMm: [0, 0, 0],
+      issues,
+      checks: {
+        schema: { area: "schema", status: "failed", notes: "Schild-Parameter ungültig." },
+        geometry: { area: "geometry", status: "failed", notes: "Übersprungen." },
+        slicer: { area: "slicer", status: "not_run", notes: "Noch nicht geslict." },
+        physical_print: { area: "physical_print", status: "not_run", notes: "Noch nicht gedruckt." },
+      },
+      durationMs: Date.now() - started,
+    };
+  }
 
   const { Manifold, CrossSection } = wasm;
 
@@ -773,7 +823,7 @@ function buildDinSignGeometrySync(req: GeometryRequest, wasm: ManifoldWasm): Geo
   let customSvgFillRule: "evenodd" | "nonzero" = "evenodd";
 
   if (p.wifiQrEnabled) {
-    const ssid = p.wifiSsid?.trim() || "Gaeste-WLAN";
+    const ssid = p.wifiSsid ?? "";
     const wifiPayload = buildWifiQrPayload({
       ssid,
       password: p.wifiPassword ?? "",

@@ -1,6 +1,6 @@
 import React from "react";
 import { Badge, Button, Card, ExportBlockNotice, NumberField, ParameterField, PrintHelp, startsWithPinnedViewport, Viewport3D } from "@funkonext/ui";
-import { issueUserText, modelNotice } from "@funkonext/contracts";
+import { friendlyErrorMessage, issueUserText, modelNotice } from "@funkonext/contracts";
 import { apiRequest } from "./api.js";
 import { withUniqueBlockIds } from "./design-model.js";
 import { issuesAfterPause } from "./full-check.js";
@@ -140,10 +140,12 @@ export function PublicCustomizerView({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ format, parameters: params }),
+      }).catch(() => {
+        throw new Error("Keine Verbindung zum Server. Prüfe deine Internetverbindung und versuche es noch einmal.");
       });
       if (!res.ok) {
-        const errJson = await res.json().catch(() => ({ message: `HTTP ${res.status}` }));
-        throw new Error(errJson.message || "Export fehlgeschlagen.");
+        const answer = await res.json().catch(() => ({}));
+        throw new Error(friendlyErrorMessage(answer.code, answer.message));
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);

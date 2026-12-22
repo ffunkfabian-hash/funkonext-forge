@@ -6,8 +6,10 @@ import {
   scryptSync,
   timingSafeEqual,
 } from "node:crypto";
+import { mailText } from "./mail-texts.js";
 import type { AccountState, LocaleCode, StoredRole, ThemeMode } from "@funkonext/contracts";
 import type { ForgeDatabase } from "./db.js";
+import { withTimeout } from "./http.js";
 import { evaluateContentSafety, type SafetyService } from "./content-guard.js";
 import type { AuthActor } from "./policy.js";
 import { RateLimiter } from "./rate-limit.js";
@@ -180,31 +182,20 @@ export class HttpApiMailTransport implements MailTransport {
   private readonly pending = new Set<Promise<void>>();
 
   constructor(private readonly cfg: HttpApiMailConfig) {
-    this.fetchFn = cfg.fetchImpl ?? fetch;
+    this.fetchFn = withTimeout(cfg.fetchImpl ?? fetch, 15_000);
   }
 
   private renderBody(template: string, payload: Record<string, unknown>): { text: string; html: string } {
     const base = this.cfg.publicAppUrl.replace(/\/+$/, "");
     const token = typeof payload.token === "string" ? payload.token : "";
-    if (template === "verify_email") {
-      const link = `${base}/auth/verify?token=${encodeURIComponent(token)}`;
+    const content = mailText(template, payload.locale);
+    if (content) {
+      const page = template === "verify_email" ? "/auth/verify" : template === "reset_password" ? "/auth/reset" : "/auth/login";
+      const link = `${base}${page}${template === "account_exists" ? "" : `?token=${encodeURIComponent(token)}`}`;
+      const paragraph = (line: string) => `<p>${line}</p>`;
       return {
-        text: `Willkommen bei Funkonext Forge!\n\nBitte bestätige deine E-Mail-Adresse über folgenden Link:\n${link}\n\nFalls der Link nicht klickbar ist, kopiere ihn in deinen Browser.\n\nFalls du dich nicht registriert hast, klicke den Link bitte nicht an. Du kannst diese E-Mail ignorieren.`,
-        html: `<p>Willkommen bei <strong>Funkonext Forge</strong>!</p><p>Bitte bestätige deine E-Mail-Adresse mit einem Klick:</p><p><a href="${link}">${link}</a></p><p>Falls du dich nicht registriert hast, klicke den Link bitte nicht an. Du kannst diese E-Mail ignorieren.</p>`,
-      };
-    }
-    if (template === "account_exists") {
-      const link = `${base}/auth/login`;
-      return {
-        text: `Für diese E-Mail-Adresse gibt es bei Funkonext Forge bereits ein Konto.\n\nMelde dich hier an oder setze dort dein Passwort zurück:\n${link}\n\nFalls du dich nicht registrieren wolltest, kannst du diese E-Mail ignorieren.`,
-        html: `<p>Für diese E-Mail-Adresse gibt es bei <strong>Funkonext Forge</strong> bereits ein Konto.</p><p>Melde dich hier an oder setze dort dein Passwort zurück:</p><p><a href="${link}">${link}</a></p><p>Falls du dich nicht registrieren wolltest, kannst du diese E-Mail ignorieren.</p>`,
-      };
-    }
-    if (template === "reset_password") {
-      const link = `${base}/auth/reset?token=${encodeURIComponent(token)}`;
-      return {
-        text: `Passwort zurücksetzen bei Funkonext Forge:\n\n${link}\n\nFalls du diese Anfrage nicht gestellt hast, kannst du diese E-Mail ignorieren.`,
-        html: `<p>Passwort zurücksetzen bei <strong>Funkonext Forge</strong>:</p><p><a href="${link}">${link}</a></p>`,
+        text: [...content.before.slice(0, -1), `${content.before.at(-1)}\n${link}`, ...content.after].join("\n\n"),
+        html: [...content.before.map(paragraph), `<p><a href="${link}">${link}</a></p>`, ...content.after.map(paragraph)].join(""),
       };
     }
     return {
@@ -313,10 +304,11 @@ export class IdentityService {
    * `token` goes to the mail provider only. It is never written to the outbox table, because whoever
    * reads that table could otherwise take over accounts.
    */
-  private recordOutboxMail(to: string, template: string, subject: string, payload: Record<string, unknown>, token?: string) {
+  private recordOutboxMail(to: string, template: string, locale: string | undefined, payload: Record<string, unknown>, token?: string) {
     const now = new Date().toISOString();
     const id = randomUUID();
-    const delivery = this.mailTransport.send({ to, template, subject, payload: { ...payload, token } }, (settled) => {
+    const subject = mailText(template, locale)?.subject ?? "Funkonext Forge";
+    const delivery = this.mailTransport.send({ to, template, subject, payload: { ...payload, locale, token } }, (settled) => {
       try {
         this.db.db
           .prepare("UPDATE email_outbox SET status = ?, error_message = ?, updated_at = ? WHERE id = ?")
@@ -397,7 +389,7 @@ export class IdentityService {
     const mail = this.recordOutboxMail(
       email,
       "verify_email",
-      "E-Mail bestätigen · Funkonext Forge",
+      input.locale,
       { verifyToken: this.mailTransport.mode === "dev_captured" ? rawToken : undefined, expiresAt },
       rawToken
     );
@@ -429,7 +421,7 @@ export class IdentityService {
     let mailError: string | undefined;
     try {
       this.existsNotice.hit(email);
-      const mail = this.recordOutboxMail(email, "account_exists", "Du hast bereits ein Konto · Funkonext Forge", {});
+      const mail = this.recordOutboxMail(email, "account_exists", input.locale, {});
       mailDeliveryStatus = mail.deliveryStatus;
       mailError = mail.error;
     } catch {
@@ -469,8 +461,8 @@ export class IdentityService {
     const email = readEmail(emailRaw);
     const tooOften = !this.mayMail(this.verifyResend, email, "verify_email");
     const user = this.db.db
-      .prepare("SELECT id, account_state FROM users WHERE email = ?")
-      .get(email) as { id: string; account_state: AccountState } | undefined;
+      .prepare("SELECT id, account_state, locale FROM users WHERE email = ?")
+      .get(email) as { id: string; account_state: AccountState; locale: string } | undefined;
     // Beyond the limit the last link stays valid. An error would let strangers lock the owner out of this form.
     if (tooOften || !user || user.account_state !== "pending_verification") {
       const mailDeliveryStatus = this.silentMailStatus();
@@ -489,7 +481,7 @@ export class IdentityService {
     const mail = this.recordOutboxMail(
       email,
       "verify_email",
-      "E-Mail erneut bestätigen · Funkonext Forge",
+      user.locale,
       { verifyToken: this.mailTransport.mode === "dev_captured" ? rawToken : undefined, expiresAt },
       rawToken
     );
@@ -630,6 +622,8 @@ export class IdentityService {
     email: string;
     displayName: string;
     googleSub: string;
+    /** Language of the page, only for a new account */
+    locale?: LocaleCode;
     userAgent?: string;
   }) {
     const email = readEmail(input.email);
@@ -674,9 +668,9 @@ export class IdentityService {
       this.db.db
         .prepare(
           `INSERT INTO users (id, email, display_name, password_hash, role, account_state, locale, theme, created_at, updated_at)
-           VALUES (?, ?, ?, ?, 'user', 'active', 'de', 'system', ?, ?)`
+           VALUES (?, ?, ?, ?, 'user', 'active', ?, 'system', ?, ?)`
         )
-        .run(userId, email, safeName, randomPassHash, now, now);
+        .run(userId, email, safeName, randomPassHash, input.locale || "de", now, now);
       user = {
         id: userId,
         email,
@@ -790,7 +784,7 @@ export class IdentityService {
   public requestPasswordReset(emailRaw: string) {
     const email = readEmail(emailRaw);
     const tooOften = !this.mayMail(this.resetRequest, email, "reset_password");
-    const user = this.db.db.prepare("SELECT id FROM users WHERE email = ?").get(email) as { id: string } | undefined;
+    const user = this.db.db.prepare("SELECT id, locale FROM users WHERE email = ?").get(email) as { id: string; locale: string } | undefined;
     if (tooOften || !user) {
       const mailDeliveryStatus = this.silentMailStatus();
       return { ok: mailDeliveryStatus !== "failed", mailDeliveryStatus };
@@ -808,7 +802,7 @@ export class IdentityService {
     const mail = this.recordOutboxMail(
       email,
       "reset_password",
-      "Passwort zurücksetzen · Funkonext Forge",
+      user.locale,
       { resetToken: this.mailTransport.mode === "dev_captured" ? rawToken : undefined, expiresAt },
       rawToken
     );

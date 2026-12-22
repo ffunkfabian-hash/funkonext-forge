@@ -356,7 +356,7 @@ function mapSchemaErrors(errors: ErrorObject[] | null | undefined): StructuredIs
     fieldPaths: [e.instancePath || "/parameters"],
     messageKey: "errors.spare.schemaInvalid",
     messageParams: { detail: e.message || "Ungültige Parameter" },
-    suggestedAction: "Prüfe die markierten Felder im Ersatzteil-Schema.",
+    suggestedAction: "Prüfe die markierten Werte. Mindestens einer fehlt oder liegt außerhalb der Grenzen.",
   }));
 }
 
@@ -383,7 +383,7 @@ export function validateSparePartsParameters(raw: unknown): {
         severity: "blocker",
         fieldPaths: ["/parameters/interface/fitDefinition/matingRole"],
         messageKey: "errors.spare.matingRoleMismatch",
-        suggestedAction: `Variante '${p.variant}' erfordert matingRole='${expectedRole}'.`,
+        suggestedAction: "Diese Form passt nicht zur gewählten Passung. Lege das Teil am besten aus einer Vorlage neu an.",
       });
     }
     if (iface.fitDefinition.kind !== expectedKind) {
@@ -392,7 +392,7 @@ export function validateSparePartsParameters(raw: unknown): {
         severity: "blocker",
         fieldPaths: ["/parameters/interface/fitDefinition/kind"],
         messageKey: "errors.spare.clearanceBasisMismatch",
-        suggestedAction: `Variante '${p.variant}' erfordert fitDefinition.kind='${expectedKind}'.`,
+        suggestedAction: "Diese Form passt nicht zur gewählten Passung. Lege das Teil am besten aus einer Vorlage neu an.",
       });
     }
     // Negative interference rule (Section 7.1, Abnahme #7): ONLY allowed when explicitly opted-in for supported families
@@ -406,7 +406,7 @@ export function validateSparePartsParameters(raw: unknown): {
           fieldPaths: ["/parameters/interface/fitDefinition/clearance/valueMm", "/parameters/interface/allowNegativeInterference"],
           messageKey: "errors.spare.negativeInterferenceBlocked",
           suggestedAction:
-            "Negative Überdeckung erfordert ausdrückliche Freigabe (allowNegativeInterference=true) und ist nur bei Kappe, Stopfen oder Knopf zulässig — ohne pauschale Presspassungsgarantie.",
+            "Mit negativem Spiel wird das Teil enger als sein Gegenstück. Das geht nur bei Kappe, Stopfen und Knopf, und nur wenn du es in der erweiterten Ansicht erlaubst.",
         });
       } else if (val < -0.25) {
         issues.push({
@@ -414,7 +414,7 @@ export function validateSparePartsParameters(raw: unknown): {
           severity: "blocker",
           fieldPaths: ["/parameters/interface/fitDefinition/clearance/valueMm"],
           messageKey: "errors.spare.negativeInterferenceTooLarge",
-          suggestedAction: "Überdeckung unter −0,25 mm überschreitet den zulässigen Bereich für kleine Ersatzteile.",
+          suggestedAction: "So eng lässt sich das Teil nicht mehr aufstecken. Nimm höchstens 0,25 mm weniger als das Gegenstück.",
         });
       } else {
         issues.push({
@@ -422,7 +422,7 @@ export function validateSparePartsParameters(raw: unknown): {
           severity: "warning",
           fieldPaths: ["/parameters/interface/fitDefinition/clearance/valueMm"],
           messageKey: "warnings.spare.negativeInterference",
-          suggestedAction: "Bewusste geometrische Überdeckung aktiv. Keine allgemeine Presspassungs- oder Haltekraftgarantie — per Passprobe prüfen.",
+          suggestedAction: "Das Teil ist enger als sein Gegenstück und soll klemmen. Drucke zuerst eine Passprobe.",
         });
       }
     }
@@ -441,7 +441,7 @@ export function validateSparePartsParameters(raw: unknown): {
           severity: "blocker",
           fieldPaths: ["/parameters/body/endThicknessMm"],
           messageKey: "errors.spare.sleeveNoBottom",
-          suggestedAction: "Eine durchgehende Hülse besitzt keinen Boden (endThicknessMm entfernen, stattdessen lengthMm angeben).",
+          suggestedAction: "Eine durchgehende Hülse hat keinen Boden. Wähle die geschlossene Kappe oder entferne die Bodenstärke.",
         });
       }
       if (p.body.lengthMm === undefined) {
@@ -567,7 +567,25 @@ export function validateSparePartsParameters(raw: unknown): {
           severity: "blocker",
           fieldPaths: ["/parameters/body/holeDiameterMm", "/parameters/body/padWidthMm"],
           messageKey: "errors.spare.padTooSmallForHole",
-          suggestedAction: "Befestigungsauflage (padWidthMm/padLengthMm) muss mindestens 2 mm Wand um die Bohrung lassen.",
+          suggestedAction: "Um das Schraubloch muss rundum mindestens 1 mm Auflage bleiben. Mache das Loch kleiner.",
+        });
+      }
+      if (p.body.gripWidthMm < p.body.holeDiameterMm + 2) {
+        issues.push({
+          code: "SPARE.NONPOSITIVE_WALL",
+          severity: "blocker",
+          fieldPaths: ["/parameters/body/gripWidthMm", "/parameters/body/holeDiameterMm"],
+          messageKey: "errors.spare.gripTooNarrowForHole",
+          suggestedAction: "Die Schraube geht durch den ganzen Griff. Mache ihn mindestens 2 mm breiter als das Loch.",
+        });
+      }
+      if (p.body.padThicknessMm >= p.body.gripClearanceHeightMm) {
+        issues.push({
+          code: "SPARE.NONPOSITIVE_WALL",
+          severity: "blocker",
+          fieldPaths: ["/parameters/body/padThicknessMm", "/parameters/body/gripClearanceHeightMm"],
+          messageKey: "errors.spare.padThickerThanGrip",
+          suggestedAction: "Die Auflage ist höher als der Griff. Mache die Auflage dünner oder den Griff höher.",
         });
       }
       if (p.body.padLengthMm >= p.body.holeCenterDistanceMm - 2) {

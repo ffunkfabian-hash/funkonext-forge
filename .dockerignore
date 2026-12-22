@@ -3,3 +3,6 @@ data
 apps/web/dist
 .git
 *.log
+**/.env*
+!.env.example
+**/*.sqlite*

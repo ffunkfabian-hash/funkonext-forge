@@ -10,10 +10,15 @@ import {
   type Capability,
   type LocaleCode,
   type ThemeMode,
+  textLocale
 } from "@funkonext/contracts";
-import { Badge, Button, Card, DataTable, ParameterField, isKnownRoute, readShareCode, claimChunkAutoReload, formatLongDateDe } from "@funkonext/ui/primitives";
+import { Badge, Button, Card, DataTable, Dialog, isKnownRoute, readShareCode, claimChunkAutoReload, formatLongDateDe } from "@funkonext/ui/primitives";
 import { ErrorBoundary, NotFoundView } from "./ErrorBoundary.js";
-import { apiRequest, clearUserLocalRecovery, setCsrfToken, duplicateProject } from "./api.js";
+import { activateLocale, activeLocale } from "./i18n/index.js";
+import { apiRequest, clearUserLocalRecovery, countUnsavedDrafts, duplicateProject, setSession, setSessionChangedHandler } from "./api.js";
+import { AuthForm, EmailVerifyLinkView, PasswordResetLinkView, PendingVerificationCard } from "./AuthViews.js";
+import { readSetting, writeSetting } from "./browser-settings.js";
+import { useOnce } from "./once.js";
 import { applyClientSeo } from "./seo-client.js";
 import { GENERATORS } from "./generators.js";
 import {
@@ -28,7 +33,6 @@ import {
 } from "./guest-draft.js";
 import {
   FolderIcon,
-  GoogleIcon,
   GridIcon,
   HelpCircleIcon,
   HomeIcon,
@@ -48,7 +52,9 @@ import {
   UserIcon,
   UsersIcon,
   WrenchIcon,
+  MessageIcon,
 } from "./Icons.js";
+import { NotificationBell } from "./NotificationBell.js";
 import { MeshBackground } from "./MeshBackground.js";
 import {
   CatalogEmptyState,
@@ -118,6 +124,18 @@ const AddToCollectionModal = React.lazy(() =>
 const LogMakeModal = React.lazy(() =>
   import("./CommunityHubView.js").then((m) => ({ default: m.LogMakeModal }))
 );
+const CommunityPostView = React.lazy(() =>
+  import("./CommunityPostView.js").then((m) => ({ default: m.CommunityPostView }))
+);
+const DecisionsView = React.lazy(() =>
+  import("./DecisionsView.js").then((m) => ({ default: m.DecisionsView }))
+);
+const NotificationsView = React.lazy(() =>
+  import("./NotificationsView.js").then((m) => ({ default: m.NotificationsView }))
+);
+const SupportView = React.lazy(() =>
+  import("./SupportView.js").then((m) => ({ default: m.SupportView }))
+);
 const MemberSettingsView = React.lazy(() =>
   import("./MemberSections.js").then((m) => ({ default: m.MemberSettingsView }))
 );
@@ -128,7 +146,7 @@ const MemberPublicProfileView = React.lazy(() =>
   import("./MemberSections.js").then((m) => ({ default: m.MemberPublicProfileView }))
 );
 const ModerationWorkspace = React.lazy(() =>
-  import("./TeamWorkspaces.js").then((m) => ({ default: m.ModerationWorkspace }))
+  import("./ModerationWorkspace.js").then((m) => ({ default: m.ModerationWorkspace }))
 );
 const AdminWorkspace = React.lazy(() =>
   import("./TeamWorkspaces.js").then((m) => ({ default: m.AdminWorkspace }))
@@ -144,24 +162,61 @@ const CabinetView = React.lazy(() =>
 );
 
 function applyTheme(mode: ThemeMode) {
-  localStorage.setItem("fnx-theme", mode);
+  writeSetting("fnx-theme", mode);
   const dark = mode === "dark" || (mode === "system" && window.matchMedia?.("(prefers-color-scheme: dark)").matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
 }
 
+/** Shown where a list would otherwise look empty although it only could not be loaded. */
+function LoadErrorCard({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <Card role="alert" style={{ display: "grid", gap: 10, justifyItems: "start" }}>
+      <p style={{ margin: 0 }}>{message}</p>
+      <Button size="sm" onClick={onRetry}>Erneut versuchen</Button>
+    </Card>
+  );
+}
+
+/** Tab title of the pages behind the sign-in, so that several open tabs can be told apart. */
+function memberPageTitle(route: string): string {
+  const titles: Record<string, string> = {
+    "/auth/login": "Anmelden",
+    "/auth/register": "Kostenlos registrieren",
+    "/auth/verify": "E-Mail bestätigen",
+    "/auth/reset": "Neues Passwort festlegen",
+    "/app": "Mein Studio",
+    "/app/objects": "Meine Gegenstände",
+    "/app/community": "Community",
+    "/app/profile": "Mein Profil",
+    "/app/settings": "Einstellungen",
+    "/app/notifications": "Benachrichtigungen",
+    "/app/decisions": "Entscheidungen",
+    "/app/support": "Support",
+  };
+  const generator = GENERATORS.find((g) => g.path === route);
+  if (generator) return `${generator.label} erstellen`;
+  if (route.startsWith("/app/projects/")) return "Projekt bearbeiten";
+  if (route.startsWith("/app/members/")) return "Mitglied";
+  if (route.startsWith("/app/community/posts/")) return "Beitrag";
+  if (route.startsWith("/moderation")) return "Moderation";
+  if (route.startsWith("/admin")) return "Administration";
+  return titles[route] ?? "Mein Studio";
+}
+
 export function App() {
+  const once = useOnce();
   const [route, setRoute] = React.useState(() => window.location.pathname);
   const [search, setSearch] = React.useState(() => window.location.search);
   // Gespeicherte, (noch) nicht angebotene Sprachwahl fällt sauber auf Deutsch zurück.
-  const [locale, setLocale] = React.useState<LocaleCode>(() => resolveSelectableLocale(localStorage.getItem("fnx-locale")));
+  const [locale, setLocale] = React.useState<LocaleCode>(activeLocale);
   // Neue Gäste folgen der Systemeinstellung (hell/dunkel); eine bewusste Wahl bleibt gespeichert.
   const [theme, setTheme] = React.useState<ThemeMode>(() => {
-    const saved = localStorage.getItem("fnx-theme");
+    const saved = readSetting("fnx-theme");
     return saved === "light" || saved === "dark" || saved === "system" ? saved : "system";
   });
-  const [sidebarCollapsed, setSidebarCollapsed] = React.useState(() => localStorage.getItem("fnx-sidebar-collapsed") === "1");
+  const [sidebarCollapsed, setSidebarCollapsed] = React.useState(() => readSetting("fnx-sidebar-collapsed") === "1");
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
-  const [meshBgEnabled, setMeshBgEnabled] = React.useState(() => localStorage.getItem("fnx-mesh-bg") !== "0");
+  const [meshBgEnabled, setMeshBgEnabled] = React.useState(() => readSetting("fnx-mesh-bg") !== "0");
   const [activeCustomizerSlug, setActiveCustomizerSlug] = React.useState<string | null>(null);
   const [auth, setAuth] = React.useState<{ authenticated: boolean; user?: any; capabilities: Capability[] }>({
     authenticated: false,
@@ -178,10 +233,14 @@ export function App() {
   const [collectionTotalPages, setCollectionTotalPages] = React.useState(1);
   const [collectionBusy, setCollectionBusy] = React.useState(false);
   const [catalogLoaded, setCatalogLoaded] = React.useState(false);
+  const [catalogError, setCatalogError] = React.useState("");
+  /** Counts up with every "Erneut versuchen"; all lists load again. */
+  const [loadAttempt, setLoadAttempt] = React.useState(0);
+  const retryLoading = () => setLoadAttempt((n) => n + 1);
   const [randomBusy, setRandomBusy] = React.useState(false);
   const [catalogViewMode, setCatalogViewMode] = React.useState<"grid" | "list">(() => {
     if (typeof window === "undefined") return "grid";
-    return localStorage.getItem("fnx-catalog-view") === "list" ? "list" : "grid";
+    return readSetting("fnx-catalog-view") === "list" ? "list" : "grid";
   });
   const [collectionSearch, setCollectionSearch] = React.useState(() => {
     if (typeof window === "undefined") return "";
@@ -199,11 +258,14 @@ export function App() {
   const [collectionSort, setCollectionSort] = React.useState<"for_you" | "top" | "popular" | "newest">("for_you");
   const [detailItem, setDetailItem] = React.useState<any | null>(null);
   const [detailLoading, setDetailLoading] = React.useState(false);
+  const [detailError, setDetailError] = React.useState("");
   const [catalogReportTarget, setCatalogReportTarget] = React.useState<{ targetType: "catalog_model"; targetId: string; label: string } | null>(null);
   const [catalogAddColTarget, setCatalogAddColTarget] = React.useState<{ itemType: "catalog_model"; targetId: string; title: string } | null>(null);
   const [catalogMakeTarget, setCatalogMakeTarget] = React.useState<{ targetType: "catalog_model"; targetId: string; title: string } | null>(null);
   const [faqItems, setFaqItems] = React.useState<any[]>([]);
   const [projects, setProjects] = React.useState<any[]>([]);
+  const [projectsState, setProjectsState] = React.useState<"loading" | "ready" | "error">("loading");
+  const [logoutAsk, setLogoutAsk] = React.useState(0);
   const [projectToDelete, setProjectToDelete] = React.useState<{ id: string; title: string } | null>(null);
   const [returnTo, setReturnTo] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState("");
@@ -211,18 +273,28 @@ export function App() {
   const [pendingClaim, setPendingClaim] = React.useState<PendingSave | null>(null);
 
   const t = (key: string) => translate(locale, key);
+  const changeLocale = React.useCallback((next: LocaleCode) => {
+    activateLocale(next).then(
+      (current) => {
+        if (!current) return;
+        setLocale(next);
+        writeSetting("fnx-locale", next);
+      },
+      () => setNotice("Die Sprache ließ sich gerade nicht laden. Bitte versuche es noch einmal.")
+    );
+  }, []);
 
   const toggleSidebarCollapsed = React.useCallback((next?: boolean) => {
     setSidebarCollapsed((prev) => {
       const v = typeof next === "boolean" ? next : !prev;
-      localStorage.setItem("fnx-sidebar-collapsed", v ? "1" : "0");
+      writeSetting("fnx-sidebar-collapsed", v ? "1" : "0");
       return v;
     });
   }, []);
 
   const toggleMeshBg = React.useCallback((next: boolean) => {
     setMeshBgEnabled(next);
-    localStorage.setItem("fnx-mesh-bg", next ? "1" : "0");
+    writeSetting("fnx-mesh-bg", next ? "1" : "0");
   }, []);
 
   const navigate = React.useCallback((nextPath: string) => {
@@ -303,7 +375,7 @@ export function App() {
     return () => window.removeEventListener("vite:preloadError", onPreloadError);
   }, []);
 
-  const modelCountText = collectionTotalAll > 0 ? collectionTotalAll.toLocaleString("de-DE") : "über 7.500";
+  const modelCountText = collectionTotalAll.toLocaleString(textLocale());
 
   // Client-side SPA SEO synchronization (title, description, canonical, robots, Open Graph & JSON-LD)
   React.useEffect(() => {
@@ -318,10 +390,10 @@ export function App() {
       });
       return;
     }
-    if (route.startsWith("/app") || route.startsWith("/auth")) {
+    if (/^\/(app|auth|moderation|admin)(\/|$)/.test(route)) {
       applyClientSeo({
         locale,
-        title: route.startsWith("/auth") ? "Anmelden · Funkonext Forge" : "Mein Studio · Funkonext Forge",
+        title: `${memberPageTitle(route)} · Funkonext Forge`,
         description: "Persönlicher 3D-Druck-Arbeitsbereich von Funkonext Forge.",
         canonicalPath: route,
         robots: "noindex, nofollow",
@@ -329,6 +401,8 @@ export function App() {
       });
       return;
     }
+    // Until the number of models is known, the title from the server stays
+    if ((route === "/" || route === "/collections") && collectionTotalAll === 0) return;
     if (route === "/") {
       applyClientSeo({
         locale,
@@ -448,35 +522,50 @@ export function App() {
     if (l) {
       applyClientSeo({ locale, title: l[0], description: l[1], canonicalPath: route, jsonLd: null });
     }
-  }, [route, locale, collectionCategory, collectionCategories.length, collectionSearch, modelCountText, detailItem, faqItems]);
+  }, [route, locale, collectionCategory, collectionCategories.length, collectionSearch, collectionTotalAll, modelCountText, detailItem, faqItems]);
 
   const refreshAuth = React.useCallback(async () => {
     try {
       const me = await apiRequest("/auth/me");
-      setCsrfToken(me.csrfToken);
+      setSession(me);
       setAuth({ authenticated: Boolean(me.authenticated), user: me.user, capabilities: me.capabilities || ["public.browse"] });
+      return Boolean(me.authenticated);
     } catch {
-      setAuth({ authenticated: false, capabilities: ["public.browse"] });
+      // Not reachable for a moment does not mean signed out
+      return null;
+    } finally {
+      setAuthChecked(true);
     }
-    setAuthChecked(true);
   }, []);
 
   React.useEffect(() => {
-    refreshAuth();
+    setSessionChangedHandler(() => {
+      void refreshAuth().then((signedIn) => {
+        if (signedIn === false) setNotice("Deine Sitzung ist abgelaufen. Melde dich wieder an; nicht gespeicherte Änderungen an deinen Projekten sind in diesem Browser noch da.");
+        else if (signedIn) setNotice("In einem anderen Tab ist jetzt ein anderes Konto angemeldet. Diese Seite zeigt nun dessen Bereich.");
+      });
+    });
+    return () => setSessionChangedHandler(() => {});
+  }, [refreshAuth]);
+
+  React.useEffect(() => {
+    void refreshAuth();
+  }, [refreshAuth]);
+
+  React.useEffect(() => {
     apiRequest("/public/home")
       .then((r) => {
         setFeaturedCollections(r.featuredCollections || []);
         setCollectionTotalAll(r.publicCollectionsCount || 0);
         if (Array.isArray(r.categories)) setCollectionCategories(r.categories);
       })
+      // The list below asks for the same numbers and reports the error
       .catch(() => {});
-  }, [refreshAuth]);
+  }, [loadAttempt]);
 
   const toggleCatalogViewMode = React.useCallback((next: "grid" | "list") => {
     setCatalogViewMode(next);
-    try {
-      localStorage.setItem("fnx-catalog-view", next);
-    } catch {}
+    writeSetting("fnx-catalog-view", next);
   }, []);
 
   const handleOpenRandomModel = React.useCallback(
@@ -487,7 +576,10 @@ export function App() {
         const qs = new URLSearchParams();
         if (collectionCategory && collectionCategory !== "all") qs.set("category", collectionCategory);
         if (collectionSubcategory && collectionSubcategory !== "all") qs.set("subcategory", collectionSubcategory);
-        if (collectionSearch.trim()) qs.set("q", collectionSearch.trim());
+        if (collectionSearch.trim()) {
+          qs.set("q", collectionSearch.trim());
+          if (locale !== "de") qs.set("lang", locale);
+        }
         if (excludeSlug) qs.set("exclude", excludeSlug);
         const res = await apiRequest(`/public/collections/random${qs.toString() ? `?${qs.toString()}` : ""}`);
         if (res?.item?.slug) {
@@ -500,7 +592,7 @@ export function App() {
         setRandomBusy(false);
       }
     },
-    [randomBusy, collectionCategory, collectionSubcategory, collectionSearch, navigate]
+    [randomBusy, collectionCategory, collectionSubcategory, collectionSearch, locale, navigate]
   );
 
   // Server-side paginated & searchable catalog loading across all printable models (Home + Kollektionen)
@@ -512,7 +604,10 @@ export function App() {
       const qs = new URLSearchParams();
       if (collectionCategory && collectionCategory !== "all") qs.set("category", collectionCategory);
       if (collectionSubcategory && collectionSubcategory !== "all") qs.set("subcategory", collectionSubcategory);
-      if (collectionSearch.trim()) qs.set("q", collectionSearch.trim());
+      if (collectionSearch.trim()) {
+        qs.set("q", collectionSearch.trim());
+        if (locale !== "de") qs.set("lang", locale);
+      }
       qs.set("sort", collectionSort);
       qs.set("page", String(collectionPage));
       qs.set("limit", route === "/" ? "12" : "24");
@@ -525,8 +620,11 @@ export function App() {
           setCollectionTotalPages(r.totalPages ?? 1);
           if (Array.isArray(r.categories)) setCollectionCategories(r.categories);
           setCatalogLoaded(true);
+          setCatalogError("");
         })
-        .catch(() => {})
+        .catch((err: Error) => {
+          if (!cancelled) setCatalogError(err.message);
+        })
         .finally(() => {
           if (!cancelled) setCollectionBusy(false);
         });
@@ -535,7 +633,7 @@ export function App() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [route, collectionCategory, collectionSubcategory, collectionSearch, collectionSort, collectionPage, auth.authenticated]);
+  }, [route, locale, collectionCategory, collectionSubcategory, collectionSearch, collectionSort, collectionPage, auth.authenticated, loadAttempt]);
 
   // Direct detail loader for any deep-linked / paginated slug
   React.useEffect(() => {
@@ -543,6 +641,7 @@ export function App() {
       setDetailItem(null);
       return;
     }
+    setDetailError("");
     const slug = route.replace("/collections/", "");
     const cached = publicCollections.find((c) => c.slug === slug) || featuredCollections.find((c) => c.slug === slug);
     if (cached) {
@@ -556,8 +655,10 @@ export function App() {
       .then((r) => {
         if (!cancelled) setDetailItem(r.item || null);
       })
-      .catch(() => {
-        if (!cancelled) setDetailItem(null);
+      .catch((err: Error & { status?: number }) => {
+        if (cancelled) return;
+        setDetailItem(null);
+        if (err.status !== 404) setDetailError(err.message);
       })
       .finally(() => {
         if (!cancelled) setDetailLoading(false);
@@ -565,12 +666,18 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [route, publicCollections, featuredCollections]);
+  }, [route, publicCollections, featuredCollections, loadAttempt]);
+
+  /** From the menu at the top. Mails are written in the language of the account, so it has to know. */
+  const chooseLocale = (next: LocaleCode) => {
+    changeLocale(next);
+    if (!auth.authenticated || auth.user?.locale === next) return;
+    apiRequest("/auth/preferences", { method: "PATCH", body: JSON.stringify({ locale: next }) }).then(refreshAuth, () => {});
+  };
 
   React.useEffect(() => {
-    localStorage.setItem("fnx-locale", locale);
     document.documentElement.lang = locale;
-    apiRequest(`/public/faq?locale=${locale}`).then((r) => setFaqItems(r.items || [])).catch(() => {});
+    apiRequest("/public/faq").then((r) => setFaqItems(r.items || [])).catch(() => {});
   }, [locale]);
 
   React.useEffect(() => {
@@ -593,6 +700,22 @@ export function App() {
     return () => mq.removeEventListener("change", onChange);
   }, []);
 
+  // Arrow keys move between the tabs of a tab list, wherever one is shown
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+      const tab = step && e.target instanceof Element ? e.target.closest<HTMLElement>('[role="tab"]') : null;
+      const tabs = [...(tab?.closest('[role="tablist"]')?.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)') ?? [])];
+      if (!tab || tabs.length < 2) return;
+      e.preventDefault();
+      const next = tabs[(tabs.indexOf(tab as HTMLButtonElement) + step + tabs.length) % tabs.length]!;
+      next.focus();
+      next.click();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   // Lock background scroll, allow Escape to close, move focus into the drawer and back when mobile drawer is open
   React.useEffect(() => {
     if (!mobileMenuOpen) return;
@@ -613,17 +736,50 @@ export function App() {
 
   React.useEffect(() => {
     if (auth.authenticated && auth.user?.accountState === "active" && route.startsWith("/app")) {
-      apiRequest("/projects").then((r) => setProjects(r.items || [])).catch(() => {});
+      apiRequest("/projects")
+        .then((r) => {
+          setProjects(r.items || []);
+          setProjectsState("ready");
+        })
+        .catch(() => setProjectsState("error"));
     }
-  }, [auth, route]);
+  }, [auth, route, loadAttempt]);
 
-  const handleLogout = async () => {
-    await apiRequest("/auth/logout", { method: "POST" }).catch(() => {});
-    setCsrfToken("");
-    clearUserLocalRecovery();
-    clearGuestDraftMemory();
-    await refreshAuth();
-    navigate("/");
+  const logout = () =>
+    once("logout", async () => {
+      const userId = auth.user?.id;
+      setLogoutAsk(0);
+      try {
+        await apiRequest("/auth/logout", { method: "POST" });
+      } catch (err: any) {
+        // Already signed out is fine; otherwise the session is still valid and must not look closed
+        if (err.status !== 401) {
+          setNotice(`Du bist noch angemeldet. Das Abmelden hat nicht geklappt: ${err.message}`);
+          return;
+        }
+      }
+      setSession();
+      if (userId) clearUserLocalRecovery(userId);
+      clearGuestDraftMemory();
+      setProjects([]);
+      setProjectsState("loading");
+      setAuth({ authenticated: false, capabilities: ["public.browse"] });
+      await refreshAuth();
+      navigate("/");
+    });
+
+  /** Signing out removes unsaved values from this browser, so ask before that. */
+  const handleLogout = () => {
+    const unsaved = auth.user ? countUnsavedDrafts(auth.user.id) : 0;
+    if (unsaved > 0) setLogoutAsk(unsaved);
+    else void logout();
+  };
+
+  const patchCatalogItem = (slug: string, patch: Record<string, unknown>) => {
+    const apply = (list: any[]) => list.map((c) => (c.slug === slug ? { ...c, ...patch } : c));
+    setPublicCollections(apply);
+    setFeaturedCollections(apply);
+    setDetailItem((prev: any) => (prev?.slug === slug ? { ...prev, ...patch } : prev));
   };
 
   const handleToggleCatalogLike = async (slug: string) => {
@@ -633,10 +789,7 @@ export function App() {
     }
     try {
       const res = await apiRequest(`/catalog/${encodeURIComponent(slug)}/like`, { method: "POST" });
-      setPublicCollections((prev) =>
-        prev.map((c) => (c.slug === slug ? { ...c, likesCount: res.likesCount, likedByMe: res.active } : c))
-      );
-      setDetailItem((prev: any) => (prev?.slug === slug ? { ...prev, likesCount: res.likesCount, likedByMe: res.active } : prev));
+      patchCatalogItem(slug, { likesCount: res.likesCount, likedByMe: res.active });
     } catch (err: any) {
       setNotice(err.message);
     }
@@ -652,10 +805,7 @@ export function App() {
         method: "POST",
         body: JSON.stringify({ itemType: "catalog_model", targetId: slug }),
       });
-      setPublicCollections((prev) =>
-        prev.map((c) => (c.slug === slug ? { ...c, savesCount: res.savesCount, savedByMe: res.active } : c))
-      );
-      setDetailItem((prev: any) => (prev?.slug === slug ? { ...prev, savesCount: res.savesCount, savedByMe: res.active } : prev));
+      patchCatalogItem(slug, { savesCount: res.savesCount, savedByMe: res.active });
       setNotice(res.active ? "Modell in deiner Merkliste (Community → Gespeichert) abgelegt." : "Modell aus deiner Merkliste entfernt.");
     } catch (err: any) {
       setNotice(err.message);
@@ -663,14 +813,15 @@ export function App() {
   };
 
   /** Legt aus einer Vorlage ein Projekt an; `parameters` sind die schon angepassten Werte. */
-  const createProjectFromTemplate = async (slug: string, parameters: Record<string, any> | null) => {
-    const created = await apiRequest(`/projects/from-public/${encodeURIComponent(slug)}`, {
-      method: "POST",
-      body: JSON.stringify(parameters ? { parameters } : {}),
+  const createProjectFromTemplate = (slug: string, parameters: Record<string, any> | null) =>
+    once("create-project", async () => {
+      const created = await apiRequest(`/projects/from-public/${encodeURIComponent(slug)}`, {
+        method: "POST",
+        body: JSON.stringify(parameters ? { parameters } : {}),
+      });
+      clearGuestDraft(slug);
+      navigate(`/app/projects/${created.projectId}`);
     });
-    clearGuestDraft(slug);
-    navigate(`/app/projects/${created.projectId}`);
-  };
 
   const saveTemplateAsProject = async (slug: string, parameters: Record<string, any> | null) => {
     if (isMember) return createProjectFromTemplate(slug, parameters);
@@ -681,27 +832,29 @@ export function App() {
     setNotice("Erstelle ein kostenloses Konto oder melde dich an. Deine Vorlage wird danach automatisch als Projekt gespeichert.");
   };
 
-  const createTestPiece = async () => {
-    try {
-      const created = await apiRequest("/projects", {
-        method: "POST",
-        body: JSON.stringify({ title: "Prüfkörper", moduleId: "core-reference-coupon" }),
-      });
-      navigate(`/app/projects/${created.projectId}`);
-    } catch (err: any) {
-      setNotice(err.message);
-    }
-  };
+  const createTestPiece = () =>
+    once("create-project", async () => {
+      try {
+        const created = await apiRequest("/projects", {
+          method: "POST",
+          body: JSON.stringify({ title: "Prüfkörper", moduleId: "core-reference-coupon" }),
+        });
+        navigate(`/app/projects/${created.projectId}`);
+      } catch (err: any) {
+        setNotice(err.message);
+      }
+    });
 
-  const copyProject = async (id: string) => {
-    try {
-      const { project } = await apiRequest(`/projects/${encodeURIComponent(id)}`);
-      const current = project.revisions.find((r: any) => r.revisionId === project.currentRevisionId) ?? project.revisions[0];
-      navigate(`/app/projects/${await duplicateProject({ title: project.title, moduleId: project.moduleId, parameters: current.parameters })}`);
-    } catch (err: any) {
-      setNotice(err.message);
-    }
-  };
+  const copyProject = (id: string) =>
+    once("create-project", async () => {
+      try {
+        const { project } = await apiRequest(`/projects/${encodeURIComponent(id)}`);
+        const current = project.revisions.find((r: any) => r.revisionId === project.currentRevisionId) ?? project.revisions[0];
+        navigate(`/app/projects/${await duplicateProject({ title: project.title, moduleId: project.moduleId, parameters: current.parameters })}`);
+      } catch (err: any) {
+        setNotice(err.message);
+      }
+    });
 
   const openEditor = (slug: string) => {
     setNotice("");
@@ -840,9 +993,10 @@ export function App() {
                   <div className="fnx-sidebar-section">Mein Bereich</div>
                   {sideLink("/app", t("nav.app"), <FolderIcon />, route === "/app" || route.startsWith("/app/projects/"))}
                   {sideLink("/app/objects", t("nav.objects"), <RulerIcon />)}
-                  {sideLink("/app/community", t("nav.community"), <UsersIcon />, route === "/app/community" || route.startsWith("/app/members/"))}
+                  {sideLink("/app/community", t("nav.community"), <UsersIcon />, route.startsWith("/app/community") || route.startsWith("/app/members/") || route === "/app/decisions")}
                 </>
               )}
+              {auth.authenticated && sideLink("/app/support", t("nav.support"), <MessageIcon />)}
 
               {(hasModRole || hasAdminRole) && <div className="fnx-sidebar-section">Team</div>}
               {hasModRole && sideLink("/moderation", t("nav.moderation"), <ShieldIcon />, route.startsWith("/moderation"), !canMod)}
@@ -879,7 +1033,7 @@ export function App() {
                   </span>
                   <div className="fnx-side-hide" style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontSize: 13.5, fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {auth.user?.displayName}
+                      <span translate="no">{auth.user?.displayName}</span>
                     </div>
                     <div style={{ fontSize: 11.5, color: "var(--fnx-text-muted)" }}>
                       {auth.user?.role === "admin" ? "Administrator" : auth.user?.role === "moderator" ? "Moderator" : "Mein Profil"}
@@ -967,7 +1121,8 @@ export function App() {
 
             {/* Top-Right Floating Badges: Language Flags & Theme Switcher */}
             <div className="fnx-topbar-badges">
-              <LanguageMenu locale={locale} onChange={setLocale} />
+              {isMember && <NotificationBell key={auth.user.id} route={route} onNavigate={navigate} />}
+              <LanguageMenu locale={locale} onChange={chooseLocale} />
 
               <div role="group" aria-label="Darstellung" className="fnx-pill-group">
                 {(
@@ -997,6 +1152,19 @@ export function App() {
           <main id="fnx-main" className={isStudioViewport ? "fnx-main fnx-main--fluid" : "fnx-main"}>
         <ErrorBoundary resetKey={route}>
         {notice && <Card role="status">{notice}</Card>}
+        {logoutAsk > 0 && (
+          <Dialog onClose={() => setLogoutAsk(0)} labelledBy="fnx-logout-title">
+            <h2 id="fnx-logout-title" style={{ marginTop: 0, fontSize: 20 }}>Abmelden und nicht gespeicherte Änderungen verwerfen?</h2>
+            <p>
+              {logoutAsk === 1 ? "Ein Entwurf ist" : `${logoutAsk} Entwürfe sind`} nur in diesem Browser gespeichert, noch nicht in deinem Konto.
+              Beim Abmelden {logoutAsk === 1 ? "wird er" : "werden sie"} gelöscht.
+            </p>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
+              <Button data-autofocus onClick={() => setLogoutAsk(0)}>Angemeldet bleiben</Button>
+              <Button variant="danger" onClick={() => void logout()}>Verwerfen und abmelden</Button>
+            </div>
+          </Dialog>
+        )}
         {pendingClaim && (
           <Card role="region" aria-label="Angepasste Vorlage übernehmen">
             <p style={{ margin: "0 0 12px" }}>
@@ -1014,7 +1182,7 @@ export function App() {
         {isKnownRoute(route) && (
         <>
         {auth.authenticated && auth.user?.accountState === "deletion_pending" && (
-          <DeletionPendingCard scheduledFor={auth.user?.deletionScheduledFor} onChanged={refreshAuth} onLogout={handleLogout} />
+          <DeletionPendingCard scheduledFor={auth.user?.deletionScheduledFor} onChanged={async () => void (await refreshAuth())} onLogout={handleLogout} />
         )}
         {/* HOME */}
         {route === "/" && (
@@ -1064,7 +1232,7 @@ export function App() {
                     Entdecken{" "}
                     {collectionTotalAll > 0 && (
                       <span className="fnx-tabular" style={{ color: "var(--fnx-text-muted)", fontWeight: 600, fontSize: "0.78em" }}>
-                        · {collectionTotalAll.toLocaleString("de-DE")} 3D-Modelle
+                        · {collectionTotalAll.toLocaleString(textLocale())} 3D-Modelle
                       </span>
                     )}
                   </h2>
@@ -1110,7 +1278,7 @@ export function App() {
                 <span className="fnx-tabular">
                   {collectionBusy
                     ? "Lade 3D-Vorschauen …"
-                    : `${collectionTotal.toLocaleString("de-DE")} Treffer · Seite ${collectionPage} von ${collectionTotalPages}`}
+                    : `${collectionTotal.toLocaleString(textLocale())} Treffer · Seite ${collectionPage} von ${collectionTotalPages}`}
                 </span>
                 {collectionTotalPages > 1 && (
                   <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
@@ -1123,6 +1291,7 @@ export function App() {
               {(() => {
                 // Empfehlungen überbrücken nur die Zeit bis zur ersten Antwort; danach zählt allein das Suchergebnis.
                 const homeItems = catalogLoaded ? publicCollections : featuredCollections;
+                if (catalogError) return <LoadErrorCard message={catalogError} onRetry={retryLoading} />;
                 if (homeItems.length === 0) {
                   if (!catalogLoaded) return <Card>Modelle werden geladen …</Card>;
                   return (
@@ -1167,7 +1336,7 @@ export function App() {
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
                       <Badge tone="ok">📦 {collectionCategories.length || 11} kuratierte Kollektionen</Badge>
                       {collectionTotalAll > 0 && (
-                        <Badge>{collectionTotalAll.toLocaleString("de-DE")} druckbare 3D-Modelle</Badge>
+                        <Badge>{collectionTotalAll.toLocaleString(textLocale())} druckbare 3D-Modelle</Badge>
                       )}
                     </div>
                     <h1 style={{ margin: 0, fontSize: "clamp(26px, 3.6vw, 36px)", letterSpacing: "-0.025em" }}>
@@ -1200,6 +1369,7 @@ export function App() {
                   onViewModeChange={toggleCatalogViewMode}
                 />
 
+                {collectionCategories.length === 0 && catalogError && <LoadErrorCard message={catalogError} onRetry={retryLoading} />}
                 <CollectionCategoryView
                   categories={collectionCategories}
                   viewMode={catalogViewMode}
@@ -1235,7 +1405,7 @@ export function App() {
                           </Button>
                           <Badge tone="ok">
                             <span className="fnx-tabular">
-                              {collectionTotal.toLocaleString("de-DE")} druckbare 3D-Modelle
+                              {collectionTotal.toLocaleString(textLocale())} druckbare 3D-Modelle
                             </span>
                           </Badge>
                           {collectionSubcategory !== "all" && (
@@ -1263,7 +1433,7 @@ export function App() {
                                   ? `${categoryLabel(collectionCategory)} · ${collectionSubcategory}`
                                   : categoryLabel(collectionCategory),
                               summary: activeMeta?.description || "Kuratierte 3D-Druck-Kollektion bei Funkonext Forge.",
-                              badge: `${collectionTotal.toLocaleString("de-DE")} 3D-Modelle`,
+                              badge: `${collectionTotal.toLocaleString(textLocale())} 3D-Modelle`,
                               thumbnailUrl: activeCatObj?.sampleThumbnailUrl,
                             })
                           }
@@ -1316,7 +1486,7 @@ export function App() {
                       <span className="fnx-tabular">
                         {collectionBusy
                           ? "Lade 3D-Vorschauen …"
-                          : `${collectionTotal.toLocaleString("de-DE")} Treffer · Seite ${collectionPage} von ${collectionTotalPages}`}
+                          : `${collectionTotal.toLocaleString(textLocale())} Treffer · Seite ${collectionPage} von ${collectionTotalPages}`}
                       </span>
                       {collectionTotalPages > 1 && (
                         <div style={{ display: "flex", gap: 6 }}>
@@ -1330,7 +1500,9 @@ export function App() {
                       )}
                     </div>
 
-                    {catalogLoaded && publicCollections.length === 0 ? (
+                    {catalogError ? (
+                      <LoadErrorCard message={catalogError} onRetry={retryLoading} />
+                    ) : catalogLoaded && publicCollections.length === 0 ? (
                       <CatalogEmptyState
                       search={collectionSearch}
                       categoryName={collectionCategory === "all" ? null : categoryLabel(collectionCategory)}
@@ -1374,6 +1546,7 @@ export function App() {
             const slug = route.replace("/collections/", "");
             const item = detailItem;
             if (detailLoading) return <Card>Lade 3D-Vorlage …</Card>;
+            if (detailError) return <LoadErrorCard message={detailError} onRetry={retryLoading} />;
             if (!item) return <Card>Vorlage nicht gefunden. <Button onClick={() => navigate("/collections")}>{t("collections.back")}</Button></Card>;
 
             const draft = loadGuestDraft(slug);
@@ -1526,7 +1699,7 @@ export function App() {
         )}
 
         {/* EMAIL VERIFICATION & PASSWORD RESET LINKS FROM PRODUCTION EMAILS */}
-        {route === "/auth/verify" && <EmailVerifyLinkView onNavigate={navigate} />}
+        {route === "/auth/verify" && <EmailVerifyLinkView onNavigate={navigate} onVerified={async () => void (await refreshAuth())} />}
         {route === "/auth/reset" && <PasswordResetLinkView onNavigate={navigate} />}
 
         {/* AUTH PAGES */}
@@ -1560,11 +1733,14 @@ export function App() {
           </Card>
         )}
 
-        {isProtectedRoute && auth.authenticated && auth.user?.accountState === "pending_verification" && (
-          <Card>
-            <h1>E-Mail-Bestätigung ausstehend</h1>
-            <p>{t("auth.verify.pending")}</p>
-          </Card>
+        {isProtectedRoute && route !== "/app/support" && auth.authenticated && auth.user?.accountState === "pending_verification" && (
+          <PendingVerificationCard
+            email={auth.user.email}
+            locale={locale}
+            onRefresh={async () => void (await refreshAuth())}
+            onLogout={handleLogout}
+            onNavigate={navigate}
+          />
         )}
 
         {/* PERSONAL MEMBER STUDIO (/app) */}
@@ -1572,6 +1748,9 @@ export function App() {
           <div style={{ display: "grid", gap: 22 }}>
             <h1 style={{ margin: 0 }}>{t("nav.app")}</h1>
 
+            {projectsState === "error" && (
+              <LoadErrorCard message="Deine Projekte konnten nicht geladen werden. Sie sind noch da." onRetry={retryLoading} />
+            )}
             {projects.length > 0 && (
               <section style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 10 }} aria-labelledby="studio-projects">
                 <h2 id="studio-projects" style={{ margin: 0, fontSize: 19 }}>Deine Projekte</h2>
@@ -1600,8 +1779,8 @@ export function App() {
                         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                           <Button size="sm" variant="primary" onClick={() => navigate(`/app/projects/${p.id}`)}>Öffnen</Button>
                           <Button size="sm" onClick={() => navigate(`/app/profile?tab=share&projectId=${encodeURIComponent(p.id)}`)}>Teilen</Button>
-                          <Button size="sm" aria-label={`${p.title} duplizieren`} onClick={() => copyProject(p.id)}>Duplizieren</Button>
-                          <Button size="sm" variant="danger" aria-label={`${p.title} löschen`} onClick={() => setProjectToDelete(p)}>Löschen</Button>
+                          <Button size="sm" aria-label={`„${p.title}“ duplizieren`} onClick={() => copyProject(p.id)}>Duplizieren</Button>
+                          <Button size="sm" variant="danger" aria-label={`„${p.title}“ löschen`} onClick={() => setProjectToDelete(p)}>Löschen</Button>
                         </div>
                       ),
                     },
@@ -1612,7 +1791,7 @@ export function App() {
 
             <section style={{ display: "grid", gap: 10 }} aria-labelledby="studio-create">
               <h2 id="studio-create" style={{ margin: 0, fontSize: 19 }}>
-                {projects.length > 0 ? "Neu erstellen" : "Womit möchtest du anfangen?"}
+                {projects.length > 0 || projectsState !== "ready" ? "Neu erstellen" : "Womit möchtest du anfangen?"}
               </h2>
               <div className="fnx-generator-grid">
                 {GENERATORS.map((g) => (
@@ -1724,12 +1903,25 @@ export function App() {
           {isMember && route === "/app/objects" && <MemberObjectsView />}
           {isMember && route === "/app/community" && (
             <CommunityHubView
+              key={search}
+              initialTab={new URLSearchParams(search).get("tab") === "saved" ? "saved" : undefined}
               currentUserId={auth.user.id}
               onOpenProject={(id) => navigate(`/app/projects/${id}`)}
               onOpenMember={(uid) => navigate(`/app/members/${uid}`)}
               onOpenCatalogSlug={(slug) => navigate(slug ? `/collections/${slug}` : "/collections")}
               onShareOwn={() => navigate("/app/profile?tab=share")}
+              onNavigate={navigate}
             />
+          )}
+          {isMember && route.startsWith("/app/community/posts/") && (
+            <CommunityPostView key={route} postId={route.replace("/app/community/posts/", "")} userId={auth.user.id} onNavigate={navigate} />
+          )}
+          {isMember && route === "/app/notifications" && <NotificationsView onNavigate={navigate} />}
+          {isMember && route === "/app/decisions" && (
+            <DecisionsView userId={auth.user.id} focusId={new URLSearchParams(search).get("id")} onNavigate={navigate} />
+          )}
+          {auth.authenticated && route === "/app/support" && (
+            <SupportView userId={auth.user.id} openId={new URLSearchParams(search).get("id")} canShare={isMember} onNavigate={navigate} />
           )}
           {catalogReportTarget && (
             <ReportContentModal
@@ -1774,7 +1966,7 @@ export function App() {
                   return "profile";
                 })()
               }
-              onLocaleChange={setLocale}
+              onLocaleChange={changeLocale}
               onThemeChange={setTheme}
               onNavigate={navigate}
             />
@@ -1786,7 +1978,7 @@ export function App() {
               theme={theme}
               meshBgEnabled={meshBgEnabled}
               sidebarCollapsed={sidebarCollapsed}
-              onLocaleChange={setLocale}
+              onLocaleChange={changeLocale}
               onThemeChange={setTheme}
               onToggleMeshBg={toggleMeshBg}
               onToggleSidebarCollapsed={toggleSidebarCollapsed}
@@ -1822,7 +2014,7 @@ export function App() {
             <LegalPageView route={route} onNavigate={navigate} />
           )}
           {route === "/paracord" && <ParacordView />}
-          {route === "/schrank" && <CabinetView isMember={isMember} onNavigate={navigate} />}
+          {route === "/schrank" && <CabinetView userId={isMember ? auth.user.id : null} onNavigate={navigate} />}
         </React.Suspense>
         </>
         )}
@@ -1841,7 +2033,9 @@ export function App() {
                 <a href="/terms" onClick={(e) => { e.preventDefault(); navigate("/terms"); }}>Nutzungsbedingungen</a>
                 <a href="/licenses" onClick={(e) => { e.preventDefault(); navigate("/licenses"); }}>{t("footer.licenses")}</a>
                 <a href="/report-abuse" onClick={(e) => { e.preventDefault(); navigate("/report-abuse"); }}>Rechtsverstoß melden</a>
-                <a href="/auth/login" onClick={(e) => { e.preventDefault(); navigate("/auth/login"); }}>{t("footer.support")}</a>
+                {auth.authenticated
+                  ? <a href="/app/support" onClick={(e) => { e.preventDefault(); navigate("/app/support"); }}>{t("nav.support")}</a>
+                  : <a href="/auth/login" onClick={(e) => { e.preventDefault(); navigate("/auth/login"); }}>{t("footer.support")}</a>}
               </nav>
             </div>
           </footer>
@@ -1929,226 +2123,6 @@ function DeletionPendingCard({
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
         <Button variant="primary" disabled={busy} onClick={cancel}>{busy ? "Wird wiederhergestellt …" : "Löschung abbrechen und Konto wiederherstellen"}</Button>
         <Button onClick={onLogout}>Abmelden</Button>
-      </div>
-    </Card>
-  );
-}
-
-function AuthForm({
-  mode,
-  returnTo,
-  onNavigate,
-  onSuccess,
-}: {
-  mode: "login" | "register";
-  returnTo: string | null;
-  onNavigate: (path: string) => void;
-  onSuccess: (returnTo: string | null) => Promise<void>;
-}) {
-  const [email, setEmail] = React.useState("");
-  const [password, setPassword] = React.useState("");
-  const [displayName, setDisplayName] = React.useState("");
-  const [acceptedPrivacy, setAcceptedPrivacy] = React.useState(false);
-  const [totpCode, setTotpCode] = React.useState("");
-  const [verifyToken, setVerifyToken] = React.useState("");
-  const [status, setStatus] = React.useState(() => {
-    const oauthErr = new URLSearchParams(window.location.search).get("oauthError");
-    if (!oauthErr) return "";
-    const map: Record<string, string> = {
-      google_not_configured: "Die Anmeldung mit Google ist zurzeit nicht verfügbar. Bitte melde dich mit E-Mail und Passwort an.",
-      google_cancelled: "Google-Anmeldung wurde abgebrochen.",
-      invalid_state: "Sicherheitsprüfung der Google-Anmeldung abgelaufen. Bitte erneut versuchen.",
-      email_unverified: "Deine Google-E-Mail-Adresse ist bei Google nicht verifiziert.",
-    };
-    return map[oauthErr] || "Google-Anmeldung fehlgeschlagen. Bitte erneut versuchen oder per E-Mail anmelden.";
-  });
-  const [googleEnabled, setGoogleEnabled] = React.useState(false);
-
-  React.useEffect(() => {
-    apiRequest("/auth/providers")
-      .then((r) => setGoogleEnabled(Boolean(r.googleEnabled)))
-      .catch(() => {});
-  }, []);
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setStatus("");
-    try {
-      if (mode === "register") {
-        if (!acceptedPrivacy) {
-          setStatus("Bitte bestätige zuerst die Kenntnisnahme von Datenschutzerklärung und Nutzungsbedingungen.");
-          return;
-        }
-        const res = await apiRequest("/auth/register", {
-          method: "POST",
-          body: JSON.stringify({ email, password, displayName }),
-        });
-        if (res.devVerificationToken) {
-          setVerifyToken(res.devVerificationToken);
-          setStatus("Konto erstellt! Bestätige jetzt deine E-Mail-Adresse (Dev-Token automatisch eingefügt).");
-        } else {
-          setStatus("Konto erstellt! Bitte bestätige den Link in deinem E-Mail-Postfach.");
-        }
-      } else {
-        const res = await apiRequest("/auth/login", {
-          method: "POST",
-          body: JSON.stringify({ email, password, totpCode: totpCode || undefined, returnTo }),
-        });
-        await onSuccess(res.returnTo || returnTo);
-      }
-    } catch (err: any) {
-      setStatus(err.message);
-    }
-  };
-
-  const confirmVerify = async () => {
-    try {
-      await apiRequest("/auth/verify-email", { method: "POST", body: JSON.stringify({ token: verifyToken }) });
-      const res = await apiRequest("/auth/login", {
-        method: "POST",
-        body: JSON.stringify({ email, password, returnTo }),
-      });
-      await onSuccess(res.returnTo || returnTo);
-    } catch (err: any) {
-      setStatus(err.message);
-    }
-  };
-
-  return (
-    <Card className="fnx-auth-card">
-      <div style={{ maxWidth: 460, margin: "0 auto", display: "grid", gap: 14 }}>
-        <h1 style={{ margin: 0 }}>{mode === "login" ? "Anmelden" : "Kostenlos registrieren"}</h1>
-
-        {googleEnabled && (
-          <>
-            <a
-              className="fnx-google-btn"
-              href={`/api/v1/auth/google${returnTo ? `?returnTo=${encodeURIComponent(returnTo)}` : ""}`}
-            >
-              <GoogleIcon />
-              <span>{mode === "login" ? "Mit Google anmelden" : "Mit Google registrieren"}</span>
-            </a>
-            <div className="fnx-divider">oder mit E-Mail &amp; Passwort</div>
-          </>
-        )}
-
-        <form onSubmit={submit} style={{ display: "grid", gap: 12 }}>
-          {mode === "register" && (
-            <ParameterField id="auth-name" label="Anzeigename">
-              <input id="auth-name" className="fnx-input" required value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
-            </ParameterField>
-          )}
-          <ParameterField id="auth-email" label="E-Mail-Adresse">
-            <input id="auth-email" type="email" className="fnx-input" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          </ParameterField>
-          <ParameterField id="auth-pass" label="Passwort (mind. 10 Zeichen)">
-            <input id="auth-pass" type="password" className="fnx-input" required minLength={10} autoComplete={mode === "login" ? "current-password" : "new-password"} value={password} onChange={(e) => setPassword(e.target.value)} />
-          </ParameterField>
-          {mode === "login" && (
-            <ParameterField id="auth-totp" label="Code aus der Authenticator-App (nur falls eingerichtet)">
-              <input id="auth-totp" className="fnx-input fnx-tabular" inputMode="numeric" value={totpCode} onChange={(e) => setTotpCode(e.target.value)} placeholder="6-stellig" />
-            </ParameterField>
-          )}
-          {mode === "register" && (
-            <label style={{ display: "flex", alignItems: "flex-start", gap: 8, fontSize: 13, color: "var(--fnx-text-muted)" }}>
-              <input
-                id="auth-privacy"
-                type="checkbox"
-                checked={acceptedPrivacy}
-                onChange={(e) => setAcceptedPrivacy(e.target.checked)}
-                style={{ marginTop: 3 }}
-              />
-              <span>
-                Ich habe die{" "}
-                <a href="/privacy" onClick={(e) => { e.preventDefault(); onNavigate("/privacy"); }}>Datenschutzerklärung</a>{" "}
-                und{" "}
-                <a href="/terms" onClick={(e) => { e.preventDefault(); onNavigate("/terms"); }}>Nutzungsbedingungen</a>{" "}
-                zur Kenntnis genommen (kein Tracking; nach Login wird ein technisch notwendiges Sitzungs-Cookie gesetzt).
-              </span>
-            </label>
-          )}
-          <Button type="submit" variant="primary">{mode === "login" ? "Anmelden" : "Konto erstellen"}</Button>
-        </form>
-        {verifyToken && (
-          <div style={{ display: "grid", gap: 8, padding: 12, borderRadius: 10, background: "var(--fnx-surface-muted)" }}>
-            <ParameterField id="auth-vtok" label="E-Mail-Bestätigungstoken">
-              <input id="auth-vtok" className="fnx-input" value={verifyToken} onChange={(e) => setVerifyToken(e.target.value)} />
-            </ParameterField>
-            <Button variant="primary" onClick={confirmVerify}>E-Mail bestätigen &amp; direkt anmelden</Button>
-          </div>
-        )}
-        {status && <p role="status" style={{ margin: 0 }}>{status}</p>}
-      </div>
-    </Card>
-  );
-}
-
-function EmailVerifyLinkView({ onNavigate }: { onNavigate: (p: string) => void }) {
-  const [state, setState] = React.useState<"loading" | "ok" | "error">("loading");
-  const [msg, setMsg] = React.useState("E-Mail-Adresse wird bestätigt …");
-
-  React.useEffect(() => {
-    const token = new URLSearchParams(window.location.search).get("token") || "";
-    if (!token) {
-      setState("error");
-      setMsg("Kein Bestätigungstoken in der URL enthalten.");
-      return;
-    }
-    apiRequest("/auth/verify-email", { method: "POST", body: JSON.stringify({ token }) })
-      .then(() => {
-        setState("ok");
-        setMsg("E-Mail-Adresse erfolgreich bestätigt! Du kannst dich jetzt anmelden.");
-      })
-      .catch((err: any) => {
-        setState("error");
-        setMsg(err.message || "Bestätigung fehlgeschlagen oder Link abgelaufen.");
-      });
-  }, []);
-
-  return (
-    <Card>
-      <div style={{ maxWidth: 480, margin: "0 auto", display: "grid", gap: 12 }}>
-        <h1 style={{ margin: 0 }}>E-Mail-Bestätigung</h1>
-        <p role="status">{msg}</p>
-        <div style={{ display: "flex", gap: 8 }}>
-          <Button variant="primary" onClick={() => onNavigate("/auth/login")}>Zur Anmeldung</Button>
-          {state === "error" && <Button onClick={() => onNavigate("/auth/register")}>Zur Registrierung</Button>}
-        </div>
-      </div>
-    </Card>
-  );
-}
-
-function PasswordResetLinkView({ onNavigate }: { onNavigate: (p: string) => void }) {
-  const [newPassword, setNewPassword] = React.useState("");
-  const [msg, setMsg] = React.useState("");
-  const token = new URLSearchParams(window.location.search).get("token") || "";
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await apiRequest("/auth/password/reset-confirm", {
-        method: "POST",
-        body: JSON.stringify({ token, newPassword }),
-      });
-      setMsg("Passwort wurde erfolgreich geändert. Du kannst dich jetzt anmelden.");
-    } catch (err: any) {
-      setMsg(err.message);
-    }
-  };
-
-  return (
-    <Card>
-      <div style={{ maxWidth: 460, margin: "0 auto", display: "grid", gap: 12 }}>
-        <h1 style={{ margin: 0 }}>Neues Passwort festlegen</h1>
-        <form onSubmit={submit} style={{ display: "grid", gap: 12 }}>
-          <ParameterField id="reset-pass" label="Neues Passwort (mind. 10 Zeichen)">
-            <input id="reset-pass" type="password" className="fnx-input" required minLength={10} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
-          </ParameterField>
-          <Button type="submit" variant="primary">Passwort speichern</Button>
-        </form>
-        {msg && <p role="status">{msg}</p>}
-        <Button size="sm" onClick={() => onNavigate("/auth/login")}>Zur Anmeldung</Button>
       </div>
     </Card>
   );

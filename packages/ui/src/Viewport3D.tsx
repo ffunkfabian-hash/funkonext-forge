@@ -67,15 +67,21 @@ export function Viewport3D({
   const cameraRef = React.useRef<THREE.PerspectiveCamera | null>(null);
   const fitRef = React.useRef({ center: new THREE.Vector3(0, 0, 5), size: new THREE.Vector3(60, 30, 6) });
   const animGoalRef = React.useRef<{ pos: THREE.Vector3; target: THREE.Vector3 } | null>(null);
+  const presetRef = React.useRef(preset);
+  presetRef.current = preset;
   const pickRef = React.useRef(onPickPart);
   pickRef.current = onPickPart;
   const meshesRef = React.useRef<Array<{ partId: string; mesh: THREE.Mesh }>>([]);
+  const stageRef = React.useRef<{ scene: THREE.Scene; renderer: THREE.WebGLRenderer; draw: () => void } | null>(null);
+  /** The member turned or zoomed the view; new geometry then leaves the camera where it is. */
+  const ownViewRef = React.useRef(false);
 
   const moveCameraToPreset = React.useCallback((p: ViewPreset, instant = false) => {
     setPreset(p);
     const cam = cameraRef.current;
     const ctrl = controlsRef.current;
     if (!cam || !ctrl) return;
+    ownViewRef.current = false;
     const { center, size } = fitRef.current;
     const d = PRESET_DIRS[p];
     const dir = new THREE.Vector3(d[0], d[1], d[2]).normalize();
@@ -88,6 +94,7 @@ export function Viewport3D({
     } else {
       animGoalRef.current = { pos: goalPos, target: center.clone() };
     }
+    stageRef.current?.draw();
   }, []);
 
   const zoomBy = React.useCallback((factor: number) => {
@@ -95,6 +102,7 @@ export function Viewport3D({
     const ctrl = controlsRef.current;
     if (!cam || !ctrl) return;
     animGoalRef.current = null;
+    ownViewRef.current = true;
     const offset = cam.position.clone().sub(ctrl.target);
     const nextLen = Math.min(Math.max(offset.length() * factor, ctrl.minDistance), ctrl.maxDistance);
     offset.setLength(nextLen);
@@ -102,6 +110,7 @@ export function Viewport3D({
     ctrl.update();
   }, []);
 
+  // Renderer, camera and controls live as long as the 3D view is open; the parts are exchanged below
   React.useEffect(() => {
     if (mode !== "3d" || !canvasRef.current) return;
     const canvas = canvasRef.current;
@@ -116,7 +125,6 @@ export function Viewport3D({
 
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.localClippingEnabled = sectionCut;
 
     const scene = new THREE.Scene();
 
@@ -139,6 +147,7 @@ export function Viewport3D({
 
     const onUserStart = () => {
       animGoalRef.current = null;
+      ownViewRef.current = true;
     };
     controls.addEventListener("start", onUserStart);
 
@@ -152,54 +161,30 @@ export function Viewport3D({
     rimLight.position.set(-70, 85, 75);
     scene.add(rimLight);
 
-    // Build all geometry parts with crisp matte flat-shaded CAD filament finish
-    const group = new THREE.Group();
-    meshesRef.current = [];
-    const box = new THREE.Box3();
-    const clipPlanes = sectionCut ? [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)] : [];
-
-    for (const part of parts) {
-      if (!part.mesh || part.mesh.triangleCount === 0) continue;
-      const geom = new THREE.BufferGeometry();
-      geom.setAttribute("position", new THREE.Float32BufferAttribute(part.mesh.positions, 3));
-      geom.setIndex(part.mesh.indices);
-      geom.computeVertexNormals();
-
-      const isRef = part.role === "hardware_reference";
-      const baseColor = new THREE.Color(part.colorHex || "#64748b");
-
-      const mat = new THREE.MeshStandardMaterial({
-        color: baseColor,
-        roughness: isRef ? 0.45 : 0.72,
-        metalness: isRef ? 0.35 : 0.04,
-        flatShading: true,
-        transparent: isRef,
-        opacity: isRef ? 0.42 : 1.0,
-        side: sectionCut ? THREE.DoubleSide : THREE.FrontSide,
-        clippingPlanes: clipPlanes,
-      });
-
-      const mesh = new THREE.Mesh(geom, mat);
-      meshesRef.current.push({ partId: part.partId, mesh });
-      group.add(mesh);
-      box.expandByObject(mesh);
-    }
-    scene.add(group);
-
-    const center = box.isEmpty() ? new THREE.Vector3(0, 0, 5) : box.getCenter(new THREE.Vector3());
-    const size = box.isEmpty() ? new THREE.Vector3(60, 30, 6) : box.getSize(new THREE.Vector3());
-    const radius = Math.max(size.length() * 0.54, 12);
-
-    camera.aspect = Math.max(canvas.clientWidth || 640, 200) / Math.max(canvas.clientHeight || 500, 220);
-    fitRef.current = { center, size };
-    controls.minDistance = Math.max(radius * 0.45, 6);
-    controls.maxDistance = Math.max(radius * 8, 500);
-
-    const d = PRESET_DIRS[preset];
-    const initDir = new THREE.Vector3(d[0], d[1], d[2]).normalize();
-    camera.position.copy(center).addScaledVector(initDir, fitDistance(size, initDir, camera));
-    controls.target.copy(center);
-    controls.update();
+    // Frames are only drawn while something moves: an open page must not keep the graphics card busy
+    let rafId = 0;
+    const frame = () => {
+      rafId = 0;
+      const goal = animGoalRef.current;
+      if (goal) {
+        camera.position.lerp(goal.pos, 0.16);
+        controls.target.lerp(goal.target, 0.16);
+        if (camera.position.distanceTo(goal.pos) < 0.08) {
+          camera.position.copy(goal.pos);
+          controls.target.copy(goal.target);
+          animGoalRef.current = null;
+        }
+      }
+      // Fires "change" while the damping still turns the view, which asks for the next frame
+      controls.update();
+      renderer.render(scene, camera);
+      if (animGoalRef.current) draw();
+    };
+    const draw = () => {
+      if (!rafId) rafId = requestAnimationFrame(frame);
+    };
+    controls.addEventListener("change", draw);
+    stageRef.current = { scene, renderer, draw };
 
     const resize = () => {
       const w = Math.max(canvas.clientWidth || 640, 200);
@@ -207,8 +192,10 @@ export function Viewport3D({
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      draw();
     };
     resize();
+    canvas.addEventListener("webglcontextrestored", draw);
 
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
     ro?.observe(canvas);
@@ -246,23 +233,6 @@ export function Viewport3D({
     canvas.addEventListener("pointerup", onUp);
     canvas.addEventListener("pointercancel", onCancel);
 
-    let rafId = 0;
-    const renderLoop = () => {
-      rafId = requestAnimationFrame(renderLoop);
-      if (animGoalRef.current) {
-        camera.position.lerp(animGoalRef.current.pos, 0.16);
-        controls.target.lerp(animGoalRef.current.target, 0.16);
-        if (camera.position.distanceTo(animGoalRef.current.pos) < 0.08) {
-          camera.position.copy(animGoalRef.current.pos);
-          controls.target.copy(animGoalRef.current.target);
-          animGoalRef.current = null;
-        }
-      }
-      controls.update();
-      renderer.render(scene, camera);
-    };
-    renderLoop();
-
     return () => {
       cancelAnimationFrame(rafId);
       ro?.disconnect();
@@ -270,16 +240,93 @@ export function Viewport3D({
       canvas.removeEventListener("pointerdown", onDown);
       canvas.removeEventListener("pointerup", onUp);
       canvas.removeEventListener("pointercancel", onCancel);
-      meshesRef.current = [];
+      canvas.removeEventListener("webglcontextrestored", draw);
       controls.removeEventListener("start", onUserStart);
+      controls.removeEventListener("change", draw);
       controls.dispose();
-      group.traverse((obj) => {
-        if ((obj as THREE.Mesh).geometry) (obj as THREE.Mesh).geometry.dispose();
-        const m = (obj as THREE.Mesh).material;
-        if (Array.isArray(m)) m.forEach((x) => x.dispose());
-        else if (m) m.dispose();
-      });
       renderer.dispose();
+      stageRef.current = null;
+      ownViewRef.current = false;
+    };
+  }, [mode]);
+
+  React.useEffect(() => {
+    const stage = stageRef.current;
+    const camera = cameraRef.current;
+    const controls = controlsRef.current;
+    if (!stage || !camera || !controls) return;
+
+    // Build all geometry parts with crisp matte flat-shaded CAD filament finish
+    const group = new THREE.Group();
+    meshesRef.current = [];
+    const box = new THREE.Box3();
+    // Goes through the middle of the model, wherever that lies
+    const cut = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const clipPlanes = sectionCut ? [cut] : [];
+    stage.renderer.localClippingEnabled = sectionCut;
+
+    for (const part of parts) {
+      if (!part.mesh || part.mesh.triangleCount === 0) continue;
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", new THREE.Float32BufferAttribute(part.mesh.positions, 3));
+      geom.setIndex(part.mesh.indices);
+      geom.computeVertexNormals();
+
+      const isRef = part.role === "hardware_reference";
+      const baseColor = new THREE.Color(part.colorHex || "#64748b");
+
+      const mat = new THREE.MeshStandardMaterial({
+        color: baseColor,
+        roughness: isRef ? 0.45 : 0.72,
+        metalness: isRef ? 0.35 : 0.04,
+        flatShading: true,
+        transparent: isRef,
+        opacity: isRef ? 0.42 : 1.0,
+        side: sectionCut ? THREE.DoubleSide : THREE.FrontSide,
+        clippingPlanes: clipPlanes,
+      });
+
+      const mesh = new THREE.Mesh(geom, mat);
+      meshesRef.current.push({ partId: part.partId, mesh });
+      group.add(mesh);
+      box.expandByObject(mesh);
+    }
+    stage.scene.add(group);
+
+    const center = box.isEmpty() ? new THREE.Vector3(0, 0, 5) : box.getCenter(new THREE.Vector3());
+    const size = box.isEmpty() ? new THREE.Vector3(60, 30, 6) : box.getSize(new THREE.Vector3());
+    const radius = Math.max(size.length() * 0.54, 12);
+    cut.constant = -center.y;
+
+    const before = fitRef.current;
+    fitRef.current = { center, size };
+    controls.minDistance = Math.max(radius * 0.45, 6);
+    controls.maxDistance = Math.max(radius * 8, 500);
+
+    if (ownViewRef.current) {
+      // Same direction and same share of the window, also when the part has grown or moved
+      const offset = camera.position.clone().sub(controls.target);
+      const dir = offset.clone().normalize();
+      offset.multiplyScalar(fitDistance(size, dir, camera) / fitDistance(before.size, dir, camera));
+      controls.target.add(center).sub(before.center);
+      camera.position.copy(controls.target).add(offset);
+    } else {
+      const d = PRESET_DIRS[presetRef.current];
+      const dir = new THREE.Vector3(d[0], d[1], d[2]).normalize();
+      camera.position.copy(center).addScaledVector(dir, fitDistance(size, dir, camera));
+      controls.target.copy(center);
+      animGoalRef.current = null;
+    }
+    controls.update();
+    stage.draw();
+
+    return () => {
+      meshesRef.current = [];
+      stage.scene.remove(group);
+      for (const obj of group.children as THREE.Mesh[]) {
+        obj.geometry.dispose();
+        (obj.material as THREE.Material).dispose();
+      }
     };
   }, [parts, mode, sectionCut]);
 
@@ -289,6 +336,7 @@ export function Viewport3D({
     for (const { partId, mesh } of meshesRef.current) {
       (mesh.material as THREE.MeshStandardMaterial).emissive.set(chosen.has(partId) ? 0x7a3a0c : 0x000000);
     }
+    stageRef.current?.draw();
   }, [selectedKey, parts, mode, sectionCut]);
 
   // Compute overall bounding box summary in mm directly from mesh positions
@@ -337,6 +385,7 @@ export function Viewport3D({
               <button
                 type="button"
                 className={`fnx-hud-btn${mode === "3d" ? " is-active" : ""}`}
+                aria-pressed={mode === "3d"}
                 onClick={() => setMode("3d")}
               >
                 3D
@@ -344,6 +393,7 @@ export function Viewport3D({
               <button
                 type="button"
                 className={`fnx-hud-btn${mode === "2d" ? " is-active" : ""}`}
+                aria-pressed={mode === "2d"}
                 onClick={() => setMode("2d")}
               >
                 2D
@@ -391,6 +441,7 @@ export function Viewport3D({
                     key={key}
                     type="button"
                     className={`fnx-hud-btn${preset === key ? " is-active" : ""}`}
+                    aria-pressed={preset === key}
                     onClick={() => moveCameraToPreset(key)}
                   >
                     {label}

@@ -105,6 +105,8 @@ export type ClearanceBasis = CylindricalClearanceBasis | PrismaticClearanceBasis
 
 export interface CylindricalFitDefinition {
   kind: "cylindrical";
+  /** Spare part templates carry it along. */
+  schemaVersion?: string;
   matingRole: MatingRole;
   clearance: {
     basis: CylindricalClearanceBasis;
@@ -115,6 +117,8 @@ export interface CylindricalFitDefinition {
 
 export interface PrismaticFitDefinition {
   kind: "prismatic";
+  /** Spare part templates carry it along. */
+  schemaVersion?: string;
   matingRole: MatingRole;
   clearance: {
     basis: PrismaticClearanceBasis;

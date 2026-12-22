@@ -421,7 +421,7 @@ export function ParacordView() {
                   {store.saved.map((item, index) => (
                     <li key={index}>
                       <Button size="sm" title={item.name} onClick={() => store.loadSaved(index)}>{item.name}</Button>
-                      <button type="button" className="fnx-cord-remove" aria-label={`${item.name} löschen`} onClick={() => store.removeSaved(index)}>×</button>
+                      <button type="button" className="fnx-cord-remove" aria-label={`„${item.name}“ löschen`} onClick={() => store.removeSaved(index)}>×</button>
                     </li>
                   ))}
                 </ul>

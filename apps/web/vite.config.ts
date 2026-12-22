@@ -5,9 +5,12 @@ import path from "node:path";
 const root = path.resolve(import.meta.dirname, "../..");
 
 export default defineConfig({
-  plugins: [react()],
+  // The JSX runtime of our own translates texts while drawing (packages/ui/src/i18n)
+  plugins: [react({ jsxImportSource: "@funkonext/i18n" })],
   resolve: {
     alias: {
+      "@funkonext/i18n/jsx-runtime": path.join(root, "packages/ui/src/i18n/jsx-runtime.ts"),
+      "@funkonext/i18n/jsx-dev-runtime": path.join(root, "packages/ui/src/i18n/jsx-dev-runtime.ts"),
       "@funkonext/contracts": path.join(root, "packages/contracts/src/index.ts"),
       "@funkonext/ui/primitives": path.join(root, "packages/ui/src/primitives.tsx"),
       "@funkonext/ui/editor": path.join(root, "packages/ui/src/EditorShell.tsx"),

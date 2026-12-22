@@ -1,5 +1,5 @@
 import React from "react";
-import { categoryLabel } from "@funkonext/contracts";
+import { categoryLabel, textLocale } from "@funkonext/contracts";
 import { resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import { Button } from "@funkonext/ui/primitives";
 
@@ -257,7 +257,7 @@ export function DiscoveryToolbar({
               <option value="all">{allCategoryLabel || `Alle ${categories.length || 9} Kategorien`}</option>
               {categories.map((cat) => (
                 <option key={cat.name} value={cat.name}>
-                  {getCategoryMeta(cat.name).icon} {categoryLabel(cat.name)} ({cat.count.toLocaleString("de-DE")})
+                  {getCategoryMeta(cat.name).icon} {categoryLabel(cat.name)} ({cat.count.toLocaleString(textLocale())})
                 </option>
               ))}
             </select>
@@ -290,7 +290,7 @@ export function DiscoveryToolbar({
           <option value="all">{allCategoryLabel || `Alle ${categories.length || 9} Kategorien`}</option>
           {categories.map((cat) => (
             <option key={cat.name} value={cat.name}>
-              {getCategoryMeta(cat.name).icon} {categoryLabel(cat.name)} ({cat.count.toLocaleString("de-DE")})
+              {getCategoryMeta(cat.name).icon} {categoryLabel(cat.name)} ({cat.count.toLocaleString(textLocale())})
             </option>
           ))}
         </select>
@@ -332,7 +332,7 @@ export function SubcategoryRail({
         onClick={() => onSelectSubcategory("all")}
       >
         <span>Alle</span>
-        <span className="fnx-subcat-count fnx-tabular">{totalInCategory.toLocaleString("de-DE")}</span>
+        <span className="fnx-subcat-count fnx-tabular">{totalInCategory.toLocaleString(textLocale())}</span>
       </button>
       {subcategories.map((sub) => (
         <button
@@ -343,7 +343,7 @@ export function SubcategoryRail({
           onClick={() => onSelectSubcategory(sub.name)}
         >
           <span>{sub.name}</span>
-          <span className="fnx-subcat-count fnx-tabular">{sub.count.toLocaleString("de-DE")}</span>
+          <span className="fnx-subcat-count fnx-tabular">{sub.count.toLocaleString(textLocale())}</span>
         </button>
       ))}
     </div>
@@ -388,7 +388,7 @@ export function CollectionCategoryView({
                   <span style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "var(--fnx-text)" }}>
                     <span className="fnx-cat-dot" aria-hidden="true" />
                     <span>{meta.icon}</span>
-                    <span className="fnx-tabular">{cat.count.toLocaleString("de-DE")} Modelle</span>
+                    <span className="fnx-tabular">{cat.count.toLocaleString(textLocale())} Modelle</span>
                   </span>
                   <span className="fnx-tile-dims">
                     {cat.subcategories?.length ? `${cat.subcategories.length} Unterkategorien · ` : ""}STL · 3MF
@@ -445,7 +445,7 @@ export function CollectionCategoryView({
                   {meta.icon} {meta.shortTag}
                 </span>
                 <span className="fnx-glass-pill fnx-glass-pill--accent fnx-tabular">
-                  {cat.count.toLocaleString("de-DE")} Modelle
+                  {cat.count.toLocaleString(textLocale())} Modelle
                 </span>
               </div>
             </div>
@@ -578,7 +578,7 @@ export function CatalogModelsView({
                       type="button"
                       className="fnx-icon-action"
                       title="Modell teilen & Direktlink kopieren"
-                      aria-label={`${c.title} teilen`}
+                      aria-label={`„${c.title}“ teilen`}
                       onClick={() => onShare(c)}
                     >
                       🔗
@@ -686,7 +686,7 @@ export function CatalogModelsView({
                       type="button"
                       className="fnx-icon-action"
                       title="Modell teilen & Direktlink kopieren"
-                      aria-label={`${c.title} teilen`}
+                      aria-label={`„${c.title}“ teilen`}
                       onClick={() => onShare(c)}
                     >
                       🔗

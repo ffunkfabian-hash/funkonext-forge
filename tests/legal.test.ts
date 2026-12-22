@@ -26,8 +26,8 @@ describe("Rechtstexte stimmen mit dem Code überein", () => {
   });
 
   it("nennt die Löschfristen, die der Server anwendet", () => {
-    expect(RETENTION_DAYS).toEqual({ signInRecords: 30, ipHash: 90, safetyEvents: 365, closedTakedownReports: 3 * 365 });
-    for (const period of ["Gelöscht 30 Tage nach Ablauf", "Gelöscht nach 30 Tagen", "nach 90 Tagen gelöscht", "nach 12 Monaten", "drei Jahre nach der Entscheidung"]) {
+    expect(RETENTION_DAYS).toEqual({ signInRecords: 30, ipHash: 90, safetyEvents: 365, closedTakedownReports: 3 * 365, batchArchives: 7 });
+    for (const period of ["Gelöscht 30 Tage nach Ablauf", "Gelöscht nach 30 Tagen", "nach 90 Tagen gelöscht", "nach 12 Monaten", "drei Jahre nach der Entscheidung", "ZIP-Archive von Serien werden schon nach 7 Tagen gelöscht"]) {
       expect(privacyPage).toContain(period);
     }
   });

@@ -1,10 +1,11 @@
 import React from "react";
-import { DIN_SIGN_PARAMETER_BOUNDS, ORGANIZER_PARAMETER_BOUNDS, getPrinterProfile, issueReasonText, modelNotice, seriesKey, tagSeriesFields } from "@funkonext/contracts";
+import { DIN_SIGN_PARAMETER_BOUNDS, ORGANIZER_PARAMETER_BOUNDS, getPrinterProfile, issueReasonText, modelNotice, seriesKey, tagSeriesFields, tr } from "@funkonext/contracts";
 import { NumberField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import type { GeometryResult } from "@funkonext/contracts";
 import { Badge, Button, Card, DataTable, ParameterField } from "@funkonext/ui/primitives";
 import { FontPicker, TextFontField } from "./FontPicker.js";
 import { apiRequest } from "./api.js";
+import { readTextFile } from "./read-text-file.js";
 import { PrinterMaterialPicker } from "./PrinterMaterialPicker.js";
 import { clearPendingSeriesCsv, pendingSeriesCsv } from "./ForgeFileImport.js";
 import { SvgUploadControl } from "./SvgUploadControl.js";
@@ -206,7 +207,7 @@ export function DinSignsParameterPanel({
   const filteredPictos = q
     ? pictograms.filter(
         (p) =>
-          p.label.toLowerCase().includes(q) ||
+          tr(p.label).toLowerCase().includes(q) ||
           p.code.toLowerCase().includes(q) ||
           p.id.toLowerCase().includes(q) ||
           p.caption.toLowerCase().includes(q)
@@ -249,6 +250,7 @@ export function DinSignsParameterPanel({
         signKind: spec.group,
         materials: nextMaterials,
         ...(isPortrait && Number(params.widthMm || 92) > 116 ? { widthMm: 96 } : {}),
+        ...(spec.group === "warning" || spec.group === "prohibition" ? { wifiQrEnabled: false } : {}),
         customSvg: "",
         customSvgName: "",
       });
@@ -282,7 +284,10 @@ export function DinSignsParameterPanel({
           }}
         >
           {Object.entries(DIN_KIND_LABELS).map(([k, label]) => (
-            <option key={k} value={k}>{label}</option>
+            // The red rim or bar of these two would cover the code
+            <option key={k} value={k} disabled={Boolean(params.wifiQrEnabled) && (k === "warning" || k === "prohibition")}>
+              {label}{params.wifiQrEnabled && (k === "warning" || k === "prohibition") ? " (nicht mit QR-Code)" : ""}
+            </option>
           ))}
         </select>
       </ParameterField>
@@ -434,8 +439,8 @@ export function DinSignsParameterPanel({
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center", fontSize: 12 }}>
                 <Badge tone={wifiQrCheck.digitalDecodePassed ? "ok" : "error"}>
                   {wifiQrCheck.digitalDecodePassed
-                    ? "✓ Digitaler QR-Rücklesetest bestanden"
-                    : "✕ QR-Rücklesetest fehlgeschlagen"}
+                    ? "✓ QR-Code geprüft: lesbar"
+                    : "✕ QR-Code nicht lesbar"}
                 </Badge>
                 <span style={{ color: "var(--fnx-text-muted)" }}>
                   {wifiQrCheck.moduleCountN}×{wifiQrCheck.moduleCountN} Module ·{" "}
@@ -966,13 +971,13 @@ function tagSeriesSample(params: Record<string, any>): string {
 
 const BATCH_TEXTS = {
   "organizer-systems": {
-    heading: "CSV-Serienerstellung (Kabel-Markierer & Schubladen-/Eurobox-Clips)",
-    intro: "Erzeugt in einem Durchgang beliebig viele beschriftete Kabel-Tags oder Kisten-Clips mit kollisionsfreien Dateinamen, Teilfehler-Isolation & ZIP-Manifest.",
+    heading: "Serie aus einer Tabelle (Kabel-Markierer, Schubladen- und Kisten-Clips)",
+    intro: "Ein beschrifteter Clip je Zeile. Zeilen mit Fehlern werden übersprungen, alle anderen landen zusammen in einer ZIP-Datei.",
     title: "Organizer-CSV-Serie",
   },
   "din-signs": {
-    heading: "CSV-Serienerstellung (Warn-, Hinweis- & WLAN-QR-Schilder)",
-    intro: "Erzeugt ganze Serien aus Zeichen-Codes (W001–H011) oder Gäste-WLAN-QR-Schildern (Spalten: Nummer;DIN;Haupttext;Unterzeile;WLAN;Passwort;Menge).",
+    heading: "Schilderserie aus einer Tabelle (Warn-, Hinweis- und WLAN-Schilder)",
+    intro: "Ein Schild je Zeile, entweder mit Zeichen-Code (W001 bis H011) oder mit WLAN-Zugang als QR-Code. Spalten: Nummer;DIN;Haupttext;Unterzeile;WLAN;Passwort;Menge.",
     title: "Schilder-CSV-Serie",
   },
   "keychain-tags": {
@@ -1026,11 +1031,7 @@ export function ModuleCsvBatchPanel({
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") setCsvText(reader.result);
-    };
-    reader.readAsText(file, "utf-8");
+    readTextFile(file).then(setCsvText, () => setErr("Die Datei konnte nicht gelesen werden."));
   };
 
   const runPreview = async () => {
