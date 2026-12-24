@@ -148,12 +148,17 @@ export function clearReturnTarget(storage: DraftStorage | null = browserStorage(
   remove(RETURN_KEY, storage);
 }
 
-/** Gives the remembered page once, for up to a day. */
+/** Gives the remembered page once. */
 export function takeReturnTarget(storage: DraftStorage | null = browserStorage(), now = Date.now()): string | null {
-  const raw = read(RETURN_KEY, storage);
+  const path = peekReturnTarget(storage, now);
   clearReturnTarget(storage);
+  return path;
+}
+
+/** The remembered page, for up to a day. */
+export function peekReturnTarget(storage: DraftStorage | null = browserStorage(), now = Date.now()): string | null {
   try {
-    const saved = JSON.parse(raw ?? "null") as { path?: unknown; at?: unknown } | null;
+    const saved = JSON.parse(read(RETURN_KEY, storage) ?? "null") as { path?: unknown; at?: unknown } | null;
     const fresh = typeof saved?.at === "number" && now - saved.at <= PENDING_MAX_AGE_MS;
     return fresh && typeof saved.path === "string" && RETURN_PATHS.test(saved.path) ? saved.path : null;
   } catch {

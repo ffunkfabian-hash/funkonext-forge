@@ -9,6 +9,7 @@ import {
   clearPendingSave,
   interruptPendingSave,
   loadGuestDraft,
+  peekReturnTarget,
   readPendingSave,
   rememberReturnTarget,
   saveGuestDraft,
@@ -99,6 +100,7 @@ describe("Zwischenstand im freien Editor", () => {
     const s = new FakeStorage();
     for (const path of ["/collections/a?anpassen=1", "/schrank", "/paracord?modus=frei"]) {
       rememberReturnTarget(path, s, 0);
+      expect(peekReturnTarget(s, 23 * HOUR)).toBe(path);
       expect(takeReturnTarget(s, 23 * HOUR)).toBe(path);
       expect(takeReturnTarget(s, 23 * HOUR)).toBeNull();
     }

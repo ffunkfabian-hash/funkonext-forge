@@ -29,6 +29,7 @@ import {
   clearReturnTarget,
   interruptPendingSave,
   loadGuestDraft,
+  peekReturnTarget,
   readPendingSave,
   rememberReturnTarget,
   setPendingSave,
@@ -1653,7 +1654,7 @@ export function App() {
         {(route === "/auth/login" || route === "/auth/register") && (
           <AuthForm
             mode={route === "/auth/login" ? "login" : "register"}
-            returnTo={returnTo}
+            returnTo={returnTo ?? peekReturnTarget()}
             onNavigate={navigate}
             onSuccess={async (nextTarget) => {
               await refreshAuth();
@@ -1676,8 +1677,8 @@ export function App() {
             <h1>Anmeldung erforderlich</h1>
             <p>Dieser Bereich steht angemeldeten Mitgliedern kostenlos zur Verfügung.</p>
             <div style={{ display: "flex", gap: 8 }}>
-              <Button variant="primary" onClick={() => { setReturnTo(route + search); navigate("/auth/login"); }}>Anmelden</Button>
-              <Button onClick={() => { setReturnTo(route + search); navigate("/auth/register"); }}>Kostenlos registrieren</Button>
+              <Button variant="primary" onClick={() => { setReturnTo(route + search); rememberReturnTarget(route + search); navigate("/auth/login"); }}>Anmelden</Button>
+              <Button onClick={() => { setReturnTo(route + search); rememberReturnTarget(route + search); navigate("/auth/register"); }}>Kostenlos registrieren</Button>
             </div>
           </Card>
         )}

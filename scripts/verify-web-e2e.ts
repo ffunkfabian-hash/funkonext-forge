@@ -1097,12 +1097,15 @@ try {
   // 8c. The session ends in the cabinet: looking at templates leaves the member's plan alone, signing in brings it back
   await cdp("Page.navigate", { url: `${baseUrl}/schrank` }, sessionId);
   await waitFor(`document.querySelectorAll("[data-part]").length === 8`, 12000);
+  await clickText("Projekt speichern");
+  await waitFor(`location.search.startsWith("?projekt=")`, 8000);
   await evalJs(`(() => {
     const el = document.querySelector("#fnx-cab-name");
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "Mein eigener Schrank");
     el.dispatchEvent(new Event("input", { bubbles: true }));
   })()`);
-  await waitFor(`localStorage.getItem("fnx-draft:guest:schrank")?.includes("Mein eigener Schrank")`, 4000);
+  const ownPlanKept = `Object.keys(localStorage).some((k) => k.startsWith("fnx-draft:") && localStorage.getItem(k).includes("Mein eigener Schrank"))`;
+  await waitFor(ownPlanKept, 4000);
   const errorsBeforeExpiry = consoleErrors.length;
   await cdp("Network.deleteCookies", { name: "fnx_session", url: baseUrl }, sessionId);
   await clickText("Projekt speichern");
@@ -1113,10 +1116,13 @@ try {
   await evalJs(`[...document.querySelectorAll("[data-template]")].at(-1).click()`);
   await waitFor(`document.querySelector("#fnx-cab-name")?.value !== "Mein eigener Schrank"`, 4000);
   await new Promise((r) => setTimeout(r, 700));
-  if (!(await evalJs(`localStorage.getItem("fnx-draft:guest:schrank")?.includes("Mein eigener Schrank")`))) throw new Error("Ansehen einer Vorlage überschreibt den Entwurf des Mitglieds");
+  if (!(await evalJs(ownPlanKept))) throw new Error("Ansehen einer Vorlage überschreibt den Entwurf des Mitglieds");
   await clickText("Anmelden", ".fnx-cab-filebuttons button");
   await waitFor(`Boolean(document.querySelector("#fnx-account-gate-title"))`);
   await clickText("Anmelden", '[role="dialog"] button');
+  await waitFor(`Boolean(document.querySelector("#auth-pass"))`);
+  // Reloaded, as after the link in the e-mail: the way back must not depend on this tab
+  await cdp("Page.reload", {}, sessionId);
   await signIn();
   if (!(await waitFor(`location.pathname === "/schrank" && document.querySelector("#fnx-cab-name")?.value === "Mein eigener Schrank"`, 12000))) throw new Error("Nach der Anmeldung fehlt der eigene Schrankplan: " + (await evalJs(`location.href`)));
   console.log("8. GAST SPEICHERT NACH ANMELDUNG, ENTWÜRFE BEI SPÄTEM KONTO UND ABGELAUFENER SITZUNG: PASS");
