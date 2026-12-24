@@ -1824,3 +1824,7 @@ label:has(> .fnx-file-input:focus-visible) { outline: 3px solid var(--fnx-focus)
 p.fnx-internal { padding: 8px 12px; border-radius: var(--fnx-radius-sm); }
 .fnx-post-detail { display: grid; gap: 16px; }
 @media (min-width: 900px) { .fnx-post-detail:has(> .fnx-cover-photo, > .fnx-preview-box) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+
+/* Settings a visitor without an account can look at; a click asks for an account */
+.fnx-view-only { cursor: pointer; }
+.fnx-view-only > [inert] { opacity: 0.75; }

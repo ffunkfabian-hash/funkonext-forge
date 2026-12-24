@@ -12,6 +12,7 @@ import {
 } from "@funkonext/core";
 import { validate3mf, validateBinaryStl } from "@funkonext/geometry";
 import { createApiApp } from "../apps/api/src/app.js";
+import { injectAsMember } from "./member.js";
 
 describe("0-€-Cloud-Stack: Supabase-Storage-Sync & Brevo/Resend-Mailversand", () => {
   const buckets = new Map<string, { public: boolean }>();
@@ -326,8 +327,9 @@ describe("0-€-Cloud-Stack: Supabase-Storage-Sync & Brevo/Resend-Mailversand", 
     }
   });
 
-  it("Nicht-Registrierte (Gäste) können öffentliche Kollektionsvorlagen kostenlos anpassen und als STL/3MF exportieren", async () => {
+  it("Mitglieder können öffentliche Kollektionsvorlagen anpassen und als STL/3MF exportieren", async () => {
     const { app, platform } = createApiApp();
+    injectAsMember({ app, platform });
     try {
       const custRes = await app.inject({ method: "GET", url: "/api/v1/public/collections/referenz-pruefkoerper-50x26/customizer" });
       expect(custRes.statusCode).toBe(200);
@@ -336,7 +338,7 @@ describe("0-€-Cloud-Stack: Supabase-Storage-Sync & Brevo/Resend-Mailversand", 
       const prevRes = await app.inject({
         method: "POST",
         url: "/api/v1/public/collections/referenz-pruefkoerper-50x26/preview",
-        payload: { parameters: { labelText: "GAST 01", lengthMm: 56 } },
+        payload: { parameters: { labelText: "TEST 01", lengthMm: 56 } },
       });
       expect(prevRes.statusCode).toBe(200);
       expect(prevRes.json().parts.length).toBeGreaterThanOrEqual(1);
@@ -345,7 +347,7 @@ describe("0-€-Cloud-Stack: Supabase-Storage-Sync & Brevo/Resend-Mailversand", 
       const stlRes = await app.inject({
         method: "POST",
         url: "/api/v1/public/collections/referenz-pruefkoerper-50x26/export",
-        payload: { format: "stl", parameters: { labelText: "GAST 01", lengthMm: 56 } },
+        payload: { format: "stl", parameters: { labelText: "TEST 01", lengthMm: 56 } },
       });
       expect(stlRes.statusCode).toBe(200);
       const stlCheck = validateBinaryStl(new Uint8Array(stlRes.rawPayload));
@@ -417,10 +419,11 @@ describe("0-€-Cloud-Stack: Supabase-Storage-Sync & Brevo/Resend-Mailversand", 
     }
   });
 
-  it("Wechselsysteme (Pilzkopf Dual-Lock, Schwalbenschwanz, Bajonett & Magnet) erzeugen wasserdichte 3D-Teile inkl. Gast-3MF-Export", async () => {
+  it("Wechselsysteme (Pilzkopf Dual-Lock, Schwalbenschwanz, Bajonett & Magnet) erzeugen wasserdichte 3D-Teile inkl. 3MF-Export", async () => {
     const { app, platform } = createApiApp();
+    injectAsMember({ app, platform });
     try {
-      // 1. Pilzkopf-Wechselanhänger "Lucy" direkt im öffentlichen Gast-Customizer anpassbar & als Mehrfarb-3MF exportierbar!
+      // 1. Pilzkopf-Wechselanhänger "Lucy" direkt an der öffentlichen Vorlage anpassbar & als Mehrfarb-3MF exportierbar!
       const custRes = await app.inject({ method: "GET", url: "/api/v1/public/collections/pilzkopf-wechselanhaenger/customizer" });
       expect(custRes.statusCode).toBe(200);
       expect(custRes.json().customizer.moduleId).toBe("swap-tags");

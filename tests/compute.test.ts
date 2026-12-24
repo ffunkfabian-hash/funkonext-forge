@@ -13,6 +13,7 @@ import { CURATED_SPARE_PART_TEMPLATES } from "@funkonext/module-spare-parts";
 import { createApiApp, type ApiAppResult } from "../apps/api/src/app.js";
 import { ThreadedCompute, type ComputeTasks } from "../apps/api/src/compute.js";
 import { ThumbnailStore } from "../apps/api/src/thumbnails.js";
+import { injectAsMember } from "./member.js";
 
 const dir = mkdtempSync(join(tmpdir(), "fnx-compute-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -39,6 +40,7 @@ describe("Berechnung im eigenen Thread", () => {
       return api.platform.identity.authenticateSession(login.cookies.find((c) => c.name === "fnx_session")!.value)!.actor;
     };
     [alice, bob] = [await member("alice@thread.test"), await member("bob@thread.test")];
+    injectAsMember(api);
   });
   afterAll(async () => {
     await Promise.all([api.app.close(), here.app.close()]);

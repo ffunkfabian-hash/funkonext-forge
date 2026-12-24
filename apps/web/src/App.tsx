@@ -15,6 +15,7 @@ import {
 import { Badge, Button, Card, DataTable, Dialog, isKnownRoute, readShareCode, claimChunkAutoReload, formatLongDateDe } from "@funkonext/ui/primitives";
 import { ErrorBoundary, NotFoundView } from "./ErrorBoundary.js";
 import { activateLocale, activeLocale } from "./i18n/index.js";
+import { AccountDialog } from "./AccountGate.js";
 import { apiRequest, clearUserLocalRecovery, countUnsavedDrafts, duplicateProject, setSession, setSessionChangedHandler } from "./api.js";
 import { AuthForm, EmailVerifyLinkView, PasswordResetLinkView, PendingVerificationCard } from "./AuthViews.js";
 import { readSetting, writeSetting } from "./browser-settings.js";
@@ -269,6 +270,9 @@ export function App() {
   const [projectToDelete, setProjectToDelete] = React.useState<{ id: string; title: string } | null>(null);
   const [returnTo, setReturnTo] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState("");
+  /** Where to go on after signing in, while the dialog that asks for an account is open. */
+  const [accountAsk, setAccountAsk] = React.useState<string | null>(null);
+  const askForAccount = (target?: string) => setAccountAsk(target ?? route + search);
   const [authChecked, setAuthChecked] = React.useState(false);
   const [pendingClaim, setPendingClaim] = React.useState<PendingSave | null>(null);
 
@@ -406,9 +410,9 @@ export function App() {
     if (route === "/") {
       applyClientSeo({
         locale,
-        title: `Funkonext Forge · Kostenlose 3D-Druck-Generatoren & ${modelCountText} STL/3MF-Vorlagen`,
+        title: `Funkonext Forge · 3D-Druck-Generatoren & ${modelCountText} STL/3MF-Vorlagen`,
         description:
-          "100 % kostenlose parametrische 3D-Druck-Plattform für FDM-Drucker: Schilder, Klappboxen, 8-mm-Klemmbausteine, Stempel, Ersatzteile & Wechselsysteme direkt im Browser anpassen und als STL/3MF herunterladen.",
+          "Parametrische 3D-Druck-Plattform für FDM-Drucker: Schilder, Klappboxen, 8-mm-Klemmbausteine, Stempel, Ersatzteile & Wechselsysteme direkt im Browser anpassen und als STL/3MF herunterladen.",
         canonicalPath: "/",
         jsonLd: {
           "@context": "https://schema.org",
@@ -433,8 +437,8 @@ export function App() {
           ? `${categoryLabel(collectionCategory)} · 3D-Druck-Vorlagen · Funkonext Forge`
           : `Öffentliche 3D-Druck-Kollektionen (${modelCountText} STL/3MF-Vorlagen) · Funkonext Forge`,
         description: hasCat
-          ? `Kostenlose parametrische 3D-Druck-Modelle in der Kategorie ${categoryLabel(collectionCategory)} direkt im Browser anpassen und als STL/3MF herunterladen.`
-          : `Durchsuche ${modelCountText} kostenlose druckfertige 3D-Modelle aus ${collectionCategories.length || 11} Kategorien: Klappboxen, Klemmbausteine, Stempel, Schilder, Ersatzteile, Wechselsysteme & Sport/Verein.`,
+          ? `Parametrische 3D-Druck-Modelle in der Kategorie ${categoryLabel(collectionCategory)} direkt im Browser anpassen und als STL/3MF herunterladen.`
+          : `Durchsuche ${modelCountText} druckfertige 3D-Modelle aus ${collectionCategories.length || 11} Kategorien: Klappboxen, Klemmbausteine, Stempel, Schilder, Ersatzteile, Wechselsysteme & Sport/Verein.`,
         canonicalPath: hasCat ? `/collections?category=${encodeURIComponent(collectionCategory)}` : "/collections",
         robots: hasQ ? "noindex, follow" : "index, follow, max-image-preview:large, max-snippet:-1",
         jsonLd: {
@@ -451,8 +455,8 @@ export function App() {
       const thumbPath = resolveThumbnailUrl({ slug, thumbnailUrl: detailItem.thumbnailUrl }, "collection", "lg");
       applyClientSeo({
         locale,
-        title: `${detailItem.title} · Kostenlose 3D-Vorlage (STL/3MF) · Funkonext Forge`,
-        description: `${detailItem.summary} Maße: ${detailItem.approximateDimensionsMm}. Direkt im Browser anpassen und kostenlos als STL/3MF herunterladen.`,
+        title: `${detailItem.title} · 3D-Vorlage (STL/3MF) · Funkonext Forge`,
+        description: `${detailItem.summary} Maße: ${detailItem.approximateDimensionsMm}. Direkt im Browser anpassen und als STL/3MF herunterladen.`,
         canonicalPath: `/collections/${encodeURIComponent(slug)}`,
         ogType: "product",
         ogImagePath: thumbPath,
@@ -472,7 +476,7 @@ export function App() {
       applyClientSeo({
         locale,
         title: "Häufige Fragen (FAQ) · Funkonext Forge 3D-Druck-Plattform",
-        description: "Antworten zu kostenlosen 3D-Druck-Generatoren, STL/3MF-Export, Passproben, Datenschutz & Urheberrecht.",
+        description: "Antworten zu Konto, 3D-Druck-Generatoren, STL/3MF-Export, Passproben, Datenschutz & Urheberrecht.",
         canonicalPath: "/faq",
         jsonLd:
           faqItems.length > 0
@@ -494,7 +498,7 @@ export function App() {
         locale,
         title: "Paracord-Werkstatt · Knoten und Flechtmuster in 3D · Funkonext Forge",
         description:
-          "13 Paracord-Techniken Schritt für Schritt in 3D, Übungsbrett, freies Flechten und Schnurrechner für Zuschnitt und Musterzettel. Kostenlos und ohne Anmeldung.",
+          "13 Paracord-Techniken Schritt für Schritt in 3D, Übungsbrett, freies Flechten und Schnurrechner für Zuschnitt und Musterzettel. Die Anleitungen sind ohne Konto offen.",
         canonicalPath: "/paracord",
         jsonLd: null,
       });
@@ -783,10 +787,7 @@ export function App() {
   };
 
   const handleToggleCatalogLike = async (slug: string) => {
-    if (!isMember) {
-      setNotice("Melde dich kostenlos an, um Modelle zu liken, zu speichern und eigene Kollektionen anzulegen.");
-      return;
-    }
+    if (!isMember) return askForAccount();
     try {
       const res = await apiRequest(`/catalog/${encodeURIComponent(slug)}/like`, { method: "POST" });
       patchCatalogItem(slug, { likesCount: res.likesCount, likedByMe: res.active });
@@ -796,10 +797,7 @@ export function App() {
   };
 
   const handleToggleCatalogSave = async (slug: string) => {
-    if (!isMember) {
-      setNotice("Melde dich kostenlos an, um Modelle in deiner Merkliste zu speichern.");
-      return;
-    }
+    if (!isMember) return askForAccount();
     try {
       const res = await apiRequest("/community/saved/toggle", {
         method: "POST",
@@ -825,6 +823,7 @@ export function App() {
 
   const saveTemplateAsProject = async (slug: string, parameters: Record<string, any> | null) => {
     if (isMember) return createProjectFromTemplate(slug, parameters);
+    if (auth.authenticated) return askForAccount();
     const item = detailItem?.slug === slug ? detailItem : publicCollections.find((c) => c.slug === slug);
     setPendingSave(slug, item?.title ?? "");
     setReturnTo(`/collections/${slug}`);
@@ -878,6 +877,14 @@ export function App() {
         setNotice(`Das Speichern als Projekt hat nicht geklappt: ${err.message}${draft ? " Deine Anpassung ist hier noch vorhanden." : ""}`);
       });
   };
+
+  // Back from signing in through „Anpassen freischalten“: the editor opens again
+  React.useEffect(() => {
+    if (!isMember || !route.startsWith("/collections/") || new URLSearchParams(search).get("anpassen") !== "1") return;
+    window.history.replaceState(null, "", route);
+    setSearch("");
+    openEditor(route.replace("/collections/", ""));
+  }, [isMember, route, search]);
 
   const discardPendingTemplate = (slug: string) => {
     clearPendingSave();
@@ -1081,6 +1088,17 @@ export function App() {
             </div>
           </Dialog>
         )}
+        {accountAsk !== null && (
+          <AccountDialog
+            accountState={auth.authenticated ? auth.user?.accountState ?? "" : null}
+            onClose={() => setAccountAsk(null)}
+            onNavigate={(path) => {
+              setReturnTo(accountAsk);
+              setAccountAsk(null);
+              navigate(path);
+            }}
+          />
+        )}
         {pendingClaim && (
           <Card role="region" aria-label="Angepasste Vorlage übernehmen">
             <p style={{ margin: "0 0 12px" }}>
@@ -1134,8 +1152,8 @@ export function App() {
                   <div style={{ fontSize: 13, color: "var(--fnx-text-muted)", marginTop: 4 }}>Passgenaue Kappen, Stopfen, Knöpfe, Griffe &amp; Schilder zum Wechseln.</div>
                 </div>
                 <div className="fnx-feature-tile">
-                  <strong>🔒 Kostenlos &amp; privat</strong>
-                  <div style={{ fontSize: 13, color: "var(--fnx-text-muted)", marginTop: 4 }}>Druckdateien als STL und mehrfarbiges 3MF. Kein Abo, keine Wasserzeichen, kein Tracking.</div>
+                  <strong>🔒 Privat &amp; ohne Wasserzeichen</strong>
+                  <div style={{ fontSize: 13, color: "var(--fnx-text-muted)", marginTop: 4 }}>Druckdateien als STL und mehrfarbiges 3MF. Keine Wasserzeichen, kein Tracking.</div>
                 </div>
               </div>
             </section>
@@ -1153,7 +1171,7 @@ export function App() {
                     )}
                   </h2>
                   <p style={{ margin: 0, fontSize: 14, color: "var(--fnx-text-muted)" }}>
-                    Öffne ein Modell, um es anzupassen und herunterzuladen.
+                    {isMember ? "Öffne ein Modell, um es anzupassen und herunterzuladen." : "Öffne ein Modell, um es dir in 3D anzusehen."}
                   </p>
                 </div>
                 <Button size="sm" onClick={() => navigate("/collections")}>
@@ -1259,7 +1277,7 @@ export function App() {
                       {t("collections.title")}
                     </h1>
                     <p style={{ color: "var(--fnx-text-muted)", margin: 0, fontSize: 14.5 }}>
-                      Wähle eine Kollektion oder suche direkt nach einem Modell. Jedes Modell kannst du kostenlos anpassen und herunterladen.
+                      Wähle eine Kollektion oder suche direkt nach einem Modell. Ansehen geht ohne Konto, mit einem kostenlosen Konto passt du jedes Modell an und lädst es herunter.
                     </p>
                   </div>
                   {isMember && (
@@ -1456,7 +1474,7 @@ export function App() {
           </div>
         )}
 
-        {/* PUBLIC COLLECTION DETAIL + FREE LIVE GUEST CUSTOMIZER */}
+        {/* PUBLIC COLLECTION DETAIL + LIVE CUSTOMIZER */}
         {route.startsWith("/collections/") && (
           (() => {
             const slug = route.replace("/collections/", "");
@@ -1465,7 +1483,7 @@ export function App() {
             if (detailError) return <LoadErrorCard message={detailError} onRetry={retryLoading} />;
             if (!item) return <Card>Vorlage nicht gefunden. <Button onClick={() => navigate("/collections")}>{t("collections.back")}</Button></Card>;
 
-            const draft = loadGuestDraft(slug);
+            const draft = isMember ? loadGuestDraft(slug) : null;
             const save = async () => {
               try {
                 await saveTemplateAsProject(slug, draft?.parameters ?? null);
@@ -1480,6 +1498,7 @@ export function App() {
                   <PublicCustomizerView
                     slug={slug}
                     isMember={isMember}
+                    onNeedAccount={() => askForAccount(`/collections/${slug}?anpassen=1`)}
                     onSaveToAccount={(parameters) => saveTemplateAsProject(slug, parameters)}
                     onClose={() => setActiveCustomizerSlug(null)}
                   />
@@ -1540,14 +1559,14 @@ export function App() {
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                       <Button variant="primary" onClick={() => openEditor(slug)}>
                         <SlidersIcon size={15} />
-                        <span>{t(draft ? "collections.resume" : "collections.customize")}</span>
+                        <span>{t(!isMember ? "collections.view3d" : draft ? "collections.resume" : "collections.customize")}</span>
                       </Button>
                       <Button onClick={save}>{t("collections.saveCopy")}</Button>
                     </div>
                     <p style={{ margin: 0, fontSize: 13, color: "var(--fnx-text-muted)" }}>
                       {isMember
                         ? "Anpassen und herunterladen kannst du direkt. Als Projekt gespeichert findest du das Modell später in „Mein Studio“ wieder."
-                        : "Anpassen und herunterladen geht ohne Konto. Zum Speichern als Projekt brauchst du ein kostenloses Konto."}
+                        : "Ansehen kannst du alles ohne Konto. Zum Anpassen, Speichern und Herunterladen brauchst du ein kostenloses Konto."}
                     </p>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                       {(isMember || item.likesCount > 0) && (
@@ -1586,7 +1605,7 @@ export function App() {
               <Badge tone="ok">Hilfe &amp; Antworten</Badge>
               <h1 style={{ margin: 0, fontSize: "clamp(26px, 3.6vw, 38px)", letterSpacing: "-0.025em" }}>{t("faq.title")}</h1>
               <p style={{ margin: 0, maxWidth: "56ch", color: "var(--fnx-text-muted)" }}>
-                Alles Wichtige zu kostenlosen Druckdateien (STL &amp; 3MF), Maßen in Millimetern, Datenschutz und deinen Projekten.
+                Alles Wichtige zu Druckdateien (STL &amp; 3MF), Maßen in Millimetern, Datenschutz und deinen Projekten.
               </p>
             </header>
 
@@ -1602,7 +1621,7 @@ export function App() {
             <Card style={{ textAlign: "center", display: "grid", justifyItems: "center", gap: 10 }}>
               <h2 style={{ margin: 0, fontSize: 19 }}>Bereit zum Loslegen?</h2>
               <p style={{ margin: 0, color: "var(--fnx-text-muted)", maxWidth: "48ch" }}>
-                Schau dir fertige Vorlagen in den Kollektionen an oder starte kostenlos dein eigenes 3D-Projekt.
+                Schau dir fertige Vorlagen in den Kollektionen an oder starte dein eigenes 3D-Projekt.
               </p>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 10, justifyContent: "center", marginTop: 4 }}>
                 <Button variant="primary" onClick={() => navigate(isMember ? "/app" : "/auth/register")}>
@@ -1929,8 +1948,8 @@ export function App() {
           {(route === "/imprint" || route === "/privacy" || route === "/terms" || route === "/licenses" || route === "/report-abuse") && (
             <LegalPageView route={route} onNavigate={navigate} />
           )}
-          {route === "/paracord" && <ParacordView />}
-          {route === "/schrank" && <CabinetView userId={isMember ? auth.user.id : null} onNavigate={navigate} />}
+          {route === "/paracord" && (authChecked ? <ParacordView isMember={isMember} onNeedAccount={askForAccount} /> : <Card>Wird geladen …</Card>)}
+          {route === "/schrank" && (authChecked ? <CabinetView userId={isMember ? auth.user.id : null} onNavigate={navigate} onNeedAccount={askForAccount} /> : <Card>Wird geladen …</Card>)}
         </React.Suspense>
         </>
         )}

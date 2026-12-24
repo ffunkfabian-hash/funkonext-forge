@@ -6,6 +6,7 @@ import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
 import {
   CABINET_MODULE_ID,
+  CABINET_TEMPLATES,
   MAX_CABINET_FILE_BYTES,
   MAX_CABINET_ITEMS,
   MAX_CABINET_TRIANGLES,
@@ -373,7 +374,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     const q = platform.catalog.queryPublicCollections({ page: 1, limit: 6 });
     return {
       productName: "Funkonext Forge",
-      freeStatement: "100 % kostenlos · Kein Abo · Keine Wasserzeichen",
+      freeStatement: "Kostenlos mit Konto · Keine Wasserzeichen",
       publicCollectionsCount: q.totalAll,
       categories: q.categories,
       featuredCollections: q.items,
@@ -652,7 +653,8 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     return platform.catalog.toggleCatalogLike(req.actor, slug);
   });
 
-  // Stateless free Public Collection Customizer (Guests & Members — NO DB writes, NO private data)
+  // Customizer for published templates, without DB writes or private data. Guests look at a template as it is;
+  // own values, files and drawing tools need an account (checked here, not only in the page).
   app.get("/api/v1/public/collections/:slug/customizer", async (req, reply) => {
     const { slug } = req.params as { slug: string };
     const recipe = platform.catalog.getPublishedRecipeForPublicCustomizer(slug);
@@ -668,6 +670,8 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
 
   app.post("/api/v1/public/collections/:slug/preview", async (req, reply) => {
     limits.preview.hit(req.clientIp);
+    const body = (req.body || {}) as { parameters?: Record<string, unknown>; fullCheck?: boolean };
+    if (body.parameters !== undefined) platform.policy.assert(req.actor, "project.write.own");
     const { slug } = req.params as { slug: string };
     const recipe = platform.catalog.getPublishedRecipeForPublicCustomizer(slug);
     if (!recipe) {
@@ -677,7 +681,6 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
         requestId: req.requestId,
       });
     }
-    const body = (req.body || {}) as { parameters?: Record<string, unknown>; fullCheck?: boolean };
     const mergedParams = body.parameters ? { ...recipe.parameters, ...body.parameters } : recipe.parameters;
     const safety = platform.safety.checkAndLog(
       req.actor,
@@ -693,13 +696,15 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
       qualityProfile: body.fullCheck === true ? "standard" : "preview",
       parameters: mergedParams,
     });
-    if (safety.issues.length > 0) {
-      return { ...geom, issues: [...safety.issues, ...geom.issues] };
-    }
-    return geom;
+    const shown = safety.issues.length > 0 ? { ...geom, issues: [...safety.issues, ...geom.issues] } : geom;
+    if (platform.policy.authorize(req.actor, "project.export.own").allowed) return shown;
+    // The cutting files travel with the preview, but they are a download
+    const { plotterSvg: _svg, plotterDxf: _dxf, ...metadata } = shown.metadata ?? {};
+    return { ...shown, metadata };
   });
 
   app.post("/api/v1/public/collections/:slug/export", async (req, reply) => {
+    platform.policy.assert(req.actor, "project.export.own");
     limits.export.hit(req.clientIp);
     const { slug } = req.params as { slug: string };
     const recipe = platform.catalog.getPublishedRecipeForPublicCustomizer(slug);
@@ -751,11 +756,14 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   });
 
   /**
-   * Schrank Forge (/schrank): Teile eines Schrankplans für die 3D-Ansicht. Gäste planen ohne Konto; der Plan kommt
-   * aus dem Browser und wird nicht gespeichert. Namen und Schilder laufen durch die Inhaltsprüfung.
+   * Schrank Forge (/schrank): Teile eines Schrankplans für die 3D-Ansicht. Gäste sehen nur die mitgelieferten
+   * Vorlagen (`template`), eigene Pläne brauchen ein Konto. Der Plan kommt aus dem Browser und wird nicht gespeichert. Namen und Schilder laufen durch die Inhaltsprüfung.
    */
   const cabinetPlanFrom = (req: FastifyRequest, reply: FastifyReply) => {
-    const body = (req.body || {}) as { plan?: unknown };
+    const body = (req.body || {}) as { plan?: unknown; template?: unknown };
+    const template = CABINET_TEMPLATES.find((t) => t.id === body.template);
+    if (template) return template.plan();
+    platform.policy.assert(req.actor, "project.write.own");
     const read = parseCabinetPlan(body.plan);
     if (!read.ok) {
       reply.code(422).send({ code: "CABINET.PLAN_INVALID", message: read.error, requestId: req.requestId });
@@ -807,6 +815,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   const CABINET_HEAVY_ENTRY_TRIANGLES = MAX_CABINET_TRIANGLES / 5;
   let cabinetPackagesRunning = 0;
   app.post("/api/v1/public/cabinet/package", { bodyLimit: cabinetBodyLimit }, async (req, reply) => {
+    platform.policy.assert(req.actor, "project.export.own");
     limits.export.hit(req.clientIp);
     let plan = cabinetPlanFrom(req, reply);
     if (!plan) return reply;
@@ -871,6 +880,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   });
 
   app.post("/api/v1/public/svg/analyze", async (req) => {
+    platform.policy.assert(req.actor, "project.write.own");
     limits.preview.hit(req.clientIp);
     const body = (req.body || {}) as { svgText?: string; targetSizeMm?: number; nozzleMm?: number };
     const targetSizeMm =
@@ -911,6 +921,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
 
   /** A key tag by chance; the same seed and choices always give the same one. */
   app.get("/api/v1/public/keychain-tags/surprise", async (req) => {
+    platform.policy.assert(req.actor, "project.write.own");
     limits.preview.hit(req.clientIp);
     const query = req.query as Record<string, unknown>;
     return compute.run("surprise", [readSurpriseSeed(query.seed), readSurpriseOptions(query)]);
@@ -918,6 +929,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
 
   /** Outlines of a text for the design window. */
   app.post("/api/v1/public/design/text", async (req, reply) => {
+    platform.policy.assert(req.actor, "project.write.own");
     limits.design.hit(req.clientIp);
     const body = (req.body || {}) as { text?: unknown; fontId?: unknown };
     const text = typeof body.text === "string" ? body.text.trim().slice(0, 60) : "";
@@ -939,6 +951,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   const MAX_TEXT_CHECK_ITEMS = 2 * MAX_CABINET_ITEMS + 9;
   // Der größte Plan schickt 121 Namen und Schildtexte, zusammen 5.100 Zeichen: auch mit drei Bytes je Zeichen unter 16 KB
   app.post("/api/v1/public/text-check", { bodyLimit: 16 * 1024 }, async (req, reply) => {
+    platform.policy.assert(req.actor, "project.write.own");
     limits.design.hit(req.clientIp);
     const body = (req.body || {}) as { text?: unknown; texts?: unknown };
     const one = (v: unknown) => (typeof v === "string" ? v.trim().slice(0, 80) : "");
@@ -956,6 +969,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
 
   /** Outlines of an uploaded picture (already reduced to one bit per pixel in the browser) or SVG for the design window. */
   app.post("/api/v1/public/design/trace", { bodyLimit: MAX_SVG_PARSE_CHARS * 2 + 64 * 1024 }, async (req, reply) => {
+    platform.policy.assert(req.actor, "project.write.own");
     limits.trace.hit(req.clientIp);
     const body = (req.body || {}) as { svg?: unknown; bits?: unknown; width?: unknown; height?: unknown };
     let traced: TracedOutline;
@@ -973,6 +987,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
 
   /** Joins, cuts, grows or rounds shapes for the design window. */
   app.post("/api/v1/public/design/combine", { bodyLimit: 1024 * 1024 }, async (req, reply) => {
+    platform.policy.assert(req.actor, "project.write.own");
     limits.combine.hit(req.clientIp);
     const body = (req.body || {}) as { operation?: unknown; shapes?: unknown; amount?: unknown };
     const operation = OUTLINE_OPERATIONS.find((o) => o === body.operation);
@@ -1002,6 +1017,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   }));
 
   app.post("/api/v1/public/collections/:slug/plotter", async (req, reply) => {
+    platform.policy.assert(req.actor, "project.export.own");
     limits.export.hit(req.clientIp);
     const { slug } = req.params as { slug: string };
     const recipe = platform.catalog.getPublishedRecipeForPublicCustomizer(slug);

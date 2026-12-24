@@ -4,7 +4,7 @@ type Dict = Record<string, string>;
 
 const DE: Dict = {
   "brand.name": "Funkonext Forge",
-  "brand.tagline": "Kostenlose modulare 3D-Druck-Plattform",
+  "brand.tagline": "Modulare 3D-Druck-Plattform",
   "nav.home": "Home",
   "nav.collections": "Kollektionen",
   "nav.faq": "FAQ",
@@ -55,13 +55,14 @@ const DE: Dict = {
   "theme.dark": "Dunkel",
   "home.hero.title": "Passgenaue 3D-Druckteile ohne CAD-Hürde",
   "home.hero.subtitle":
-    "Such dir eine Vorlage aus, passe Maße, Text und Farben an und lade die Druckdatei herunter: Schilder, Klappboxen, Ersatzteile und mehr. Kostenlos und ohne Konto.",
+    "Such dir eine Vorlage aus, passe Maße, Text und Farben an und lade die Druckdatei herunter: Schilder, Klappboxen, Ersatzteile und mehr. Ansehen geht ohne Konto, zum Anpassen reicht ein kostenloses.",
   "home.hero.ctaPrimary": "Vorlage aussuchen und anpassen",
   "home.hero.ctaSecondary": "Konto erstellen",
-  "home.free.badge": "100 % kostenlos · Kein Abo · Keine Wasserzeichen",
+  "home.free.badge": "Kostenlos mit Konto · Keine Wasserzeichen",
   "collections.title": "Öffentliche Kollektionen",
   "collections.subtitle": "Kuratierte, redaktionell freigegebene Vorschauen. Melde dich an, um eine eigene private Kopie anzupassen.",
-  "collections.customize": "Kostenlos anpassen",
+  "collections.customize": "Anpassen",
+  "collections.view3d": "In 3D ansehen",
   "collections.resume": "Anpassung fortsetzen",
   "collections.saveCopy": "Als Projekt speichern",
   "collections.back": "Zurück zu den Kollektionen",
@@ -93,7 +94,7 @@ const DE: Dict = {
 
 const EN: Dict = {
   "brand.name": "Funkonext Forge",
-  "brand.tagline": "Free modular 3D printing platform",
+  "brand.tagline": "Modular 3D printing platform",
   "nav.home": "Home",
   "nav.collections": "Collections",
   "nav.faq": "FAQ",
@@ -144,13 +145,14 @@ const EN: Dict = {
   "theme.dark": "Dark",
   "home.hero.title": "3D-printed parts that fit, no CAD needed",
   "home.hero.subtitle":
-    "Pick a template, adjust size, text and colors, and download the print file: signs, hinged boxes, spare parts and more. Free and without an account.",
+    "Pick a template, adjust size, text and colors, and download the print file: signs, hinged boxes, spare parts and more. Look around without an account, customize with a free one.",
   "home.hero.ctaPrimary": "Pick a template and customize it",
   "home.hero.ctaSecondary": "Create account",
-  "home.free.badge": "100% free · No subscription · No watermarks",
+  "home.free.badge": "Free with an account · No watermarks",
   "collections.title": "Public collections",
   "collections.subtitle": "Curated public previews. Sign in to customize your own private copy.",
-  "collections.customize": "Customize for free",
+  "collections.customize": "Customize",
+  "collections.view3d": "View in 3D",
   "collections.resume": "Continue customizing",
   "collections.saveCopy": "Save as project",
   "collections.back": "Back to collections",
@@ -182,7 +184,7 @@ const EN: Dict = {
 
 const FR: Dict = {
   ...EN,
-  "brand.tagline": "Plateforme modulaire gratuite d'impression 3D",
+  "brand.tagline": "Plateforme modulaire d'impression 3D",
   "nav.home": "Accueil",
   "nav.collections": "Collections",
   "nav.login": "Connexion",
@@ -227,7 +229,8 @@ const FR: Dict = {
   "home.hero.ctaPrimary": "Voir les collections publiques",
   "home.hero.ctaSecondary": "Créer un compte gratuit",
   "collections.title": "Collections publiques",
-  "collections.customize": "Personnaliser gratuitement",
+  "collections.customize": "Personnaliser",
+  "collections.view3d": "Voir en 3D",
   "collections.back": "Retour aux collections",
   "save.saved": "Enregistré dans le compte",
   "save.conflict": "Conflit détecté",
@@ -238,7 +241,7 @@ const FR: Dict = {
 
 const ES: Dict = {
   ...EN,
-  "brand.tagline": "Plataforma modular gratuita de impresión 3D",
+  "brand.tagline": "Plataforma modular de impresión 3D",
   "nav.home": "Inicio",
   "nav.collections": "Colecciones",
   "nav.login": "Iniciar sesión",
@@ -284,7 +287,8 @@ const ES: Dict = {
   "home.hero.ctaPrimary": "Ver colecciones públicas",
   "home.hero.ctaSecondary": "Crear cuenta gratuita",
   "collections.title": "Colecciones públicas",
-  "collections.customize": "Personalizar gratis",
+  "collections.customize": "Personalizar",
+  "collections.view3d": "Ver en 3D",
   "collections.back": "Volver a colecciones",
   "save.saved": "Guardado en la cuenta",
   "save.conflict": "Conflicto detectado",
@@ -295,7 +299,7 @@ const ES: Dict = {
 
 const NL: Dict = {
   ...EN,
-  "brand.tagline": "Gratis modulair 3D-printplatform",
+  "brand.tagline": "Modulair 3D-printplatform",
   "nav.home": "Home",
   "nav.collections": "Collecties",
   "nav.login": "Inloggen",
@@ -340,7 +344,8 @@ const NL: Dict = {
   "home.hero.ctaPrimary": "Openbare collecties bekijken",
   "home.hero.ctaSecondary": "Gratis account maken",
   "collections.title": "Openbare collecties",
-  "collections.customize": "Gratis aanpassen",
+  "collections.customize": "Aanpassen",
+  "collections.view3d": "In 3D bekijken",
   "collections.back": "Terug naar collecties",
   "save.saved": "Opgeslagen in account",
   "save.conflict": "Conflict gedetecteerd",

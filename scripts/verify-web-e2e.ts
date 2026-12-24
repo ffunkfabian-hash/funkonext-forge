@@ -262,8 +262,8 @@ try {
 
     // Open Live Guest Customizer on Hinge Box and verify 3D Viewport sits ABOVE parameters & HUD never covers canvas!
     await cdp("Page.navigate", { url: `${baseUrl}/collections/hinge-box-klassisch` }, sessionId);
-    await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.includes("Kostenlos anpassen"))`, 8000);
-    await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Kostenlos anpassen")).click()`);
+    await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.includes("In 3D ansehen"))`, 8000);
+    await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("In 3D ansehen")).click()`);
     const custCheck = await waitFor(`(() => {
       const vp = document.querySelector(".fnx-viewport-wrap");
       const hud = document.querySelector(".fnx-hud-top");
@@ -345,13 +345,62 @@ try {
   console.log("5. GUEST PROTECTED ROUTE GATE (/app):", Boolean(gateText));
   if (!gateText) throw new Error("Gast sah /app ohne Gate");
 
+  // 5a. Visitors look at everything; whatever they try to do asks for an account
+  const clickText = (text: string, scope = "button") => evalJs(`[...document.querySelectorAll(${JSON.stringify(scope)})].find((b) => b.textContent.includes(${JSON.stringify(text)})).click()`);
+  const expectGate = async (what: string) => {
+    if (!(await waitFor(`Boolean(document.querySelector("#fnx-account-gate-title"))`, 4000))) throw new Error(`Gast: ${what} fragt nicht nach einem Konto`);
+    await clickText("Weiter ansehen");
+    if (!(await waitFor(`!document.querySelector("#fnx-account-gate-title")`, 4000))) throw new Error(`Gast: ${what}, Fenster schließt nicht`);
+  };
+  await cdp("Page.navigate", { url: `${baseUrl}/schrank` }, sessionId);
+  if (!(await waitFor(`document.querySelectorAll("[data-part]").length === 8`, 12000))) throw new Error("Gast sieht den Schrankplan nicht");
+  await evalJs(`document.querySelector('[data-part="3"]').focus()`);
+  await evalJs(`document.querySelector('[data-part="3"]').dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }))`);
+  await expectGate("Modul verschieben");
+  await evalJs(`document.querySelector('[data-action="print"]').click()`);
+  await expectGate("Druck vorbereiten");
+  await evalJs(`document.querySelector(".fnx-cab-modules button[data-module]").click()`);
+  await expectGate("Modul hinzufügen");
+  if ((await evalJs(`document.querySelectorAll("[data-part]").length`)) !== 8 || (await evalJs(`localStorage.getItem("fnx-draft:guest:schrank")`))) throw new Error("Gast konnte den Schrankplan ändern");
+  await cdp("Page.navigate", { url: `${baseUrl}/paracord?modus=frei` }, sessionId);
+  if (!(await waitFor(`document.querySelectorAll(".fnx-cord-pattern").length === 13 && /Vorbereitung · \\d+ Schritte/.test(document.body.innerText)`, 12000))) throw new Error("Gast sieht die Paracord-Anleitung nicht");
+  await clickText("Übungsbrett", ".fnx-cord-mode button");
+  await expectGate("Übungsbrett");
+  await clickText("Freies Flechten", ".fnx-cord-mode button");
+  await expectGate("Freies Flechten");
+  console.log("5a. GAST SCHRANK/PARACORD: alles sichtbar, Ändern fragt nach einem Konto");
+
   // 5. Public template -> Register -> Verify -> Private Studio Project with EditorShell & Viewport3D (F04, F18)
   await cdp("Page.navigate", { url: `${baseUrl}/collections/referenz-pruefkoerper-50x26` }, sessionId);
-  const custBtn = await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.includes("Kostenlos anpassen"))`);
-  if (!custBtn) throw new Error("Kostenlos anpassen Button fehlt auf Detailseite");
-  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Kostenlos anpassen")).click()`);
-  // Ohne Konto anpassen: Länge 50 -> 64 mm. Der Wert muss Zurückgehen, Registrierung und Bestätigung überstehen.
-  await waitFor(`Boolean(document.querySelector("#g-len"))`);
+  const custBtn = await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.includes("In 3D ansehen"))`);
+  if (!custBtn) throw new Error("„In 3D ansehen“ fehlt auf der Detailseite");
+  await clickText("In 3D ansehen");
+  // Ohne Konto: Werte sichtbar, aber gesperrt; ein Klick darauf fragt nach einem Konto
+  const locked = await waitFor(`document.querySelector("#g-len")?.closest("[inert]") && document.querySelector("figure")?.innerText.includes("50 mm")`, 12000);
+  if (!locked) throw new Error("Gast sieht die Vorlage nicht oder kann sie verändern");
+  const lenAt = await evalJs(`(() => { const el = document.querySelector("#g-len"); el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, x: lenAt.x, y: lenAt.y, button: "left", clickCount: 1 }, sessionId);
+  await expectGate("Maß ändern");
+  await clickText("3MF");
+  await expectGate("Herunterladen");
+  await clickText("Anpassen freischalten");
+  await waitFor(`Boolean(document.querySelector("#fnx-account-gate-title"))`);
+  await clickText("Kostenlos registrieren", '[role="dialog"] button');
+  await waitFor(`Boolean(document.querySelector("#auth-name"))`);
+  await evalJs(`(() => {
+    const set = (id, val) => { const el = document.querySelector(id); const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; d.call(el, val); el.dispatchEvent(new Event('input', { bubbles: true })); };
+    set("#auth-name", "E2E Tester");
+    set("#auth-email", "e2e-web@funkonext.test");
+    set("#auth-pass", "StrongWebPass123!");
+    const cb = document.querySelector("#auth-privacy");
+    if (cb && !cb.checked) cb.click();
+    document.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+  })()`);
+  await waitFor(`Boolean(document.querySelector("#auth-vtok")?.value)`);
+  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("E-Mail bestätigen")).click()`);
+  // Zurück an der Vorlage, jetzt frei: Länge 50 -> 64 mm. Der Wert muss das Zurückgehen überstehen.
+  const unlocked = await waitFor(`(() => { const el = document.querySelector("#g-len"); return Boolean(el && !el.closest("[inert]") && !location.search); })()`, 12000);
+  if (!unlocked) throw new Error("Nach der Bestätigung öffnet sich die Vorlage nicht zum Anpassen: " + (await evalJs(`location.href`)));
   await evalJs(`(() => {
     const el = document.querySelector("#g-len");
     el.focus();
@@ -367,18 +416,6 @@ try {
   const resumed = await waitFor(`document.querySelector("#g-len")?.value === "64"`);
   if (!resumed) throw new Error("Die Anpassung ging beim Zurückgehen verloren");
   await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Als Projekt speichern")).click()`);
-  await waitFor(`Boolean(document.querySelector("#auth-name"))`);
-  await evalJs(`(() => {
-    const set = (id, val) => { const el = document.querySelector(id); const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; d.call(el, val); el.dispatchEvent(new Event('input', { bubbles: true })); };
-    set("#auth-name", "E2E Tester");
-    set("#auth-email", "e2e-web@funkonext.test");
-    set("#auth-pass", "StrongWebPass123!");
-    const cb = document.querySelector("#auth-privacy");
-    if (cb && !cb.checked) cb.click();
-    document.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
-  })()`);
-  await waitFor(`Boolean(document.querySelector("#auth-vtok")?.value)`);
-  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("E-Mail bestätigen")).click()`);
 
   const studioLoaded = await waitFor(`(() => {
     if (!location.pathname.startsWith("/app/projects/")) return null;

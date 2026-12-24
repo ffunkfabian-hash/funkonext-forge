@@ -4,6 +4,7 @@ import { CURATED_GAME_TEMPLATES, CURATED_LABEL_TEMPLATES, CURATED_ORGANIZER_TEMP
 import { buildTextContoursMm, combineOutlines, getManifoldWasm, listFontChoices, outlinesTooTangled, textOutlines } from "@funkonext/geometry";
 import { createApiApp, type ApiAppResult } from "../apps/api/src/app.js";
 import { resizeLabel, setLabelOutline } from "../apps/web/src/guest-parameters.js";
+import { injectAsMember } from "./member.js";
 
 type Point = [number, number];
 /** Repeatable "random" points. */
@@ -23,6 +24,7 @@ describe("Befunde der unabhängigen Prüfung: Zeichnen, Schilder, Spiele", () =>
   let api: ApiAppResult;
   beforeAll(async () => {
     api = createApiApp();
+    injectAsMember(api);
     await api.app.ready();
     await getManifoldWasm();
   });

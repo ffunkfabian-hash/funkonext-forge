@@ -1,5 +1,6 @@
 import React from "react";
 import { Button, ParameterField } from "@funkonext/ui/primitives";
+import type { AskForAccount } from "../AccountGate.js";
 import { apiRequest } from "../api.js";
 import { endName, freePatterns, letters, patterns } from "./patterns.js";
 import { bandIndex } from "./two.js";
@@ -40,10 +41,12 @@ const freeSetups: Array<[keyof typeof freePatterns, string, string]> = [
   ["freeKnots", "Knoten legen", "Zwei lose Bändel"],
 ];
 
-/** The Paracord workshop: lesson, practice board and free workbench, taken over from Keychain Forge 1.23. */
-export function ParacordView() {
+/** The Paracord workshop: lesson, practice board and free workbench, taken over from Keychain Forge 1.23. Without an account only the lessons. */
+export function ParacordView({ isMember, onNeedAccount }: { isMember: boolean; onNeedAccount: AskForAccount }) {
   const [store] = React.useState(() => {
-    const env: WorkshopEnvironment = { query: new URLSearchParams(window.location.search), storage: localStore(), checkText, download };
+    const query = new URLSearchParams(window.location.search);
+    if (!isMember) query.delete("modus");
+    const env: WorkshopEnvironment = { query, storage: localStore(), checkText, download };
     return new WorkshopStore(env);
   });
   React.useSyncExternalStore(store.subscribe, store.getVersion);
@@ -112,7 +115,7 @@ export function ParacordView() {
         </div>
         <div className="fnx-cord-mode" role="group" aria-label="Arbeitsbereich">
           {([["learn", "Anleitung"], ["practice", "Übungsbrett"], ["free", "Freies Flechten"]] as const).map(([id, label]) => (
-            <button key={id} type="button" aria-pressed={mode === id} onClick={() => store.setMode(id)}>{label}</button>
+            <button key={id} type="button" aria-pressed={mode === id} onClick={() => (isMember || id === "learn" ? store.setMode(id) : onNeedAccount(id === "free" ? "/paracord?modus=frei" : "/paracord"))}>{label}</button>
           ))}
         </div>
       </header>
@@ -428,7 +431,7 @@ export function ParacordView() {
               )}
             </section>
           )}
-          <Button className="fnx-cord-download" disabled={store.downloadDisabled() || store.busy} onClick={() => void store.downloadRecipe()}>
+          <Button className="fnx-cord-download" disabled={store.downloadDisabled() || store.busy} onClick={() => (isMember ? void store.downloadRecipe() : onNeedAccount("/paracord"))}>
             Musterzettel herunterladen
           </Button>
           <p className="fnx-cord-help fnx-cord-message" role="status">{store.message ?? ""}</p>

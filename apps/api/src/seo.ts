@@ -236,9 +236,9 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
   if (pathname === "/") {
     const home = platform.catalog.queryPublicCollections({ page: 1, limit: 6, sort: "recommended" });
     return {
-      title: `Funkonext Forge · Kostenlose 3D-Druck-Generatoren & ${home.totalAll.toLocaleString("de-DE")} STL/3MF-Vorlagen`,
+      title: `Funkonext Forge · 3D-Druck-Generatoren & ${home.totalAll.toLocaleString("de-DE")} STL/3MF-Vorlagen`,
       description:
-        "100 % kostenlose parametrische 3D-Druck-Plattform für FDM-Drucker: Echte 3D-Gadgets (Würfel, Schachfiguren, Gyro-Fidgets, Signalpfeifen, Einkaufs-Chips mit herausnehmbarem Halter), Schilder, Klappboxen, 8-mm-Klemmbausteine, Stempel & Ersatzteile direkt im Browser anpassen und als STL/3MF herunterladen.",
+        "Parametrische 3D-Druck-Plattform für FDM-Drucker: Echte 3D-Gadgets (Würfel, Schachfiguren, Gyro-Fidgets, Signalpfeifen, Einkaufs-Chips mit herausnehmbarem Halter), Schilder, Klappboxen, 8-mm-Klemmbausteine, Stempel & Ersatzteile direkt im Browser anpassen und als STL/3MF herunterladen.",
       canonicalUrl: `${baseUrl}/`,
       robots: "index, follow, max-image-preview:large, max-snippet:-1",
       ogType: "website",
@@ -269,7 +269,7 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
           isAccessibleForFree: true,
           offers: { "@type": "Offer", price: "0", priceCurrency: "EUR" },
           description:
-            "Modulare, kostenlose 3D-Druck-Plattform mit parametrischen Generatoren für Schilder, Klappboxen, Klemmbausteine, Stempel, Ersatzteile und Stecksysteme.",
+            "Modulare 3D-Druck-Plattform mit parametrischen Generatoren für Schilder, Klappboxen, Klemmbausteine, Stempel, Ersatzteile und Stecksysteme.",
         },
       ],
     };
@@ -294,8 +294,8 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
       ? `${categoryLabel(catParam)} (${res.total.toLocaleString("de-DE")} 3D-Modelle) · Funkonext Forge`
       : `Öffentliche 3D-Druck-Kollektionen (${res.totalAll.toLocaleString("de-DE")} STL/3MF-Vorlagen) · Funkonext Forge`;
     const description = catParam
-      ? `Entdecke ${res.total.toLocaleString("de-DE")} kostenlose parametrische 3D-Druck-Vorlagen in der Kategorie ${categoryLabel(catParam)}. Direkt im Browser anpassen und als druckfertige STL/3MF exportieren.`
-      : `Durchsuche ${res.totalAll.toLocaleString("de-DE")} kostenlose druckfertige 3D-Modelle aus ${res.categories.length} Kategorien: 3D-Gadgets (Würfel, Schach, Gyro), Klappboxen, Klemmbausteine, Stempel, Schilder, Ersatzteile, Wechselsysteme & Sport/Verein.`;
+      ? `Entdecke ${res.total.toLocaleString("de-DE")} parametrische 3D-Druck-Vorlagen in der Kategorie ${categoryLabel(catParam)}. Direkt im Browser anpassen und als druckfertige STL/3MF exportieren.`
+      : `Durchsuche ${res.totalAll.toLocaleString("de-DE")} druckfertige 3D-Modelle aus ${res.categories.length} Kategorien: 3D-Gadgets (Würfel, Schach, Gyro), Klappboxen, Klemmbausteine, Stempel, Schilder, Ersatzteile, Wechselsysteme & Sport/Verein.`;
     const canonicalUrl = catParam
       ? `${baseUrl}/collections?category=${encodeURIComponent(catParam)}`
       : `${baseUrl}/collections`;
@@ -363,10 +363,10 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
     }
     const canonicalUrl = `${baseUrl}/collections/${encodeURIComponent(item.slug)}`;
     const thumbLg = `${baseUrl}${item.thumbnailUrl}&size=lg`;
-    const description = `${item.summary} Maße: ${item.approximateDimensionsMm}. Kostenlos direkt im Browser anpassen und als druckfertige STL/3MF-Datei exportieren.`;
+    const description = `${item.summary} Maße: ${item.approximateDimensionsMm}. Direkt im Browser anpassen und als druckfertige STL/3MF-Datei exportieren.`;
 
     return {
-      title: `${item.title} · Kostenlose 3D-Vorlage (STL/3MF) · Funkonext Forge`,
+      title: `${item.title} · 3D-Vorlage (STL/3MF) · Funkonext Forge`,
       description: description.slice(0, 290),
       canonicalUrl,
       robots: "index, follow, max-image-preview:large, max-snippet:-1",
@@ -412,7 +412,7 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
     return {
       title: "Häufige Fragen (FAQ) · Funkonext Forge 3D-Druck-Plattform",
       description:
-        "Antworten rund um kostenlose 3D-Druck-Generatoren, STL- und Mehrfarb-3MF-Exporte, FDM-Passproben, Datenschutz, Lizenzen und Urheberrecht auf Funkonext Forge.",
+        "Antworten rund um Konto, 3D-Druck-Generatoren, STL- und Mehrfarb-3MF-Exporte, FDM-Passproben, Datenschutz, Lizenzen und Urheberrecht auf Funkonext Forge.",
       canonicalUrl: `${baseUrl}/faq`,
       robots: "index, follow, max-image-preview:large, max-snippet:-1",
       ogType: "website",
@@ -471,7 +471,7 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
     return {
       title: "Paracord-Werkstatt · Knoten und Flechtmuster in 3D · Funkonext Forge",
       description:
-        "13 Paracord-Techniken Schritt für Schritt in 3D, Übungsbrett, freies Flechten und Schnurrechner für Zuschnitt und Musterzettel. Kostenlos und ohne Anmeldung.",
+        "13 Paracord-Techniken Schritt für Schritt in 3D, Übungsbrett, freies Flechten und Schnurrechner für Zuschnitt und Musterzettel. Die Anleitungen sind ohne Konto offen.",
       canonicalUrl: `${baseUrl}/paracord`,
       robots: "index, follow",
       ogType: "website",
@@ -505,7 +505,7 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
     },
     "/terms": {
       title: "Nutzungsbedingungen · Funkonext Forge",
-      desc: "Regeln zur kostenlosen Nutzung der 3D-Generatoren, Community-Einreichungen und Rechtebestätigung.",
+      desc: "Regeln zur Nutzung der 3D-Generatoren, Community-Einreichungen und Rechtebestätigung.",
       crumb: "Nutzungsbedingungen",
     },
     "/licenses": {
@@ -545,7 +545,7 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
 
   return {
     title: "Seite nicht gefunden · Funkonext Forge",
-    description: "Kostenlose parametrische 3D-Druck-Generatoren und über 7.500 druckfertige STL/3MF-Vorlagen.",
+    description: "Parametrische 3D-Druck-Generatoren und über 7.500 druckfertige STL/3MF-Vorlagen.",
     canonicalUrl: `${baseUrl}/`,
     robots: "noindex, follow",
     ogType: "website",

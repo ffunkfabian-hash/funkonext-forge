@@ -16,5 +16,5 @@ export const LEGAL_OPERATOR = {
     "sowie optional Cloudflare, Inc. (DNS/SSL-Proxy)",
   mailProvider:
     "Sendinblue GmbH / Brevo, Köpenicker Str. 126, 10179 Berlin, Deutschland (EU-Server, Transaktions-E-Mails, AVV abgeschlossen)",
-  lastUpdated: "2026-12-17",
+  lastUpdated: "2026-12-24",
 } as const;

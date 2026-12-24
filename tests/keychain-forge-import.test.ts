@@ -4,6 +4,7 @@ import { MAX_TRACED_POINTS, traceMask, tracePicture, traceSvg } from "../package
 import { DEFAULT_TAG_PARAMS, executeKeychainTagGeometry, listKeychainDesigns, readForgeFile } from "../packages/modules/labels/src/index.js";
 import { createApiApp, type ApiAppResult } from "../apps/api/src/app.js";
 import { pictureSize } from "../apps/web/src/picture-size.js";
+import { memberHeaders } from "./member.js";
 
 const build = (parameters: object) =>
   executeKeychainTagGeometry({
@@ -290,15 +291,16 @@ describe("Öffnen und Nachzeichnen über die Schnittstelle", () => {
     expect(huge.json()).toMatchObject({ message: "Die Datei oder Anfrage ist zu groß." });
   });
 
-  it("zeichnet für Gäste Bilder und SVG-Dateien nach", async () => {
+  it("zeichnet für Mitglieder Bilder und SVG-Dateien nach", async () => {
+    const headers = memberHeaders(api);
     const bits = Buffer.from(new Uint8Array(32 * 32 / 8).map((_, i) => (i % 4 === 1 || i % 4 === 2 ? 0xff : 0))).toString("base64");
-    const res = await api.app.inject({ method: "POST", url: "/api/v1/public/design/trace", payload: { bits, width: 32, height: 32 } });
+    const res = await api.app.inject({ method: "POST", url: "/api/v1/public/design/trace", headers, payload: { bits, width: 32, height: 32 } });
     expect(res.statusCode).toBe(200);
     // The middle half of every row is dark: a bar half as wide as high
     expect(res.json()).toMatchObject({ ratio: 0.5, loops: [expect.any(Array)] });
-    const svg = await api.app.inject({ method: "POST", url: "/api/v1/public/design/trace", payload: { svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>' } });
+    const svg = await api.app.inject({ method: "POST", url: "/api/v1/public/design/trace", headers, payload: { svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>' } });
     expect(svg.json()).toMatchObject({ ratio: 1 });
-    const wrong = await api.app.inject({ method: "POST", url: "/api/v1/public/design/trace", payload: { bits: "A".repeat(20_000), width: 400, height: 400 } });
+    const wrong = await api.app.inject({ method: "POST", url: "/api/v1/public/design/trace", headers, payload: { bits: "A".repeat(20_000), width: 400, height: 400 } });
     expect(wrong.json()).toMatchObject({ code: "DESIGN.TRACE_FAILED" });
   });
 });

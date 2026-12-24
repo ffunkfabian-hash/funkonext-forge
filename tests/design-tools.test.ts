@@ -35,6 +35,7 @@ import {
 } from "../apps/web/src/design-model.js";
 import { freeBlockId, resizeLabel, setLabelOutline } from "../apps/web/src/guest-parameters.js";
 import { estimateMaterial, planColors } from "../packages/ui/src/print-help.js";
+import { memberHeaders } from "./member.js";
 
 const SQUARE: Point[] = [[0, 0], [100, 0], [100, 100], [0, 100]];
 const frame = (x: number, y: number, width: number, height: number, rotation = 0): Frame => ({ x, y, width, height, rotation });
@@ -364,8 +365,9 @@ describe("Gestaltete Modelle", () => {
     expect(estimateMaterial([], "PLA", 15, 20)).toEqual([]);
   });
 
-  it("antwortet Gästen auf Text und Verbinden und weist Unsinn ab", async () => {
-    const post = (url: string, payload: unknown) => api.app.inject({ method: "POST", url: `/api/v1/public/design/${url}`, payload: payload as object });
+  it("antwortet Mitgliedern auf Text und Verbinden und weist Unsinn ab", async () => {
+    const headers = memberHeaders(api);
+    const post = (url: string, payload: unknown) => api.app.inject({ method: "POST", url: `/api/v1/public/design/${url}`, headers, payload: payload as object });
     const text = await post("text", { text: "Grüße", fontId: "font-lobster" });
     expect(text.statusCode).toBe(200);
     expect(text.json().ratio).toBeGreaterThan(1);

@@ -832,6 +832,18 @@ export const CORE_MIGRATIONS: Migration[] = [
        WHERE revoked_at IS NULL AND support_ticket_id IN (SELECT id FROM support_tickets WHERE status = 'closed');
     `,
   },
+  {
+    // Customizing and downloading need an account now. Answers an admin has rewritten stay as they are.
+    id: "014_faq_account_needed",
+    sql: `
+      UPDATE faq_entries SET question = 'Was kostet Funkonext Forge?',
+             answer = 'Zurzeit nichts. Alle Vorlagen kannst du ohne Konto ansehen. Zum Anpassen, Speichern und Herunterladen brauchst du ein kostenloses Konto. Wasserzeichen gibt es nicht.'
+       WHERE id = 'faq-free' AND answer = 'Ja. Alle normalen Funktionen — einschließlich eigener Projekte, Versionen, Passproben sowie STL- und 3MF-Export — sind ohne Abo, Credits oder Wasserzeichen kostenlos.';
+      UPDATE faq_entries SET question = 'What does Funkonext Forge cost?',
+             answer = 'Nothing at the moment. You can look at every template without an account. To customize, save and download you need a free account. There are no watermarks.'
+       WHERE id = 'faq-free-en' AND answer = 'Yes. All standard creation, revision, fit-test, and STL/3MF export features are completely free with no paywalls, credits, or watermarks.';
+    `,
+  },
 ];
 
 export class ForgeDatabase {

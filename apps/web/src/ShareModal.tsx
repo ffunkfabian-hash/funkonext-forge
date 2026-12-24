@@ -38,7 +38,7 @@ export function ShareModal({
 
   const origin = typeof window !== "undefined" ? window.location.origin : "https://funkonext-forge.onrender.com";
   const shareUrl = `${origin}${target.path.startsWith("/") ? target.path : `/${target.path}`}`;
-  const shareText = `${target.title} — kostenloses 3D-Druck-Modell (STL & 3MF) bei Funkonext Forge`;
+  const shareText = `${target.title} — 3D-Druck-Modell (STL & 3MF) bei Funkonext Forge`;
   const markdownSnippet = `[${target.title} · Funkonext Forge (STL/3MF)](${shareUrl})`;
   const qrSrc = `/api/v1/public/share-qr.svg?path=${encodeURIComponent(target.path)}`;
   const canNativeShare = typeof navigator !== "undefined" && typeof navigator.share === "function";

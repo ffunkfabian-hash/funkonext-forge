@@ -65,7 +65,7 @@ export function LegalPageView({
           </p>
           <h2>Hinweis zur Plattform</h2>
           <p style={{ color: "var(--fnx-text-muted)" }}>
-            {LEGAL_OPERATOR.productName} ist ein kostenloses parametrisches 3D-Druck-Werkzeug für Beschriftungen, Schilder und kleine Ersatzteile.
+            {LEGAL_OPERATOR.productName} ist ein parametrisches 3D-Druck-Werkzeug für Beschriftungen, Schilder und kleine Ersatzteile.
             Es bestehen keine automatischen Garantien für Tragfähigkeit, Normkonformität oder konkrete Slicer-/Druckergebnisse.
           </p>
         </Card>
@@ -91,7 +91,7 @@ export function LegalPageView({
               <li><strong>Anmeldung mit Google:</strong> Während der Weiterleitung zu Google schützt ein zusätzliches Cookie (<code>fnx_oauth_state</code>) den Vorgang. Es wird danach gelöscht, spätestens nach 10 Minuten.</li>
             )}
             <li><strong>Speicher im Browser (<code>localStorage</code>):</strong> Hier liegen deine Einstellungen, zum Beispiel Sprache, Farbschema, Ansicht, bevorzugtes Dateiformat und deine Werte für die Filamentschätzung, sowie Zwischenstände deiner Projekte (<code>fnx-draft:*</code>). Die Zwischenstände werden beim Abmelden gelöscht.</li>
-            <li><strong>Vorlagen ohne Konto anpassen:</strong> Deine Änderungen bleiben bis zu 7 Tage nur in deinem Browser (<code>fnx-draft:guest*</code>), damit du weiterarbeiten kannst. Willst du sie nach der Anmeldung als Projekt speichern, merkt sich der Browser das bis zu 24 Stunden. An uns übertragen werden sie erst, wenn du eine Vorschau, einen Download oder das Speichern auslöst.</li>
+            <li><strong>Angepasste Vorlagen ohne Projekt:</strong> Änderungen an einer Vorlage, die du noch nicht als Projekt gespeichert hast, bleiben bis zu 7 Tage nur in deinem Browser (<code>fnx-draft:guest*</code>). Willst du eine Vorlage ohne Konto als Projekt speichern, merkt sich der Browser das für die Anmeldung bis zu 24 Stunden. An uns übertragen werden sie erst, wenn du eine Vorschau, einen Download oder das Speichern auslöst.</li>
             <li><strong>Kein Tracking:</strong> Es gibt keine Analyse-, Werbe- oder Social-Media-Tracker und keine extern geladenen Schriften.</li>
           </ul>
 
@@ -112,7 +112,7 @@ export function LegalPageView({
             <li><strong>Aktionsprotokoll:</strong> Wichtige Vorgänge in Konten, Moderation und Verwaltung werden festgehalten. Nach einer Kontolöschung bleiben sie ohne Bezug zu dir bestehen (Art. 6 Abs. 1 lit. f DSGVO, Nachvollziehbarkeit).</li>
           </ul>
           <p>
-            Für ein Konto brauchst du eine E-Mail-Adresse, alles Weitere ist freiwillig. Vorlagen kannst du ohne Konto anpassen und herunterladen. Abgelaufene Einträge löscht der Server beim Start und danach alle 6 Stunden. Eine automatisierte Entscheidung mit rechtlicher Wirkung oder ein Profiling findet nicht statt.
+            Für ein Konto brauchst du eine E-Mail-Adresse, alles Weitere ist freiwillig. Ansehen kannst du alles ohne Konto, zum Anpassen, Speichern und Herunterladen brauchst du eines. Abgelaufene Einträge löscht der Server beim Start und danach alle 6 Stunden. Eine automatisierte Entscheidung mit rechtlicher Wirkung oder ein Profiling findet nicht statt.
           </p>
 
           <h2>4. Eingesetzte Dienstleister &amp; Empfänger</h2>
@@ -145,9 +145,9 @@ export function LegalPageView({
       {route === "/terms" && (
         <Card>
           <h1 style={{ marginTop: 0 }}>Nutzungsbedingungen</h1>
-          <h2>1. Kostenlose Nutzung</h2>
+          <h2>1. Konto und Kosten</h2>
           <p>
-            Alle regulären Funktionen von {LEGAL_OPERATOR.productName} (Gestaltung, Projektverwaltung, Passproben, CSV-Serien, STL-/3MF-/Projektexport und Community) sind kostenlos. Es gibt keine versteckten Abos oder Wasserzeichen.
+            Vorlagen ansehen kannst du ohne Konto. Zum Gestalten, Speichern und Herunterladen brauchst du ein Konto. Das Konto und alle Funktionen von {LEGAL_OPERATOR.productName} sind zurzeit kostenlos. Kosten entstehen dir nur, wenn du ein kostenpflichtiges Angebot ausdrücklich bestellst.
           </p>
           <h2>2. Eigenverantwortung beim 3D-Druck</h2>
           <p>
