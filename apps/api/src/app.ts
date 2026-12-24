@@ -470,7 +470,16 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   const thumbInFlight = new Map<string, Promise<Buffer>>();
   /** Strips of full turns being drawn or waiting, of all visitors together. Each takes most of a second. */
   const MAX_SPINS_WAITING = 60;
+  /** Of one visitor, three models: the rest of the places stays free for others */
+  const MAX_SPINS_PER_VISITOR = 18;
   let spinsWaiting = 0;
+  const spinsOfVisitor = new Map<string, number>();
+  const countSpin = (clientIp: string, by: 1 | -1) => {
+    spinsWaiting += by;
+    const own = (spinsOfVisitor.get(clientIp) ?? 0) + by;
+    if (own > 0) spinsOfVisitor.set(clientIp, own);
+    else spinsOfVisitor.delete(clientIp);
+  };
 
   type ThumbnailSpec = Pick<GeometryInput, "moduleId" | "moduleVersion" | "parameters" | "revisionId">;
   /** Small, large, or a strip of a full turn (see `SPIN_STRIPS`) */
@@ -502,9 +511,9 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     if (turning) {
       limits.spin.assertBelow(clientIp);
       // Whoever comes later would only wait: better to say so, the page offers to try again
-      if (spinsWaiting >= MAX_SPINS_WAITING) throw Object.assign(new Error("CORE.RATE_LIMIT: Der Server zeichnet gerade viele Ansichten. Bitte versuche es gleich noch einmal."), { statusCode: 429 });
+      if (spinsWaiting >= MAX_SPINS_WAITING || (spinsOfVisitor.get(clientIp) ?? 0) >= MAX_SPINS_PER_VISITOR) throw Object.assign(new Error("CORE.RATE_LIMIT: Der Server zeichnet gerade viele Ansichten. Bitte versuche es gleich noch einmal."), { statusCode: 429 });
       limits.spin.hit(clientIp);
-      spinsWaiting++;
+      countSpin(clientIp, 1);
     } else limits.thumbnail.hit(clientIp);
     const job = drawThumbnail(spec, sizeMode, turning ? "turn" : "picture")
       .then(async (png) => {
@@ -513,7 +522,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
       })
       .finally(() => {
         thumbInFlight.delete(cacheKey);
-        if (turning) spinsWaiting--;
+        if (turning) countSpin(clientIp, -1);
       });
     thumbInFlight.set(cacheKey, job);
     return job;
@@ -719,6 +728,8 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
         requestId: req.requestId,
       });
     }
+    // Differs with the account: a cache in front must not hand a member's answer to a guest
+    reply.header("Cache-Control", "private, no-store");
     const parameters = platform.policy.authorize(req.actor, "project.export.own").allowed ? recipe.parameters : guestParameters(recipe.parameters);
     return { customizer: { ...recipe, parameters, pictureKey: platform.catalog.getThumbnailKey(slug) } };
   });

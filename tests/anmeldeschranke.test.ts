@@ -74,6 +74,7 @@ describe("Anmeldeschranke: Gäste sehen alles, tun braucht ein Konto", () => {
     };
     expect(geometryIn(member)).not.toEqual([]);
     // Drawn outlines in the settings: only their size is left
+    expect((await api.app.inject({ url: `${PUBLIC}/collections/anhaenger-eigene-form/customizer`, headers })).headers["cache-control"]).toBe("private, no-store");
     const settingsOf = async (slug: string, as?: typeof headers) => (await api.app.inject({ url: `${PUBLIC}/collections/${slug}/customizer`, headers: as })).json().customizer.parameters;
     for (const { slug } of api.platform.catalog.queryPublicCollections({ limit: "all" }).items) {
       const { parameters } = api.platform.catalog.getPublishedRecipeForPublicCustomizer(slug)!;
@@ -118,6 +119,20 @@ describe("Anmeldeschranke: Gäste sehen alles, tun braucht ein Konto", () => {
     }
     await api.app.close();
   }, 60_000);
+
+  it("lässt bei Drehansichten Platz für andere, wenn ein Gast viele auf einmal will", async () => {
+    const api = createApiApp();
+    const slugs = api.platform.catalog.queryPublicCollections({ limit: "all" }).items.filter((i) => i.moduleId === "keychain-tags").slice(0, 4).map((i) => i.slug);
+    const strip = async (slug: string, n: number, remoteAddress: string) => (await api.app.inject({ url: `${PUBLIC}/collections/${slug}/spin/${n}`, remoteAddress })).statusCode;
+    const greedy = slugs.flatMap((slug) => Array.from({ length: SPIN_STRIPS }, (_, n) => strip(slug, n, "203.0.113.1")));
+    const other = strip("spiel-pokerchip-klassisch", 0, "203.0.113.2");
+    const answers = await Promise.all(greedy);
+    expect(answers.filter((s) => s === 200)).toHaveLength(18);
+    expect(answers.filter((s) => s === 429)).toHaveLength(6);
+    expect(await other).toBe(200);
+    // Drawn strips make room again
+    expect(await strip(slugs[3]!, 5, "203.0.113.1")).toBe(200);
+  }, 120_000);
 
   it("kennt jeden öffentlichen Weg: entweder zum Ansehen oder hier als gesperrt geprüft", () => {
     const source = readFileSync(join(import.meta.dirname, "../apps/api/src/app.ts"), "utf8");
