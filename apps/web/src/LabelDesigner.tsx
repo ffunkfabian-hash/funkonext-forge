@@ -1,4 +1,5 @@
 import React from "react";
+import { LockedContext } from "./AccountGate.js";
 import { OUTLINE_SHAPES, issueUserText } from "@funkonext/contracts";
 import { Button, ParameterField } from "@funkonext/ui/primitives";
 import { DesignPreview, DesignWindow, Num, type DesignSheet } from "./DesignWindow.js";
@@ -67,6 +68,7 @@ export function LabelDesigner({ params, geometry, onChange }: {
   onChange: (next: Params) => void;
 }) {
   const [open, setOpen] = React.useState(false);
+  const locked = React.useContext(LockedContext);
   const metadata = geometry?.metadata ?? {};
   const drawn = (metadata.designItems as DrawnItems | undefined) ?? [];
   // An answer without outlines, for example after an invalid value, keeps the last ones
@@ -139,7 +141,7 @@ export function LabelDesigner({ params, geometry, onChange }: {
   return (
     <>
       <button type="button" className="fnx-design-open" onClick={() => setOpen(true)}>
-        <DesignPreview elements={adapter.elements(params)} sheet={sheet} />
+        {!locked && <DesignPreview elements={adapter.elements(params)} sheet={sheet} />}
         <span>Frei gestalten</span>
       </button>
       {open && (

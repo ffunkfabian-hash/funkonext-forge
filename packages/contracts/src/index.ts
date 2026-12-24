@@ -20,4 +20,5 @@ export * from "./tag-surprise.js";
 export * from "./tag-series.js";
 export * from "./cabinet-module-id.js";
 export * from "./cabinet-plan.js";
+export * from "./guest-view.js";
 export * from "./text-dictionary.js";

@@ -1,3 +1,4 @@
+import { SpinView } from "../SpinView.js";
 import React from "react";
 import {
   CABINET_BOUNDS,
@@ -39,6 +40,7 @@ import {
   type GeometryResult,
   textLocale,
   tr,
+  withCabinetFloor,
 } from "@funkonext/contracts";
 import { Button, Dialog, NumberField, ParameterField, Viewport3D } from "@funkonext/ui";
 import { ViewOnly, type AskForAccount } from "../AccountGate.js";
@@ -57,7 +59,6 @@ import {
   snapTo,
   startHistory,
   undoPlan,
-  withCabinetFloor,
   type CabinetHistory,
 } from "./cabinet-view-model.js";
 import "./cabinet.css";
@@ -175,7 +176,8 @@ export function CabinetView({ userId, onNavigate, onNeedAccount }: { userId: str
   const planJson = JSON.stringify(plan);
   const unsaved = project !== null && project.saved !== planJson;
   const [busy, setBusy] = React.useState("");
-  const webgl = React.useMemo(() => browserHasWebGL(), []);
+  // Visitors see pictures of the templates, which every browser can show
+  const webgl = React.useMemo(() => browserHasWebGL(), []) || !isMember;
   const fileInput = React.useRef<HTMLInputElement | null>(null);
   const boardRef = React.useRef<SVGSVGElement | null>(null);
   const dragRef = React.useRef<{ id: number; dx: number; dy: number; startX: number; startY: number; pointer: number } | null>(null);
@@ -491,14 +493,12 @@ export function CabinetView({ userId, onNavigate, onNeedAccount }: { userId: str
   // Nach „zu viele Ansichten“ fragt die Seite von selbst noch einmal, sonst bliebe die Montage bis zur nächsten Änderung alt
   const [previewRetry, setPreviewRetry] = React.useState(0);
   React.useEffect(() => {
-    if (view !== "3d" || !webgl || preview?.key === shapeJson) return;
+    if (!isMember || view !== "3d" || !webgl || preview?.key === shapeJson) return;
     const controller = { cancelled: false };
     let retry: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
       setBusy("preview");
-      // For visitors the server builds the templates only
-      const template = isMember ? undefined : CABINET_TEMPLATES.find((t) => JSON.stringify(t.plan()) === shapeJson);
-      postCabinet("preview", template ? { template: template.id } : { plan: JSON.parse(shapeJson) })
+      postCabinet("preview", { plan: JSON.parse(shapeJson) })
         .then((res) => res.json())
         .then((result: GeometryResult) => {
           if (controller.cancelled) return;
@@ -517,7 +517,8 @@ export function CabinetView({ userId, onNavigate, onNeedAccount }: { userId: str
       clearTimeout(timer);
       clearTimeout(retry);
     };
-  }, [view, webgl, shapeJson, preview?.key, previewRetry]);
+  }, [isMember, view, webgl, shapeJson, preview?.key, previewRetry]);
+  const guestTemplate = isMember ? undefined : CABINET_TEMPLATES.find((t) => JSON.stringify(t.plan()) === shapeJson);
   const placedParts = React.useMemo<GeometryPart[]>(() => {
     if (!preview) return [];
     const all = withCabinetFloor(plan, preview.result.parts);
@@ -739,6 +740,12 @@ export function CabinetView({ userId, onNavigate, onNeedAccount }: { userId: str
               </svg>
               {isMember && <p className="fnx-cab-help">Module ziehen oder mit den Pfeiltasten verschieben (Umschalt: 1 mm). R dreht, Entf löscht, Strg+Z macht rückgängig.</p>}
             </>
+          ) : !isMember ? (
+            guestTemplate ? (
+              <SpinView key={guestTemplate.id} title={guestTemplate.title} stripUrl={(strip) => `/api/v1/public/cabinet/templates/${guestTemplate.id}/spin/${strip}`} />
+            ) : (
+              <p className="fnx-cab-help">Melde dich an, um deinen eigenen Plan in 3D zu sehen.</p>
+            )
           ) : (
             <div className="fnx-cab-3d">
               {previewError && <p className="fnx-cab-message is-error" role="alert">{previewError}</p>}

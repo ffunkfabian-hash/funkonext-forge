@@ -4,6 +4,9 @@ import { Button, Dialog } from "@funkonext/ui/primitives";
 /** Opens the way to an account. `returnTo` is where signing in leads back to, by default this page. */
 export type AskForAccount = (returnTo?: string) => void;
 
+/** Whether settings are only shown. Drawings of the model are missing then, visitors do not receive its outlines. */
+export const LockedContext = React.createContext(false);
+
 /** Everything stays visible, but a click asks for an account instead of changing something. */
 export function ViewOnly({ locked, onAsk, children }: { locked: boolean; onAsk: () => void; children: React.ReactNode }) {
   if (!locked) return <>{children}</>;
@@ -15,7 +18,7 @@ export function ViewOnly({ locked, onAsk, children }: { locked: boolean; onAsk: 
         if (!(e.target as Element).closest("summary, a[href]")) onAsk();
       }}
     >
-      <fieldset disabled>{children}</fieldset>
+      <LockedContext.Provider value={true}><fieldset disabled>{children}</fieldset></LockedContext.Provider>
     </div>
   );
 }

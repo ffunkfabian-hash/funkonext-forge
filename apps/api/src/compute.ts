@@ -1,7 +1,7 @@
 import { Worker } from "node:worker_threads";
-import type { CabinetPlan, GeometryRequest, GeometryResult, StructuredIssue } from "@funkonext/contracts";
+import { CABINET_MODULE_ID, withCabinetFloor, type CabinetPlan, type GeometryRequest, type GeometryResult, type StructuredIssue } from "@funkonext/contracts";
 import type { ForgePlatform, PrivateGeometryData } from "@funkonext/core";
-import { combineOutlines, renderMeshStudioThumbnailPng, tracePicture, traceSvg } from "@funkonext/geometry";
+import { combineOutlines, renderMeshSpinStrip, renderMeshStudioThumbnailPng, tracePicture, traceSvg } from "@funkonext/geometry";
 import { ForgeFileError, buildCabinetPackage, readForgeFile, surpriseTag, type CabinetPackageJob } from "@funkonext/module-labels";
 
 export interface ThumbnailSize {
@@ -24,6 +24,12 @@ export function createComputeTasks(platform: ForgePlatform) {
     async thumbnail(request: GeometryRequest, privateData: PrivateGeometryData | null, size: ThumbnailSize): Promise<Uint8Array> {
       const { parts, metadata } = await build(request, privateData);
       return renderMeshStudioThumbnailPng(parts, { ...size, ssaa: 2, moduleId: request.moduleId, metadata });
+    },
+    /** A strip of the pictures of a full turn (see `SPIN_STRIPS`), for everybody who may look at it but not have its geometry. */
+    async spin(request: GeometryRequest, privateData: PrivateGeometryData | null, strip: number): Promise<Uint8Array> {
+      const { parts, metadata } = await build(request, privateData);
+      const shown = request.moduleId === CABINET_MODULE_ID ? withCabinetFloor(request.parameters as unknown as CabinetPlan, parts) : parts;
+      return renderMeshSpinStrip(shown, strip, { moduleId: request.moduleId, metadata });
     },
     /**
      * A preview as the finished JSON answer. A large model costs the server's own thread a noticeable time twice, on

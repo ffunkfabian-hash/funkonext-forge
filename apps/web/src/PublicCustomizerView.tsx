@@ -9,6 +9,7 @@ import { clearGuestDraft, loadGuestDraft, saveGuestDraft } from "./guest-draft.j
 import { GuestLabelPanel, GuestSparePartPanel } from "./GuestParameterPanels.js";
 import { HistoryButtons, HistoryProvider, useHistory, useHistoryShortcuts } from "./history.js";
 import { TextFontField } from "./FontPicker.js";
+import { SpinView } from "./SpinView.js";
 import { ReliefField } from "./ReliefField.js";
 import { DownloadIcon } from "./Icons.js";
 import { SwapTagsParameterPanel } from "./SwapTagsStudioView.js";
@@ -42,7 +43,7 @@ export function PublicCustomizerView({
   onSaveToAccount: (parameters: Record<string, any> | null) => Promise<void>;
   onClose: () => void;
 }) {
-  const [meta, setMeta] = React.useState<{ title: string; moduleId: string; moduleVersion: string; forMember: boolean } | null>(null);
+  const [meta, setMeta] = React.useState<{ title: string; moduleId: string; moduleVersion: string; pictureKey: string; forMember: boolean } | null>(null);
   const [params, setParams] = React.useState<Record<string, any> | null>(null);
   const [defaultParams, setDefaultParams] = React.useState<Record<string, any> | null>(null);
   const [preview, setPreview] = React.useState<{
@@ -54,7 +55,8 @@ export function PublicCustomizerView({
   } | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [exporting, setExporting] = React.useState<"stl" | "3mf" | null>(null);
-  const [viewportPinned, setViewportPinned] = React.useState(startsWithPinnedViewport);
+  const [pinWanted, setViewportPinned] = React.useState(startsWithPinnedViewport);
+  const viewportPinned = pinWanted && isMember;
   const [restored, setRestored] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState("");
@@ -70,7 +72,7 @@ export function PublicCustomizerView({
       .then((res) => {
         if (cancelled) return;
         const c = res.customizer;
-        setMeta({ title: c.title, moduleId: c.moduleId, moduleVersion: c.moduleVersion, forMember: isMember });
+        setMeta({ title: c.title, moduleId: c.moduleId, moduleVersion: c.moduleVersion, pictureKey: c.pictureKey ?? "", forMember: isMember });
         const draft = isMember ? loadGuestDraft(slug, { moduleId: c.moduleId, moduleVersion: c.moduleVersion }) : null;
         setRestored(Boolean(draft));
         setParams(withUniqueBlockIds(structuredClone(draft?.parameters ?? c.parameters)));
@@ -111,7 +113,8 @@ export function PublicCustomizerView({
             body: JSON.stringify({ ...(isMember ? { parameters: params } : {}), ...(fullCheck ? { fullCheck } : {}) }),
             signal: ctrl.signal,
           });
-        const res = await request(false);
+        // Visitors get notes and figures only, so there is no quick model to wait for
+        const res = await request(!isMember);
         if (ctrl.signal.aborted) return;
         setPreview({
           parts: res.parts || [],
@@ -121,6 +124,7 @@ export function PublicCustomizerView({
           metadata: res.metadata,
         });
         setBusy(false);
+        if (!isMember) return;
         const issues = await issuesAfterPause(res.parts || [], ctrl.signal, () => request(true));
         if (issues) setPreview((shown) => shown && { ...shown, issues });
       } catch (err: any) {
@@ -210,6 +214,7 @@ export function PublicCustomizerView({
     changeParams({ ...params, [key]: val });
   };
 
+  const pictures = `/api/v1/public/collections/${encodeURIComponent(slug)}`;
   const isBlocking = (i: any) => i.severity === "error" || i.severity === "blocker";
   const blockers = (preview?.issues || []).filter(isBlocking);
   const hints = [...new Set((preview?.issues || []).filter((i) => !isBlocking(i)).map((i) => issueUserText(i)))];
@@ -392,13 +397,21 @@ export function PublicCustomizerView({
           className={viewportPinned ? "is-pinned-mobile" : undefined}
           style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12, alignContent: "start", gridAutoRows: "max-content" }}
         >
-          <Viewport3D
-            parts={preview?.parts || []}
-            svgTopView={preview?.svgTopView}
-            title={meta.title}
-            pinned={viewportPinned}
-            onTogglePin={() => setViewportPinned((v) => !v)}
-          />
+          {isMember ? (
+            <Viewport3D
+              parts={preview?.parts || []}
+              svgTopView={preview?.svgTopView}
+              title={meta.title}
+              pinned={viewportPinned}
+              onTogglePin={() => setViewportPinned((v) => !v)}
+            />
+          ) : (
+            <SpinView
+              title={meta.title}
+              stillUrl={`${pictures}/thumbnail.png?size=lg&v=${meta.pictureKey}`}
+              stripUrl={(strip) => `${pictures}/spin/${strip}?v=${meta.pictureKey}`}
+            />
+          )}
           {!viewportPinned && qualityCard}
         </section>
         {viewportPinned && <div>{qualityCard}</div>}

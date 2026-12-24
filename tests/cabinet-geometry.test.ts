@@ -29,7 +29,8 @@ import { createApiApp, type ApiAppResult } from "../apps/api/src/app.js";
 import { buildRobotsTxt, buildSitemapXml, resolveRouteSeo } from "../apps/api/src/seo.js";
 import { isKnownRoute } from "../packages/ui/src/helpers.js";
 import { CABINET_LABEL_NOTDEF_POINTS, CABINET_LABEL_POINT_RUNS } from "../packages/contracts/src/cabinet-label-costs.js";
-import { acceptPlan, patchItem, withCabinetFloor } from "../apps/web/src/cabinet/cabinet-view-model.js";
+import { withCabinetFloor } from "../packages/contracts/src/index.js";
+import { acceptPlan, patchItem } from "../apps/web/src/cabinet/cabinet-view-model.js";
 import { injectAsMember } from "./member.js";
 
 /** Schrank Forge: Teile gegen die STLs der Abnahmepakete 1.39, geschlossene Netze, Druckpaket über die Schnittstelle. */

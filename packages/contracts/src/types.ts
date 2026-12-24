@@ -301,6 +301,15 @@ export interface GeometryPart {
   volumeMm3: number;
   manifold: boolean;
   mesh?: MeshData;
+  /** What the material estimate reads off the mesh; comes instead of it where the mesh is not handed out. */
+  figures?: PartFigures;
+}
+
+export interface PartFigures {
+  /** Null if it is not known */
+  surfaceMm2: number | null;
+  /** Heights at which the part has material */
+  heights: Array<[from: number, to: number]>;
 }
 
 export interface GeometryResult {

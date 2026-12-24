@@ -1,4 +1,5 @@
 import React from "react";
+import { LockedContext } from "./AccountGate.js";
 import { TAG_EDGE_BOUNDS, normalizeTagEdges, resolveTagEdges, setTagEdges, tagEdgeLimit, tagEdgeRuns, type TagEdgeKind, type TagEdgeRun, type TagEdgeSide, textLocale } from "@funkonext/contracts";
 import { Button, NumberField, ParameterField } from "@funkonext/ui/primitives";
 import type { TagGeometry } from "./KeychainDesigner.js";
@@ -16,6 +17,7 @@ export function KeychainEdgeFields({ params, geometry, onChange }: { params: Par
   const outline = last.current;
   const runs = React.useMemo(() => tagEdgeRuns(outline), [outline]);
   const edges = React.useMemo(() => normalizeTagEdges(params.edges), [params.edges]);
+  const locked = React.useContext(LockedContext);
   const [side, setSide] = React.useState<TagEdgeSide>("top");
   const [chosen, setChosen] = React.useState<ReadonlySet<number>>(new Set());
   const [focused, setFocused] = React.useState(0);
@@ -62,7 +64,7 @@ export function KeychainEdgeFields({ params, geometry, onChange }: { params: Par
   return (
     <details>
       <summary>Einzelne Kanten runden oder abschrägen{edges.length > 0 ? " (bearbeitet)" : ""}</summary>
-      {runs.length === 0 ? <p style={{ margin: "10px 0 0", fontSize: 13.5 }}>Die Kanten erscheinen, sobald das Modell berechnet ist.</p> : (
+      {runs.length === 0 ? <p style={{ margin: "10px 0 0", fontSize: 13.5 }}>{locked ? "Die Kanten zum Auswählen siehst du mit einem kostenlosen Konto." : "Die Kanten erscheinen, sobald das Modell berechnet ist."}</p> : (
         <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
           <ParameterField id="tag-edge-side" label="Seite">
             <select id="tag-edge-side" className="fnx-select" value={side} onChange={(e) => setSide(e.target.value as TagEdgeSide)}>

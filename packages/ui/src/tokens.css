@@ -1826,6 +1826,17 @@ p.fnx-internal { padding: 8px 12px; border-radius: var(--fnx-radius-sm); }
 @media (min-width: 900px) { .fnx-post-detail:has(> .fnx-cover-photo, > .fnx-preview-box) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 
 /* Settings a visitor without an account can look at; a click asks for an account */
+.fnx-spin { display: grid; gap: 10px; }
+.fnx-spin-stage {
+  position: relative; aspect-ratio: 16 / 10; overflow: hidden; cursor: grab; touch-action: pan-y; user-select: none;
+  border: 1px solid var(--fnx-border); border-radius: var(--fnx-radius-lg); background: #eef1f6; box-shadow: var(--fnx-shadow-md);
+}
+.fnx-spin-stage:active { cursor: grabbing; }
+.fnx-spin-still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.fnx-spin-strip { position: absolute; top: 0; left: 0; height: 100%; max-width: none; pointer-events: none; }
+.fnx-spin-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 40px; font-size: 13.5px; color: var(--fnx-text-muted); }
+.fnx-spin-bar input { flex: 1 1 160px; min-width: 0; min-height: 40px; accent-color: var(--fnx-accent); }
+.fnx-spin-note { margin: 0; font-size: 13px; color: var(--fnx-text-muted); }
 .fnx-view-only { cursor: pointer; }
 .fnx-view-only > fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .fnx-view-only :is(input, select, textarea, button):disabled { pointer-events: none; }
