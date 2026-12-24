@@ -42,6 +42,7 @@ import {
 } from "@funkonext/module-labels";
 import { createApiApp } from "../apps/api/src/app.js";
 import { buildSitemapXml, injectSeoIntoHtml, resolvePublicBaseUrl, resolveRouteSeo } from "../apps/api/src/seo.js";
+import { memberHeaders } from "./member.js";
 
 function makeTempEnv() {
   const dir = mkdtempSync(join(tmpdir(), "fnx-expansion-audit-"));
@@ -59,6 +60,9 @@ function clone<T>(v: T): T {
 describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
   const env = makeTempEnv();
   let api: ReturnType<typeof createApiApp>;
+  let session: ReturnType<typeof memberHeaders> | undefined;
+  /** Own values, files and drawing tools need an account. */
+  const member = () => (session ??= memberHeaders(api, "audit@test.local"));
 
   beforeAll(async () => {
     api = createApiApp({ dbPath: env.dbPath, storageDir: env.storageDir });
@@ -500,7 +504,7 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
         expect(it.previewSvg).toBeUndefined();
       }
       for (const it of items.slice(0, 5)) {
-        const detail = await api.app.inject({ method: "GET", url: `/api/v1/public/collections/${encodeURIComponent(it.slug)}` });
+        const detail = await api.app.inject({ method: "GET", url: `/api/v1/public/collections/${encodeURIComponent(it.slug)}`, headers: member() });
         expect(detail.json().item.previewSvg).toContain("viewBox=\"0 0 320 200\"");
         expect(detail.json().item.previewSvg).toContain("<polygon");
       }
@@ -580,6 +584,7 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       const plotterSvgRes = await api.app.inject({
         method: "POST",
         url: "/api/v1/public/collections/papier-praege-klappform-visitenkarte/plotter",
+        headers: member(),
         payload: { format: "svg" },
       });
       expect(plotterSvgRes.statusCode).toBe(200);
@@ -588,6 +593,7 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       const plotterDxfRes = await api.app.inject({
         method: "POST",
         url: "/api/v1/public/collections/papier-praege-klappform-visitenkarte/plotter",
+        headers: member(),
         payload: { format: "dxf" },
       });
       expect(plotterDxfRes.statusCode).toBe(200);
@@ -852,6 +858,7 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
         const blockedPreview = await api.app.inject({
           method: "POST",
           url: "/api/v1/public/collections/hinge-box-klassisch/preview",
+          headers: member(),
           payload: { parameters: { lidText: badText } },
         });
         expect(blockedPreview.statusCode, `Expected block for '${badText}'`).toBe(400);
@@ -863,6 +870,7 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
         const safePreview = await api.app.inject({
           method: "POST",
           url: "/api/v1/public/collections/hinge-box-klassisch/preview",
+          headers: member(),
           payload: { parameters: { lidText: safeText } },
         });
         expect(safePreview.statusCode, `Unexpected block for safe text '${safeText}'`).toBe(200);
@@ -872,6 +880,7 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       const tmPreview = await api.app.inject({
         method: "POST",
         url: "/api/v1/public/collections/hinge-box-klassisch/preview",
+        headers: member(),
         payload: { parameters: { lidText: "Borussia Mönchengladbach" } },
       });
       expect(tmPreview.statusCode).toBe(200);
@@ -1547,6 +1556,7 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       const okAn = await api.app.inject({
         method: "POST",
         url: "/api/v1/public/svg/analyze",
+        headers: member(),
         payload: { svgText: GEAR_SVG, targetSizeMm: 36, nozzleMm: 0.4 },
       });
       expect(okAn.statusCode).toBe(200);
@@ -1557,6 +1567,7 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       const thinAn = await api.app.inject({
         method: "POST",
         url: "/api/v1/public/svg/analyze",
+        headers: member(),
         payload: { svgText: THIN_SVG, targetSizeMm: 30, nozzleMm: 0.4 },
       });
       expect(thinAn.statusCode).toBe(200);
@@ -1566,6 +1577,7 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
       const badAn = await api.app.inject({
         method: "POST",
         url: "/api/v1/public/svg/analyze",
+        headers: member(),
         payload: { svgText: UNSAFE_SVG, targetSizeMm: 36, nozzleMm: 0.4 },
       });
       expect(badAn.statusCode).toBe(200);

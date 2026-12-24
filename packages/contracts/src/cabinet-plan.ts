@@ -13,6 +13,7 @@
  */
 import { CABINET_LABEL_NOTDEF_POINTS, CABINET_LABEL_POINT_RUNS } from "./cabinet-label-costs.js";
 import { getPrinterProfile, resolvePrinterProfileId, type PrinterProfileId } from "./platform-foundation.js";
+import type { GeometryPart } from "./types.js";
 
 export const CABINET_FILE_SCHEMA = 1 as const;
 export const CABINET_FILE_EXTENSION = ".schrank.json" as const;
@@ -1134,4 +1135,32 @@ export function cabinetPrintPositions(positions: readonly number[], piece: Cabin
     out[i + 2] = positions[i + 2]! - at.z;
   }
   return out;
+}
+
+/** Teile vom Server (schon an ihrem Platz im Schrank) plus der Schrankboden als durchscheinende Fläche. */
+export function withCabinetFloor(plan: CabinetPlan, parts: GeometryPart[]): GeometryPart[] {
+  const placed = parts.filter((p) => p.mesh);
+  const w = plan.room.w;
+  const d = plan.room.d;
+  // Die Teile zählen vom Schrankrand aus (Randspiel inklusive), der Boden reicht deshalb über den ganzen Schrank
+  const [x0, x1, y0, y1, z0, z1] = [0, w, -d, 0, -0.8, 0];
+  placed.push({
+    partId: "schrank",
+    nameKey: "Schrankboden (Ansicht)",
+    role: "hardware_reference",
+    meshRef: "schrank",
+    colorHex: "#94a3b8",
+    transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    materialRegionIds: [],
+    volumeMm3: w * d * 0.8,
+    manifold: true,
+    mesh: {
+      positions: [x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1],
+      indices: [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7],
+      vertexCount: 8,
+      triangleCount: 12,
+    },
+    boundsMm: { min: [x0, y0, z0], max: [x1, y1, z1], size: [w, d, 0.8] },
+  });
+  return placed;
 }

@@ -408,7 +408,7 @@ export function CollectionCategoryView({
                 >
                   Kollektion öffnen →
                 </Button>
-                <span className="fnx-tile-meta-tag">Kostenlos anpassbar</span>
+                <span className="fnx-tile-meta-tag">Anpassbar</span>
               </div>
             </article>
           );
@@ -454,7 +454,7 @@ export function CollectionCategoryView({
               <p className="fnx-tile-desc">{meta.description}</p>
               <div className="fnx-tile-footer">
                 <span className="fnx-tile-meta-tag">
-                  {cat.subcategories?.length ? `${cat.subcategories.length} Unterkategorien` : "Kostenlos · STL & 3MF"}
+                  {cat.subcategories?.length ? `${cat.subcategories.length} Unterkategorien` : "STL & 3MF"}
                 </span>
                 <span className="fnx-tile-cta-arrow">Entdecken →</span>
               </div>

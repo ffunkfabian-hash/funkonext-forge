@@ -1,4 +1,5 @@
 import React from "react";
+import { LockedContext } from "./AccountGate.js";
 import {
   MAX_TAG_LAYERS, MAX_TAG_TEXT, TAG_DEPTH_BOUNDS, isTagRelief, isTagText, issueUserText, tagFixFits,
   type TagFix, type TagLayer, type TagSolidProfile,
@@ -44,6 +45,7 @@ export function LayerContent({ layer, idPrefix, params, onChange }: { layer: Tag
 /** Preview of the tag with the button that opens the design window. */
 export function KeychainDesigner({ params, geometry, onChange }: { params: Params; geometry: TagGeometry; onChange: (next: Params) => void }) {
   const [open, setOpen] = React.useState(false);
+  const locked = React.useContext(LockedContext);
   const layers = params.layers as TagLayer[];
   const word = params.family === "word";
   // An answer without outlines, for example after an invalid value, keeps the last ones
@@ -155,7 +157,7 @@ export function KeychainDesigner({ params, geometry, onChange }: { params: Param
     <>
       <button type="button" className="fnx-design-open" onClick={() => setOpen(true)}>
         {/* The front, without the pockets of the back */}
-        <DesignPreview elements={adapter.elements(params).filter((e) => e.tone !== "back")} sheet={sheet} />
+        {!locked && <DesignPreview elements={adapter.elements(params).filter((e) => e.tone !== "back")} sheet={sheet} />}
         <span>Frei gestalten</span>
       </button>
       {fixes.length > 0 && (

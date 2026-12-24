@@ -48,6 +48,7 @@
   "dejavu-fonts-ttf": "2.37.3",
   "fastify": "5.12.9",
   "fflate": "0.8.4",
+  "jpeg-js": "0.4.4",
   "jsqr": "1.4.0",
   "manifold-3d": "4.0.0",
   "opentype.js": "2.0.2",

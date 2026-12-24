@@ -16,6 +16,7 @@ import {
 } from "../packages/core/src/index.js";
 import { createApiApp, type ApiAppResult } from "../apps/api/src/app.js";
 import { resolveRouteSeo } from "../apps/api/src/seo.js";
+import { memberHeaders } from "./member.js";
 
 const PASSWORD = "Password1234!";
 const DAY = 24 * 3600_000;
@@ -330,8 +331,9 @@ describe("Server-Befunde: Serien, Datenschutz, Filter, Limits, Cloud-Sync", () =
     });
 
     it("bleibt auch bei sehr vielen und sehr langen Texten schnell und lässt nichts ungeprüft", async () => {
+      const headers = memberHeaders(api, "viel-text@test.local");
       const preview = (parameters: Record<string, unknown>) =>
-        api.app.inject({ method: "POST", url: "/api/v1/public/collections/spiel-pokerchip-klassisch/preview", payload: { parameters } });
+        api.app.inject({ method: "POST", url: "/api/v1/public/collections/spiel-pokerchip-klassisch/preview", headers, payload: { parameters } });
       const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i.toString(36)}x`);
       const many = words(40_000);
       const started = Date.now();

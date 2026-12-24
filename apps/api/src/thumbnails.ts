@@ -2,8 +2,13 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-const MAX_IN_MEMORY = 600;
-const SUFFIX = ".png";
+const MAX_BYTES_IN_MEMORY = 48 * 1024 * 1024;
+/** Kept of full turns on disk, about 750 models; the ones drawn first go first. */
+const MAX_SPIN_BYTES = 500 * 1024 * 1024;
+const PICTURE = /\.(?:png|jpg)$/;
+/** The strips of a full turn are JPEGs, everything else is a PNG. */
+const isSpin = (key: string) => /-spin\d+$/.test(key);
+const fileName = (key: string) => key + (isSpin(key) ? ".jpg" : ".png");
 
 /**
  * Finished preview pictures: the latest in memory and, with a folder, all of the public catalog on disk, so that
@@ -11,9 +16,17 @@ const SUFFIX = ".png";
  */
 export class ThumbnailStore {
   private readonly memory = new Map<string, Buffer>();
+  private bytes = 0;
   private reported = false;
 
-  constructor(private readonly dir: string | null = null) {}
+  /** Bytes of full turns on disk, once counted */
+  private spinBytes: number | null = null;
+  private tidying: Promise<void> = Promise.resolve();
+
+  constructor(
+    private readonly dir: string | null = null,
+    private readonly maxSpinBytes = MAX_SPIN_BYTES
+  ) {}
 
   public get keepsFiles(): boolean {
     return this.dir !== null;
@@ -49,6 +62,7 @@ export class ThumbnailStore {
       await mkdir(this.dir, { recursive: true });
       await writeFile(draft, png);
       await rename(draft, this.file(key));
+      if (isSpin(key)) await (this.tidying = this.tidying.then(() => this.limitSpins(png.length)));
       return true;
     } catch (err) {
       await rm(draft, { force: true }).catch(() => {});
@@ -60,7 +74,7 @@ export class ThumbnailStore {
 
   public async storedKeys(): Promise<Set<string>> {
     const files = this.dir ? await readdir(this.dir).catch(() => [] as string[]) : [];
-    return new Set(files.filter((f) => f.endsWith(SUFFIX)).map((f) => f.slice(0, -SUFFIX.length)));
+    return new Set(files.filter((f) => PICTURE.test(f)).map((f) => f.replace(PICTURE, "")));
   }
 
   /** Deletes pictures of changed or withdrawn models and of earlier generators, and what a crash left behind. */
@@ -73,19 +87,44 @@ export class ThumbnailStore {
       // A fresh draft is just being written
       const isOld = file.endsWith(".tmp")
         ? await stat(target).then((s) => Date.now() - s.mtimeMs > 60_000, () => false)
-        : file.endsWith(SUFFIX) && !keep.has(file.slice(0, -SUFFIX.length));
+        : PICTURE.test(file) && !keep.has(file.replace(PICTURE, ""));
       if (isOld) await rm(target, { force: true }).then(() => removed++, () => {});
     }
     return removed;
   }
 
+  private async limitSpins(added: number): Promise<void> {
+    if (this.spinBytes !== null) this.spinBytes += added;
+    if (this.spinBytes !== null && this.spinBytes <= this.maxSpinBytes) return;
+    const files = (await readdir(this.dir!).catch(() => [] as string[])).filter((f) => f.endsWith(".jpg"));
+    const known = await Promise.all(files.map(async (f) => {
+      const target = path.join(this.dir!, f);
+      return stat(target).then(({ size, mtimeMs }) => ({ target, size, mtimeMs }), () => ({ target, size: 0, mtimeMs: 0 }));
+    }));
+    let bytes = known.reduce((sum, f) => sum + f.size, 0);
+    if (bytes > this.maxSpinBytes) {
+      // Some room at once, so that this does not happen again with the next picture
+      for (const f of known.sort((a, b) => a.mtimeMs - b.mtimeMs)) {
+        if (bytes <= this.maxSpinBytes * 0.8) break;
+        await rm(f.target, { force: true }).then(() => { bytes -= f.size; }, () => {});
+      }
+    }
+    this.spinBytes = bytes;
+  }
+
   private remember(key: string, png: Buffer): void {
-    this.memory.delete(key);
+    this.forget(key);
     this.memory.set(key, png);
-    if (this.memory.size > MAX_IN_MEMORY) this.memory.delete(this.memory.keys().next().value!);
+    this.bytes += png.length;
+    while (this.bytes > MAX_BYTES_IN_MEMORY && this.memory.size > 1) this.forget(this.memory.keys().next().value!);
+  }
+
+  private forget(key: string): void {
+    this.bytes -= this.memory.get(key)?.length ?? 0;
+    this.memory.delete(key);
   }
 
   private file(key: string): string {
-    return path.join(this.dir!, key + SUFFIX);
+    return path.join(this.dir!, fileName(key));
   }
 }

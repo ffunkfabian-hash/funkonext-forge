@@ -11,8 +11,9 @@ import { GeometryCache, type AuthActor } from "@funkonext/core";
 import { CURATED_LABEL_TEMPLATES } from "@funkonext/module-labels";
 import { CURATED_SPARE_PART_TEMPLATES } from "@funkonext/module-spare-parts";
 import { createApiApp, type ApiAppResult } from "../apps/api/src/app.js";
-import { ThreadedCompute, type ComputeTasks } from "../apps/api/src/compute.js";
+import { LocalCompute, ThreadedCompute, type ComputeTasks } from "../apps/api/src/compute.js";
 import { ThumbnailStore } from "../apps/api/src/thumbnails.js";
+import { injectAsMember } from "./member.js";
 
 const dir = mkdtempSync(join(tmpdir(), "fnx-compute-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -39,6 +40,7 @@ describe("Berechnung im eigenen Thread", () => {
       return api.platform.identity.authenticateSession(login.cookies.find((c) => c.name === "fnx_session")!.value)!.actor;
     };
     [alice, bob] = [await member("alice@thread.test"), await member("bob@thread.test")];
+    injectAsMember(api);
   });
   afterAll(async () => {
     await Promise.all([api.app.close(), here.app.close()]);
@@ -337,6 +339,27 @@ describe("Vorschaubilder auf der Festplatte", () => {
     expect(String(await store.get("a"))).toBe("bild");
     expect(report).toHaveBeenCalledTimes(1);
     report.mockRestore();
+  });
+
+  it("behalten von Drehansichten nur so viel, wie auf die Platte soll, die ältesten gehen zuerst", async () => {
+    const thumbnailDir = join(dir, "drehen");
+    const store = new ThumbnailStore(thumbnailDir, 1000);
+    await store.write("klein-sm", Buffer.alloc(5000));
+    for (let i = 0; i < 6; i++) {
+      await store.write(`m${i}-spin0`, Buffer.alloc(300));
+      utimesSync(join(thumbnailDir, `m${i}-spin0.jpg`), i, i);
+    }
+    // The fourth and the sixth exceed the limit, each time down to 800 bytes
+    expect(readdirSync(thumbnailDir).sort()).toEqual(["klein-sm.png", "m4-spin0.jpg", "m5-spin0.jpg"]);
+  });
+
+  it("Drehansichten lassen Vorschaubildern den Vortritt, auch ohne eigenen Thread", async () => {
+    const done: string[] = [];
+    const tasks = { build: async (name: string) => { await new Promise((r) => setTimeout(r, 5)); done.push(name); } } as unknown as ConstructorParameters<typeof LocalCompute>[0];
+    const compute = new LocalCompute(tasks);
+    const run = (name: string, priority: "picture" | "turn") => compute.run("build", [name] as never, priority);
+    await Promise.all([run("turn 1", "turn"), run("turn 2", "turn"), run("bild 1", "picture"), run("bild 2", "picture")]);
+    expect(done).toEqual(["bild 1", "bild 2", "turn 1", "turn 2"]);
   });
 
   it("enthalten nie etwas aus der Mitglieder-Community", async () => {

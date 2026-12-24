@@ -253,8 +253,8 @@ export class ForgePlatform {
         [
           "faq-free",
           "de",
-          "Ist Funkonext Forge wirklich komplett kostenlos?",
-          "Ja. Alle normalen Funktionen — einschließlich eigener Projekte, Versionen, Passproben sowie STL- und 3MF-Export — sind ohne Abo, Credits oder Wasserzeichen kostenlos.",
+          "Was kostet Funkonext Forge?",
+          "Zurzeit nichts. Alle Vorlagen kannst du ohne Konto ansehen. Zum Anpassen, Speichern und Herunterladen brauchst du ein kostenloses Konto. Wasserzeichen gibt es nicht.",
           1,
         ],
         [
@@ -274,8 +274,8 @@ export class ForgePlatform {
         [
           "faq-free-en",
           "en",
-          "Is Funkonext Forge completely free?",
-          "Yes. All standard creation, revision, fit-test, and STL/3MF export features are completely free with no paywalls, credits, or watermarks.",
+          "What does Funkonext Forge cost?",
+          "Nothing at the moment. You can look at every template without an account. To customize, save and download you need a free account. There are no watermarks.",
           1,
         ],
       ] as const;

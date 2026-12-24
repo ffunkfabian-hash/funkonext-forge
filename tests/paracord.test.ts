@@ -15,6 +15,7 @@ import { paracordWorkshopUrl, tagEyeOpening } from "@funkonext/contracts";
 import { isKnownRoute } from "../packages/ui/src/helpers.js";
 import { createApiApp } from "../apps/api/src/app.js";
 import { buildRobotsTxt, buildSitemapXml, resolveRouteSeo } from "../apps/api/src/seo.js";
+import { injectAsMember } from "./member.js";
 
 /** Taken over from tests/cord.mjs of Keychain Forge 1.23; every check is kept. */
 const state = (pattern: CordPattern, moves: readonly CordMove[]) => cordState(pattern, moves) as CordState;
@@ -252,6 +253,7 @@ describe("Paracord-Werkstatt (aus Keychain Forge 1.23)", () => {
 
 describe("Paracord-Werkstatt in der Funkonext Forge", () => {
   const api = createApiApp();
+  injectAsMember(api);
   afterAll(() => api.app.close());
 
   it("liest das Formular des Schnurrechners wie das Original", () => {

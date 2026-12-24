@@ -1,3 +1,4 @@
+import { SpinView } from "../SpinView.js";
 import React from "react";
 import {
   CABINET_BOUNDS,
@@ -39,9 +40,11 @@ import {
   type GeometryResult,
   textLocale,
   tr,
+  withCabinetFloor,
 } from "@funkonext/contracts";
 import { Button, Dialog, NumberField, ParameterField, Viewport3D } from "@funkonext/ui";
-import { apiRequest } from "../api.js";
+import { ViewOnly, type AskForAccount } from "../AccountGate.js";
+import { apiRequest, noticeLostSession } from "../api.js";
 import { clearGuestDraft, loadGuestDraft, saveGuestDraft } from "../guest-draft.js";
 import {
   acceptPlan,
@@ -56,7 +59,6 @@ import {
   snapTo,
   startHistory,
   undoPlan,
-  withCabinetFloor,
   type CabinetHistory,
 } from "./cabinet-view-model.js";
 import "./cabinet.css";
@@ -113,6 +115,7 @@ async function postCabinet(path: "preview" | "package", body: unknown): Promise<
     try {
       data = await res.json();
     } catch {}
+    noticeLostSession(res.status, data.code);
     throw Object.assign(new Error(friendlyErrorMessage(data.code, data.message) || `HTTP ${res.status}`), { status: res.status });
   }
   return res;
@@ -144,11 +147,12 @@ function writePlanDraft(userId: string, projectId: string, draft: CabinetDraft |
   } catch {}
 }
 
-/** `userId` is null for visitors without an account. */
-export function CabinetView({ userId, onNavigate }: { userId: string | null; onNavigate: (path: string) => void }) {
+/** `userId` is null for visitors without an account: they look at the templates, everything else asks for an account. */
+export function CabinetView({ userId, onNavigate, onNeedAccount }: { userId: string | null; onNavigate: (path: string) => void; onNeedAccount: AskForAccount }) {
   const isMember = userId !== null;
+  const askForAccount = () => onNeedAccount(window.location.pathname + window.location.search);
   const [history, setHistory] = React.useState<CabinetHistory>(() => {
-    const draft = loadGuestDraft(DRAFT_SLUG, { moduleId: CABINET_MODULE_ID, moduleVersion: DRAFT_VERSION });
+    const draft = isMember ? loadGuestDraft(DRAFT_SLUG, { moduleId: CABINET_MODULE_ID, moduleVersion: DRAFT_VERSION }) : null;
     const restored = draft ? parseCabinetPlan(draft.parameters) : null;
     return startHistory(restored?.ok ? restored.plan : CABINET_TEMPLATES[0]!.plan());
   });
@@ -172,7 +176,8 @@ export function CabinetView({ userId, onNavigate }: { userId: string | null; onN
   const planJson = JSON.stringify(plan);
   const unsaved = project !== null && project.saved !== planJson;
   const [busy, setBusy] = React.useState("");
-  const webgl = React.useMemo(() => browserHasWebGL(), []);
+  // Visitors see pictures of the templates, which every browser can show
+  const webgl = React.useMemo(() => browserHasWebGL(), []) || !isMember;
   const fileInput = React.useRef<HTMLInputElement | null>(null);
   const boardRef = React.useRef<SVGSVGElement | null>(null);
   const dragRef = React.useRef<{ id: number; dx: number; dy: number; startX: number; startY: number; pointer: number } | null>(null);
@@ -194,6 +199,10 @@ export function CabinetView({ userId, onNavigate }: { userId: string | null; onN
    * MAX_CABINET_PIECES Teile und MAX_CABINET_TRIANGLES Dreiecke). Ungültiges lässt den bisherigen Plan stehen und sagt warum.
    */
   const commit = React.useCallback((next: CabinetPlan, mergeKey: string | null = null) => {
+    if (!isMember) {
+      askForAccount();
+      return false;
+    }
     const accepted = acceptPlan(next);
     if (!accepted.ok) {
       setError(`${accepted.error} Der bisherige Plan bleibt unverändert.`);
@@ -202,16 +211,27 @@ export function CabinetView({ userId, onNavigate }: { userId: string | null; onN
     setHistory((h) => commitPlan(h, accepted.plan, mergeKey));
     setError("");
     return true;
-  }, []);
+  }, [isMember]);
   const commitChecked = commit;
 
-  // Gäste und noch nicht gespeicherte Pläne bleiben im Browser erhalten. Der unveränderte Startplan ist kein Entwurf.
+  // Noch nicht gespeicherte Pläne bleiben im Browser erhalten. Der unveränderte Startplan ist kein Entwurf.
   const untouched = history.past.length === 0 && history.future.length === 0;
   React.useEffect(() => {
     if (project || untouched) return;
     const timer = setTimeout(() => saveGuestDraft(DRAFT_SLUG, { moduleId: CABINET_MODULE_ID, moduleVersion: DRAFT_VERSION, parameters: plan as unknown as Record<string, unknown> }), 400);
     return () => clearTimeout(timer);
   }, [plan, project, untouched]);
+
+  // Signed in on this page: the draft from before takes the place of the template that was only looked at
+  const wasMember = React.useRef(isMember);
+  React.useEffect(() => {
+    const signedInHere = isMember && !wasMember.current;
+    wasMember.current = isMember;
+    if (!signedInHere || project || !untouched || readProjectId()) return;
+    const draft = loadGuestDraft(DRAFT_SLUG, { moduleId: CABINET_MODULE_ID, moduleVersion: DRAFT_VERSION });
+    const restored = draft ? parseCabinetPlan(draft.parameters) : null;
+    if (restored?.ok) setHistory(startHistory(restored.plan));
+  }, [isMember]);
 
   // Nicht gespeicherte Änderungen an einem Projekt aus dem Konto ebenso
   const signedIn = React.useRef(isMember);
@@ -307,6 +327,7 @@ export function CabinetView({ userId, onNavigate }: { userId: string | null; onN
     e.preventDefault();
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
     setSelected(it.id);
+    if (!isMember) return;
     const p = toPlan(e);
     dragRef.current = { id: it.id, dx: p.x - it.x, dy: p.y - it.y, startX: it.x, startY: it.y, pointer: e.pointerId };
     (e.currentTarget as SVGGElement).focus({ preventScroll: true });
@@ -371,7 +392,7 @@ export function CabinetView({ userId, onNavigate }: { userId: string | null; onN
   };
   const remove = (id: number) => {
     const it = plan.items.find((x) => x.id === id);
-    commit(removeModule(plan, id));
+    if (!commit(removeModule(plan, id))) return;
     if (selected === id) setSelected(null);
     if (isolated === id) setIsolated(null);
     if (it) setStatus(`${it.name} gelöscht. Rückgängig holt es zurück.`);
@@ -382,11 +403,17 @@ export function CabinetView({ userId, onNavigate }: { userId: string | null; onN
     const tpl = CABINET_TEMPLATES.find((t) => t.id === id);
     if (!tpl) return;
     const next = tpl.plan();
-    commit(next);
+    if (isMember) commit(next);
+    else {
+      // After the session ended this may still be a member's plan: its draft stays as it is and is back after signing in
+      setProject(null);
+      setConflict(null);
+      setHistory(startHistory(next));
+    }
     setSelected(next.items.find((it) => it.type !== "liner")?.id ?? null);
     setIsolated(null);
     setTemplateAsk(null);
-    setStatus(`Vorlage „${tpl.title}“ geladen. Rückgängig stellt den vorigen Plan wieder her.`);
+    setStatus(isMember ? `Vorlage „${tpl.title}“ geladen. Rückgängig stellt den vorigen Plan wieder her.` : `Vorlage „${tpl.title}“ geladen.`);
   };
 
   // ---------------------------------------------------------------- Datei und Speichern
@@ -407,7 +434,6 @@ export function CabinetView({ userId, onNavigate }: { userId: string | null; onN
     saveBlob(cabinetFileName(plan), new Blob([writeCabinetFile(plan)], { type: "application/json" }));
     setStatus(`${cabinetFileName(plan)} heruntergeladen.`);
   };
-  const texts = (p: CabinetPlan) => [p.name, ...p.items.flatMap((it) => (it.type === "label" ? [it.name, it.label] : [it.name]))];
   const loadSavedVersion = async () => {
     if (!project) return;
     setBusy("load");
@@ -429,17 +455,11 @@ export function CabinetView({ userId, onNavigate }: { userId: string | null; onN
   };
   /** `basis` is the version in the account that the plan replaces. */
   const saveProject = async (basis = project?.revision) => {
+    if (!isMember) return askForAccount();
     setBusy("save");
     setError("");
     setStatus("");
     try {
-      if (!isMember) {
-        // Alle Namen und Schildtexte in einer Anfrage
-        await apiRequest("/public/text-check", { method: "POST", body: JSON.stringify({ texts: [...new Set(texts(plan))] }) });
-        saveGuestDraft(DRAFT_SLUG, { moduleId: CABINET_MODULE_ID, moduleVersion: DRAFT_VERSION, parameters: plan as unknown as Record<string, unknown> });
-        setStatus("In diesem Browser gespeichert (7 Tage). Mit einem Konto speicherst du Schrankpläne dauerhaft.");
-        return;
-      }
       const parameters = JSON.parse(writeCabinetFile(plan));
       if (project) {
         const res = await apiRequest(`/projects/${encodeURIComponent(project.id)}/revisions`, {
@@ -473,7 +493,7 @@ export function CabinetView({ userId, onNavigate }: { userId: string | null; onN
   // Nach „zu viele Ansichten“ fragt die Seite von selbst noch einmal, sonst bliebe die Montage bis zur nächsten Änderung alt
   const [previewRetry, setPreviewRetry] = React.useState(0);
   React.useEffect(() => {
-    if (view !== "3d" || !webgl || preview?.key === shapeJson) return;
+    if (!isMember || view !== "3d" || !webgl || preview?.key === shapeJson) return;
     const controller = { cancelled: false };
     let retry: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
@@ -497,7 +517,8 @@ export function CabinetView({ userId, onNavigate }: { userId: string | null; onN
       clearTimeout(timer);
       clearTimeout(retry);
     };
-  }, [view, webgl, shapeJson, preview?.key, previewRetry]);
+  }, [isMember, view, webgl, shapeJson, preview?.key, previewRetry]);
+  const guestTemplate = isMember ? undefined : CABINET_TEMPLATES.find((t) => JSON.stringify(t.plan()) === shapeJson);
   const placedParts = React.useMemo<GeometryPart[]>(() => {
     if (!preview) return [];
     const all = withCabinetFloor(plan, preview.result.parts);
@@ -527,13 +548,14 @@ export function CabinetView({ userId, onNavigate }: { userId: string | null; onN
         <div className="fnx-cab-toolbar" role="toolbar" aria-label="Plan">
           <Button onClick={undo} disabled={history.past.length === 0} aria-label="Rückgängig (Strg+Z)" title="Rückgängig (Strg+Z)">↶ Rückgängig</Button>
           <Button onClick={redo} disabled={history.future.length === 0} aria-label="Wiederholen (Strg+Y)" title="Wiederholen (Strg+Y)">↷ Wiederholen</Button>
-          <Button onClick={() => setRoomOpen(true)}>Schrankmaße</Button>
-          <Button variant="primary" data-action="print" onClick={() => setPrintOpen(true)}>Druck vorbereiten</Button>
+          <Button onClick={() => (isMember ? setRoomOpen(true) : askForAccount())}>Schrankmaße</Button>
+          <Button variant="primary" data-action="print" onClick={() => (isMember ? setPrintOpen(true) : askForAccount())}>Druck vorbereiten</Button>
         </div>
       </header>
 
       <section className="fnx-cab-filebar" aria-label="Projekt">
         <div className="fnx-cab-name">
+          <ViewOnly locked={!isMember} onAsk={askForAccount}>
           <ParameterField id="fnx-cab-name" label="Projektname">
             <input
               id="fnx-cab-name"
@@ -543,9 +565,10 @@ export function CabinetView({ userId, onNavigate }: { userId: string | null; onN
               onChange={(e) => commitChecked({ ...plan, name: e.target.value }, "name")}
             />
           </ParameterField>
+          </ViewOnly>
         </div>
         <div className="fnx-cab-filebuttons">
-          <Button onClick={() => fileInput.current?.click()}>Datei öffnen</Button>
+          <Button onClick={() => (isMember ? fileInput.current?.click() : askForAccount())}>Datei öffnen</Button>
           <input
             ref={fileInput}
             type="file"
@@ -557,7 +580,7 @@ export function CabinetView({ userId, onNavigate }: { userId: string | null; onN
               e.target.value = "";
             }}
           />
-          <Button onClick={downloadFile}>Datei herunterladen</Button>
+          <Button onClick={isMember ? downloadFile : askForAccount}>Datei herunterladen</Button>
           {project && <span className="fnx-cab-savestate">{unsaved ? "Nicht gespeicherte Änderungen" : "Gespeichert"}</span>}
           <Button variant="primary" onClick={() => void saveProject()} disabled={busy === "save" || busy === "load"}>
             {busy === "save" ? "Speichert …" : "Projekt speichern"}
@@ -565,7 +588,7 @@ export function CabinetView({ userId, onNavigate }: { userId: string | null; onN
           {isMember ? (
             <Button onClick={() => onNavigate("/app")}>Meine Projekte</Button>
           ) : (
-            <Button onClick={() => onNavigate("/auth/login")}>Anmelden</Button>
+            <Button onClick={askForAccount}>Anmelden</Button>
           )}
         </div>
       </section>
@@ -576,6 +599,10 @@ export function CabinetView({ userId, onNavigate }: { userId: string | null; onN
         <div className={problems.length ? "is-warn" : "is-ok"}><strong>{readyText}</strong><span>Druckprüfung</span></div>
         <div><strong>{mm(interior.w)} × {mm(interior.d)} mm</strong><span>nutzbar · {mm(plan.room.h)} mm hoch · {pieceCount} von höchstens {MAX_CABINET_PIECES} Teilen · {detailPercent} % der Dreiecksgrenze</span></div>
       </div>
+
+      {!isMember && (
+        <p className="fnx-cab-message">Schau dir die Vorlagen als Plan und von allen Seiten an. Zum Ändern, Speichern und Herunterladen brauchst du ein kostenloses Konto.</p>
+      )}
 
       {conflict !== null && (
         <div className="fnx-cab-message is-error" role="alert">
@@ -628,7 +655,7 @@ export function CabinetView({ userId, onNavigate }: { userId: string | null; onN
             <ul className="fnx-cab-modules" role="tabpanel" aria-label="Vorlagen">
               {CABINET_TEMPLATES.map((t) => (
                 <li key={t.id}>
-                  <button type="button" data-template={t.id} onClick={() => (plan.items.length ? setTemplateAsk(t.id) : loadTemplate(t.id))}>
+                  <button type="button" data-template={t.id} onClick={() => (isMember && plan.items.length ? setTemplateAsk(t.id) : loadTemplate(t.id))}>
                     <strong>{t.title}</strong>
                     <span>{t.note}</span>
                   </button>
@@ -653,7 +680,11 @@ export function CabinetView({ userId, onNavigate }: { userId: string | null; onN
                 className="fnx-cab-board"
                 viewBox={`${-pad} ${-pad * 2.2} ${interior.w + 2 * pad} ${interior.d + pad * 3.2}`}
                 role="group"
-                aria-label={`2D-Plan des Schranks, ${mm(interior.w)} × ${mm(interior.d)} mm. Module mit Tab wählen, mit Pfeiltasten verschieben, R dreht, Entf löscht.`}
+                aria-label={
+                  isMember
+                    ? `2D-Plan des Schranks, ${mm(interior.w)} × ${mm(interior.d)} mm. Module mit Tab wählen, mit Pfeiltasten verschieben, R dreht, Entf löscht.`
+                    : `2D-Plan des Schranks, ${mm(interior.w)} × ${mm(interior.d)} mm. Module mit Tab wählen.`
+                }
                 onPointerDown={(e) => {
                   if (e.target === e.currentTarget) setSelected(null);
                 }}
@@ -707,8 +738,14 @@ export function CabinetView({ userId, onNavigate }: { userId: string | null; onN
                   );
                 })}
               </svg>
-              <p className="fnx-cab-help">Module ziehen oder mit den Pfeiltasten verschieben (Umschalt: 1 mm). R dreht, Entf löscht, Strg+Z macht rückgängig.</p>
+              {isMember && <p className="fnx-cab-help">Module ziehen oder mit den Pfeiltasten verschieben (Umschalt: 1 mm). R dreht, Entf löscht, Strg+Z macht rückgängig.</p>}
             </>
+          ) : !isMember ? (
+            guestTemplate ? (
+              <SpinView key={guestTemplate.id} title={guestTemplate.title} stripUrl={(strip) => `/api/v1/public/cabinet/templates/${guestTemplate.id}/spin/${strip}`} />
+            ) : (
+              <p className="fnx-cab-help">Melde dich an, um deinen eigenen Plan in 3D zu sehen.</p>
+            )
           ) : (
             <div className="fnx-cab-3d">
               {previewError && <p className="fnx-cab-message is-error" role="alert">{previewError}</p>}
@@ -744,6 +781,7 @@ export function CabinetView({ userId, onNavigate }: { userId: string | null; onN
               </select>
             </ParameterField>
             {current ? (
+              <ViewOnly locked={!isMember} onAsk={askForAccount}>
               <ItemProperties
                 key={current.id}
                 item={current}
@@ -754,6 +792,7 @@ export function CabinetView({ userId, onNavigate }: { userId: string | null; onN
                 onCopy={() => duplicate(current.id)}
                 onDelete={() => remove(current.id)}
               />
+              </ViewOnly>
             ) : (
               <p className="fnx-cab-help">Wähle ein Modul im Plan, in der 3D-Montage oder in der Teileliste.</p>
             )}

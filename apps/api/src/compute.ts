@@ -1,7 +1,7 @@
 import { Worker } from "node:worker_threads";
-import type { CabinetPlan, GeometryRequest, GeometryResult, StructuredIssue } from "@funkonext/contracts";
+import { CABINET_MODULE_ID, withCabinetFloor, type CabinetPlan, type GeometryRequest, type GeometryResult, type StructuredIssue } from "@funkonext/contracts";
 import type { ForgePlatform, PrivateGeometryData } from "@funkonext/core";
-import { combineOutlines, renderMeshStudioThumbnailPng, tracePicture, traceSvg } from "@funkonext/geometry";
+import { combineOutlines, renderMeshSpinStrip, renderMeshStudioThumbnailPng, tracePicture, traceSvg } from "@funkonext/geometry";
 import { ForgeFileError, buildCabinetPackage, readForgeFile, surpriseTag, type CabinetPackageJob } from "@funkonext/module-labels";
 
 export interface ThumbnailSize {
@@ -19,11 +19,24 @@ export function createComputeTasks(platform: ForgePlatform) {
     if (!impl) throw new Error(`CORE.ENGINE_UNAVAILABLE: Modul-Release ${request.moduleId}@${request.moduleVersion} ist nicht ausführbar.`);
     return impl.buildGeometry(request, privateData);
   };
+  /** The model turned last: its strips are asked for one after the other. */
+  let turned: { key: string; result: Promise<GeometryResult> } | null = null;
   return {
     build,
     async thumbnail(request: GeometryRequest, privateData: PrivateGeometryData | null, size: ThumbnailSize): Promise<Uint8Array> {
       const { parts, metadata } = await build(request, privateData);
       return renderMeshStudioThumbnailPng(parts, { ...size, ssaa: 2, moduleId: request.moduleId, metadata });
+    },
+    /** A strip of the pictures of a full turn (see `SPIN_STRIPS`), for everybody who may look at it but not have its geometry. */
+    async spin(request: GeometryRequest, privateData: PrivateGeometryData | null, strip: number): Promise<Uint8Array> {
+      const key = JSON.stringify([request.moduleId, request.moduleVersion, request.parameters, privateData]);
+      if (turned?.key !== key) turned = { key, result: build(request, privateData) };
+      const { parts, metadata } = await turned.result.catch((err) => {
+        turned = null;
+        throw err;
+      });
+      const shown = request.moduleId === CABINET_MODULE_ID ? withCabinetFloor(request.parameters as unknown as CabinetPlan, parts) : parts;
+      return renderMeshSpinStrip(shown, strip, { moduleId: request.moduleId, metadata });
     },
     /**
      * A preview as the finished JSON answer. A large model costs the server's own thread a noticeable time twice, on
@@ -58,8 +71,8 @@ type TaskName = keyof ComputeTasks;
 type TaskInput<K extends TaskName> = Parameters<ComputeTasks[K]>;
 type TaskOutput<K extends TaskName> = Awaited<ReturnType<ComputeTasks[K]>>;
 
-/** Somebody waits for the answer; somebody waits for a picture among many; nobody waits. */
-export type Priority = "interactive" | "picture" | "background";
+/** Somebody waits for the answer; for a picture among many; for all sides of a model, one of which is there already; nobody waits. */
+export type Priority = "interactive" | "picture" | "turn" | "background";
 
 export interface Compute {
   /** Whether the server can answer while something is computed */
@@ -97,6 +110,8 @@ const describeJob = ({ name, input }: ComputeJob) => {
 export class LocalCompute implements Compute {
   public readonly parallel = false;
   private last: Promise<unknown> = Promise.resolve();
+  private lastTurn: Promise<unknown> = Promise.resolve();
+  private pictures = 0;
 
   private crashes = 0;
 
@@ -118,8 +133,18 @@ export class LocalCompute implements Compute {
       }
     };
     if (priority === "interactive") return start();
+    if (priority === "turn") {
+      // Lets every picture go first, also those asked for later
+      const job = this.lastTurn.catch(() => {}).then(async (): Promise<TaskOutput<K>> => {
+        while (this.pictures > 0) await this.last.catch(() => {});
+        return this.run(name, input, "picture");
+      });
+      this.lastTurn = job;
+      return job;
+    }
+    this.pictures++;
     // Pictures one at a time, with a pause in between for everything else the server has to answer
-    const job = this.last.catch(() => {}).then(() => new Promise((resolve) => setImmediate(resolve))).then(start);
+    const job = this.last.catch(() => {}).then(() => new Promise((resolve) => setImmediate(resolve))).then(start).finally(() => { this.pictures--; });
     this.last = job;
     return job;
   }
@@ -146,7 +171,7 @@ interface Slot {
  * thread starts at all, the server computes itself: slow answers are better than none.
  */
 export class ThreadedCompute implements Compute {
-  private readonly queues: Record<Priority, QueuedJob[]> = { interactive: [], picture: [], background: [] };
+  private readonly queues: Record<Priority, QueuedJob[]> = { interactive: [], picture: [], turn: [], background: [] };
   private readonly slots: Slot[];
   private readonly local: LocalCompute;
   private closed = false;
@@ -222,7 +247,7 @@ export class ThreadedCompute implements Compute {
   private pump(): void {
     for (const slot of this.slots) {
       if (slot.job || this.closed) continue;
-      const job = this.queues.interactive[0] ?? this.queues.picture[0] ?? this.queues.background[0];
+      const job = this.queues.interactive[0] ?? this.queues.picture[0] ?? this.queues.turn[0] ?? this.queues.background[0];
       if (!job) return;
       if (!slot.worker && Date.now() >= slot.retryAt) this.start(slot);
       if (!slot.ready) continue;
@@ -248,7 +273,7 @@ export class ThreadedCompute implements Compute {
   }
 
   private computeHere(): void {
-    for (const priority of ["interactive", "picture"] as const) {
+    for (const priority of ["interactive", "picture", "turn"] as const) {
       for (const job of this.queues[priority].splice(0)) this.local.run(job.name, job.input as never, priority).then(job.resolve, job.reject);
     }
     // Nobody waits for these, and they would keep everybody else waiting

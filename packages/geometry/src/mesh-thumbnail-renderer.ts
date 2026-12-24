@@ -1,5 +1,6 @@
 import { zlibSync } from "fflate";
-import type { GeometryPart } from "@funkonext/contracts";
+import jpeg from "jpeg-js";
+import { SPIN_COLUMNS, SPIN_FRAME, SPIN_FRAMES, type GeometryPart } from "@funkonext/contracts";
 
 /**
  * Pure-TypeScript 3D Studio Mesh Thumbnail Renderer (zero WebGL, zero Chrome, zero Three.js).
@@ -807,25 +808,22 @@ function applyDepthCavityShading(
   }
 }
 
-/**
- * Render an array of real 3D GeometryParts into a studio-lit, anti-aliased PNG image.
- */
-export function renderMeshStudioThumbnailPng(
-  parts: GeometryPart[],
-  options: StudioThumbnailOptions = {}
+/** Draws prepared parts through a camera into sRGB bytes. Without a camera only the backdrop is drawn. */
+function paintFrame(
+  prepared: PreparedPart[],
+  cam: Camera | null,
+  opaqueMinZ: number,
+  diag: number,
+  outW: number,
+  outH: number,
+  ssaa: 1 | 2
 ): Uint8Array {
-  const outW = clamp(Math.round(options.width ?? 440), 120, 1024);
-  const outH = clamp(Math.round(options.height ?? 275), 80, 768);
-  const ssaa = options.ssaa ?? 2;
   const width = outW * ssaa;
   const height = outH * ssaa;
-
   const fb = new Float32Array(width * height * 3);
   fillStudioBackdrop(fb, width, height);
 
-  const { prepared, min, max, opaqueMinZ } = prepareParts(parts, options.moduleId, options.metadata);
-  if (prepared.length > 0 && Number.isFinite(min[0])) {
-    const cam = fitCamera(prepared, min, max, width, height, options.moduleId);
+  if (cam) {
     const zBuf = new Float32Array(width * height);
     zBuf.fill(Infinity);
     const mask = new Uint8Array(width * height);
@@ -994,7 +992,6 @@ export function renderMeshStudioThumbnailPng(
     }
 
     // 3. Fast screen-space cavity/crevice AO for crisp relief, text, holes & studs
-    const diag = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
     applyDepthCavityShading(fb, zBuf, mask, width, height, diag);
   }
 
@@ -1023,5 +1020,112 @@ export function renderMeshStudioThumbnailPng(
     }
   }
 
-  return encodeRgbPng(outRgb, outW, outH);
+  return outRgb;
+}
+
+const diagonal = (min: Vec3, max: Vec3) => Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+
+/**
+ * Render an array of real 3D GeometryParts into a studio-lit, anti-aliased PNG image.
+ */
+export function renderMeshStudioThumbnailPng(
+  parts: GeometryPart[],
+  options: StudioThumbnailOptions = {}
+): Uint8Array {
+  const outW = clamp(Math.round(options.width ?? 440), 120, 1024);
+  const outH = clamp(Math.round(options.height ?? 275), 80, 768);
+  const ssaa = options.ssaa ?? 2;
+  const { prepared, min, max, opaqueMinZ } = prepareParts(parts, options.moduleId, options.metadata);
+  const visible = prepared.length > 0 && Number.isFinite(min[0]);
+  const cam = visible ? fitCamera(prepared, min, max, outW * ssaa, outH * ssaa, options.moduleId) : null;
+  return encodeRgbPng(paintFrame(prepared, cam, opaqueMinZ, diagonal(min, max), outW, outH, ssaa), outW, outH);
+}
+
+/** The parts turned around the vertical axis through (cx, cy), as on a turntable. */
+function turnParts(prepared: PreparedPart[], angle: number, cx: number, cy: number): PreparedPart[] {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const turn = (from: Float32Array, ox: number, oy: number) => {
+    const to = new Float32Array(from.length);
+    for (let i = 0; i < from.length; i += 3) {
+      const x = from[i]! - ox;
+      const y = from[i + 1]! - oy;
+      to[i] = ox + x * cos - y * sin;
+      to[i + 1] = oy + x * sin + y * cos;
+      to[i + 2] = from[i + 2]!;
+    }
+    return to;
+  };
+  return prepared.map((p) => ({ ...p, positions: turn(p.positions, cx, cy), cornerNormals: turn(p.cornerNormals, 0, 0) }));
+}
+
+/** One camera for a whole turn: nothing is cut off, and the model neither jumps nor changes its size. */
+function fitSpinCamera(prepared: PreparedPart[], min: Vec3, max: Vec3, width: number, height: number, moduleId?: string): Camera {
+  const [cx, cy, cz] = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+  const dir = chooseCameraDirection([max[0] - min[0], max[1] - min[1], max[2] - min[2]], moduleId);
+  const forward: Vec3 = [-dir[0], -dir[1], -dir[2]];
+  const right = norm3(...cross3(forward, [0, 0, 1]));
+  const up = norm3(...cross3(right, forward));
+  const flat = Math.hypot(dir[0], dir[1]);
+
+  // While turning every point runs along a circle: the widest one of each height is enough
+  const LEVELS = 96;
+  const circles: Array<{ r: number; z: number } | undefined> = new Array(LEVELS);
+  const span = Math.max(max[2] - min[2], 1e-6);
+  for (const { positions } of prepared) {
+    for (let i = 0; i < positions.length; i += 3) {
+      const r = Math.hypot(positions[i]! - cx, positions[i + 1]! - cy);
+      const level = Math.min(LEVELS - 1, Math.floor(((positions[i + 2]! - min[2]) / span) * LEVELS));
+      if (r > (circles[level]?.r ?? -1)) circles[level] = { r, z: positions[i + 2]! - cz };
+    }
+  }
+  const points: Array<[x: number, y: number, depth: number]> = [];
+  for (const c of circles) {
+    if (!c) continue;
+    for (let i = 0; i < 48; i++) {
+      const across = c.r * Math.cos((i * Math.PI) / 24);
+      const along = c.r * Math.sin((i * Math.PI) / 24);
+      points.push([across, along * dir[2] + c.z * flat, along * flat - c.z * dir[2]]);
+    }
+  }
+  const ys = points.map((p) => p[1]);
+  const [low, high] = [Math.min(...ys), Math.max(...ys)];
+  const shift = (low + high) / 2 - (high - low) * 0.025;
+  const tanHalfY = Math.tan((16 * Math.PI) / 180);
+  const tanHalfX = tanHalfY * (width / height);
+  const target: Vec3 = [cx + up[0] * shift, cy + up[1] * shift, cz + up[2] * shift];
+  let distance = Math.max(diagonal(min, max) * 1.15, 22);
+  for (const [x, y, depth] of points) {
+    distance = Math.max(distance, Math.abs(x) / (tanHalfX * 0.92) - depth, Math.abs(y - shift) / (tanHalfY * 0.9) - depth);
+  }
+  const eye: Vec3 = [target[0] + dir[0] * distance, target[1] + dir[1] * distance, target[2] + dir[2] * distance];
+  return { eye, target, right, up, forward, focal: (height * 0.5) / tanHalfY, cx: width * 0.5, cy: height * 0.5 };
+}
+
+/**
+ * The model on a turntable: a part of one full turn as a JPEG with `SPIN_COLUMNS` views next to each other. All
+ * strips together show a model from every side without handing out its geometry.
+ */
+export async function renderMeshSpinStrip(parts: GeometryPart[], strip: number, options: Pick<StudioThumbnailOptions, "moduleId" | "metadata"> = {}): Promise<Uint8Array> {
+  const { prepared, min, max, opaqueMinZ } = prepareParts(parts, options.moduleId, options.metadata);
+  const visible = prepared.length > 0 && Number.isFinite(min[0]);
+  const [w, h] = [SPIN_FRAME.width, SPIN_FRAME.height];
+  const cam = visible ? fitSpinCamera(prepared, min, max, w * 2, h * 2, options.moduleId) : null;
+  const sheetW = w * SPIN_COLUMNS;
+  const sheet = new Uint8Array(sheetW * h * 4).fill(255);
+  for (let column = 0; column < SPIN_COLUMNS; column++) {
+    // Without a thread of its own the server answers others in between
+    await new Promise((resolve) => setImmediate(resolve));
+    const turned = visible ? turnParts(prepared, ((strip * SPIN_COLUMNS + column) / SPIN_FRAMES) * 2 * Math.PI, (min[0] + max[0]) / 2, (min[1] + max[1]) / 2) : [];
+    const rgb = paintFrame(turned, cam, opaqueMinZ, diagonal(min, max), w, h, 2);
+    for (let y = 0; y < h; y++) {
+      let to = (y * sheetW + column * w) * 4;
+      for (let from = y * w * 3; from < (y + 1) * w * 3; from += 3, to += 4) {
+        sheet[to] = rgb[from]!;
+        sheet[to + 1] = rgb[from + 1]!;
+        sheet[to + 2] = rgb[from + 2]!;
+      }
+    }
+  }
+  return jpeg.encode({ data: sheet, width: sheetW, height: h }, 82).data;
 }

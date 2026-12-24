@@ -242,11 +242,12 @@ try {
     console.log(`3d. FOOTER UNTER DEM EDITOR (${where}): PASS`);
   };
 
-  // 2b. Smartphone (390px) & Tablet Portrait (768px) Live Guest Customizer & Mobile Nav E2E
-  for (const bp of [
+  // 2b. Smartphone (390px) & Tablet Portrait (768px): what visitors see & Mobile Nav E2E
+  const smallScreens = [
     { name: "smartphone-390", width: 390, height: 844, mobile: true },
     { name: "tablet-768", width: 768, height: 1024, mobile: true },
-  ]) {
+  ];
+  for (const bp of smallScreens) {
     await cdp("Emulation.setDeviceMetricsOverride", { width: bp.width, height: bp.height, deviceScaleFactor: 2, mobile: bp.mobile }, sessionId);
     await cdp("Page.navigate", { url: `${baseUrl}/collections` }, sessionId);
     await waitFor(`document.querySelectorAll(".fnx-collection-card").length === 12`, 8000);
@@ -260,57 +261,19 @@ try {
       throw new Error(`Mobile Bottom Nav oder FilterBar fehlt bei ${bp.name}: ${JSON.stringify(colLayout)}`);
     }
 
-    // Open Live Guest Customizer on Hinge Box and verify 3D Viewport sits ABOVE parameters & HUD never covers canvas!
+    // Visitors turn pictures of the model, which sit above the parameters
     await cdp("Page.navigate", { url: `${baseUrl}/collections/hinge-box-klassisch` }, sessionId);
-    await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.includes("Kostenlos anpassen"))`, 8000);
-    await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Kostenlos anpassen")).click()`);
-    const custCheck = await waitFor(`(() => {
-      const vp = document.querySelector(".fnx-viewport-wrap");
-      const hud = document.querySelector(".fnx-hud-top");
-      const canvas = document.querySelector(".fnx-viewport-canvas");
+    await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.includes("Von allen Seiten ansehen"))`, 8000);
+    await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Von allen Seiten ansehen")).click()`);
+    const spin = await waitFor(`(() => {
+      const stage = document.querySelector('[data-testid="fnx-spin"][data-ready="true"] .fnx-spin-stage');
       const aside = document.querySelector(".fnx-editor-shell > aside");
-      const viewSel = document.querySelector(".fnx-hud-view-select");
-      const pinBtn = document.querySelector(".fnx-hud-pin-btn");
-      if (!vp || !aside || !hud || !canvas) return null;
-      const vpR = vp.getBoundingClientRect();
-      const hudR = hud.getBoundingClientRect();
-      const cvR = canvas.getBoundingClientRect();
-      const asR = aside.getBoundingClientRect();
-      return {
-        overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
-        vpWidth: Math.round(vpR.width),
-        canvasHeight: Math.round(cvR.height),
-        hudAboveCanvas: hudR.bottom <= cvR.top + 2,
-        vpAboveParams: vpR.top < asR.top,
-        viewsVisible: viewSel ? getComputedStyle(viewSel).display !== "none" : false,
-        pinVisible: pinBtn ? getComputedStyle(pinBtn).display !== "none" : false,
-      };
-    })()`, 12000);
-    if (
-      !custCheck ||
-      custCheck.overflow ||
-      custCheck.vpWidth < bp.width - 60 ||
-      custCheck.canvasHeight < 150 ||
-      !custCheck.hudAboveCanvas ||
-      !custCheck.vpAboveParams ||
-      !custCheck.viewsVisible ||
-      !custCheck.pinVisible
-    ) {
-      throw new Error(`Mobile/Tablet Customizer Layout fehlerhaft bei ${bp.name}: ${JSON.stringify(custCheck)}`);
-    }
-    console.log(`3b. MOBILE/TABLET CUSTOMIZER (${bp.name}):`, JSON.stringify(custCheck));
-
-    // Die fixierte Vorschau bleibt sichtbar, wenn man zu den unteren Feldern scrollt.
-    await evalJs(`document.querySelector(".fnx-editor-shell > aside").scrollIntoView({ block: "end" })`);
-    await new Promise((r) => setTimeout(r, 200));
-    const pinned = await evalJs(`(() => {
-      const r = document.querySelector(".fnx-viewport-canvas").getBoundingClientRect();
-      return { scrollY: Math.round(window.scrollY), top: Math.round(r.top), bottom: Math.round(r.bottom), vh: window.innerHeight };
-    })()`);
-    if (pinned.scrollY < 200 || pinned.top < 0 || pinned.bottom > pinned.vh) {
-      throw new Error(`Vorschau bleibt beim Scrollen nicht sichtbar bei ${bp.name}: ${JSON.stringify(pinned)}`);
-    }
-    console.log(`3c. VORSCHAU BLEIBT BEIM SCROLLEN SICHTBAR (${bp.name}):`, JSON.stringify(pinned));
+      if (!stage || !aside) return null;
+      const r = stage.getBoundingClientRect();
+      return { overflow: document.documentElement.scrollWidth > window.innerWidth + 1, width: Math.round(r.width), aboveParams: r.top < aside.getBoundingClientRect().top, canvases: document.querySelectorAll(".fnx-viewport-canvas").length };
+    })()`, 45000);
+    if (!spin || spin.overflow || spin.width < bp.width - 60 || !spin.aboveParams || spin.canvases) throw new Error(`Drehansicht für Gäste fehlerhaft bei ${bp.name}: ${JSON.stringify(spin)}`);
+    console.log(`3b. DREHANSICHT FÜR GÄSTE (${bp.name}):`, JSON.stringify(spin));
   }
   await evalJs(`window.scrollTo(0, 0)`);
   await checkFooterBelowEditor("öffentliche Anpassung");
@@ -345,13 +308,90 @@ try {
   console.log("5. GUEST PROTECTED ROUTE GATE (/app):", Boolean(gateText));
   if (!gateText) throw new Error("Gast sah /app ohne Gate");
 
+  // 5a. Visitors look at everything; whatever they try to do asks for an account
+  const clickText = (text: string, scope = "button") => evalJs(`[...document.querySelectorAll(${JSON.stringify(scope)})].find((b) => b.textContent.includes(${JSON.stringify(text)})).click()`);
+  const expectGate = async (what: string) => {
+    if (!(await waitFor(`Boolean(document.querySelector("#fnx-account-gate-title"))`, 4000))) throw new Error(`Gast: ${what} fragt nicht nach einem Konto`);
+    await clickText("Weiter ansehen");
+    if (!(await waitFor(`!document.querySelector("#fnx-account-gate-title")`, 4000))) throw new Error(`Gast: ${what}, Fenster schließt nicht`);
+  };
+  await cdp("Page.navigate", { url: `${baseUrl}/schrank` }, sessionId);
+  if (!(await waitFor(`document.querySelectorAll("[data-part]").length === 8`, 12000))) throw new Error("Gast sieht den Schrankplan nicht");
+  await evalJs(`document.querySelector('[data-part="3"]').focus()`);
+  await evalJs(`document.querySelector('[data-part="3"]').dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }))`);
+  await expectGate("Modul verschieben");
+  await evalJs(`document.querySelector('[data-action="print"]').click()`);
+  await expectGate("Druck vorbereiten");
+  await evalJs(`document.querySelector(".fnx-cab-modules button[data-module]").click()`);
+  await expectGate("Modul hinzufügen");
+  await clickText("3D-Montage", '[role="tab"]');
+  if (!(await waitFor(`Boolean(document.querySelector('[data-testid="fnx-spin"][data-ready="true"]'))`, 45000))) throw new Error("Gast sieht die 3D-Montage nicht als Drehansicht");
+  await clickText("2D-Plan", '[role="tab"]');
+  if ((await evalJs(`document.querySelectorAll("[data-part]").length`)) !== 8 || (await evalJs(`localStorage.getItem("fnx-draft:guest:schrank")`))) throw new Error("Gast konnte den Schrankplan ändern");
+  await cdp("Page.navigate", { url: `${baseUrl}/paracord?modus=frei` }, sessionId);
+  if (!(await waitFor(`document.querySelectorAll(".fnx-cord-pattern").length === 13 && /Vorbereitung · \\d+ Schritte/.test(document.body.innerText)`, 12000))) throw new Error("Gast sieht die Paracord-Anleitung nicht");
+  await clickText("Übungsbrett", ".fnx-cord-mode button");
+  await expectGate("Übungsbrett");
+  await clickText("Freies Flechten", ".fnx-cord-mode button");
+  await expectGate("Freies Flechten");
+  console.log("5a. GAST SCHRANK/PARACORD: alles sichtbar, Ändern fragt nach einem Konto");
+
   // 5. Public template -> Register -> Verify -> Private Studio Project with EditorShell & Viewport3D (F04, F18)
   await cdp("Page.navigate", { url: `${baseUrl}/collections/referenz-pruefkoerper-50x26` }, sessionId);
-  const custBtn = await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.includes("Kostenlos anpassen"))`);
-  if (!custBtn) throw new Error("Kostenlos anpassen Button fehlt auf Detailseite");
-  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Kostenlos anpassen")).click()`);
-  // Ohne Konto anpassen: Länge 50 -> 64 mm. Der Wert muss Zurückgehen, Registrierung und Bestätigung überstehen.
-  await waitFor(`Boolean(document.querySelector("#g-len"))`);
+  const custBtn = await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.includes("Von allen Seiten ansehen"))`);
+  if (!custBtn) throw new Error("„Von allen Seiten ansehen“ fehlt auf der Detailseite");
+  await clickText("Von allen Seiten ansehen");
+  // Ohne Konto: Werte sichtbar, aber gesperrt; ein Klick darauf fragt nach einem Konto
+  const locked = await waitFor(`document.querySelector("#g-len")?.matches(":disabled") && Boolean(document.querySelector('[data-testid="fnx-spin"][data-ready="true"]'))`, 45000);
+  if (!locked) throw new Error("Gast sieht die Vorlage nicht oder kann sie verändern");
+  const lenAt = await evalJs(`(() => { const el = document.querySelector("#g-len"); el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, x: lenAt.x, y: lenAt.y, button: "left", clickCount: 1 }, sessionId);
+  await expectGate("Maß ändern");
+  // Dragging turns the pictures
+  await evalJs(`document.querySelector(".fnx-spin-stage").scrollIntoView({ block: "center", behavior: "instant" })`);
+  await new Promise((r) => setTimeout(r, 400));
+  const stageAt = await evalJs(`(() => { const el = document.querySelector(".fnx-spin-stage"); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width }; })()`);
+  await cdp("Input.dispatchMouseEvent", { type: "mousePressed", x: stageAt.x, y: stageAt.y, button: "left", clickCount: 1 }, sessionId);
+  await new Promise((r) => setTimeout(r, 200));
+  const spinFrame = `Number(document.querySelector('[data-testid="fnx-spin"]').dataset.frame)`;
+  const frameBefore = (await evalJs(spinFrame)) as number;
+  await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: stageAt.x + stageAt.w / 4, y: stageAt.y, button: "left", buttons: 1 }, sessionId);
+  await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", x: stageAt.x + stageAt.w / 4, y: stageAt.y, button: "left", clickCount: 1 }, sessionId);
+  if (!(await waitFor(`${spinFrame} === ${(frameBefore + 9) % 36}`, 4000))) throw new Error(`Drehansicht folgt dem Ziehen nicht: ${frameBefore} → ${await evalJs(spinFrame)}`);
+  await clickText("3MF");
+  await expectGate("Herunterladen");
+  await clickText("Anpassen freischalten");
+  await waitFor(`Boolean(document.querySelector("#fnx-account-gate-title"))`);
+  await clickText("Kostenlos registrieren", '[role="dialog"] button');
+  await waitFor(`Boolean(document.querySelector("#auth-name"))`);
+  await evalJs(`(() => {
+    const set = (id, val) => { const el = document.querySelector(id); const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; d.call(el, val); el.dispatchEvent(new Event('input', { bubbles: true })); };
+    set("#auth-name", "E2E Tester");
+    set("#auth-email", "e2e-web@funkonext.test");
+    set("#auth-pass", "StrongWebPass123!");
+    const cb = document.querySelector("#auth-privacy");
+    if (cb && !cb.checked) cb.click();
+    document.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+  })()`);
+  await waitFor(`Boolean(document.querySelector("#auth-vtok")?.value)`);
+  // Wie der Link aus der E-Mail: eine frisch geladene Seite, die von der Vorlage nichts weiß
+  const mailToken = await evalJs(`document.querySelector("#auth-vtok").value`);
+  await cdp("Page.navigate", { url: `${baseUrl}/auth/verify?token=${encodeURIComponent(mailToken)}` }, sessionId);
+  await waitFor(`document.body.innerText.includes("erfolgreich bestätigt")`, 8000);
+  await clickText("Zur Anmeldung");
+  const signIn = async () => {
+    await waitFor(`Boolean(document.querySelector("#auth-pass")) && !document.querySelector("#auth-name")`);
+    await evalJs(`(() => {
+      const set = (id, val) => { const el = document.querySelector(id); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, val); el.dispatchEvent(new Event("input", { bubbles: true })); };
+      set("#auth-email", "e2e-web@funkonext.test");
+      set("#auth-pass", "StrongWebPass123!");
+      document.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    })()`);
+  };
+  await signIn();
+  // Zurück an der Vorlage, jetzt frei: Länge 50 -> 64 mm. Der Wert muss das Zurückgehen überstehen.
+  const unlocked = await waitFor(`(() => { const el = document.querySelector("#g-len"); return Boolean(el && !el.matches(":disabled") && !location.search); })()`, 12000);
+  if (!unlocked) throw new Error("Nach der Bestätigung öffnet sich die Vorlage nicht zum Anpassen: " + (await evalJs(`location.href`)));
   await evalJs(`(() => {
     const el = document.querySelector("#g-len");
     el.focus();
@@ -367,18 +407,6 @@ try {
   const resumed = await waitFor(`document.querySelector("#g-len")?.value === "64"`);
   if (!resumed) throw new Error("Die Anpassung ging beim Zurückgehen verloren");
   await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Als Projekt speichern")).click()`);
-  await waitFor(`Boolean(document.querySelector("#auth-name"))`);
-  await evalJs(`(() => {
-    const set = (id, val) => { const el = document.querySelector(id); const d = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; d.call(el, val); el.dispatchEvent(new Event('input', { bubbles: true })); };
-    set("#auth-name", "E2E Tester");
-    set("#auth-email", "e2e-web@funkonext.test");
-    set("#auth-pass", "StrongWebPass123!");
-    const cb = document.querySelector("#auth-privacy");
-    if (cb && !cb.checked) cb.click();
-    document.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
-  })()`);
-  await waitFor(`Boolean(document.querySelector("#auth-vtok")?.value)`);
-  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("E-Mail bestätigen")).click()`);
 
   const studioLoaded = await waitFor(`(() => {
     if (!location.pathname.startsWith("/app/projects/")) return null;
@@ -1018,6 +1046,121 @@ try {
   const draftsAfter = await drafts();
   console.log("7. F18 LOCAL DRAFTS AFTER LOGOUT:", JSON.stringify({ before: draftsBefore.length, after: draftsAfter }));
   if (!loggedOut || draftsAfter.join() !== "fnx-draft:e2e:test") throw new Error("Abmelden löscht nicht genau die eigenen Entwürfe");
+
+  // 8. A visitor saves a template: after signing in it becomes a project by itself
+  await cdp("Page.navigate", { url: `${baseUrl}/collections/referenz-pruefkoerper-50x26` }, sessionId);
+  await waitFor(`[...document.querySelectorAll("button")].some((b) => b.textContent.includes("Als Projekt speichern"))`, 8000);
+  await clickText("Als Projekt speichern");
+  await waitFor(`Boolean(document.querySelector("#auth-name"))`);
+  await clickText("Anmelden", "main button");
+  await signIn();
+  if (!(await waitFor(`location.pathname.startsWith("/app/projects/")`, 12000))) throw new Error("Vorlage wird nach der Anmeldung nicht als Projekt gespeichert: " + (await evalJs(`location.href`)));
+
+  // 8b. A member's draft survives a click that is faster than the answer about the account
+  await evalJs(`(async () => {
+    const c = (await (await fetch("/api/v1/public/collections/referenz-pruefkoerper-50x26/customizer")).json()).customizer;
+    localStorage.setItem("fnx-draft:guest:referenz-pruefkoerper-50x26", JSON.stringify({ moduleId: c.moduleId, moduleVersion: c.moduleVersion, parameters: { ...c.parameters, lengthMm: 77 }, savedAt: Date.now() }));
+  })()`);
+  const { identifier: slowAuth } = await cdp("Page.addScriptToEvaluateOnNewDocument", {
+    source: `(() => { const get = window.fetch; window.fetch = async (url, ...rest) => { if (String(url).includes("/auth/me")) await new Promise((r) => setTimeout(r, 2500)); return get(url, ...rest); }; })()`,
+  }, sessionId);
+  await cdp("Page.navigate", { url: `${baseUrl}/collections/referenz-pruefkoerper-50x26` }, sessionId);
+  await waitFor(`[...document.querySelectorAll("button")].some((b) => b.textContent.includes("Von allen Seiten ansehen"))`, 8000);
+  await clickText("Von allen Seiten ansehen");
+  const keptDraft = await waitFor(`document.querySelector("#g-len")?.value === "77" && !document.querySelector("#g-len").matches(":disabled")`, 12000);
+  await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: slowAuth }, sessionId);
+  if (!keptDraft) throw new Error("Entwurf geht verloren, wenn die Antwort zum Konto spät kommt: " + (await evalJs(`document.querySelector("#g-len")?.value`)));
+
+  // 8b-1. Members on small screens: the 3D viewport sits above the parameters and its controls never cover the model
+  for (const bp of smallScreens) {
+    await cdp("Emulation.setDeviceMetricsOverride", { width: bp.width, height: bp.height, deviceScaleFactor: 2, mobile: bp.mobile }, sessionId);
+    await cdp("Page.navigate", { url: `${baseUrl}/collections/hinge-box-klassisch` }, sessionId);
+    // Members customize; until the account is known the button still says "Von allen Seiten ansehen"
+    const customize = `[...document.querySelectorAll("main button")].find((b) => b.textContent.trim() === "Anpassen")`;
+    await waitFor(`Boolean(${customize})`, 8000);
+    await evalJs(`${customize}.click()`);
+    const custCheck = await waitFor(`(() => {
+      const vp = document.querySelector(".fnx-viewport-wrap");
+      const hud = document.querySelector(".fnx-hud-top");
+      const canvas = document.querySelector(".fnx-viewport-canvas");
+      const aside = document.querySelector(".fnx-editor-shell > aside");
+      const viewSel = document.querySelector(".fnx-hud-view-select");
+      const pinBtn = document.querySelector(".fnx-hud-pin-btn");
+      if (!vp || !aside || !hud || !canvas) return null;
+      const vpR = vp.getBoundingClientRect();
+      const hudR = hud.getBoundingClientRect();
+      const cvR = canvas.getBoundingClientRect();
+      const asR = aside.getBoundingClientRect();
+      return {
+        overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+        vpWidth: Math.round(vpR.width),
+        canvasHeight: Math.round(cvR.height),
+        hudAboveCanvas: hudR.bottom <= cvR.top + 2,
+        vpAboveParams: vpR.top < asR.top,
+        viewsVisible: viewSel ? getComputedStyle(viewSel).display !== "none" : false,
+        pinVisible: pinBtn ? getComputedStyle(pinBtn).display !== "none" : false,
+      };
+    })()`, 12000);
+    if (
+      !custCheck ||
+      custCheck.overflow ||
+      custCheck.vpWidth < bp.width - 60 ||
+      custCheck.canvasHeight < 150 ||
+      !custCheck.hudAboveCanvas ||
+      !custCheck.vpAboveParams ||
+      !custCheck.viewsVisible ||
+      !custCheck.pinVisible
+    ) {
+      throw new Error(`Mobile/Tablet Customizer Layout fehlerhaft bei ${bp.name}: ${JSON.stringify(custCheck)}`);
+    }
+    console.log(`3b. MOBILE/TABLET CUSTOMIZER (${bp.name}):`, JSON.stringify(custCheck));
+
+    // Die fixierte Vorschau bleibt sichtbar, wenn man zu den unteren Feldern scrollt.
+    await evalJs(`document.querySelector(".fnx-editor-shell > aside").scrollIntoView({ block: "end" })`);
+    await new Promise((r) => setTimeout(r, 200));
+    const pinned = await evalJs(`(() => {
+      const r = document.querySelector(".fnx-viewport-canvas").getBoundingClientRect();
+      return { scrollY: Math.round(window.scrollY), top: Math.round(r.top), bottom: Math.round(r.bottom), vh: window.innerHeight };
+    })()`);
+    if (pinned.scrollY < 200 || pinned.top < 0 || pinned.bottom > pinned.vh) {
+      throw new Error(`Vorschau bleibt beim Scrollen nicht sichtbar bei ${bp.name}: ${JSON.stringify(pinned)}`);
+    }
+    console.log(`3c. VORSCHAU BLEIBT BEIM SCROLLEN SICHTBAR (${bp.name}):`, JSON.stringify(pinned));
+  }
+  await cdp("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false }, sessionId);
+
+  // 8c. The session ends in the cabinet: looking at templates leaves the member's plan alone, signing in brings it back
+  await cdp("Page.navigate", { url: `${baseUrl}/schrank` }, sessionId);
+  await waitFor(`document.querySelectorAll("[data-part]").length === 8`, 12000);
+  await clickText("Projekt speichern");
+  await waitFor(`location.search.startsWith("?projekt=")`, 8000);
+  await evalJs(`(() => {
+    const el = document.querySelector("#fnx-cab-name");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "Mein eigener Schrank");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  const ownPlanKept = `Object.keys(localStorage).some((k) => k.startsWith("fnx-draft:") && localStorage.getItem(k).includes("Mein eigener Schrank"))`;
+  await waitFor(ownPlanKept, 4000);
+  const errorsBeforeExpiry = consoleErrors.length;
+  await cdp("Network.deleteCookies", { name: "fnx_session", url: baseUrl }, sessionId);
+  await clickText("Projekt speichern");
+  if (!(await waitFor(`document.querySelector("#fnx-cab-name")?.matches(":disabled")`, 8000))) throw new Error("Abgelaufene Sitzung wird in der Schrank Forge nicht bemerkt");
+  consoleErrors.length = errorsBeforeExpiry; // the refused request itself
+  await clickText("Vorlagen", ".fnx-cab-page [role=tab]");
+  await waitFor(`Boolean(document.querySelector("[data-template]"))`);
+  await evalJs(`[...document.querySelectorAll("[data-template]")].at(-1).click()`);
+  await waitFor(`document.querySelector("#fnx-cab-name")?.value !== "Mein eigener Schrank"`, 4000);
+  await new Promise((r) => setTimeout(r, 700));
+  if (!(await evalJs(ownPlanKept))) throw new Error("Ansehen einer Vorlage überschreibt den Entwurf des Mitglieds");
+  await clickText("Anmelden", ".fnx-cab-filebuttons button");
+  await waitFor(`Boolean(document.querySelector("#fnx-account-gate-title"))`);
+  await clickText("Anmelden", '[role="dialog"] button');
+  await waitFor(`Boolean(document.querySelector("#auth-pass"))`);
+  // Reloaded, as after the link in the e-mail: the way back must not depend on this tab
+  await cdp("Page.reload", {}, sessionId);
+  await signIn();
+  if (!(await waitFor(`location.pathname === "/schrank" && document.querySelector("#fnx-cab-name")?.value === "Mein eigener Schrank"`, 12000))) throw new Error("Nach der Anmeldung fehlt der eigene Schrankplan: " + (await evalJs(`location.href`)));
+  console.log("8. GAST SPEICHERT NACH ANMELDUNG, ENTWÜRFE BEI SPÄTEM KONTO UND ABGELAUFENER SITZUNG: PASS");
 
   console.log(`ERRORS SUMMARY: exceptions=${exceptions.length} consoleErrors=${consoleErrors.length}`);
   if (exceptions.length || consoleErrors.length) {

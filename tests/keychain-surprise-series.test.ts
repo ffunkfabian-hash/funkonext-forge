@@ -241,8 +241,8 @@ describe("Serie und Überraschung über die Schnittstelle", () => {
   });
   afterAll(() => api.app.close());
 
-  it("gibt Gästen denselben Zufallsanhänger wie der Rechenkern", async () => {
-    const res = await api.app.inject({ method: "GET", url: "/api/v1/public/keychain-tags/surprise?seed=42&pattern=hex&holes=2&unsinn=1" });
+  it("gibt Mitgliedern denselben Zufallsanhänger wie der Rechenkern", async () => {
+    const res = await api.app.inject({ method: "GET", url: "/api/v1/public/keychain-tags/surprise?seed=42&pattern=hex&holes=2&unsinn=1", cookies });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual(JSON.parse(JSON.stringify(await surpriseTag(42, { pattern: "hex", holes: 2 }))));
   });

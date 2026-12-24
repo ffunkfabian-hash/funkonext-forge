@@ -1,7 +1,7 @@
 {
   "name": "Funkonext Forge · Modulare 3D-Druck-Plattform",
   "short_name": "Funkonext Forge",
-  "description": "100 % kostenlose parametrische 3D-Druck-Generatoren für Schilder, Klappboxen, Klemmbausteine, Stempel, Ersatzteile & Wechselsysteme mit STL/3MF-Export.",
+  "description": "Parametrische 3D-Druck-Generatoren für Schilder, Klappboxen, Klemmbausteine, Stempel, Ersatzteile & Wechselsysteme mit STL/3MF-Export.",
   "lang": "de",
   "start_url": "/",
   "scope": "/",

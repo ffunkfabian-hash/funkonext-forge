@@ -1,13 +1,15 @@
 import React from "react";
 import { Badge, Button, Card, ExportBlockNotice, NumberField, ParameterField, PrintHelp, startsWithPinnedViewport, Viewport3D } from "@funkonext/ui";
 import { friendlyErrorMessage, issueUserText, modelNotice } from "@funkonext/contracts";
-import { apiRequest } from "./api.js";
+import { ViewOnly } from "./AccountGate.js";
+import { apiRequest, noticeLostSession } from "./api.js";
 import { withUniqueBlockIds } from "./design-model.js";
 import { issuesAfterPause } from "./full-check.js";
 import { clearGuestDraft, loadGuestDraft, saveGuestDraft } from "./guest-draft.js";
 import { GuestLabelPanel, GuestSparePartPanel } from "./GuestParameterPanels.js";
 import { HistoryButtons, HistoryProvider, useHistory, useHistoryShortcuts } from "./history.js";
 import { TextFontField } from "./FontPicker.js";
+import { SpinView } from "./SpinView.js";
 import { ReliefField } from "./ReliefField.js";
 import { DownloadIcon } from "./Icons.js";
 import { SwapTagsParameterPanel } from "./SwapTagsStudioView.js";
@@ -23,23 +25,25 @@ import {
 } from "./ExpansionStudioViews.js";
 
 /**
- * Lazy-loaded free Guest & Member Public Collection Customizer (/collections/:slug).
- * Allows editing parameters + downloading STL/3MF directly without an account.
- * Changes stay in this browser (see guest-draft.ts) until they are reset or saved as a project.
+ * Lazy-loaded customizer for public templates (/collections/:slug). Members change values and download STL/3MF;
+ * their changes stay in this browser (see guest-draft.ts) until they are reset or saved as a project.
+ * Without an account the template and all its settings can be looked at.
  */
 export function PublicCustomizerView({
   slug,
   isMember,
+  onNeedAccount,
   onSaveToAccount,
   onClose,
 }: {
   slug: string;
   isMember: boolean;
+  onNeedAccount: () => void;
   /** Speichert die aktuellen Werte als Projekt; Gäste führt der Aufruf zuerst zur Anmeldung. */
   onSaveToAccount: (parameters: Record<string, any> | null) => Promise<void>;
   onClose: () => void;
 }) {
-  const [meta, setMeta] = React.useState<{ title: string; moduleId: string; moduleVersion: string } | null>(null);
+  const [meta, setMeta] = React.useState<{ title: string; moduleId: string; moduleVersion: string; pictureKey: string; forMember: boolean } | null>(null);
   const [params, setParams] = React.useState<Record<string, any> | null>(null);
   const [defaultParams, setDefaultParams] = React.useState<Record<string, any> | null>(null);
   const [preview, setPreview] = React.useState<{
@@ -51,7 +55,8 @@ export function PublicCustomizerView({
   } | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [exporting, setExporting] = React.useState<"stl" | "3mf" | null>(null);
-  const [viewportPinned, setViewportPinned] = React.useState(startsWithPinnedViewport);
+  const [pinWanted, setViewportPinned] = React.useState(startsWithPinnedViewport);
+  const viewportPinned = pinWanted && isMember;
   const [restored, setRestored] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState("");
@@ -67,8 +72,8 @@ export function PublicCustomizerView({
       .then((res) => {
         if (cancelled) return;
         const c = res.customizer;
-        setMeta({ title: c.title, moduleId: c.moduleId, moduleVersion: c.moduleVersion });
-        const draft = loadGuestDraft(slug, { moduleId: c.moduleId, moduleVersion: c.moduleVersion });
+        setMeta({ title: c.title, moduleId: c.moduleId, moduleVersion: c.moduleVersion, pictureKey: c.pictureKey ?? "", forMember: isMember });
+        const draft = isMember ? loadGuestDraft(slug, { moduleId: c.moduleId, moduleVersion: c.moduleVersion }) : null;
         setRestored(Boolean(draft));
         setParams(withUniqueBlockIds(structuredClone(draft?.parameters ?? c.parameters)));
         setDefaultParams(structuredClone(c.parameters));
@@ -79,7 +84,7 @@ export function PublicCustomizerView({
     return () => {
       cancelled = true;
     };
-  }, [slug]);
+  }, [slug, isMember]);
 
   const changed = React.useMemo(
     () => Boolean(params && defaultParams && JSON.stringify(params) !== JSON.stringify(defaultParams)),
@@ -88,10 +93,11 @@ export function PublicCustomizerView({
 
   // Jede Änderung sofort sichern: Zurückgehen, Neuladen und Anmelden verlieren dann nichts.
   React.useEffect(() => {
-    if (!meta || !params || !defaultParams) return;
+    // Values still on screen from before signing in say nothing about the draft
+    if (!isMember || !meta?.forMember || !params || !defaultParams) return;
     if (changed) saveGuestDraft(slug, { moduleId: meta.moduleId, moduleVersion: meta.moduleVersion, parameters: params });
     else clearGuestDraft(slug);
-  }, [changed, params, defaultParams, meta, slug]);
+  }, [changed, params, defaultParams, meta, slug, isMember]);
 
   // Vorschau: entprellt, und eine späte Antwort darf eine neuere nie überschreiben (AbortController je Anfrage).
   React.useEffect(() => {
@@ -104,10 +110,11 @@ export function PublicCustomizerView({
         const request = (fullCheck: boolean) =>
           apiRequest(`/public/collections/${encodeURIComponent(slug)}/preview`, {
             method: "POST",
-            body: JSON.stringify({ parameters: params, ...(fullCheck ? { fullCheck } : {}) }),
+            body: JSON.stringify({ ...(isMember ? { parameters: params } : {}), ...(fullCheck ? { fullCheck } : {}) }),
             signal: ctrl.signal,
           });
-        const res = await request(false);
+        // Visitors get notes and figures only, so there is no quick model to wait for
+        const res = await request(!isMember);
         if (ctrl.signal.aborted) return;
         setPreview({
           parts: res.parts || [],
@@ -117,6 +124,7 @@ export function PublicCustomizerView({
           metadata: res.metadata,
         });
         setBusy(false);
+        if (!isMember) return;
         const issues = await issuesAfterPause(res.parts || [], ctrl.signal, () => request(true));
         if (issues) setPreview((shown) => shown && { ...shown, issues });
       } catch (err: any) {
@@ -130,9 +138,10 @@ export function PublicCustomizerView({
       clearTimeout(timer);
       ctrl.abort();
     };
-  }, [params, slug]);
+  }, [params, slug, isMember]);
 
   const downloadFormat = async (format: "stl" | "3mf") => {
+    if (!isMember) return onNeedAccount();
     if (!params) return;
     setExporting(format);
     setError("");
@@ -146,6 +155,7 @@ export function PublicCustomizerView({
       });
       if (!res.ok) {
         const answer = await res.json().catch(() => ({}));
+        noticeLostSession(res.status, answer.code);
         throw new Error(friendlyErrorMessage(answer.code, answer.message));
       }
       const blob = await res.blob();
@@ -164,6 +174,7 @@ export function PublicCustomizerView({
 
   const { record, ...history } = useHistory<Record<string, any>>(params, setParams, slug);
   const changeParams = (next: Record<string, any>) => {
+    if (!isMember) return onNeedAccount();
     record();
     setParams(next);
   };
@@ -203,6 +214,7 @@ export function PublicCustomizerView({
     changeParams({ ...params, [key]: val });
   };
 
+  const pictures = `/api/v1/public/collections/${encodeURIComponent(slug)}`;
   const isBlocking = (i: any) => i.severity === "error" || i.severity === "blocker";
   const blockers = (preview?.issues || []).filter(isBlocking);
   const hints = [...new Set((preview?.issues || []).filter((i) => !isBlocking(i)).map((i) => issueUserText(i)))];
@@ -259,9 +271,10 @@ export function PublicCustomizerView({
       )}
 
       {!isMember && (
-        <p className="fnx-guest-hint">
-          Kostenlos und ohne Konto. Deine Änderungen bleiben 7 Tage in diesem Browser gespeichert. Mit einem Konto findest du sie dauerhaft unter „Mein Studio“.
-        </p>
+        <Card style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+          <span>Schau dich in Ruhe um. Zum Anpassen und Herunterladen brauchst du ein kostenloses Konto.</span>
+          <Button size="sm" variant="primary" onClick={onNeedAccount}>Anpassen freischalten</Button>
+        </Card>
       )}
 
       {modelNotice(meta.moduleId, meta.title) && (
@@ -278,6 +291,7 @@ export function PublicCustomizerView({
               <Button size="sm" disabled={!changed} onClick={resetToTemplate}>Zurücksetzen</Button>
             </div>
 
+            <ViewOnly locked={!isMember} onAsk={onNeedAccount}>
             <div style={{ display: "grid", gap: 12 }}>
               {/* Module 1: Reference Coupon / Keychain Tag */}
               {meta.moduleId === "core-reference-coupon" && (
@@ -375,6 +389,7 @@ export function PublicCustomizerView({
                 </ul>
               )}
             </div>
+            </ViewOnly>
           </Card>
         </aside>
 
@@ -382,13 +397,21 @@ export function PublicCustomizerView({
           className={viewportPinned ? "is-pinned-mobile" : undefined}
           style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 12, alignContent: "start", gridAutoRows: "max-content" }}
         >
-          <Viewport3D
-            parts={preview?.parts || []}
-            svgTopView={preview?.svgTopView}
-            title={meta.title}
-            pinned={viewportPinned}
-            onTogglePin={() => setViewportPinned((v) => !v)}
-          />
+          {isMember ? (
+            <Viewport3D
+              parts={preview?.parts || []}
+              svgTopView={preview?.svgTopView}
+              title={meta.title}
+              pinned={viewportPinned}
+              onTogglePin={() => setViewportPinned((v) => !v)}
+            />
+          ) : (
+            <SpinView
+              title={meta.title}
+              stillUrl={`${pictures}/thumbnail.png?size=lg&v=${meta.pictureKey}`}
+              stripUrl={(strip) => `${pictures}/spin/${strip}?v=${meta.pictureKey}`}
+            />
+          )}
           {!viewportPinned && qualityCard}
         </section>
         {viewportPinned && <div>{qualityCard}</div>}

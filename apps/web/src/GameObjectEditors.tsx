@@ -1,4 +1,5 @@
 import React from "react";
+import { LockedContext } from "./AccountGate.js";
 import {
   BALL_REST,
   DRAWING_STARTERS,
@@ -225,6 +226,7 @@ export function DrawingEditor({
     mirrored: value.mirror,
     keepsRotation: false,
   };
+  const locked = React.useContext(LockedContext);
   // Answers can arrive late and out of order: only the newest one counts, and only for the text it was asked for
   const publish = React.useRef(onChange);
   publish.current = onChange;
@@ -256,7 +258,7 @@ export function DrawingEditor({
   return (
     <div style={boxStyle}>
       <button type="button" className="fnx-design-open" onClick={() => setOpen(true)}>
-        <DesignPreview elements={adapter.elements(value)} sheet={sheet} />
+        {!locked && <DesignPreview elements={adapter.elements(value)} sheet={sheet} />}
         <span>Zeichnen und gestalten</span>
       </button>
       {starters}

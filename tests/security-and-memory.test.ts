@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { extractTextFromSvgBytes, generateTotpCode, validateSvgContent } from "@funkonext/core";
 import { parseSafeSvgGeometry, withManifoldScope } from "@funkonext/geometry";
 import { createApiApp } from "../apps/api/src/app.js";
+import { memberHeaders } from "./member.js";
 
 const PASSWORD = "Password1234!x";
 const SIGN_SLUG_MODULE = "din-signs";
@@ -309,15 +310,16 @@ describe("Angriffe auf Konto, Rechte und Verfügbarkeit", () => {
       expect(performance.now() - start).toBeLessThan(1000);
     });
 
-    it("lehnt kleine SVGs mit massenhaft Kreuzungen in der Gastvorschau schnell ab", async () => {
+    it("lehnt kleine SVGs mit massenhaft Kreuzungen in der Vorschau einer Vorlage schnell ab", async () => {
       const entry = api.platform.db.db
         .prepare("SELECT slug FROM public_catalog_entries WHERE module_id = ? AND status = 'published' LIMIT 1")
         .get(SIGN_SLUG_MODULE) as { slug: string } | undefined;
       let d = "M0 0";
       for (let i = 0; i < 500; i++) d += `L${(i * 7919) % 97} ${(i * 104729) % 89}`;
       const customSvg = `<svg><path d="${d}Z"/></svg>`;
+      const member = memberHeaders(api);
       const start = performance.now();
-      const res = await call("POST", `/public/collections/${entry!.slug}/preview`, undefined, { parameters: { customSvg } });
+      const res = await call("POST", `/public/collections/${entry!.slug}/preview`, { userId: "", cookie: member.cookie, csrf: member["x-csrf-token"] }, { parameters: { customSvg } });
       expect(performance.now() - start).toBeLessThan(5000);
       expect(res.status).toBe(200);
       expect(res.body.issues.map((i: any) => i.code)).toContain("LABEL.SVG_TOO_COMPLEX");

@@ -14,7 +14,6 @@ import {
   type CabinetItem,
   type CabinetModuleType,
   type CabinetPlan,
-  type GeometryPart,
 } from "@funkonext/contracts";
 
 export interface CabinetHistory {
@@ -89,34 +88,6 @@ export function moveModule(plan: CabinetPlan, id: number, x: number, y: number):
 }
 
 export const snapTo = (v: number, step: number) => (step > 0 ? Math.round(v / step) * step : v);
-
-/** Teile vom Server (schon an ihrem Platz im Schrank) plus der Schrankboden als durchscheinende Fläche. */
-export function withCabinetFloor(plan: CabinetPlan, parts: GeometryPart[]): GeometryPart[] {
-  const placed = parts.filter((p) => p.mesh);
-  const w = plan.room.w;
-  const d = plan.room.d;
-  // Die Teile zählen vom Schrankrand aus (Randspiel inklusive), der Boden reicht deshalb über den ganzen Schrank
-  const [x0, x1, y0, y1, z0, z1] = [0, w, -d, 0, -0.8, 0];
-  placed.push({
-    partId: "schrank",
-    nameKey: "Schrankboden (Ansicht)",
-    role: "hardware_reference",
-    meshRef: "schrank",
-    colorHex: "#94a3b8",
-    transform: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
-    materialRegionIds: [],
-    volumeMm3: w * d * 0.8,
-    manifold: true,
-    mesh: {
-      positions: [x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, x0, y0, z1, x1, y0, z1, x1, y1, z1, x0, y1, z1],
-      indices: [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7],
-      vertexCount: 8,
-      triangleCount: 12,
-    },
-    boundsMm: { min: [x0, y0, z0], max: [x1, y1, z1], size: [w, d, 0.8] },
-  });
-  return placed;
-}
 
 /** Ob der Browser 3D zeichnen kann. Ohne WebGL bleiben Plan und Export nutzbar. */
 export function browserHasWebGL(): boolean {

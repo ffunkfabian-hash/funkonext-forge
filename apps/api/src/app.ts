@@ -6,6 +6,7 @@ import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
 import {
   CABINET_MODULE_ID,
+  CABINET_TEMPLATES,
   MAX_CABINET_FILE_BYTES,
   MAX_CABINET_ITEMS,
   MAX_CABINET_TRIANGLES,
@@ -13,6 +14,9 @@ import {
   OPENAPI_SPEC,
   cabinetClipProbe,
   cabinetKit,
+  guestParameters,
+  guestPreview,
+  SPIN_STRIPS,
   cabinetPieceTriangles,
   parseCabinetPlan,
   PRINTER_PROFILES,
@@ -215,6 +219,8 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     export: new RateLimiter(30, minute, "CORE.RATE_LIMIT", "Zu viele Exporte in kurzer Zeit. Bitte warte einen Moment."),
     login: new RateLimiter(60, 5 * minute, "CORE.RATE_LIMIT_LOGIN"),
     thumbnail: new RateLimiter(240, minute, "CORE.RATE_LIMIT", "Zu viele Vorschaubilder in kurzer Zeit. Bitte warte einen Moment."),
+    // A strip of a full turn costs six times as much as a small picture; six of them make one model
+    spin: new RateLimiter(60, minute, "CORE.RATE_LIMIT", "Zu viele Ansichten in kurzer Zeit. Bitte warte einen Moment."),
     // Browsing the catalog takes a handful of requests per page, and a whole school can share one address
     catalog: new RateLimiter(600, minute, "CORE.RATE_LIMIT", "Zu viele Anfragen in kurzer Zeit. Bitte warte einen Moment."),
     sitemap: new RateLimiter(20, minute, "CORE.RATE_LIMIT", "Zu viele Anfragen in kurzer Zeit. Bitte warte einen Moment."),
@@ -373,7 +379,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     const q = platform.catalog.queryPublicCollections({ page: 1, limit: 6 });
     return {
       productName: "Funkonext Forge",
-      freeStatement: "100 % kostenlos · Kein Abo · Keine Wasserzeichen",
+      freeStatement: "Kostenlos mit Konto · Keine Wasserzeichen",
       publicCollectionsCount: q.totalAll,
       categories: q.categories,
       featuredCollections: q.items,
@@ -454,16 +460,35 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
         requestId: req.requestId,
       });
     }
+    // The drawing shows outlines, which belong to what an account is needed for
+    if (!platform.policy.authorize(req.actor, "project.export.own").allowed) delete (item as { previewSvg?: string }).previewSvg;
     return { item };
   });
 
   // Preview pictures of models, drawn on the server: pages with many of them need no WebGL
   const thumbnails = new ThumbnailStore(options.thumbnailDir ?? null);
   const thumbInFlight = new Map<string, Promise<Buffer>>();
+  /** Strips of full turns being drawn or waiting, of all visitors together. Each takes most of a second. */
+  const MAX_SPINS_WAITING = 60;
+  /** Of one visitor, three models: the rest of the places stays free for others */
+  const MAX_SPINS_PER_VISITOR = 18;
+  let spinsWaiting = 0;
+  const spinsOfVisitor = new Map<string, number>();
+  const countSpin = (clientIp: string, by: 1 | -1) => {
+    spinsWaiting += by;
+    const own = (spinsOfVisitor.get(clientIp) ?? 0) + by;
+    if (own > 0) spinsOfVisitor.set(clientIp, own);
+    else spinsOfVisitor.delete(clientIp);
+  };
 
   type ThumbnailSpec = Pick<GeometryInput, "moduleId" | "moduleVersion" | "parameters" | "revisionId">;
-  const drawThumbnail = async (spec: ThumbnailSpec, sizeMode: "sm" | "lg", priority: Priority): Promise<Buffer> => {
+  /** Small, large, or a strip of a full turn (see `SPIN_STRIPS`) */
+  type PictureKind = "sm" | "lg" | `spin${number}`;
+  const spinKinds = Array.from({ length: SPIN_STRIPS }, (_, i): PictureKind => `spin${i}`);
+  const isSpin = (kind: PictureKind): kind is `spin${number}` => kind.startsWith("spin");
+  const drawThumbnail = async (spec: ThumbnailSpec, sizeMode: PictureKind, priority: Priority): Promise<Buffer> => {
     const { request, privateData } = platform.geometry.prepare({ ...spec, purpose: "preview", qualityProfile: "preview" });
+    if (isSpin(sizeMode)) return Buffer.from(await compute.run("spin", [request, privateData, Number(sizeMode.slice(4))], priority));
     const size = sizeMode === "lg" ? { width: 720, height: 450 } : { width: 440, height: 275 };
     return Buffer.from(await compute.run("thumbnail", [request, privateData, size], priority));
   };
@@ -471,7 +496,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   const getOrRenderThumbPng = async (
     key: string,
     spec: ThumbnailSpec,
-    sizeMode: "sm" | "lg",
+    sizeMode: PictureKind,
     clientIp: string,
     /** Part of the public catalog, so it may stay on disk */
     isPublic = false
@@ -482,13 +507,23 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     const existing = thumbInFlight.get(cacheKey);
     if (existing) return existing;
 
-    limits.thumbnail.hit(clientIp);
-    const job = drawThumbnail(spec, sizeMode, "picture")
+    const turning = isSpin(sizeMode);
+    if (turning) {
+      limits.spin.assertBelow(clientIp);
+      // Whoever comes later would only wait: better to say so, the page offers to try again
+      if (spinsWaiting >= MAX_SPINS_WAITING || (spinsOfVisitor.get(clientIp) ?? 0) >= MAX_SPINS_PER_VISITOR) throw Object.assign(new Error("CORE.RATE_LIMIT: Der Server zeichnet gerade viele Ansichten. Bitte versuche es gleich noch einmal."), { statusCode: 429 });
+      limits.spin.hit(clientIp);
+      countSpin(clientIp, 1);
+    } else limits.thumbnail.hit(clientIp);
+    const job = drawThumbnail(spec, sizeMode, turning ? "turn" : "picture")
       .then(async (png) => {
         await thumbnails.put(cacheKey, png, isPublic);
         return png;
       })
-      .finally(() => thumbInFlight.delete(cacheKey));
+      .finally(() => {
+        thumbInFlight.delete(cacheKey);
+        if (turning) countSpin(clientIp, -1);
+      });
     thumbInFlight.set(cacheKey, job);
     return job;
   };
@@ -506,10 +541,12 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     if (!thumbnails.keepsFiles) return { removed: 0, drawn: 0 };
     const slugs = platform.catalog.queryPublicCollections({ limit: "all" }).items.map((item) => item.slug);
     const keys = new Map(slugs.map((slug) => [slug, platform.catalog.getThumbnailKey(slug) ?? ""]));
-    const removed = await thumbnails.removeAllExcept(new Set([...keys.values()].flatMap((key) => [`${key}-sm`, `${key}-lg`])));
+    const kept = [...keys.values()].flatMap((key) => ["sm", "lg", ...spinKinds].map((kind) => `${key}-${kind}`));
+    const removed = await thumbnails.removeAllExcept(new Set([...kept, ...CABINET_TEMPLATES.flatMap((t) => spinKinds.map((kind) => `${cabinetPictureKey(t)}-${kind}`))]));
     let drawn = 0;
     if (!options.prerender) return { removed, drawn };
     const stored = await thumbnails.storedKeys();
+    // Only the small pictures: full turns of the whole catalog would take gigabytes and hours
     for (const slug of slugs) {
       // Without a thread every picture would keep the visitors waiting
       if (options.signal?.aborted || !compute.parallel) break;
@@ -530,10 +567,11 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     return { removed, drawn };
   };
 
-  app.get("/api/v1/public/collections/:slug/thumbnail.png", async (req, reply) => {
+  const cabinetPictureKey = (template: (typeof CABINET_TEMPLATES)[number]) => thumbnailKey(JSON.stringify(template.plan()));
+
+  const sendCatalogPicture = async (req: FastifyRequest, reply: FastifyReply, sizeMode: PictureKind) => {
     const { slug } = req.params as { slug: string };
-    const query = (req.query || {}) as { size?: string; v?: string };
-    const sizeMode = query.size === "lg" ? "lg" : "sm";
+    const query = (req.query || {}) as { v?: string };
     const thumb = catalogThumbnail(slug);
     if (!thumb) {
       return reply.code(404).send({
@@ -542,16 +580,42 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
         requestId: req.requestId,
       });
     }
-    const { key } = thumb;
+    return sendPublicPicture(req, reply, thumb.key, thumb.spec, sizeMode, query.v);
+  };
+
+  /** A picture everybody may see. */
+  const sendPublicPicture = async (req: FastifyRequest, reply: FastifyReply, key: string, spec: ThumbnailSpec, sizeMode: PictureKind, version?: string) => {
     const etag = `"${key}-${sizeMode}"`;
     reply.header("ETag", etag);
     // Only an address that names the current content may be kept for good
-    reply.header("Cache-Control", query.v === key ? "public, max-age=604800, immutable" : "public, max-age=300");
-    if (req.headers["if-none-match"] === etag) {
-      return reply.code(304).send();
-    }
-    const png = await getOrRenderThumbPng(key, thumb.spec, sizeMode, req.clientIp, true);
-    return reply.header("Content-Type", "image/png").send(png);
+    reply.header("Cache-Control", version === key ? "public, max-age=604800, immutable" : "public, max-age=300");
+    if (req.headers["if-none-match"] !== etag) {
+      const picture = await getOrRenderThumbPng(key, spec, sizeMode, req.clientIp, true);
+      reply.type(isSpin(sizeMode) ? "image/jpeg" : "image/png").send(picture);
+    } else reply.code(304).send();
+    return reply;
+  };
+
+  app.get("/api/v1/public/collections/:slug/thumbnail.png", (req, reply) =>
+    sendCatalogPicture(req, reply, (req.query as { size?: string }).size === "lg" ? "lg" : "sm"));
+
+  const spinKind = (req: FastifyRequest) => spinKinds.find((kind) => kind === `spin${(req.params as { strip: string }).strip}`);
+  const noSuchStrip = (req: FastifyRequest, reply: FastifyReply) =>
+    reply.code(404).send({ code: "CORE.NOT_FOUND", message: "Dieses Bild gibt es nicht.", requestId: req.requestId });
+  app.get("/api/v1/public/collections/:slug/spin/:strip", (req, reply) => {
+    const kind = spinKind(req);
+    return kind ? sendCatalogPicture(req, reply, kind) : noSuchStrip(req, reply);
+  });
+
+  /** The templates of the Schrank Forge, for visitors who may look at them but not plan. */
+  app.get("/api/v1/public/cabinet/templates/:id/spin/:strip", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const template = CABINET_TEMPLATES.find((t) => t.id === id);
+    const kind = spinKind(req);
+    if (!kind) return noSuchStrip(req, reply);
+    if (!template) return reply.code(404).send({ code: "CORE.TEMPLATE_NOT_FOUND", message: "Diese Vorlage gibt es nicht.", requestId: req.requestId });
+    const spec = { moduleId: CABINET_MODULE_ID, moduleVersion: CABINET_MODULE_VERSION, parameters: template.plan() as unknown as Record<string, unknown>, revisionId: `spin:cabinet:${id}` };
+    return sendPublicPicture(req, reply, cabinetPictureKey(template), spec, kind);
   });
 
   // Curated studio template lookup (authenticated members only — covers unpublished calibration/testpad templates too)
@@ -652,7 +716,8 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     return platform.catalog.toggleCatalogLike(req.actor, slug);
   });
 
-  // Stateless free Public Collection Customizer (Guests & Members — NO DB writes, NO private data)
+  // Customizer for published templates, without DB writes or private data. Guests look at a template as it is;
+  // own values, files and drawing tools need an account (checked here, not only in the page).
   app.get("/api/v1/public/collections/:slug/customizer", async (req, reply) => {
     const { slug } = req.params as { slug: string };
     const recipe = platform.catalog.getPublishedRecipeForPublicCustomizer(slug);
@@ -663,11 +728,16 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
         requestId: req.requestId,
       });
     }
-    return { customizer: recipe };
+    // Differs with the account: a cache in front must not hand a member's answer to a guest
+    reply.header("Cache-Control", "private, no-store");
+    const parameters = platform.policy.authorize(req.actor, "project.export.own").allowed ? recipe.parameters : guestParameters(recipe.parameters);
+    return { customizer: { ...recipe, parameters, pictureKey: platform.catalog.getThumbnailKey(slug) } };
   });
 
   app.post("/api/v1/public/collections/:slug/preview", async (req, reply) => {
     limits.preview.hit(req.clientIp);
+    const body = (req.body || {}) as { parameters?: Record<string, unknown>; fullCheck?: boolean };
+    if (body.parameters !== undefined) platform.policy.assert(req.actor, "project.write.own");
     const { slug } = req.params as { slug: string };
     const recipe = platform.catalog.getPublishedRecipeForPublicCustomizer(slug);
     if (!recipe) {
@@ -677,7 +747,6 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
         requestId: req.requestId,
       });
     }
-    const body = (req.body || {}) as { parameters?: Record<string, unknown>; fullCheck?: boolean };
     const mergedParams = body.parameters ? { ...recipe.parameters, ...body.parameters } : recipe.parameters;
     const safety = platform.safety.checkAndLog(
       req.actor,
@@ -693,13 +762,13 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
       qualityProfile: body.fullCheck === true ? "standard" : "preview",
       parameters: mergedParams,
     });
-    if (safety.issues.length > 0) {
-      return { ...geom, issues: [...safety.issues, ...geom.issues] };
-    }
-    return geom;
+    const shown = safety.issues.length > 0 ? { ...geom, issues: [...safety.issues, ...geom.issues] } : geom;
+    // A print file can be made from the geometry, so it is a download like any other
+    return platform.policy.authorize(req.actor, "project.export.own").allowed ? shown : guestPreview(shown);
   });
 
   app.post("/api/v1/public/collections/:slug/export", async (req, reply) => {
+    platform.policy.assert(req.actor, "project.export.own");
     limits.export.hit(req.clientIp);
     const { slug } = req.params as { slug: string };
     const recipe = platform.catalog.getPublishedRecipeForPublicCustomizer(slug);
@@ -751,12 +820,12 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   });
 
   /**
-   * Schrank Forge (/schrank): Teile eines Schrankplans für die 3D-Ansicht. Gäste planen ohne Konto; der Plan kommt
-   * aus dem Browser und wird nicht gespeichert. Namen und Schilder laufen durch die Inhaltsprüfung.
+   * Schrank Forge (/schrank): Teile eines Schrankplans für die 3D-Ansicht, nur mit Konto; Gäste sehen Bilder der
+   * Vorlagen. Der Plan kommt aus dem Browser und wird nicht gespeichert. Namen und Schilder laufen durch die Inhaltsprüfung.
    */
   const cabinetPlanFrom = (req: FastifyRequest, reply: FastifyReply) => {
-    const body = (req.body || {}) as { plan?: unknown };
-    const read = parseCabinetPlan(body.plan);
+    platform.policy.assert(req.actor, "project.write.own");
+    const read = parseCabinetPlan((req.body as { plan?: unknown } | null)?.plan);
     if (!read.ok) {
       reply.code(422).send({ code: "CABINET.PLAN_INVALID", message: read.error, requestId: req.requestId });
       return null;
@@ -807,6 +876,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   const CABINET_HEAVY_ENTRY_TRIANGLES = MAX_CABINET_TRIANGLES / 5;
   let cabinetPackagesRunning = 0;
   app.post("/api/v1/public/cabinet/package", { bodyLimit: cabinetBodyLimit }, async (req, reply) => {
+    platform.policy.assert(req.actor, "project.export.own");
     limits.export.hit(req.clientIp);
     let plan = cabinetPlanFrom(req, reply);
     if (!plan) return reply;
@@ -871,6 +941,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   });
 
   app.post("/api/v1/public/svg/analyze", async (req) => {
+    platform.policy.assert(req.actor, "project.write.own");
     limits.preview.hit(req.clientIp);
     const body = (req.body || {}) as { svgText?: string; targetSizeMm?: number; nozzleMm?: number };
     const targetSizeMm =
@@ -911,6 +982,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
 
   /** A key tag by chance; the same seed and choices always give the same one. */
   app.get("/api/v1/public/keychain-tags/surprise", async (req) => {
+    platform.policy.assert(req.actor, "project.write.own");
     limits.preview.hit(req.clientIp);
     const query = req.query as Record<string, unknown>;
     return compute.run("surprise", [readSurpriseSeed(query.seed), readSurpriseOptions(query)]);
@@ -918,6 +990,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
 
   /** Outlines of a text for the design window. */
   app.post("/api/v1/public/design/text", async (req, reply) => {
+    platform.policy.assert(req.actor, "project.write.own");
     limits.design.hit(req.clientIp);
     const body = (req.body || {}) as { text?: unknown; fontId?: unknown };
     const text = typeof body.text === "string" ? body.text.trim().slice(0, 60) : "";
@@ -939,6 +1012,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   const MAX_TEXT_CHECK_ITEMS = 2 * MAX_CABINET_ITEMS + 9;
   // Der größte Plan schickt 121 Namen und Schildtexte, zusammen 5.100 Zeichen: auch mit drei Bytes je Zeichen unter 16 KB
   app.post("/api/v1/public/text-check", { bodyLimit: 16 * 1024 }, async (req, reply) => {
+    platform.policy.assert(req.actor, "project.write.own");
     limits.design.hit(req.clientIp);
     const body = (req.body || {}) as { text?: unknown; texts?: unknown };
     const one = (v: unknown) => (typeof v === "string" ? v.trim().slice(0, 80) : "");
@@ -956,6 +1030,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
 
   /** Outlines of an uploaded picture (already reduced to one bit per pixel in the browser) or SVG for the design window. */
   app.post("/api/v1/public/design/trace", { bodyLimit: MAX_SVG_PARSE_CHARS * 2 + 64 * 1024 }, async (req, reply) => {
+    platform.policy.assert(req.actor, "project.write.own");
     limits.trace.hit(req.clientIp);
     const body = (req.body || {}) as { svg?: unknown; bits?: unknown; width?: unknown; height?: unknown };
     let traced: TracedOutline;
@@ -973,6 +1048,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
 
   /** Joins, cuts, grows or rounds shapes for the design window. */
   app.post("/api/v1/public/design/combine", { bodyLimit: 1024 * 1024 }, async (req, reply) => {
+    platform.policy.assert(req.actor, "project.write.own");
     limits.combine.hit(req.clientIp);
     const body = (req.body || {}) as { operation?: unknown; shapes?: unknown; amount?: unknown };
     const operation = OUTLINE_OPERATIONS.find((o) => o === body.operation);
@@ -1002,6 +1078,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   }));
 
   app.post("/api/v1/public/collections/:slug/plotter", async (req, reply) => {
+    platform.policy.assert(req.actor, "project.export.own");
     limits.export.hit(req.clientIp);
     const { slug } = req.params as { slug: string };
     const recipe = platform.catalog.getPublishedRecipeForPublicCustomizer(slug);

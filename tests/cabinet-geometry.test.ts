@@ -29,7 +29,9 @@ import { createApiApp, type ApiAppResult } from "../apps/api/src/app.js";
 import { buildRobotsTxt, buildSitemapXml, resolveRouteSeo } from "../apps/api/src/seo.js";
 import { isKnownRoute } from "../packages/ui/src/helpers.js";
 import { CABINET_LABEL_NOTDEF_POINTS, CABINET_LABEL_POINT_RUNS } from "../packages/contracts/src/cabinet-label-costs.js";
-import { acceptPlan, patchItem, withCabinetFloor } from "../apps/web/src/cabinet/cabinet-view-model.js";
+import { withCabinetFloor } from "../packages/contracts/src/index.js";
+import { acceptPlan, patchItem } from "../apps/web/src/cabinet/cabinet-view-model.js";
+import { injectAsMember } from "./member.js";
 
 /** Schrank Forge: Teile gegen die STLs der Abnahmepakete 1.39, geschlossene Netze, Druckpaket über die Schnittstelle. */
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/cabinet/${name}`, import.meta.url), "utf8");
@@ -176,6 +178,7 @@ describe("Schrank Forge: Teile wie in den Druckpaketen 1.39", () => {
 
 describe("Schrank Forge: Schnittstelle", () => {
   const api = createApiApp();
+  injectAsMember(api);
   afterAll(() => api.app.close());
   const post = (url: string, payload: unknown) => api.app.inject({ method: "POST", url: `/api/v1/public/cabinet/${url}`, payload: payload as object });
 
@@ -425,6 +428,7 @@ describe("Schrank Forge: Schnittstelle", () => {
 
 describe("Schrank Forge: Dreiecksgrenze", () => {
   const api = createApiApp();
+  injectAsMember(api);
   afterAll(() => api.app.close());
   const post = (url: string, payload: unknown, remoteAddress = "10.7.0.1") => api.app.inject({ method: "POST", url: `/api/v1/public/cabinet/${url}`, payload: payload as object, remoteAddress });
   const base = load("schublade-42.schrank.json");
@@ -572,6 +576,8 @@ describe("Schrank Forge: Last", () => {
   beforeAll(async () => {
     threaded = createApiApp({ computeThreads: 1 });
     local = createApiApp();
+    injectAsMember(threaded);
+    injectAsMember(local);
     await Promise.all([threaded.app.ready(), local.app.ready()]);
   });
   afterAll(() => Promise.all([threaded.app.close(), local.app.close()]));

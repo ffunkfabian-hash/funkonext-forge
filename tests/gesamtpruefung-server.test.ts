@@ -17,6 +17,7 @@ import {
 import { LocalCompute, ThreadedCompute, type ComputeTasks } from "../apps/api/src/compute.js";
 import { createApiApp, type ApiAppResult } from "../apps/api/src/app.js";
 import { injectSeoIntoHtml, resolveRouteSeo } from "../apps/api/src/seo.js";
+import { injectAsMember } from "./member.js";
 
 const PASSWORD = "Password1234!";
 const DAY = 24 * 3600_000;
@@ -674,6 +675,7 @@ describe("Gesamtprüfung: Server", () => {
       const log = vi.spyOn(console, "error").mockImplementation(() => {});
       const restart = vi.fn();
       const own = createApiApp({ onKernelBroken: restart });
+      injectAsMember(own);
       await own.app.ready();
       try {
         const labels = own.platform.registry.get("labels")!;
