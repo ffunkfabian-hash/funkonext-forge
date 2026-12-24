@@ -852,6 +852,8 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
   const bodies = [...solids].filter(([, s]) => !s.isEmpty() && s.volume() > 1e-3).sort(([a], [b]) => a - b).map(([index, solid]) => ({ index, hex: colors[index]!, solid }));
   if (sunk.length > 0 && bodies.every((b) => looksAlike(b.hex, bodies[0]!.hex))) {
     add("FLAT_SAME_COLOR", "warning", "colors", "Ohne Relief sind Schrift und Motiv nur an ihrer Farbe zu erkennen, der ganze Anhänger hat aber fast dieselbe Farbe.", "Eine andere Farbe für Schrift und Motiv wählen oder mit Relief drucken.");
+  } else if (p.flatMarking && p.family === "word" && looksAlike(p.colors[0], p.colors[2])) {
+    add("FLAT_SAME_COLOR", "warning", "colors", "Ohne Relief sind Schrift und Motiv nur an ihrer Farbe zu erkennen, hier haben sie aber fast dieselbe Farbe wie die Fläche.", "Eine andere Farbe für Schrift und Motiv wählen oder mit Relief drucken.");
   }
 
   return {

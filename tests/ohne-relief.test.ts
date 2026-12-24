@@ -193,6 +193,7 @@ describe("Mit und ohne Relief", () => {
     expect(await colored("#D32F2F", "#2E7D32")).not.toContain("SIGN.FLAT_SAME_COLOR");
     const word = { ...DEFAULT_TAG_PARAMS, ...(CURATED_KEYCHAIN_TEMPLATES.find((t) => t.parameters.family === "word")!.parameters as Params) };
     expect(codes(await build("keychain-tags", { ...word, flatMarking: true }), "warning")).not.toContain("TAG.FLAT_SAME_COLOR");
+    expect(codes(await build("keychain-tags", { ...word, colors: ["#112233", "#F2B84B", "#112233"], word: { ...word.word, border: true }, flatMarking: true }), "warning")).toContain("TAG.FLAT_SAME_COLOR");
     const plain = { ...word, colors: ["#112233", "#112233", "#112233"] };
     expect(codes(await build("keychain-tags", { ...plain, flatMarking: true }), "warning")).toContain("TAG.FLAT_SAME_COLOR");
     expect(codes(await build("keychain-tags", plain), "warning")).not.toContain("TAG.FLAT_SAME_COLOR");
@@ -200,6 +201,9 @@ describe("Mit und ohne Relief", () => {
     for (const [plateThicknessMm, told] of [[2.6, true], [2.9, false]] as const) {
       expect(codes(await build("swap-tags", { ...magnet, plateThicknessMm, flatMarking: true }), "info").includes("LABEL.FLAT_SHALLOW"), String(plateThicknessMm)).toBe(told);
     }
+    const shallow = await build("swap-tags", { ...magnet, magnetDepthMm: 1, plateThicknessMm: 1.5, flatMarking: true });
+    expect(shallow.issues.find((i) => i.code === "LABEL.FLAT_SHALLOW")!.suggestedAction).toContain("2,3 mm");
+    expect(codes(await build("swap-tags", { ...magnet, magnetDepthMm: 1, plateThicknessMm: 2.3, flatMarking: true }), "info")).not.toContain("LABEL.FLAT_SHALLOW");
     for (const [plateThicknessMm, told] of [[1.6, true], [2, false]] as const) {
       expect(codes(await build("din-signs", { ...sign, mountingKind: "magnet_pockets", plateThicknessMm }), "info").includes("SIGN.FLAT_SHALLOW"), String(plateThicknessMm)).toBe(told);
     }

@@ -1231,7 +1231,7 @@ function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): 
       // Text on top of the magnet plate, raised or level with it; its sunk part is cut from the plate (G6)
       const pocketMm = Math.max(p.magnetDepthMm, alignHoleMm);
       const textSink = p.flatMarking ? flatMarkingDepthMm(p.plateThicknessMm - pocketMm) : 0.05;
-      if (p.flatMarking && p.labelText.trim()) reportShallowFlatMarking(issues, "LABEL.FLAT_SHALLOW", "/parameters/plateThicknessMm", textSink, pocketMm + 0.8);
+      if (p.flatMarking && p.labelText.trim()) reportShallowFlatMarking(issues, "LABEL.FLAT_SHALLOW", "/parameters/plateThicknessMm", textSink, Math.max(p.magnetDepthMm, 1.5) + 0.8);
       const magnetText = buildTextSolids(Manifold, CrossSection, p.labelText, p.fontSizeMm, w - 3, activeL - 4, p.textVertical, p.flatMarking ? textSink + 0.05 : 0.7, false, issues);
       let magnetTextPlaced = magnetText ? magnetText.translate([plateOffsetX, -holeZone / 2, p.plateThicknessMm - textSink]) : null;
       const extractedPlate = extractSolidFromManifold(magnetTextPlaced ? carved.subtract(magnetTextPlaced) : carved);
