@@ -460,6 +460,7 @@ export const referenceCouponParametersSchema = {
     labelText: { type: "string", maxLength: 24 },
     textFontId: { type: "string", maxLength: 80 },
     labelDepthMm: { type: "number", minimum: 0.2, maximum: 3 },
+    flatMarking: { type: "boolean" },
     includeHardwareReference: { type: "boolean" },
     colorHex: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" },
     accentColorHex: { type: "string", pattern: "^#[0-9a-fA-F]{6}$" },

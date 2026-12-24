@@ -1,11 +1,12 @@
 import React from "react";
-import { boxShapeLabel, BRICK_BUILDER_PARAMETER_BOUNDS, HINGE_BOX_PARAMETER_BOUNDS, STAMP_CRAFT_KIND_PARAMETER_BOUNDS, STAMP_CRAFT_PARAMETER_BOUNDS, printerBedText } from "@funkonext/contracts";
+import { boxShapeLabel, BRICK_BUILDER_PARAMETER_BOUNDS, craftFlatKind, HINGE_BOX_PARAMETER_BOUNDS, STAMP_CRAFT_KIND_PARAMETER_BOUNDS, STAMP_CRAFT_PARAMETER_BOUNDS, printerBedText } from "@funkonext/contracts";
 import { NumberField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import type { GeometryResult } from "@funkonext/contracts";
 import { Badge, Button, Card, ParameterField } from "@funkonext/ui/primitives";
 import { TextFontField } from "./FontPicker.js";
 import { apiRequest } from "./api.js";
 import { PrinterMaterialPicker } from "./PrinterMaterialPicker.js";
+import { ReliefField } from "./ReliefField.js";
 import { SvgUploadControl } from "./SvgUploadControl.js";
 import { SYMBOL_OPTIONS } from "./symbol-options.js";
 
@@ -290,6 +291,8 @@ export function StampCraftParameterPanel({
     onChange({ ...params, materials: { ...(params.materials || {}), [key]: val } });
 
   const kind = String(params.craftKind || "makers_mark");
+  const flatKind = craftFlatKind(kind, String(params.outputMode || ""));
+  const smooth = flatKind === "smooth" && params.flatMarking === true;
   // Every product has narrower limits of its own for some of its sizes
   const variant = kind === "pattern_roller" && params.outputMode === "embossing_folder" ? "embossing_folder" : kind;
   const bounds: Record<"diameterOrWidthMm" | "lengthOrHeightMm" | "depthOrThicknessMm" | "reliefDepthMm", { min: number; max: number; step: number }> = {
@@ -351,7 +354,7 @@ export function StampCraftParameterPanel({
               <option value="embossing_folder">2-teilige Papier-Prägeschablone (Visitenkarten / Falzkarten)</option>
             </select>
           </ParameterField>
-          <ParameterField id="sc-rpat" label="Prägemuster">
+          {!smooth && <ParameterField id="sc-rpat" label="Prägemuster">
             <select id="sc-rpat" className="fnx-select" value={params.rollerPattern || "honeycomb"} onChange={(e) => set("rollerPattern", e.target.value)}>
               <option value="honeycomb">Wabenmuster (Hexagon)</option>
               <option value="brick_wall">Mauerwerk / Ziegel</option>
@@ -360,7 +363,7 @@ export function StampCraftParameterPanel({
               <option value="ribs">Rillen / Rippen</option>
               <option value="text_repeat">Wiederholter Schriftzug</option>
             </select>
-          </ParameterField>
+          </ParameterField>}
         </>
       )}
 
@@ -375,17 +378,17 @@ export function StampCraftParameterPanel({
         </ParameterField>
       )}
 
-      <div className="fnx-grid fnx-grid-2">
+      {!smooth && <div className="fnx-grid fnx-grid-2">
         <ParameterField id="sc-t1" label={kind === "slide_door_sign" ? "Zustand Links (z. B. FREI)" : kind === "makers_mark" ? "Oberer Bogentext" : "Haupttext"}>
           <input id="sc-t1" className="fnx-input" maxLength={28} value={params.primaryText ?? ""} onChange={(e) => set("primaryText", e.target.value)} />
         </ParameterField>
         <ParameterField id="sc-t2" label={kind === "slide_door_sign" ? "Zustand Rechts (z. B. BESETZT)" : kind === "makers_mark" ? "Unterer Bogentext" : "Zusatztext / Datum"}>
           <input id="sc-t2" className="fnx-input" maxLength={28} value={params.secondaryText ?? ""} onChange={(e) => set("secondaryText", e.target.value)} />
         </ParameterField>
-      </div>
-      <TextFontField id="sc-font" params={params} show={Boolean(params.primaryText || params.secondaryText)} onChange={onChange} />
+      </div>}
+      <TextFontField id="sc-font" params={params} show={!smooth && Boolean(params.primaryText || params.secondaryText)} onChange={onChange} />
 
-      {kind !== "slide_door_sign" && (kind !== "pattern_roller" || params.outputMode === "embossing_folder") && (
+      {!smooth && kind !== "slide_door_sign" && (kind !== "pattern_roller" || params.outputMode === "embossing_folder") && (
         <>
           <ParameterField id="sc-icon" label="Eigenes CC0-Symbol (frei von Norm-/Markenrechten)">
             <select
@@ -441,10 +444,13 @@ export function StampCraftParameterPanel({
         <ParameterField id="sc-d" label="Stärke / Wandhöhe (mm)">
           <NumberField id="sc-d" {...bounds.depthOrThicknessMm} unit="mm" value={params.depthOrThicknessMm ?? 6.2} onValue={(v) => set("depthOrThicknessMm", v)} />
         </ParameterField>
-        <ParameterField id="sc-rel" label="Relieftiefe (mm)">
-          <NumberField id="sc-rel" {...bounds.reliefDepthMm} unit="mm" value={params.reliefDepthMm ?? 2.0} onValue={(v) => set("reliefDepthMm", v)} />
-        </ParameterField>
+        {!(flatKind && params.flatMarking === true) && (
+          <ParameterField id="sc-rel" label="Relieftiefe (mm)">
+            <NumberField id="sc-rel" {...bounds.reliefDepthMm} unit="mm" value={params.reliefDepthMm ?? 2.0} onValue={(v) => set("reliefDepthMm", v)} />
+          </ParameterField>
+        )}
       </div>
+      {flatKind && (kind !== "cookie_cutter" || params.includeInnerStamp) && <ReliefField id="sc-relief" params={params} kind={flatKind} onChange={onChange} />}
 
       {kind === "plant_marker" && (
         <ParameterField id="sc-stake" label="Erdspieß-Länge (mm)">
@@ -974,11 +980,12 @@ export function BrickBuilderParameterPanel({
           </div>
 
           {params.singleBrick?.kind === "labeled_tile" && (
-            <ParameterField id="bb-lbl" label="Fliesen-Beschriftung (bündig)">
+            <ParameterField id="bb-lbl" label="Fliesen-Beschriftung">
               <input id="bb-lbl" className="fnx-input" maxLength={16} value={params.singleBrick?.labelText || ""} onChange={(e) => setSingle("labelText", e.target.value)} placeholder="z. B. FORGE" />
             </ParameterField>
           )}
           <TextFontField id="bb-font" params={params} show={params.singleBrick?.kind === "labeled_tile" && Boolean(params.singleBrick?.labelText)} onChange={onChange} />
+          {params.singleBrick?.kind === "labeled_tile" && Boolean(params.singleBrick?.labelText) && <ReliefField id="bb-relief" params={params} onChange={onChange} />}
 
           <ParameterField id="bb-col" label="Steinfarbe">
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
@@ -1023,6 +1030,8 @@ export function BrickBuilderParameterPanel({
               🖨️ Zum Drucken auslegen (nach Farbe)
             </Button>
           </div>
+
+          {(params.bricks ?? []).some((b: any) => b.kind === "labeled_tile" && b.labelText) && <ReliefField id="bb-relief" params={params} onChange={onChange} />}
 
           {/* Active Brush Palette */}
           <div style={{ padding: 10, borderRadius: 10, border: "1px solid var(--fnx-border)", display: "grid", gap: 8 }}>

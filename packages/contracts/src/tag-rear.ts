@@ -2,7 +2,9 @@
  * Back of a key tag: a socket and the parts that fit into it. Both consist of ordinary layers, so they stay editable
  * and the generator treats them like everything else.
  */
-import { MAX_TAG_LAYERS, TAG_BOUNDS, TAG_WORD_BOUNDS, encodeTagPath, tagLayerLoops, type TagLayer, type TagPoint, type TagWord } from "./keychain-tags.js";
+import { MAX_TAG_LAYERS, TAG_BOUNDS, TAG_WORD_BOUNDS, encodeTagPath, flatTagLayers, tagLayerLoops, type TagLayer, type TagPoint, type TagWord } from "./keychain-tags.js";
+import { FLAT_MARKING_DEPTH_MM } from "./platform-foundation.js";
+import { tagMountThickness } from "./tag-mounts.js";
 import { cordClip, ellipse, roundedBox, slot } from "./tag-shapes.js";
 
 export type TagFastening = "glue" | "screw" | "press";
@@ -116,8 +118,8 @@ const POCKETS: Record<string, { floor: number; circles: ReadonlyArray<readonly [
   "module-press-hole": { floor: 0.8, circles: [-OFFSET, OFFSET].map((y) => [0, y, PIN.diameter / 2] as const) },
 };
 
-/** Thickness the tag needs for its socket, including everything that is let into the front above it. */
-export function tagSocketThickness(layers: readonly TagLayer[]): number {
+/** Thickness the tag needs for its socket, including everything that is let into the front above it; `frontMm` for lettering that is no layer. */
+export function tagSocketThickness(layers: readonly TagLayer[], frontMm = 0): number {
   const fastening = tagFastening(layers);
   if (!fastening) return 0;
   const front = layers.filter((l) => !l.hidden && (l.op === "inset" || (l.op === "engrave" && !l.back))).map((l) => {
@@ -128,6 +130,7 @@ export function tagSocketThickness(layers: readonly TagLayer[]): number {
   let needed = TAG_FASTENINGS.find((f) => f.id === fastening)!.minThicknessMm;
   for (const pocket of layers.filter((l) => isSocketLayer(l) && !l.hidden)) {
     const { floor, circles } = POCKETS[pocket.role!]!;
+    if (frontMm) needed = Math.max(needed, pocket.depth + frontMm + floor);
     const t = (pocket.angle * Math.PI) / 180;
     for (const [cx, cy, r] of circles) {
       const [px, py] = [pocket.x + cx * Math.cos(t) - cy * Math.sin(t), pocket.y + cx * Math.sin(t) + cy * Math.cos(t)];
@@ -169,7 +172,7 @@ export function fitWordToSocket(word: TagWord, fastening: TagFastening, aspect =
   return fitted;
 }
 
-export interface TagRearState { family: "word" | "design"; word: TagWord; layers: readonly TagLayer[]; thicknessMm: number }
+export interface TagRearState { family: "word" | "design"; word: TagWord; layers: readonly TagLayer[]; thicknessMm: number; flatMarking?: true }
 /** Whether the socket can still be added: a tag has room for a limited number of layers. */
 export const canAddTagSocket = (layers: readonly TagLayer[], fastening: TagFastening) =>
   !hasTagPocket(layers) && layers.filter((l) => !isSocketLayer(l)).length + (fastening === "glue" ? 1 : 2) <= MAX_TAG_LAYERS;
@@ -195,7 +198,14 @@ export function applyTagSocket(tag: TagRearState, fastening: TagFastening | null
   }
   if (!place) return null;
   const layers = setTagSocket(tag.layers, fastening, place, clearanceMm);
-  return { word, layers, thicknessMm: Math.max(thicknessMm, tagSocketThickness(layers)) };
+  return { word, layers, thicknessMm: Math.max(thicknessMm, tag.flatMarking ? flatTagThickness({ family: tag.family, layers }) : tagSocketThickness(layers)) };
+}
+
+/** Thickness a tag without relief needs, so its motif and the pockets on its back do not meet. */
+export function flatTagThickness(tag: Pick<TagRearState, "family" | "layers">): number {
+  const layers = flatTagLayers(tag.layers);
+  const lettering = tag.family === "word" ? FLAT_MARKING_DEPTH_MM : 0;
+  return Math.max(tagSocketThickness(layers, lettering), tagMountThickness(layers, lettering));
 }
 
 /* ---- Part for the socket ---- */

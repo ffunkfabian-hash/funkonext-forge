@@ -3,6 +3,7 @@ import { SWAP_TAG_PARAMETER_BOUNDS } from "@funkonext/contracts";
 import { NumberField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import { Badge, Button, Card, ParameterField } from "@funkonext/ui/primitives";
 import { TextFontField } from "./FontPicker.js";
+import { ReliefField } from "./ReliefField.js";
 import { apiRequest } from "./api.js";
 
 const CONNECTOR_LABELS: Record<string, string> = {
@@ -154,6 +155,8 @@ export function SwapTagsParameterPanel({
         />
       </ParameterField>
       <TextFontField id="sw-font" params={params} show={Boolean(params.labelText)} onChange={onChange} />
+      {/* The other two systems are printed face down, so their text is always level with the surface */}
+      {Boolean(params.labelText) && (kind === "dovetail_slide" || kind === "magnet_swap") && <ReliefField id="sw-relief" params={params} onChange={onChange} />}
 
       <div className="fnx-grid fnx-grid-2">
         <ParameterField id="sw-fsize" label="Schriftgröße (mm)">

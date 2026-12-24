@@ -3,6 +3,7 @@
  * slab the outlines are combined flat and divided among the colours. That keeps every part closed and free of overlaps.
  */
 import {
+  FLAT_MARKING_DEPTH_MM,
   MAX_LAYER_LOOPS,
   MAX_LAYER_POINTS,
   MAX_TAG_TOTAL_POINTS,
@@ -285,6 +286,10 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
   /** Openings drawn as layers, which a change can move or hide. */
   const cutLayers: Array<{ layer: TagLayer; section: any }> = [];
   const thickness = p.thicknessMm;
+  /** Without relief: what was raised, let into the front. It still covers everything else; of two, the higher one wins. */
+  const sunk: Array<Shape & { order: number }> = [];
+  const sunkOrder = (raisedMm: number, i: number) => 1000 * (1 + raisedMm) + i;
+  const sunkDepth = Math.min(FLAT_MARKING_DEPTH_MM, thickness - 0.6);
 
   /* ---- A body that follows the text ---- */
 
@@ -356,8 +361,13 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
       marks.push({ section: line, op: "inset", depth: 0.6, order: -1 });
       generated.unshift({ id: "word-border", loops: polygonsOf(line), tone: "area" });
     }
-    groups.relief.push({ section: face, depth: 1, material: 2 });
-    marks.push({ section: face, op: "relief", depth: 1, order: -1 });
+    if (p.flatMarking) {
+      sunk.push({ section: face, depth: sunkDepth, material: 2, order: sunkOrder(1, -1) });
+      marks.push({ section: face, op: "inset", depth: sunkDepth, order: sunkOrder(1, -1) });
+    } else {
+      groups.relief.push({ section: face, depth: 1, material: 2 });
+      marks.push({ section: face, op: "relief", depth: 1, order: -1 });
+    }
     decoration.push({ name: "Schriftzug", section: face, points: 0 });
     generated.push({ id: "word-text", loops: polygonsOf(face), tone: "motif" });
   }
@@ -377,12 +387,16 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
     const { section } = made;
     corners += section.numVert() + (made.ink?.numVert() ?? 0);
     outlines.push(...polygonsOf(section), ...(made.ink ? polygonsOf(made.ink) : []));
-    const { op, depth, role } = layer;
-    const material = layer.color ? colorIndex(layer.color) : layer.material ?? DEFAULT_MATERIAL[op] ?? 0;
+    const { role } = layer;
+    const flattened = Boolean(p.flatMarking) && layer.op === "relief";
+    const op = flattened ? "inset" : layer.op;
+    const depth = flattened ? sunkDepth : layer.depth;
+    const order = flattened ? sunkOrder(layer.depth, i) : i;
+    const material = layer.color ? colorIndex(layer.color) : layer.material ?? DEFAULT_MATERIAL[layer.op] ?? 0;
     const wall = SOCKET_WALLS[role ?? ""] ?? 0;
     const floor = wall ? 0.8 : 0.4;
     // The squares of a QR code are random and no drawing
-    if (layer.qr === undefined) guarded.push({ op: op === "add" && material !== 0 ? "paint" : op, section, name: layer.name });
+    if (layer.qr === undefined) guarded.push({ op: op === "add" && material !== 0 ? "paint" : layer.op, section, name: layer.name });
     if (op === "cut" && (role === "bore" || role === "attachment" || role === "fastener")) bores.push(section);
     if (op === "cut") cutLayers.push({ layer, section });
     if (op === "cut" && role === "module-screw") bolts.push(section);
@@ -413,27 +427,30 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
       pockets.push({ section, depth: used, name: layer.name, wall, head: role === "module-counterbore" });
       return;
     }
-    const flat: Flat = { section, op, depth: used, order: i, solid: op === "relief" && Boolean(layer.solid), code: Boolean(made.ink), layer };
+    const flat: Flat = { section, op, depth: used, order, solid: op === "relief" && Boolean(layer.solid), code: Boolean(made.ink), layer };
     if (op !== "add" && op !== "intersect") marks.push(flat);
-    if (op === "relief" || op === "engrave") {
+    if (layer.op === "relief" || op === "engrave") {
       decoration.push({ name: layer.name, section, points: section.numVert(), layer });
     }
     if (op === "relief" && layer.solid) {
       raised.push({ layer, section, material });
       return;
     }
-    groups[op].push({ section, depth: used, material });
+    const put = (shape: Shape) => (flattened ? sunk.push({ ...shape, order }) : groups[op].push(shape));
+    put({ section, depth: used, material });
     if (made.ink) {
       const ink = colorIndex(layer.ink ?? "#15232D");
       codes.push(flat);
       if (relativeLuminance(colors[ink]!) > relativeLuminance(colors[material]!) || contrastRatio(colors[ink]!, colors[material]!) < 4.5) {
         add("QR_CONTRAST", "warning", "layers", "Die Farben des QR-Codes unterscheiden sich zu wenig, viele Handys lesen ihn so nicht.", "Dunkle Felder auf hellem Grund verwenden.");
       }
-      groups[op].push({ section: made.ink, depth: used, material: ink });
+      put({ section: made.ink, depth: used, material: ink });
       // Raised squares can be told apart by touch and stay readable when only one colour is printed
-      if (op === "inset") groups.relief.push({ section: made.ink, depth: 0.4, material: ink });
+      if (op === "inset" && !p.flatMarking) groups.relief.push({ section: made.ink, depth: 0.4, material: ink });
     }
   });
+
+  groups.inset.push(...sunk.sort((a, b) => a.order - b.order));
 
   const raisedCorners = raised.reduce((n, r) => n + CrossSection.hull([r.section]).numVert(), 0);
   if (raised.length > MAX_RAISED || raisedCorners > MAX_RAISED_CORNERS || corners > MAX_CORNERS || bores.length + pockets.length > MAX_FITTED_HOLES || bores.reduce((n, b) => n + b.numContour(), 0) > MAX_BORE_OUTLINES || outlinesTooTangled(outlines)) {

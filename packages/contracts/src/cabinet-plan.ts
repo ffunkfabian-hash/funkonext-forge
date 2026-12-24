@@ -100,6 +100,8 @@ export interface CabinetItem {
   rows: number;
   hole: number;
   label: string;
+  /** Text of a label cut into its smooth top instead of raised; every part has one colour only. */
+  flatMarking?: true;
   play: number;
 }
 
@@ -439,6 +441,7 @@ export function parseCabinetPlan(raw: unknown): CabinetReadResult {
         rows: opt("rows", true),
         hole: opt("hole"),
         label: text(entry, "label", MAX_CABINET_LABEL_CHARS, what, d.label),
+        ...(entry.type === "label" && entry.flatMarking === true ? { flatMarking: true as const } : {}),
         play: opt("play"),
       };
       return item;
@@ -496,6 +499,7 @@ export function writeCabinetFile(plan: CabinetPlan): string {
       items: items.map((it) => ({
         id: it.id, type: it.type, name: it.name, w: it.w, d: it.d, h: it.h, x: it.x, y: it.y, turn: it.turn, slot: it.slot,
         wall: it.wall, cols: it.cols, rows: it.rows, hole: it.hole, label: it.label, play: it.play,
+        ...(it.flatMarking ? { flatMarking: true } : {}),
       })),
       nextId,
     },
@@ -739,7 +743,7 @@ export function piecesFor(item: CabinetItem, plan: Pick<CabinetPlan, "room" | "p
     }
     return pieces;
   }
-  const h = item.type === "label" ? item.h + CABINET_LABEL_RELIEF_MM : item.h;
+  const h = item.type === "label" && !item.flatMarking ? item.h + CABINET_LABEL_RELIEF_MM : item.h;
   return [{ ...base, pieceId: `${item.id}-1`, name: item.name, w, d, h, x, y }];
 }
 

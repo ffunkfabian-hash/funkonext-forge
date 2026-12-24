@@ -1,6 +1,6 @@
 import React from "react";
 import {
-  TAG_HOLE_MARGIN, TAG_MOUNTS, TAG_MOUNT_BOUNDS, TAG_MOUNT_PLACES, TAG_SCREWS, canUseTagMount, isTagMount, setTagMount, tagMountPlace, tagMountState, tagMountThickness, tagMountType,
+  TAG_HOLE_MARGIN, TAG_MOUNTS, TAG_MOUNT_BOUNDS, TAG_MOUNT_PLACES, TAG_SCREWS, canUseTagMount, flatTagThickness, isTagMount, setTagMount, tagMountPlace, tagMountState, tagMountThickness, tagMountType,
   type TagLayer, type TagMountKind, type TagMountPlace, type TagMountSettings,
 } from "@funkonext/contracts";
 import { NumberField, ParameterField } from "@funkonext/ui/primitives";
@@ -40,7 +40,7 @@ export function KeychainMountFields({ params, onChange }: { params: Params; onCh
     onChange({
       ...params,
       layers: changed,
-      thicknessMm: Math.max(Number(params.thicknessMm), tagMountThickness(changed, word && params.word.border ? 0.6 : 0)),
+      thicknessMm: Math.max(Number(params.thicknessMm), params.flatMarking ? flatTagThickness({ family: params.family, layers: changed }) : tagMountThickness(changed, word && params.word.border ? 0.6 : 0)),
       // The text tag has its own eye. It makes room for the first fastening and can be chosen again
       ...(word && next ? { word: {
         ...params.word,

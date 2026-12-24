@@ -8,6 +8,7 @@ import { apiRequest } from "./api.js";
 import { readTextFile } from "./read-text-file.js";
 import { PrinterMaterialPicker } from "./PrinterMaterialPicker.js";
 import { clearPendingSeriesCsv, pendingSeriesCsv } from "./ForgeFileImport.js";
+import { ReliefField } from "./ReliefField.js";
 import { SvgUploadControl } from "./SvgUploadControl.js";
 
 const DIN_KIND_LABELS: Record<string, string> = {
@@ -513,10 +514,13 @@ export function DinSignsParameterPanel({
         <ParameterField id="din-pt" label="Plattenstärke (mm)">
           <NumberField id="din-pt" {...DIN_SIGN_PARAMETER_BOUNDS.plateThicknessMm} unit="mm" value={params.plateThicknessMm ?? 2.6} onValue={(v) => set({ plateThicknessMm: v })} />
         </ParameterField>
-        <ParameterField id="din-rh" label="Reliefhöhe (mm)">
-          <NumberField id="din-rh" {...DIN_SIGN_PARAMETER_BOUNDS.reliefHeightMm} unit="mm" value={params.reliefHeightMm ?? 0.8} onValue={(v) => set({ reliefHeightMm: v })} />
-        </ParameterField>
+        {params.flatMarking !== true && (
+          <ParameterField id="din-rh" label="Reliefhöhe (mm)">
+            <NumberField id="din-rh" {...DIN_SIGN_PARAMETER_BOUNDS.reliefHeightMm} unit="mm" value={params.reliefHeightMm ?? 0.8} onValue={(v) => set({ reliefHeightMm: v })} />
+          </ParameterField>
+        )}
       </div>
+      <ReliefField id="din-relief" params={params} onChange={onChange} />
 
       <ParameterField id="din-mount" label="Befestigung">
         <select id="din-mount" className="fnx-select" value={params.mountingKind || "corner_holes"} onChange={(e) => set({ mountingKind: e.target.value })}>
@@ -920,6 +924,10 @@ export function OrganizerParameterPanel({
         </ParameterField>
       )}
       <TextFontField id="org-font" params={params} show={["gridfinity_bin", "skadis_shelf", "cable_tag", "drawer_label_clip", "pill_cutter"].includes(fam) && Boolean(params.labelText)} onChange={onChange} />
+      {/* Pill boxes and tablet splitters always have their label level with the surface; a cable tag never is without one */}
+      {(fam === "cable_tag" || (["gridfinity_bin", "skadis_shelf", "drawer_label_clip"].includes(fam) && Boolean(params.labelText))) && (
+        <ReliefField id="org-relief" params={params} onChange={onChange} />
+      )}
 
       <div className="fnx-grid fnx-grid-2">
         <ParameterField id="org-c1" label="Körperfarbe">

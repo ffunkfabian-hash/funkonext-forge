@@ -385,6 +385,8 @@ export interface ReferenceCouponParameters {
   /** Font of the label; without one the default font is used. */
   textFontId?: string;
   labelDepthMm: number;
+  /** Label level with the surface instead of raised. */
+  flatMarking?: boolean;
   includeHardwareReference: boolean;
   colorHex: string;
   accentColorHex: string;

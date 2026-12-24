@@ -295,9 +295,9 @@ export function LabelsParameterPanel({
       {params.family !== "stencil" && (
         <ParameterField id="lbl-mode" label="Verfahren">
           <select id="lbl-mode" className="fnx-select" value={params.marking.mode} onChange={(e) => handleMarkingModeChange(e.target.value)}>
-            <option value="raised">Erhabene Schrift (Mehrfarb-Körper)</option>
+            <option value="raised">Mit Relief: erhabene Schrift</option>
             <option value="engraved">Vertiefte Gravur</option>
-            <option value="flush_inlay">Bündige Einlage (Normal-Konturspiel)</option>
+            <option value="flush_inlay">Ohne Relief: bündig eingelegt</option>
           </select>
         </ParameterField>
       )}

@@ -6,6 +6,7 @@ import {
   CABINET_CLIP_FLOOR_MM,
   CABINET_COLORS,
   CABINET_LABEL_RELIEF_MM,
+  flatMarkingDepthMm,
   CABINET_MODULE_ID,
   CORE_CONTRACT_VERSION,
   DEFAULT_CABINET_PLAN,
@@ -159,8 +160,9 @@ export function buildCabinetSolid(wasm: ManifoldWasm, item: CabinetItem, piece: 
       return block(wasm, w, d, h, r);
     case "label": {
       const plate = block(wasm, w, d, h, r);
-      const text = labelText(wasm, item.label, w, d, h);
-      return text ? Manifold.union([plate, text]) : plate;
+      const text = labelText(wasm, item.label, w, d, h, item.flatMarking);
+      if (!text) return plate;
+      return item.flatMarking ? plate.subtract(text) : Manifold.union([plate, text]);
     }
     case "clip": {
       // Schlitz über zwei Schalenränder: zwei Wände, die Fuge zweier Teile (2 × 0,5 mm) und das Spiel
@@ -171,8 +173,8 @@ export function buildCabinetSolid(wasm: ManifoldWasm, item: CabinetItem, piece: 
   }
 }
 
-/** Erhabene Schrift des Schilds, mittig, so groß wie die Tiefe erlaubt. */
-function labelText(wasm: ManifoldWasm, raw: string, w: number, d: number, h: number): any | null {
+/** Schrift des Schilds, mittig, so groß wie die Tiefe erlaubt: erhaben oder als Werkzeug für die vertiefte Schrift. */
+function labelText(wasm: ManifoldWasm, raw: string, w: number, d: number, h: number, sunken = false): any | null {
   const content = raw.trim();
   if (!content) return null;
   const probe = buildTextContoursMm(content, d, { fontId: LABEL_FONT, fieldPath: "/parameters/items/label" });
@@ -181,9 +183,10 @@ function labelText(wasm: ManifoldWasm, raw: string, w: number, d: number, h: num
   const cx = (probe.boundsMm.minX + probe.boundsMm.maxX) / 2;
   const cy = (probe.boundsMm.minY + probe.boundsMm.maxY) / 2;
   const polys = probe.polygons.map((poly) => poly.map(([x, y]): [number, number] => [(x - cx) * scale + w / 2, (y - cy) * scale + d / 2]));
+  const sink = sunken ? flatMarkingDepthMm(h) : LABEL_SINK_MM;
   return wasm.CrossSection.evenOdd(polys)
-    .extrude(CABINET_LABEL_RELIEF_MM + LABEL_SINK_MM)
-    .translate([0, 0, h - LABEL_SINK_MM]);
+    .extrude(sink + (sunken ? 0.05 : CABINET_LABEL_RELIEF_MM))
+    .translate([0, 0, h - sink]);
 }
 
 /**
