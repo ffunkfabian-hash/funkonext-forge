@@ -160,7 +160,7 @@ export function LabelsParameterPanel({
     patch((d) => {
       if (mode === "raised") d.marking = { mode: "raised", heightMm: 0.6 };
       else if (mode === "engraved") d.marking = { mode: "engraved", depthMm: 0.6 };
-      else if (mode === "flush_inlay") d.marking = { mode: "flush_inlay", depthMm: 0.8, clearanceNormalMm: 0.15 };
+      else if (mode === "flush_inlay") d.marking = { mode: "flush_inlay", depthMm: 0.6, clearanceNormalMm: 0 };
       else if (mode === "through_cut") d.marking = { mode: "through_cut" };
     });
   };
@@ -295,9 +295,9 @@ export function LabelsParameterPanel({
       {params.family !== "stencil" && (
         <ParameterField id="lbl-mode" label="Verfahren">
           <select id="lbl-mode" className="fnx-select" value={params.marking.mode} onChange={(e) => handleMarkingModeChange(e.target.value)}>
-            <option value="raised">Erhabene Schrift (Mehrfarb-Körper)</option>
+            <option value="raised">Mit Relief: erhabene Schrift</option>
             <option value="engraved">Vertiefte Gravur</option>
-            <option value="flush_inlay">Bündige Einlage (Normal-Konturspiel)</option>
+            <option value="flush_inlay">Ohne Relief: bündig eingelegt</option>
           </select>
         </ParameterField>
       )}

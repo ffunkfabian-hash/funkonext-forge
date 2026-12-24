@@ -65,6 +65,20 @@ export function GuestLabelPanel({ params, base, geometry, onChange }: PanelProps
           onPayload={(payload) => onChange(setLabelQr(params, i, payload))}
         />
       ))}
+      {params.family !== "stencil" && (
+        <ParameterField id="gl-relief" label="Oberfläche">
+          <select
+            id="gl-relief" className="fnx-select" value={params.marking.mode}
+            onChange={(e) => patch((d) => {
+              d.marking = e.target.value === "raised" ? { mode: "raised", heightMm: 0.6 } : e.target.value === "engraved" ? { mode: "engraved", depthMm: 0.6 } : { mode: "flush_inlay", depthMm: 0.6, clearanceNormalMm: 0 };
+            })}
+          >
+            <option value="raised">Mit Relief (erhaben)</option>
+            <option value="flush_inlay">Ohne Relief (glatt)</option>
+            <option value="engraved">Vertieft (Gravur)</option>
+          </select>
+        </ParameterField>
+      )}
       <LabelOutlineSelect id="gl-outline" params={params} onChange={onChange} />
       <div className="fnx-grid fnx-grid-2">
         <ParameterField id="gl-w" label={isCircle ? "Durchmesser" : "Breite"}>

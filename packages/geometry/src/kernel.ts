@@ -223,6 +223,14 @@ export function extractSolidFromManifold(solid: any): ExtractedSolid {
   };
 }
 
+/**
+ * Lets a motif into a body so that both end level: `marking` reaches from the depth of the motif to a little above the
+ * surface. The motif fills exactly what is taken out of the body.
+ */
+export function sinkMarking(body: any, marking: any): { body: any; marking: any } {
+  return { body: body.subtract(marking), marking: marking.intersect(body) };
+}
+
 export function buildGeometryPart(
   partId: string,
   nameKey: string,

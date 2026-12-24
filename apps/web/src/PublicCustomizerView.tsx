@@ -8,6 +8,7 @@ import { clearGuestDraft, loadGuestDraft, saveGuestDraft } from "./guest-draft.j
 import { GuestLabelPanel, GuestSparePartPanel } from "./GuestParameterPanels.js";
 import { HistoryButtons, HistoryProvider, useHistory, useHistoryShortcuts } from "./history.js";
 import { TextFontField } from "./FontPicker.js";
+import { ReliefField } from "./ReliefField.js";
 import { DownloadIcon } from "./Icons.js";
 import { SwapTagsParameterPanel } from "./SwapTagsStudioView.js";
 import { GadgetsParameterPanel } from "./GadgetsStudioView.js";
@@ -285,6 +286,7 @@ export function PublicCustomizerView({
                     <input id="g-text" className="fnx-input" maxLength={24} value={params.labelText || ""} onChange={(e) => updateField("labelText", e.target.value)} />
                   </ParameterField>
                   <TextFontField id="g-font" params={params} show={Boolean(params.labelText)} onChange={changeParams} />
+                  {Boolean(params.labelText) && <ReliefField id="g-relief" params={params} onChange={changeParams} />}
                   <div className="fnx-grid fnx-grid-2">
                     <ParameterField id="g-len" label="Länge">
                       <NumberField id="g-len" min={25} max={140} step={1} unit="mm" value={params.lengthMm ?? 50} onValue={(v) => updateField("lengthMm", v)} />

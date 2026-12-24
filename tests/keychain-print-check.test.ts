@@ -50,6 +50,17 @@ describe("Gesperrte Motive", () => {
     expect(both.issues.find((i) => i.code === "TAG.SHAPE_BLOCKED")?.messageKey).toBe("Einige Teile ergeben zusammen ein gesperrtes Motiv.");
   });
 
+  it("sperrt dasselbe ohne Relief, auch zwei Hälften über einem Farbfeld, das sie sonst verdecken würde", async () => {
+    const field = shape("f", "inset", square, 18, 18, 6, 0, { merge: true });
+    const halves = [arms(0, 2), arms(1, 3)].map((path, i) => shape(`h${i}`, "relief", path, 14, 14, 6, 0, { merge: true }));
+    for (const layers of [[shape("m", "relief", arms(0, 1, 2, 3), 14, 14, 6, 0, { merge: true })], halves, [field, ...halves]]) {
+      const r = await build({ ...free, flatMarking: true, layers: [...free.layers, ...layers] });
+      expect(codes(r, "blocker"), layers.map((l) => l.id).join()).toContain("TAG.SHAPE_BLOCKED");
+      expect(r.parts).toHaveLength(0);
+    }
+    expect(codes(await build({ ...free, flatMarking: true, layers: [...free.layers, field, halves[0]!] }), "blocker")).toEqual([]);
+  });
+
   it("lehnt auch Hakenkreuze mit breiten Armen oder dicken Haken ab, die das Original sperrt", async () => {
     for (const [half, reach, hook] of [[0.3, 1, 0.3], [0.34, 1, 0.34], [0.2, 1, 0.6], [0.2, 1, 0.4]] as const) {
       const r = await build({ ...free, layers: [...free.layers, shape("m", "relief", cross(half, reach, hook), 14, 14, 6, 0, { merge: true })] });

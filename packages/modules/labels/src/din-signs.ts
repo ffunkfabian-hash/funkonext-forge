@@ -15,6 +15,10 @@ import {
   DIN_SIGN_PARAMETER_BOUNDS,
   RISK_CLASS_NOTICES,
   clampToBounds,
+  flatMarkingDepthMm,
+  readFlatMarking,
+  reportFlatMarkingColor,
+  reportShallowFlatMarking,
   computeInputDigest,
   DEFAULT_PRINTER_PROFILE_ID,
   resolvePrinterProfileId,
@@ -30,6 +34,7 @@ import {
   buildGeometryPart,
   buildWifiQrPayload,
   extractSolidFromManifold,
+  sinkMarking,
   fitTextLinesInBox,
   reportMissingGlyphs,
   relativeLuminance,
@@ -67,6 +72,8 @@ export interface DinSignParameters {
   heightMm: number;
   plateThicknessMm: number;
   reliefHeightMm: number;
+  /** Border, pictogram and text level with the plate instead of raised. */
+  flatMarking?: true;
   cornerRadiusMm: number;
   includeCaption: boolean;
   captionText: string;
@@ -180,6 +187,7 @@ export function normalizeDinSignParams(raw: Record<string, unknown>): DinSignPar
     heightMm: clampToBounds(raw.heightMm, DEFAULT_DIN_SIGN_PARAMS.heightMm, DIN_SIGN_PARAMETER_BOUNDS.heightMm),
     plateThicknessMm: clampToBounds(raw.plateThicknessMm, DEFAULT_DIN_SIGN_PARAMS.plateThicknessMm, DIN_SIGN_PARAMETER_BOUNDS.plateThicknessMm),
     reliefHeightMm: clampToBounds(raw.reliefHeightMm, DEFAULT_DIN_SIGN_PARAMS.reliefHeightMm, DIN_SIGN_PARAMETER_BOUNDS.reliefHeightMm),
+    ...readFlatMarking(raw),
     cornerRadiusMm: clampToBounds(raw.cornerRadiusMm, DEFAULT_DIN_SIGN_PARAMS.cornerRadiusMm, DIN_SIGN_PARAMETER_BOUNDS.cornerRadiusMm),
     includeCaption: raw.includeCaption === undefined ? true : Boolean(raw.includeCaption),
     captionText: String(raw.captionText ?? "").trim().slice(0, 32),
@@ -415,8 +423,12 @@ function buildDinSignGeometrySync(req: GeometryRequest, wasm: ManifoldWasm): Geo
   const { Manifold, CrossSection } = wasm;
 
   const tBase = p.plateThicknessMm;
-  const hRelief = p.reliefHeightMm;
-  const zTop = tBase + hRelief;
+  const magnetPocketDepth = Math.min(2.1, Math.max(1.2, tBase - 0.8));
+  // Without relief the motif starts inside the plate and ends a hair above it; what sticks out is cut off below
+  const flatDepth = p.flatMarking ? flatMarkingDepthMm(p.mountingKind === "magnet_pockets" ? tBase - magnetPocketDepth : tBase) : 0;
+  const zMark = tBase - flatDepth;
+  const hRelief = p.flatMarking ? flatDepth + 0.05 : p.reliefHeightMm;
+  const zTop = tBase + (p.flatMarking ? 0 : hRelief);
 
   const toManifold = (polys: Poly2[], zStart: number, height: number): any | null => {
     const valid = polys.filter((pl) => pl.length >= 3 && Math.abs(signedArea(pl)) > 0.01);
@@ -971,7 +983,7 @@ function buildDinSignGeometrySync(req: GeometryRequest, wasm: ManifoldWasm): Geo
     baseM = nextBase;
   } else if (holeCenters.length > 0 && p.mountingKind === "magnet_pockets") {
     const rMag = p.magnetDiameterMm / 2;
-    const pocketDepth = Math.min(2.1, Math.max(1.2, tBase - 0.8));
+    const pocketDepth = magnetPocketDepth;
     const pockets = holeCenters.map(([hx, hy]) => Manifold.cylinder(pocketDepth + 0.2, rMag, rMag, 28).translate([hx, hy, -0.1]));
     const pocketUnion = Manifold.union(pockets);
     pockets.forEach((d) => d.delete());
@@ -981,17 +993,13 @@ function buildDinSignGeometrySync(req: GeometryRequest, wasm: ManifoldWasm): Geo
     baseM = nextBase;
   }
 
-  parts.push(
-    buildGeometryPart("sign_plate", "Schild-Grundplatte", "body", extractSolidFromManifold(baseM), p.materials.plateHex, ["sign_plate"])
-  );
-
   let borderM: any | null = null;
   let holeBorderOverlapMm3 = 0;
   if (borderRings.length > 0) {
     const ringSolids: any[] = [];
     for (const r of borderRings) {
       const cs = r.inner ? CrossSection.evenOdd([r.outer, r.inner]) : CrossSection.nonZero([ensureCCW(r.outer)]);
-      ringSolids.push(cs.extrude(hRelief, 1).translate([0, 0, tBase]));
+      ringSolids.push(cs.extrude(hRelief, 1).translate([0, 0, zMark]));
       cs.delete();
     }
     borderM = ringSolids.length === 1 ? ringSolids[0]! : Manifold.union(ringSolids);
@@ -1019,12 +1027,12 @@ function buildDinSignGeometrySync(req: GeometryRequest, wasm: ManifoldWasm): Geo
       customSvgFillRule === "evenodd"
         ? CrossSection.evenOdd(customSvgPolys)
         : CrossSection.nonZero(customSvgPolys.map(ensureCCW));
-    pictoM = csSvg.extrude(hRelief, 1).translate([0, 0, tBase]);
+    pictoM = csSvg.extrude(hRelief, 1).translate([0, 0, zMark]);
     csSvg.delete();
   } else {
-    pictoM = subtractPolys(symbolAddPolys, symbolCutPolys, tBase, hRelief);
+    pictoM = subtractPolys(symbolAddPolys, symbolCutPolys, zMark, hRelief);
     if (symbolOverlayPolys.length > 0) {
-      const ovM = toManifold(symbolOverlayPolys, tBase, hRelief);
+      const ovM = toManifold(symbolOverlayPolys, zMark, hRelief);
       if (ovM) {
         if (pictoM) {
           const merged = Manifold.union([pictoM, ovM]);
@@ -1040,9 +1048,21 @@ function buildDinSignGeometrySync(req: GeometryRequest, wasm: ManifoldWasm): Geo
   let textM: any | null = null;
   if (textPolys.length > 0) {
     const csT = CrossSection.evenOdd(textPolys);
-    textM = csT.extrude(hRelief, 1).translate([0, 0, tBase]);
+    textM = csT.extrude(hRelief, 1).translate([0, 0, zMark]);
     csT.delete();
   }
+  if (p.flatMarking) {
+    const plate = baseM;
+    const markings = [borderM, pictoM, textM].filter(Boolean);
+    if (markings.length > 0) baseM = sinkMarking(plate, Manifold.union(markings)).body;
+    [borderM, pictoM, textM] = [borderM, pictoM, textM].map((m) => m && sinkMarking(plate, m).marking);
+    if (markings.length > 0) reportShallowFlatMarking(issues, "SIGN.FLAT_SHALLOW", "/parameters/plateThicknessMm", flatDepth, 2);
+    if (borderM) reportFlatMarkingColor(issues, "SIGN.FLAT_SAME_COLOR", "/parameters/materials", p.materials.plateHex, p.materials.borderHex);
+    if (pictoM || textM) reportFlatMarkingColor(issues, "SIGN.FLAT_SAME_COLOR", "/parameters/materials", p.materials.plateHex, p.materials.symbolHex);
+  }
+  parts.push(
+    buildGeometryPart("sign_plate", "Schild-Grundplatte", "body", extractSolidFromManifold(baseM), p.materials.plateHex, ["sign_plate"])
+  );
 
   const sameBorderAndSymbol = p.materials.borderHex.toUpperCase() === p.materials.symbolHex.toUpperCase();
   if (sameBorderAndSymbol) {

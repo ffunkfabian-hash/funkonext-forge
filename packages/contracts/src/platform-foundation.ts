@@ -470,6 +470,18 @@ export const STAMP_CRAFT_KIND_PARAMETER_BOUNDS = {
   },
 } as const satisfies Record<string, Partial<Record<keyof typeof STAMP_CRAFT_PARAMETER_BOUNDS, NumericParameterBounds>>>;
 
+/**
+ * What "without relief" means for a stamp-craft product: signs keep icon and text, level with the surface in their own
+ * colour; tools that press a motif into something get a smooth face. Null where the relief is the whole product.
+ */
+export function craftFlatKind(craftKind: string, outputMode: string): "inlay" | "smooth" | null {
+  if (craftKind === "plant_marker" || craftKind === "slide_door_sign") return "inlay";
+  if (craftKind === "cookie_cutter") return "smooth";
+  if (craftKind === "makers_mark") return outputMode === "handle_only" || outputMode === "coupling_test" ? null : "smooth";
+  if (craftKind === "pattern_roller") return outputMode === "embossing_folder" ? null : "smooth";
+  return null;
+}
+
 export const BRICK_BUILDER_PARAMETER_BOUNDS = {
   studDiameterMm: { min: 4.7, max: 4.98, step: 0.02 },
   wallThicknessMm: { min: 1.1, max: 2.2, step: 0.1 },
@@ -581,6 +593,53 @@ export const ORGANIZER_PARAMETER_BOUNDS = {
   bladeHeightMm: { min: 16, max: 22, step: 0.1 },
   bladeThicknessMm: { min: 0.4, max: 0.9, step: 0.05 },
 } as const satisfies Record<string, NumericParameterBounds>;
+
+/** How deep a motif is let into the surface when it is printed without relief: three layers of 0.2 mm. */
+export const FLAT_MARKING_DEPTH_MM = 0.6;
+
+/** Generators whose motif can be raised or level with the surface share this field. Only "without relief" is stored. */
+export interface FlatMarkingParameter {
+  flatMarking?: true;
+}
+
+export function readFlatMarking(raw: Record<string, unknown>): FlatMarkingParameter {
+  return raw.flatMarking === true ? { flatMarking: true } : {};
+}
+
+/** Depth of a motif without relief where `materialMm` lies below the surface; 0.4 mm stay under it if there is room. */
+export function flatMarkingDepthMm(materialMm: number): number {
+  return Number(Math.max(0.2, Math.min(FLAT_MARKING_DEPTH_MM, materialMm - 0.4)).toFixed(2));
+}
+
+/** Whether two #RRGGBB colours are too close to tell a level motif from its surroundings. */
+export function looksAlike(hexA: string, hexB: string): boolean {
+  const [a, b] = [hexA, hexB].map((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)));
+  return Math.hypot(...a!.map((v, i) => v - b![i]!)) < 60;
+}
+
+/** Pockets under the surface can leave room for a single layer of colour only; `enoughMm` is the plate that leaves room for two layers. */
+export function reportShallowFlatMarking(issues: StructuredIssue[], code: StructuredIssue["code"], fieldPath: string, depthMm: number, enoughMm: number): void {
+  if (depthMm >= 0.4) return;
+  issues.push({
+    code,
+    severity: "info",
+    fieldPaths: [fieldPath],
+    messageKey: `Über den Taschen ist ohne Relief nur Platz für ${mmText(depthMm)} mm Farbe. Helle Farben decken so dünn oft nicht.`,
+    suggestedAction: `Platte mindestens ${mmText(enoughMm)} mm dick machen.`,
+  });
+}
+
+/** Without relief only the colour tells the motif from its surroundings. */
+export function reportFlatMarkingColor(issues: StructuredIssue[], code: StructuredIssue["code"], fieldPath: string, surfaceHex: string, markingHex: string): void {
+  if (!looksAlike(surfaceHex, markingHex) || issues.some((i) => i.code === code)) return;
+  issues.push({
+    code,
+    severity: "warning",
+    fieldPaths: [fieldPath],
+    messageKey: "Ohne Relief sind Schrift und Motiv nur an ihrer Farbe zu erkennen, hier haben sie aber fast dieselbe Farbe wie die Fläche.",
+    suggestedAction: "Eine andere Farbe für Schrift und Motiv wählen oder mit Relief drucken.",
+  });
+}
 
 /** Colours end up in SVG and 3MF, so anything but #RRGGBB is replaced. */
 export function normalizeHex(raw: unknown, fallback: string): string {

@@ -10,6 +10,9 @@ import type {
   StructuredIssue,
 } from "@funkonext/contracts";
 import {
+  flatMarkingDepthMm,
+  readFlatMarking,
+  reportFlatMarkingColor,
   normalizeHex,
   CORE_CONTRACT_VERSION,
   ORGANIZER_PARAMETER_BOUNDS,
@@ -30,6 +33,7 @@ import {
   fitTextLinesInBox,
   reportMissingGlyphs,
   extractSolidFromManifold,
+  sinkMarking,
   withManifoldScope,
   type ManifoldWasm,
   validateGeometryParts,
@@ -91,6 +95,8 @@ export interface OrganizerParameters {
   labelWidthMm: number;
   labelHeightMm: number;
   labelText: string;
+  /** Label level with the surface instead of raised. Pill boxes and tablet splitters always have it level. */
+  flatMarking?: true;
   // Pill box: days side by side, times of day one behind the other
   pillDays: number;
   pillRows: number;
@@ -269,6 +275,7 @@ export function normalizeOrganizerParams(raw: Record<string, unknown>): Organize
     labelWidthMm: clampNum(raw.labelWidthMm, DEFAULT_ORGANIZER_PARAMS.labelWidthMm, ORGANIZER_PARAMETER_BOUNDS.labelWidthMm.min, ORGANIZER_PARAMETER_BOUNDS.labelWidthMm.max),
     labelHeightMm: clampNum(raw.labelHeightMm, DEFAULT_ORGANIZER_PARAMS.labelHeightMm, ORGANIZER_PARAMETER_BOUNDS.labelHeightMm.min, ORGANIZER_PARAMETER_BOUNDS.labelHeightMm.max),
     labelText: String(raw.labelText ?? "").trim().slice(0, 24),
+    ...readFlatMarking(raw),
     pillDays: clampInt(raw.pillDays, DEFAULT_ORGANIZER_PARAMS.pillDays, ORGANIZER_PARAMETER_BOUNDS.pillDays.min, ORGANIZER_PARAMETER_BOUNDS.pillDays.max),
     pillRows,
     pillCellMm: clampNum(raw.pillCellMm, DEFAULT_ORGANIZER_PARAMS.pillCellMm, ORGANIZER_PARAMETER_BOUNDS.pillCellMm.min, ORGANIZER_PARAMETER_BOUNDS.pillCellMm.max),
@@ -500,6 +507,10 @@ function executeOrganizerGeometrySync(req: GeometryRequest, wasm: ManifoldWasm):
 
   let bodySolid: any;
   let accentSolid: any | null = null;
+  // How deep the label sits in its surface and how thick it is; without relief the hair above the surface is cut off below
+  const labelWallMm = p.organizerFamily === "skadis_shelf" ? Math.max(2.0, p.wallThicknessMm) : 2.4;
+  const labelSink = p.flatMarking ? flatMarkingDepthMm(labelWallMm) : 0.05;
+  const labelMm = (raisedMm: number) => (p.flatMarking ? labelSink + 0.05 : raisedMm);
   let bodyName = "Ordnungs-Körper";
   let accentName = "Beschriftung";
   let connectorId: string | null = null;
@@ -605,9 +616,9 @@ function executeOrganizerGeometrySync(req: GeometryRequest, wasm: ManifoldWasm):
         .translate([-tabW / 2, 0, 0]);
       divParts.push(tab);
 
-      const txt = buildEmbossedTextSolid(wasm, p.labelText, tabW - 6, 6.2, 0.8, tabD - 2.0, issues);
+      const txt = buildEmbossedTextSolid(wasm, p.labelText, tabW - 6, 6.2, labelMm(0.8), tabD - 2.0, issues);
       if (txt) {
-        accentSolid = txt.translate([0, tabY, tabTopZ - 0.05]);
+        accentSolid = txt.translate([0, tabY, tabTopZ - labelSink]);
         txt.delete();
       }
     }
@@ -782,9 +793,9 @@ function executeOrganizerGeometrySync(req: GeometryRequest, wasm: ManifoldWasm):
 
     // Optional embossed front label facing -Y
     if (p.labelText.trim().length > 0) {
-      const txt = buildEmbossedTextSolid(wasm, p.labelText, w - 16, Math.min(9.5, h * 0.28), 0.9, h * 0.4, issues);
+      const txt = buildEmbossedTextSolid(wasm, p.labelText, w - 16, Math.min(9.5, h * 0.28), labelMm(0.9), h * 0.4, issues);
       if (txt) {
-        accentSolid = txt.rotate([90, 0, 0]).translate([0, -d / 2 + 0.05, h * 0.56]);
+        accentSolid = txt.rotate([90, 0, 0]).translate([0, -d / 2 + labelSink, h * 0.56]);
         txt.delete();
       }
     }
@@ -864,9 +875,9 @@ function executeOrganizerGeometrySync(req: GeometryRequest, wasm: ManifoldWasm):
     slots.delete();
 
     // Raised border + crisp embossed label
-    const txt = buildEmbossedTextSolid(wasm, p.labelText || "USB-C", w - 18, Math.min(8.5, h * 0.48), 0.8, h - 4.0, issues);
+    const txt = buildEmbossedTextSolid(wasm, p.labelText || "USB-C", w - 18, Math.min(8.5, h * 0.48), labelMm(0.8), h - 4.0, issues);
     if (txt) {
-      accentSolid = txt.translate([0, 0, t]);
+      accentSolid = txt.translate([0, 0, p.flatMarking ? t - labelSink : t]);
       txt.delete();
     }
   } else {
@@ -905,9 +916,9 @@ function executeOrganizerGeometrySync(req: GeometryRequest, wasm: ManifoldWasm):
     bodySolid = facingCam;
 
     if (p.labelText.trim().length > 0) {
-      const txt = buildEmbossedTextSolid(wasm, p.labelText, w - 10, Math.min(9.0, h * 0.44), 0.9, h * 0.7, issues);
+      const txt = buildEmbossedTextSolid(wasm, p.labelText, w - 10, Math.min(9.0, h * 0.44), labelMm(0.9), h * 0.7, issues);
       if (txt) {
-        accentSolid = txt.rotate([90, 0, 0]).translate([0, -(wallGap / 2 + clipT) + 0.05, h * 0.52]);
+        accentSolid = txt.rotate([90, 0, 0]).translate([0, -(wallGap / 2 + clipT) + labelSink, h * 0.52]);
         txt.delete();
       }
     }
@@ -926,8 +937,12 @@ function executeOrganizerGeometrySync(req: GeometryRequest, wasm: ManifoldWasm):
   ];
 
   if (accentSolid) {
-    const placedAccent = accentSolid.translate([shiftX, shiftY, shiftZ]);
+    let placedAccent = accentSolid.translate([shiftX, shiftY, shiftZ]);
     accentSolid.delete();
+    if (p.flatMarking) {
+      placedAccent = sinkMarking(placedBody, placedAccent).marking;
+      reportFlatMarkingColor(issues, "ORG.FLAT_SAME_COLOR", "/parameters/materials", p.materials.bodyHex, p.materials.labelHex);
+    }
     if (placedAccent.volume() > 0.05) {
       // The label is sunk 0.05 mm into the body for a closed contact; that volume belongs to the label only (G6)
       const bodyWithoutLabel = placedBody.subtract(placedAccent);

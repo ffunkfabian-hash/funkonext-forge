@@ -17,6 +17,8 @@ import {
   RISK_CLASS_NOTICES,
   clampNum,
   clampToBounds,
+  flatMarkingDepthMm,
+  readFlatMarking,
   computeInputDigest,
   DEFAULT_PRINTER_PROFILE_ID,
   resolvePrinterProfileId,
@@ -30,8 +32,10 @@ import {
   GEOMETRY_ENGINE_VERSION,
   buildGeometryPart,
   buildTextContoursMm,
+  contrastRatio,
   reportMissingGlyphs,
   extractSolidFromManifold,
+  sinkMarking,
   withManifoldScope,
   type ManifoldWasm,
   validateGeometryParts,
@@ -70,6 +74,8 @@ export interface BrickBuilderParameters {
   studDiameterMm: number;
   /** Outer wall thickness in mm (default 1.5 mm) */
   wallThicknessMm: number;
+  /** Text of tiles level with the surface instead of raised. */
+  flatMarking?: true;
   /** Single brick fields (used when mode === 'single_brick') */
   singleBrick: {
     kind: BrickKind;
@@ -428,6 +434,7 @@ export function normalizeBrickBuilderParameters(raw: Record<string, unknown>): B
     materialId: (mats.includes(String(raw.materialId) as MaterialId) ? String(raw.materialId) : d.materialId) as MaterialId,
     studDiameterMm: clampToBounds(raw.studDiameterMm, d.studDiameterMm, BRICK_BUILDER_PARAMETER_BOUNDS.studDiameterMm),
     wallThicknessMm: clampToBounds(raw.wallThicknessMm, d.wallThicknessMm, BRICK_BUILDER_PARAMETER_BOUNDS.wallThicknessMm),
+    ...readFlatMarking(raw),
     singleBrick: {
       kind: (kinds.includes(String(sb.kind) as BrickKind) ? String(sb.kind) : d.singleBrick.kind) as BrickKind,
       studsX: safeInt(sb.studsX, d.singleBrick.studsX, BRICK_BUILDER_PARAMETER_BOUNDS.studsX.min, BRICK_BUILDER_PARAMETER_BOUNDS.studsX.max),
@@ -520,6 +527,11 @@ export function validateBrickBuilderParameters(raw: Record<string, unknown>): { 
   return { valid: !issues.some((i) => i.severity === "blocker" && i.code !== "CORE.FONT_MISSING_GLYPHS"), params: p, issues };
 }
 
+/** Text level with its tile is told from it by colour only, so there it takes the first colour that stands out. */
+function labelInk(usual: string, tileHex: string, flat?: true): string {
+  return flat ? [usual, "#1E293B", "#F8FAFC"].find((ink) => contrastRatio(ink, tileHex) >= 2)! : usual;
+}
+
 /**
  * Builds one genuine watertight 8.0-mm interlocking brick manifold centered at its local origin (Z = 0..H).
  */
@@ -534,6 +546,7 @@ function buildSingleBrickSolid(
     studDiameterMm: number;
     wallThicknessMm: number;
     labelText?: string;
+    flatMarking?: true;
   }
 ): { bodySolid: any; labelSolid: any | null; outerW: number; outerD: number; totalH: number } {
   const outerW = spec.studsX * PITCH - SIDE_PLAY * 2;
@@ -761,7 +774,7 @@ function buildSingleBrickSolid(
     body = withStuds;
   }
 
-  // Optional raised label on labeled_tile
+  // Optional label on labeled_tile, raised or level with it
   let labelSolid: any | null = null;
   if (spec.kind === "labeled_tile" && spec.labelText?.trim()) {
     const tr = buildTextContoursMm(spec.labelText.trim(), Math.min(outerD * 0.55, 7.5), { curveSteps: 6 });
@@ -769,12 +782,14 @@ function buildSingleBrickSolid(
       const fit = tr.boundsMm.width > outerW * 0.82 ? (outerW * 0.82) / tr.boundsMm.width : 1;
       const scaled = tr.polygons.map((poly) => poly.map(([x, y]): [number, number] => [x * fit, y * fit]));
       const cs = CrossSection.evenOdd(scaled);
-      labelSolid = Manifold.extrude(cs, 0.65, 1).translate([0, 0, bodyH - 0.05]);
+      const sink = spec.flatMarking ? flatMarkingDepthMm(roofT) : 0.05;
+      labelSolid = Manifold.extrude(cs, spec.flatMarking ? sink + 0.05 : 0.65, 1).translate([0, 0, bodyH - sink]);
       cs.delete?.();
-      // The label is sunk 0.05 mm for a closed contact; that volume belongs to the label only (G6)
-      const cleanBody = body.subtract(labelSolid);
+      // The sunk part of the label belongs to the label only (G6)
+      const sunk = sinkMarking(body, labelSolid);
+      if (spec.flatMarking) labelSolid = sunk.marking;
       body.delete?.();
-      body = cleanBody;
+      body = sunk.body;
     }
   }
 
@@ -849,6 +864,7 @@ function buildBrickBuilderGeometrySync(request: GeometryRequest, mod: ManifoldWa
       ...sb,
       studDiameterMm: p.studDiameterMm,
       wallThicknessMm: p.wallThicknessMm,
+      flatMarking: p.flatMarking,
     });
     parts.push(
       buildGeometryPart(
@@ -863,7 +879,7 @@ function buildBrickBuilderGeometrySync(request: GeometryRequest, mod: ManifoldWa
     built.bodySolid.delete?.();
     if (built.labelSolid) {
       parts.push(
-        buildGeometryPart("single_brick_label", `Beschriftung (${sb.labelText})`, "insert", extractSolidFromManifold(built.labelSolid), "#F8FAFC", ["single_brick_label"])
+        buildGeometryPart("single_brick_label", `Beschriftung (${sb.labelText})`, "insert", extractSolidFromManifold(built.labelSolid), labelInk("#F8FAFC", sb.colorHex, p.flatMarking), ["single_brick_label"])
       );
       built.labelSolid.delete?.();
     }
@@ -871,7 +887,7 @@ function buildBrickBuilderGeometrySync(request: GeometryRequest, mod: ManifoldWa
     // assembly_set: Group identical color bricks cleanly (or lay out flat on Z=0 for print_plates!)
     analysis = analyzeBrickAssembly(p.bricks);
     const byColor = new Map<string, any[]>();
-    const labelsAll: any[] = [];
+    const labelsByInk = new Map<string, any[]>();
 
     // Cursor for print_plates auto-layout grouped by color
     const sortedBricks =
@@ -893,6 +909,7 @@ function buildBrickBuilderGeometrySync(request: GeometryRequest, mod: ManifoldWa
         studDiameterMm: p.studDiameterMm,
         wallThicknessMm: p.wallThicknessMm,
         labelText: b.labelText,
+        flatMarking: p.flatMarking,
       });
 
       let placedBody: any;
@@ -927,7 +944,10 @@ function buildBrickBuilderGeometrySync(request: GeometryRequest, mod: ManifoldWa
       const colKey = b.colorHex.toUpperCase();
       if (!byColor.has(colKey)) byColor.set(colKey, []);
       byColor.get(colKey)!.push(placedBody);
-      if (placedLabel) labelsAll.push(placedLabel);
+      if (placedLabel) {
+        const ink = labelInk("#F97316", b.colorHex, p.flatMarking);
+        labelsByInk.set(ink, [...(labelsByInk.get(ink) ?? []), placedLabel]);
+      }
     }
 
     let colorIdx = 1;
@@ -939,10 +959,11 @@ function buildBrickBuilderGeometrySync(request: GeometryRequest, mod: ManifoldWa
       );
       merged.delete?.();
     }
-    if (labelsAll.length > 0) {
-      const mergedLabels = labelsAll.length === 1 ? labelsAll[0]! : Manifold.union(labelsAll);
-      if (labelsAll.length > 1) for (const l of labelsAll) l.delete?.();
-      parts.push(buildGeometryPart("brick_set_labels", "Fliesen-Beschriftungen", "insert", extractSolidFromManifold(mergedLabels), "#F97316", ["brick_set_labels"]));
+    for (const [i, [ink, labels]] of [...labelsByInk].entries()) {
+      const mergedLabels = labels.length === 1 ? labels[0]! : Manifold.union(labels);
+      if (labels.length > 1) for (const l of labels) l.delete?.();
+      const id = i === 0 ? "brick_set_labels" : `brick_set_labels_${i + 1}`;
+      parts.push(buildGeometryPart(id, "Fliesen-Beschriftungen", "insert", extractSolidFromManifold(mergedLabels), ink, [id]));
       mergedLabels.delete?.();
     }
   }

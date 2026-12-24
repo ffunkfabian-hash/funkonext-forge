@@ -7,7 +7,7 @@ import type {
   ModuleRelease,
   StructuredIssue,
 } from "@funkonext/contracts";
-import { normalizeHex, CORE_CONTRACT_VERSION, SWAP_TAG_PARAMETER_BOUNDS, clampToBounds, computeInputDigest, mmText, readNum, reportClampedParameters, reportUnreadableParameters } from "@funkonext/contracts";
+import { normalizeHex, CORE_CONTRACT_VERSION, SWAP_TAG_PARAMETER_BOUNDS, clampToBounds, computeInputDigest, flatMarkingDepthMm, readFlatMarking, reportFlatMarkingColor, reportShallowFlatMarking, mmText, readNum, reportClampedParameters, reportUnreadableParameters } from "@funkonext/contracts";
 import { REFRESH_BUILTIN_CATALOG_ENTRY_SQL } from "@funkonext/core";
 import type { ForgePlatform, RegisteredModuleImplementation } from "@funkonext/core";
 import {
@@ -16,6 +16,7 @@ import {
   buildTextContoursMm,
   reportMissingGlyphs,
   extractSolidFromManifold,
+  sinkMarking,
   largestPartVolumeHint,
   withManifoldScope,
   type ManifoldWasm,
@@ -48,6 +49,8 @@ export interface SwapTagParameters {
   labelText: string;
   fontSizeMm: number;
   textVertical: boolean;
+  /** Text level with the plate instead of raised. Tags with mushroom pins or bayonet always have it level. */
+  flatMarking?: true;
   materials: {
     carrierHex: string;
     plateHex: string;
@@ -420,6 +423,7 @@ export function normalizeSwapTagParameters(raw: Record<string, unknown>): SwapTa
     labelText: typeof raw.labelText === "string" ? raw.labelText.slice(0, 28) : d.labelText,
     fontSizeMm: clampToBounds(raw.fontSizeMm, d.fontSizeMm, B.fontSizeMm),
     textVertical: typeof raw.textVertical === "boolean" ? raw.textVertical : d.textVertical,
+    ...readFlatMarking(raw),
     materials: {
       carrierHex: normalizeHex(mat.carrierHex, d.materials.carrierHex),
       plateHex: normalizeHex(mat.plateHex, d.materials.plateHex),
@@ -1026,10 +1030,12 @@ function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): 
       const slidePlate = Manifold.extrude(CrossSection.evenOdd([slideProfile]), slideLen, 1)
         .rotate([90, 0, 0])
         .translate([plateOffsetX, slideLen / 2 - holeZone / 2, 0]);
-      // Raised multi-color text on top of slide plate; it is sunk 0.05 mm, so that volume is cut from the plate (G6)
-      const dovetailText = buildTextSolids(Manifold, CrossSection, p.labelText, p.fontSizeMm, plateTopW - 1.5, slideLen - 3, p.textVertical, 0.7, false, issues);
-      const dovetailTextPlaced = dovetailText ? dovetailText.translate([plateOffsetX, -holeZone / 2, plateH - 0.05]) : null;
+      // Text on top of the slide plate, raised or level with it; its sunk part is cut from the plate (G6)
+      const textSink = p.flatMarking ? flatMarkingDepthMm(plateH) : 0.05;
+      const dovetailText = buildTextSolids(Manifold, CrossSection, p.labelText, p.fontSizeMm, plateTopW - 1.5, slideLen - 3, p.textVertical, p.flatMarking ? textSink + 0.05 : 0.7, false, issues);
+      let dovetailTextPlaced = dovetailText ? dovetailText.translate([plateOffsetX, -holeZone / 2, plateH - textSink]) : null;
       const extractedPlate = extractSolidFromManifold(dovetailTextPlaced ? slidePlate.subtract(dovetailTextPlaced) : slidePlate);
+      if (p.flatMarking && dovetailTextPlaced) dovetailTextPlaced = sinkMarking(slidePlate, dovetailTextPlaced).marking;
       slidePlate.delete?.();
       parts.push(
         buildGeometryPart(
@@ -1222,10 +1228,14 @@ function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): 
       cuts.delete?.();
       plate.delete?.();
 
-      // Raised multi-color text on top of magnet plate; it is sunk 0.05 mm, so that volume is cut from the plate (G6)
-      const magnetText = buildTextSolids(Manifold, CrossSection, p.labelText, p.fontSizeMm, w - 3, activeL - 4, p.textVertical, 0.7, false, issues);
-      const magnetTextPlaced = magnetText ? magnetText.translate([plateOffsetX, -holeZone / 2, p.plateThicknessMm - 0.05]) : null;
+      // Text on top of the magnet plate, raised or level with it; its sunk part is cut from the plate (G6)
+      const pocketMm = Math.max(p.magnetDepthMm, alignHoleMm);
+      const textSink = p.flatMarking ? flatMarkingDepthMm(p.plateThicknessMm - pocketMm) : 0.05;
+      if (p.flatMarking && p.labelText.trim()) reportShallowFlatMarking(issues, "LABEL.FLAT_SHALLOW", "/parameters/plateThicknessMm", textSink, Math.max(p.magnetDepthMm, 1.5) + 0.8);
+      const magnetText = buildTextSolids(Manifold, CrossSection, p.labelText, p.fontSizeMm, w - 3, activeL - 4, p.textVertical, p.flatMarking ? textSink + 0.05 : 0.7, false, issues);
+      let magnetTextPlaced = magnetText ? magnetText.translate([plateOffsetX, -holeZone / 2, p.plateThicknessMm - textSink]) : null;
       const extractedPlate = extractSolidFromManifold(magnetTextPlaced ? carved.subtract(magnetTextPlaced) : carved);
+      if (p.flatMarking && magnetTextPlaced) magnetTextPlaced = sinkMarking(carved, magnetTextPlaced).marking;
       carved.delete?.();
       parts.push(
         buildGeometryPart(
@@ -1256,6 +1266,9 @@ function buildSwapTagGeometrySync(request: GeometryRequest, mod: ManifoldWasm): 
     }
   }
 
+  if (p.flatMarking && (p.connectorKind === "dovetail_slide" || p.connectorKind === "magnet_swap") && p.outputMode !== "carrier_only" && p.labelText.trim()) {
+    reportFlatMarkingColor(issues, "LABEL.FLAT_SAME_COLOR", "/parameters/materials", p.materials.plateHex, p.materials.textHex);
+  }
   const geomIssues = validateGeometryParts(parts, {}, request);
   issues.push(...geomIssues, ...largestPartVolumeHint(parts));
   const geomOk = !geomIssues.some((i) => i.severity === "blocker");

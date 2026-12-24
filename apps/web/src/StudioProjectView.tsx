@@ -7,6 +7,7 @@ import { issuesAfterPause } from "./full-check.js";
 import { withUniqueBlockIds } from "./design-model.js";
 import { HistoryButtons, HistoryProvider, useHistory, useHistoryShortcuts } from "./history.js";
 import { TextFontField } from "./FontPicker.js";
+import { ReliefField } from "./ReliefField.js";
 import { LabelsCsvBatchPanel, LabelsParameterPanel } from "./LabelsStudioView.js";
 import { SparePartsFitTestPanel, SparePartsParameterPanel } from "./SparePartsStudioView.js";
 import { SwapTagsParameterPanel } from "./SwapTagsStudioView.js";
@@ -505,9 +506,10 @@ export function StudioProjectView({
                 <input id="p-text" className="fnx-input" maxLength={24} value={params.labelText} onChange={(e) => updateParam("labelText", e.target.value)} />
               </ParameterField>
               <TextFontField id="p-font" params={params} show={Boolean(params.labelText)} onChange={replaceParams} />
+              {Boolean(params.labelText) && <ReliefField id="p-relief" params={params} onChange={replaceParams} />}
               {advancedMode && (
                 <>
-                  <DimensionInput id="p-depth" label="Prägehöhe" fieldPath="/parameters/labelDepthMm" valueMm={params.labelDepthMm} locale={locale} min={0.2} max={3} step={0.1} onChangeMm={(v) => updateParam("labelDepthMm", v)} />
+                  {params.flatMarking !== true && <DimensionInput id="p-depth" label="Prägehöhe" fieldPath="/parameters/labelDepthMm" valueMm={params.labelDepthMm} locale={locale} min={0.2} max={3} step={0.1} onChangeMm={(v) => updateParam("labelDepthMm", v)} />}
                   <ParameterField id="p-hw" label="Schraube als Vergleich anzeigen">
                     <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
                       <input id="p-hw" type="checkbox" checked={params.includeHardwareReference} onChange={(e) => updateParam("includeHardwareReference", e.target.checked)} />

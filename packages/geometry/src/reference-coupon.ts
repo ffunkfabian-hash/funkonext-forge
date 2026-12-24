@@ -10,12 +10,15 @@ import type {
 import {
   CORE_CONTRACT_VERSION,
   computeCylindricalTargetDiameterMm,
+  flatMarkingDepthMm,
+  reportFlatMarkingColor,
   validateReferenceCouponParameters,
 } from "@funkonext/contracts";
 import {
   GEOMETRY_ENGINE_VERSION,
   buildGeometryPart,
   extractSolidFromManifold,
+  sinkMarking,
   withManifoldScope,
   type ManifoldWasm,
   validateGeometryParts,
@@ -198,25 +201,24 @@ function buildReferenceCouponGeometrySync(req: GeometryRequest, wasm: ManifoldWa
   const parts: GeometryPart[] = [];
   const allIssues: StructuredIssue[] = [...domainIssues];
 
-  const bodyExtracted = extractSolidFromManifold(bodySolid);
-  parts.push(
+  const bodyPart = (extracted: ReturnType<typeof extractSolidFromManifold>) =>
     buildGeometryPart(
       req.purpose === "fit_test" ? "coupon-fit-body" : "coupon-body",
       "parts.couponBody",
       req.purpose === "fit_test" ? "fit_coupon" : "body",
-      bodyExtracted,
+      extracted,
       params.colorHex,
       ["mat-primary"]
-    )
-  );
-  bodySolid.delete();
+    );
+  parts.push(bodyPart(extractSolidFromManifold(bodySolid)));
 
-  // Optional raised label text using real opentype.js glyph outlines (preserving A/B/O/Ö/Ü inner holes)
+  // Optional label text, raised or level with the surface, using real opentype.js glyph outlines (preserving A/B/O/Ö/Ü inner holes)
   const trimmedLabel = params.labelText.trim();
   if (trimmedLabel.length > 0) {
     const usableWidth = Math.max(8, params.lengthMm - (effectiveHoleDiameterMm > 0 ? effectiveHoleDiameterMm + 12 : 8));
     const fontSize = Math.min(params.widthMm * 0.48, 10);
-    const { manifold: textSolid, contours } = extrudeTextManifold(wasm, trimmedLabel, fontSize, params.labelDepthMm, {
+    const sink = params.flatMarking ? flatMarkingDepthMm(params.heightMm) : 0;
+    const { manifold: textSolid, contours } = extrudeTextManifold(wasm, trimmedLabel, fontSize, params.flatMarking ? sink + 0.05 : params.labelDepthMm, {
       curveSteps,
       maxWidthMm: usableWidth,
       fieldPath: "/parameters/labelText",
@@ -224,8 +226,16 @@ function buildReferenceCouponGeometrySync(req: GeometryRequest, wasm: ManifoldWa
     allIssues.push(...contours.issues);
     if (textSolid) {
       const textOffsetX = effectiveHoleDiameterMm > 0 ? effectiveHoleDiameterMm * 0.45 + 2 : 0;
-      const positionedText = textSolid.translate([textOffsetX, 0, params.heightMm]);
+      let positionedText = textSolid.translate([textOffsetX, 0, params.heightMm - sink]);
       textSolid.delete();
+      if (params.flatMarking) {
+        const sunk = sinkMarking(bodySolid, positionedText);
+        positionedText.delete();
+        positionedText = sunk.marking;
+        parts[0] = bodyPart(extractSolidFromManifold(sunk.body));
+        sunk.body.delete();
+        reportFlatMarkingColor(allIssues, "CORE.FLAT_SAME_COLOR", "/parameters/accentColorHex", params.colorHex, params.accentColorHex);
+      }
       const textExtracted = extractSolidFromManifold(positionedText);
       parts.push(
         buildGeometryPart("coupon-label", "parts.couponLabel", "insert", textExtracted, params.accentColorHex, [
@@ -235,6 +245,8 @@ function buildReferenceCouponGeometrySync(req: GeometryRequest, wasm: ManifoldWa
       positionedText.delete();
     }
   }
+
+  bodySolid.delete();
 
   // Optional hardware_reference shaft/bolt (visible in preview, NEVER exported to STL/3MF)
   if (params.includeHardwareReference && params.holeDiameterMm > 0) {

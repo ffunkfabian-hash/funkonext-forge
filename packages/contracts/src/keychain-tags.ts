@@ -5,7 +5,7 @@
 import { drawingOutline } from "./game-objects.js";
 import type { TagEdge } from "./tag-edges.js";
 import { normalizeTagMount, type TagMount } from "./tag-mounts.js";
-import { normalizeHex, type MaterialId, type PrinterProfileId } from "./platform-foundation.js";
+import { FLAT_MARKING_DEPTH_MM, normalizeHex, type MaterialId, type PrinterProfileId } from "./platform-foundation.js";
 
 export type TagPoint = [number, number];
 /** What a layer does with its outline. */
@@ -96,6 +96,8 @@ export interface KeychainTagParameters {
   bodyProfile: TagBodyProfile;
   /** Free ring around every opening without any decoration. */
   eyeClearanceMm: number;
+  /** Everything raised lies level with the surface instead, in its own colour. */
+  flatMarking?: true;
   /** Body, areas, motif. */
   colors: [string, string, string];
   word: TagWord;
@@ -167,6 +169,14 @@ export function tagPathPoints(path: string): number {
     points += pairs.length;
   }
   return points <= MAX_LAYER_POINTS ? points : 0;
+}
+
+/** Raised as decoration. Pins and keys of a module are raised too, but they have to fit into a socket. */
+export const isTagRelief = (layer: TagLayer) => layer.op === "relief" && !layer.role?.startsWith("module-");
+
+/** The layers as they are built without relief: what was raised lies level with the front (see `flatMarking`). */
+export function flatTagLayers(layers: readonly TagLayer[]): TagLayer[] {
+  return layers.map((l) => (isTagRelief(l) ? { ...l, op: "inset", depth: FLAT_MARKING_DEPTH_MM } : l));
 }
 
 /** Layers that were set in a font can be changed by typing. */

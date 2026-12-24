@@ -896,9 +896,17 @@ function ItemProperties({
         const meta = FIELD_LABELS[field];
         if (field === "label") {
           return (
-            <ParameterField key={field} id={id("label")} label="Text">
-              <input id={id("label")} className="fnx-input" value={item.label} maxLength={MAX_CABINET_LABEL_CHARS} onChange={(e) => onField({ label: e.target.value }, "label")} />
-            </ParameterField>
+            <React.Fragment key={field}>
+              <ParameterField id={id("label")} label="Text">
+                <input id={id("label")} className="fnx-input" value={item.label} maxLength={MAX_CABINET_LABEL_CHARS} onChange={(e) => onField({ label: e.target.value }, "label")} />
+              </ParameterField>
+              <ParameterField id={id("relief")} label="Oberfläche">
+                <select id={id("relief")} className="fnx-select" value={item.flatMarking ? "flat" : "raised"} onChange={(e) => onField({ flatMarking: e.target.value === "flat" ? true : undefined }, "flatMarking")}>
+                  <option value="raised">Mit Relief (erhaben)</option>
+                  <option value="flat">Ohne Relief (Schrift vertieft)</option>
+                </select>
+              </ParameterField>
+            </React.Fragment>
           );
         }
         const [lo, hi] = b[field];

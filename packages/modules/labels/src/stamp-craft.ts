@@ -17,6 +17,10 @@ import {
   STAMP_CRAFT_KIND_PARAMETER_BOUNDS,
   STAMP_CRAFT_PARAMETER_BOUNDS,
   clampToBounds,
+  craftFlatKind,
+  flatMarkingDepthMm,
+  readFlatMarking,
+  reportFlatMarkingColor,
   computeInputDigest,
   DEFAULT_PRINTER_PROFILE_ID,
   resolvePrinterProfileId,
@@ -38,6 +42,7 @@ import {
   buildTextContoursMm,
   reportMissingGlyphs,
   extractSolidFromManifold,
+  sinkMarking,
   withManifoldScope,
   type ManifoldWasm,
   getCuratedVectorIcon,
@@ -71,6 +76,8 @@ export interface StampCraftParameters {
   lengthOrHeightMm: number;
   depthOrThicknessMm: number;
   reliefDepthMm: number;
+  /** Without relief, see `craftFlatKind`. */
+  flatMarking?: true;
   clearanceMm: number;
   /** For makers_mark: complete | head_only | handle_only | coupling_test; for pattern_roller: roller_with_handle | sleeve_only | embossing_folder */
   outputMode: string;
@@ -528,9 +535,9 @@ function minimumStampSizeMm(shape: CraftShape, clearanceMm: number): number {
 function printedTextFields(p: StampCraftParameters): Array<"primaryText" | "secondaryText"> {
   switch (p.craftKind) {
     case "makers_mark":
-      return p.outputMode === "coupling_test" || p.outputMode === "handle_only" ? [] : ["primaryText", "secondaryText"];
+      return p.flatMarking || p.outputMode === "coupling_test" || p.outputMode === "handle_only" ? [] : ["primaryText", "secondaryText"];
     case "cookie_cutter":
-      return p.includeInnerStamp ? ["primaryText"] : [];
+      return p.includeInnerStamp && !p.flatMarking ? ["primaryText"] : [];
     case "pattern_roller":
       return p.outputMode === "embossing_folder" ? ["primaryText"] : [];
     case "barista_stencil":
@@ -595,6 +602,8 @@ export function normalizeStampCraftParameters(raw: Record<string, unknown>): Sta
   // Each product has its own output modes; one left over from another product would drop the handle or leave nothing to build
   const modes = OUTPUT_MODES[p.craftKind];
   if (modes) p.outputMode = modes.find((mode) => mode === String(raw.outputMode).trim()) ?? modes[0]!;
+  if (craftFlatKind(p.craftKind, p.outputMode)) Object.assign(p, readFlatMarking(raw));
+  if (p.flatMarking) p.previewImpression = false; // a smooth face leaves no impression
   for (const [key, bounds] of Object.entries(craftKindBounds(p)) as Array<[keyof CraftSizeBounds, { min: number; max: number }]>) {
     p[key] = clampToBounds(p[key], bounds.min, bounds);
   }
@@ -1056,14 +1065,14 @@ function buildStampCraftGeometrySync(request: GeometryRequest, mod: ManifoldWasm
         }
 
         // Center motif (custom SVG logo or CC0 icon — automatically mirrored on stamp face!)
-        const motif = buildMotifCrossSection(d * 0.20, 0, 0, mirror);
+        const motif = p.flatMarking ? null : buildMotifCrossSection(d * 0.20, 0, 0, mirror);
         if (motif) {
           reliefPieces.push(Manifold.extrude(motif.cs, reliefH + 0.1, 1).translate([0, 0, baseH - 0.1]));
           motif.cs.delete?.();
         }
 
         const reliefUnion = Manifold.union(
-          reliefPieces.length > 0 ? [ringSolid, fitReliefInside(Manifold.union(reliefPieces), insideRing, issues)] : [ringSolid]
+          p.flatMarking ? [] : reliefPieces.length > 0 ? [ringSolid, fitReliefInside(Manifold.union(reliefPieces), insideRing, issues)] : [ringSolid]
         );
         for (const r of reliefPieces) r.delete?.();
 
@@ -1101,7 +1110,7 @@ function buildStampCraftGeometrySync(request: GeometryRequest, mod: ManifoldWasm
         parts.push(
           buildGeometryPart(
             "makers_mark_head",
-            p.previewImpression ? "Abdruck-Vorschau (lesbar in Ton/Wachs)" : "Maker's Mark Stempelkopf (spiegelverkehrt)",
+            p.flatMarking ? "Glatter Stempelkopf (Rohling)" : p.previewImpression ? "Abdruck-Vorschau (lesbar in Ton/Wachs)" : "Maker's Mark Stempelkopf (spiegelverkehrt)",
             "body",
             extracted,
             p.previewImpression ? "#B45309" : p.materials.secondaryHex,
@@ -1166,6 +1175,8 @@ function buildStampCraftGeometrySync(request: GeometryRequest, mod: ManifoldWasm
     stakeSolid.delete?.();
     ribSolid.delete?.();
 
+    const markSink = p.flatMarking ? flatMarkingDepthMm(thick) : 0.08;
+    const markH = p.flatMarking ? markSink + 0.05 : p.reliefDepthMm + 0.1;
     const iconRadius = Math.min(headH * 0.34, headW * 0.19);
     const iconX = -headW / 2 + iconRadius + 4.5;
     const motif = buildMotifCrossSection(iconRadius, iconX, stakeL / 2, false);
@@ -1173,7 +1184,7 @@ function buildStampCraftGeometrySync(request: GeometryRequest, mod: ManifoldWasm
     let iconSolid: any | null = null;
     let iconLabel = "";
     if (motif) {
-      iconSolid = Manifold.extrude(motif.cs, p.reliefDepthMm + 0.1, 1).translate([0, 0, thick - 0.08]);
+      iconSolid = Manifold.extrude(motif.cs, markH, 1).translate([0, 0, thick - markSink]);
       iconLabel = motif.label;
       motif.cs.delete?.();
     }
@@ -1182,16 +1193,21 @@ function buildStampCraftGeometrySync(request: GeometryRequest, mod: ManifoldWasm
     const textMaxW = hasIcon ? headW - iconRadius * 2 - 12 : headW - 10;
     const textPieces: any[] = [];
     if (p.primaryText.trim()) {
-      const t1 = extrudeTextCentered(Manifold, CrossSection, p.primaryText, textMaxW, Math.min(9.5, headH * 0.28), p.reliefDepthMm + 0.1);
-      if (t1) textPieces.push(t1.translate([textAreaX, stakeL / 2 + (p.secondaryText.trim() ? headH * 0.15 : 0), thick - 0.08]));
+      const t1 = extrudeTextCentered(Manifold, CrossSection, p.primaryText, textMaxW, Math.min(9.5, headH * 0.28), markH);
+      if (t1) textPieces.push(t1.translate([textAreaX, stakeL / 2 + (p.secondaryText.trim() ? headH * 0.15 : 0), thick - markSink]));
     }
     if (p.secondaryText.trim()) {
-      const t2 = extrudeTextCentered(Manifold, CrossSection, p.secondaryText, textMaxW, Math.min(6.2, headH * 0.19), p.reliefDepthMm + 0.1);
-      if (t2) textPieces.push(t2.translate([textAreaX, stakeL / 2 - headH * 0.2, thick - 0.08]));
+      const t2 = extrudeTextCentered(Manifold, CrossSection, p.secondaryText, textMaxW, Math.min(6.2, headH * 0.19), markH);
+      if (t2) textPieces.push(t2.translate([textAreaX, stakeL / 2 - headH * 0.2, thick - markSink]));
     }
     let textSolid: any | null = textPieces.length === 0 ? null : textPieces.length === 1 ? textPieces[0]! : Manifold.union(textPieces);
     if (iconSolid && textSolid) textSolid = textSolid.subtract(iconSolid);
-    // Icon and text are sunk 0.08 mm into the head for a closed contact; that volume belongs to them only (G6)
+    if (p.flatMarking) {
+      if (iconSolid) reportFlatMarkingColor(issues, "CRAFT.FLAT_SAME_COLOR", "/parameters/materials", p.materials.primaryHex, p.materials.secondaryHex);
+      if (textSolid) reportFlatMarkingColor(issues, "CRAFT.FLAT_SAME_COLOR", "/parameters/materials", p.materials.primaryHex, p.materials.accentHex);
+      [iconSolid, textSolid] = [iconSolid, textSolid].map((m) => m && sinkMarking(body, m).marking);
+    }
+    // The sunk part of icon and text belongs to them only (G6)
     for (const insert of [iconSolid, textSolid]) if (insert) body = body.subtract(insert);
     parts.push(buildGeometryPart("plant_marker_body", "Pflanzenschild-Körper mit Erdspieß", "body", extractSolidFromManifold(body), p.materials.primaryHex, ["plant_marker_body"]));
     if (iconSolid) {
@@ -1264,8 +1280,8 @@ function buildStampCraftGeometrySync(request: GeometryRequest, mod: ManifoldWasm
       let stamp = Manifold.extrude(stampBaseCs, 3.0, 1);
       stampBaseCs.delete?.();
       const reliefParts: any[] = [];
-      const hasCookieText = Boolean(p.primaryText.trim());
-      const motif = buildMotifCrossSection(
+      const hasCookieText = !p.flatMarking && Boolean(p.primaryText.trim());
+      const motif = p.flatMarking ? null : buildMotifCrossSection(
         Math.min(w, h) * (hasCookieText ? 0.19 : 0.26),
         0,
         hasCookieText ? h * 0.11 : 0,
@@ -1295,7 +1311,7 @@ function buildStampCraftGeometrySync(request: GeometryRequest, mod: ManifoldWasm
       }
       const placedStamp = stamp.translate([w / 2 + 5, 0, 0]);
       stamp.delete?.();
-      parts.push(buildGeometryPart("cookie_inner_stamp", "Innen-Prägestempel (spiegelverkehrt)", "body", extractSolidFromManifold(placedStamp), p.materials.secondaryHex, ["cookie_inner_stamp"]));
+      parts.push(buildGeometryPart("cookie_inner_stamp", p.flatMarking ? "Glatte Innenplatte zum Ausdrücken" : "Innen-Prägestempel (spiegelverkehrt)", "body", extractSolidFromManifold(placedStamp), p.materials.secondaryHex, ["cookie_inner_stamp"]));
       placedStamp.delete?.();
     }
   } else if (p.craftKind === "clay_mold") {
@@ -1452,9 +1468,9 @@ function buildStampCraftGeometrySync(request: GeometryRequest, mod: ManifoldWasm
       const outerR = p.diameterOrWidthMm / 2;
       const rollerLen = p.lengthOrHeightMm;
       const hubInnerR = (12 + p.clearanceMm) / 2;
-      const relief = p.reliefDepthMm;
+      const relief = p.flatMarking ? 0 : p.reliefDepthMm;
 
-      const cylOuter = Manifold.cylinder(rollerLen, outerR, outerR, 40);
+      const cylOuter = Manifold.cylinder(rollerLen, outerR, outerR, p.flatMarking ? 128 : 40);
       const cylHole = Manifold.cylinder(rollerLen + 2, hubInnerR, hubInnerR, 28).translate([0, 0, -1]);
       let sleeve = cylOuter.subtract(cylHole);
       cylOuter.delete?.();
@@ -1471,7 +1487,7 @@ function buildStampCraftGeometrySync(request: GeometryRequest, mod: ManifoldWasm
       const embed = 0.6;
       const bossLen = relief + embed;
       const bossX = outerR - embed;
-      for (let rIdx = 0; rIdx < rows; rIdx++) {
+      for (let rIdx = 0; !p.flatMarking && rIdx < rows; rIdx++) {
         const z = 4 + rIdx * rowStep;
         const stagger = p.rollerPattern === "honeycomb" || p.rollerPattern === "brick_wall" ? (rIdx % 2) * (Math.PI / cols) : 0;
         for (let cIdx = 0; cIdx < cols; cIdx++) {
@@ -1497,7 +1513,7 @@ function buildStampCraftGeometrySync(request: GeometryRequest, mod: ManifoldWasm
       sleeve.delete?.();
       bumps.delete?.();
       parts.push(
-        buildGeometryPart("pattern_roller_sleeve", `Musterwalze „${p.rollerPattern}“ (Ø ${p.diameterOrWidthMm} mm)`, "body", extractSolidFromManifold(texturedSleeve), p.materials.primaryHex, ["pattern_roller_sleeve"])
+        buildGeometryPart("pattern_roller_sleeve", p.flatMarking ? `Glatte Walze (Ø ${p.diameterOrWidthMm} mm)` : `Musterwalze „${p.rollerPattern}“ (Ø ${p.diameterOrWidthMm} mm)`, "body", extractSolidFromManifold(texturedSleeve), p.materials.primaryHex, ["pattern_roller_sleeve"])
       );
       texturedSleeve.delete?.();
 
@@ -1560,18 +1576,26 @@ function buildStampCraftGeometrySync(request: GeometryRequest, mod: ManifoldWasm
     const partsFrameX = 0;
     const sliderY = h + 12;
 
-    // Left text (State A) & Right text (State B) sit 0.05 mm deep in the rail floor; that volume is cut from the
-    // frame so both colours never share material (G6)
+    // Left text (State A) & Right text (State B) sit in the rail floor, raised or level with it; the sunk volume is cut
+    // from the frame so both colours never share material (G6)
     const stateTexts: Array<{ solid: any; id: string; name: string; hex: string }> = [];
-    const leftT = extrudeTextCentered(Manifold, CrossSection, p.primaryText || "FREI", w * 0.38, Math.min(h * 0.25, innerTopH * 0.45), 0.55);
+    const stateSink = p.flatMarking ? flatMarkingDepthMm(thick) : 0.05;
+    const stateH = p.flatMarking ? stateSink + 0.05 : 0.55;
+    const leftT = extrudeTextCentered(Manifold, CrossSection, p.primaryText || "FREI", w * 0.38, Math.min(h * 0.25, innerTopH * 0.45), stateH);
     if (leftT) {
-      stateTexts.push({ solid: leftT.translate([partsFrameX - w * 0.23, 0, thick - 0.05]), id: "slide_sign_state_a", name: `Status A (${p.primaryText})`, hex: p.materials.secondaryHex });
+      stateTexts.push({ solid: leftT.translate([partsFrameX - w * 0.23, 0, thick - stateSink]), id: "slide_sign_state_a", name: `Status A (${p.primaryText})`, hex: p.materials.secondaryHex });
       leftT.delete?.();
     }
-    const rightT = extrudeTextCentered(Manifold, CrossSection, p.secondaryText || "BESETZT", w * 0.38, Math.min(h * 0.25, innerTopH * 0.45), 0.55);
+    const rightT = extrudeTextCentered(Manifold, CrossSection, p.secondaryText || "BESETZT", w * 0.38, Math.min(h * 0.25, innerTopH * 0.45), stateH);
     if (rightT) {
-      stateTexts.push({ solid: rightT.translate([partsFrameX + w * 0.23, 0, thick - 0.05]), id: "slide_sign_state_b", name: `Status B (${p.secondaryText})`, hex: p.materials.accentHex });
+      stateTexts.push({ solid: rightT.translate([partsFrameX + w * 0.23, 0, thick - stateSink]), id: "slide_sign_state_b", name: `Status B (${p.secondaryText})`, hex: p.materials.accentHex });
       rightT.delete?.();
+    }
+    if (p.flatMarking) {
+      for (const t of stateTexts) {
+        t.solid = sinkMarking(frame, t.solid).marking;
+        reportFlatMarkingColor(issues, "CRAFT.FLAT_SAME_COLOR", "/parameters/materials", p.materials.primaryHex, t.hex);
+      }
     }
     const cleanFrame = stateTexts.reduce((acc: any, t) => acc.subtract(t.solid), frame);
     parts.push(buildGeometryPart("slide_sign_frame", "Schiebeschild-Rahmen (45°-Schwalbenschwanz-Führung)", "body", extractSolidFromManifold(cleanFrame), p.materials.primaryHex, ["slide_sign_frame"]));
