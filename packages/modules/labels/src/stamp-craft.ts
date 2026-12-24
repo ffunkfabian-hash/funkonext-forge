@@ -603,6 +603,7 @@ export function normalizeStampCraftParameters(raw: Record<string, unknown>): Sta
   const modes = OUTPUT_MODES[p.craftKind];
   if (modes) p.outputMode = modes.find((mode) => mode === String(raw.outputMode).trim()) ?? modes[0]!;
   if (craftFlatKind(p.craftKind, p.outputMode)) Object.assign(p, readFlatMarking(raw));
+  if (p.flatMarking) p.previewImpression = false; // a smooth face leaves no impression
   for (const [key, bounds] of Object.entries(craftKindBounds(p)) as Array<[keyof CraftSizeBounds, { min: number; max: number }]>) {
     p[key] = clampToBounds(p[key], bounds.min, bounds);
   }

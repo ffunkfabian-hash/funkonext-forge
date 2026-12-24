@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  CABINET_LABEL_RELIEF_MM, applyTagSocket, craftFlatKind, encodeTagPath, newCabinetItem, piecesFor, readCabinetFile, setTagMount, flatTagThickness, writeCabinetFile,
+  CABINET_LABEL_RELIEF_MM, applyTagSocket, craftFlatKind, encodeTagPath, isTagRelief, newCabinetItem, piecesFor, readCabinetFile, setTagMount, flatTagThickness, writeCabinetFile,
   type CabinetPlan, type GeometryPart, type GeometryResult, type TagLayer, type TagPoint,
 } from "@funkonext/contracts";
 import { contrastRatio, getManifoldWasm, withManifoldScope } from "@funkonext/geometry";
 import {
   CURATED_BRICK_TEMPLATES, CURATED_CRAFT_TEMPLATES, CURATED_DIN_SIGN_TEMPLATES, CURATED_KEYCHAIN_TEMPLATES, CURATED_ORGANIZER_TEMPLATES, CURATED_SWAP_TAG_TEMPLATES,
-  DEFAULT_TAG_PARAMS, buildCabinetSolid,
+  DEFAULT_TAG_PARAMS, buildCabinetSolid, buildKeychainCatalog,
 } from "@funkonext/module-labels";
 import { createApiApp } from "../apps/api/src/app.js";
 
@@ -110,6 +110,21 @@ describe("Mit und ohne Relief", () => {
     });
   }, 600_000);
 
+  it("Rückseitenteile und Steckpassprobe behalten ihre Zapfen", async () => {
+    const parts = buildKeychainCatalog().filter((e) => /rueckseite-|steckpassprobe-/.test(e.slug));
+    expect(parts.length).toBeGreaterThanOrEqual(16);
+    let pins = 0;
+    for (const e of parts) {
+      const layers = e.parameters.layers as TagLayer[];
+      if (layers.some(isTagRelief)) continue;
+      const [raised, flat] = [await build("keychain-tags", e.parameters), await build("keychain-tags", { ...e.parameters, flatMarking: true })];
+      expect(height(flat), e.slug).toBeCloseTo(height(raised), 3);
+      expect(flat.parts.map((p) => p.volumeMm3), e.slug).toEqual(raised.parts.map((p) => p.volumeMm3));
+      if (layers.some((l) => l.op === "relief")) pins++;
+    }
+    expect(pins).toBeGreaterThanOrEqual(16);
+  }, 120_000);
+
   it("Ohne die Wahl bleibt alles beim Alten, und nur „ohne Relief“ wird gespeichert", async () => {
     for (const [moduleId, t] of [
       ["din-signs", CURATED_DIN_SIGN_TEMPLATES[0]!], ["organizer-systems", CURATED_ORGANIZER_TEMPLATES[0]!], ["swap-tags", CURATED_SWAP_TAG_TEMPLATES[0]!],
@@ -157,11 +172,41 @@ describe("Mit und ohne Relief", () => {
     for (const colorHex of ["#F8FAFC", "#FFFFFF", "#EAB308", "#F97316", "#808080"]) {
       expect(contrastRatio(await ink(colorHex, { flatMarking: true }), colorHex), colorHex).toBeGreaterThanOrEqual(2);
     }
+
+    // In a set every tile gets a colour that stands out from itself
+    const bricks = ["#F8FAFC", "#1E293B", "#F97316"].map((colorHex, i) => ({ id: `t${i}`, kind: "labeled_tile", studsX: 2, studsY: 2, platesH: 1, x: i * 3, y: 0, z: 0, rotationDeg: 0, colorHex, labelText: "A" }));
+    const set = { ...tile, mode: "assembly_set", bricks };
+    expect(inserts(await build("brick-builder", set)).map((p) => p.colorHex)).toEqual(["#F97316"]);
+    const flat = await build("brick-builder", { ...set, flatMarking: true });
+    expect(faults(flat)).toEqual([]);
+    expect(inserts(flat).map((p) => p.colorHex)).toEqual(["#F97316", "#1E293B"]);
   });
 
   const coupon: Params = {
     lengthMm: 60, widthMm: 26, heightMm: 5, holeDiameterMm: 6, labelText: "Anna", labelDepthMm: 0.8, includeHardwareReference: false, colorHex: "#2A3B4C", accentColorHex: "#E87A3E",
   };
+
+  it("fast gleiche Farben, einfarbige Anhänger und sehr dünne Farbe über Taschen werden gemeldet, Stempel ohne Relief haben keinen Abdruck", async () => {
+    const sign = { ...CURATED_DIN_SIGN_TEMPLATES[0]!.parameters, flatMarking: true };
+    const colored = async (plateHex: string, mark: string) => codes(await build("din-signs", { ...sign, materials: { plateHex, borderHex: mark, symbolHex: mark } }), "warning");
+    expect(await colored("#FFFFFF", "#F8FAFC")).toContain("SIGN.FLAT_SAME_COLOR");
+    expect(await colored("#D32F2F", "#2E7D32")).not.toContain("SIGN.FLAT_SAME_COLOR");
+    const word = { ...DEFAULT_TAG_PARAMS, ...(CURATED_KEYCHAIN_TEMPLATES.find((t) => t.parameters.family === "word")!.parameters as Params) };
+    expect(codes(await build("keychain-tags", { ...word, flatMarking: true }), "warning")).not.toContain("TAG.FLAT_SAME_COLOR");
+    const plain = { ...word, colors: ["#112233", "#112233", "#112233"] };
+    expect(codes(await build("keychain-tags", { ...plain, flatMarking: true }), "warning")).toContain("TAG.FLAT_SAME_COLOR");
+    expect(codes(await build("keychain-tags", plain), "warning")).not.toContain("TAG.FLAT_SAME_COLOR");
+    const magnet = CURATED_SWAP_TAG_TEMPLATES.find((t) => t.slug === "magnet-wechselanhaenger")!.parameters as unknown as Params;
+    for (const [plateThicknessMm, told] of [[2.6, true], [2.9, false]] as const) {
+      expect(codes(await build("swap-tags", { ...magnet, plateThicknessMm, flatMarking: true }), "info").includes("LABEL.FLAT_SHALLOW"), String(plateThicknessMm)).toBe(told);
+    }
+    for (const [plateThicknessMm, told] of [[1.6, true], [2, false]] as const) {
+      expect(codes(await build("din-signs", { ...sign, mountingKind: "magnet_pockets", plateThicknessMm }), "info").includes("SIGN.FLAT_SHALLOW"), String(plateThicknessMm)).toBe(told);
+    }
+    const stamp = CURATED_CRAFT_TEMPLATES.find((t) => t.slug === "makers-mark-handstempel-rund")!.parameters as unknown as Params;
+    const [head, preview] = [await build("stamp-craft", { ...stamp, flatMarking: true }), await build("stamp-craft", { ...stamp, flatMarking: true, previewImpression: true })];
+    expect(preview.inputDigest).toBe(head.inputDigest);
+  });
 
   it("Einfacher Anhänger: ohne Relief genau so dick wie der Körper", async () => {
     const [raised, flat] = [await build("core-reference-coupon", coupon), await build("core-reference-coupon", { ...coupon, flatMarking: true })];

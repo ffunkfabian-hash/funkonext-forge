@@ -18,6 +18,7 @@ import {
   flatMarkingDepthMm,
   readFlatMarking,
   reportFlatMarkingColor,
+  reportShallowFlatMarking,
   computeInputDigest,
   DEFAULT_PRINTER_PROFILE_ID,
   resolvePrinterProfileId,
@@ -1055,6 +1056,7 @@ function buildDinSignGeometrySync(req: GeometryRequest, wasm: ManifoldWasm): Geo
     const markings = [borderM, pictoM, textM].filter(Boolean);
     if (markings.length > 0) baseM = sinkMarking(plate, Manifold.union(markings)).body;
     [borderM, pictoM, textM] = [borderM, pictoM, textM].map((m) => m && sinkMarking(plate, m).marking);
+    if (markings.length > 0) reportShallowFlatMarking(issues, "SIGN.FLAT_SHALLOW", "/parameters/plateThicknessMm", flatDepth, 2);
     if (borderM) reportFlatMarkingColor(issues, "SIGN.FLAT_SAME_COLOR", "/parameters/materials", p.materials.plateHex, p.materials.borderHex);
     if (pictoM || textM) reportFlatMarkingColor(issues, "SIGN.FLAT_SAME_COLOR", "/parameters/materials", p.materials.plateHex, p.materials.symbolHex);
   }

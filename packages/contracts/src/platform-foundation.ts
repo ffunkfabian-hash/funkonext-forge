@@ -611,14 +611,32 @@ export function flatMarkingDepthMm(materialMm: number): number {
   return Number(Math.max(0.2, Math.min(FLAT_MARKING_DEPTH_MM, materialMm - 0.4)).toFixed(2));
 }
 
+/** Whether two #RRGGBB colours are too close to tell a level motif from its surroundings. */
+export function looksAlike(hexA: string, hexB: string): boolean {
+  const [a, b] = [hexA, hexB].map((hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)));
+  return Math.hypot(...a!.map((v, i) => v - b![i]!)) < 60;
+}
+
+/** Pockets under the surface can leave room for a single layer of colour only; `enoughMm` is the plate that leaves room for two layers. */
+export function reportShallowFlatMarking(issues: StructuredIssue[], code: StructuredIssue["code"], fieldPath: string, depthMm: number, enoughMm: number): void {
+  if (depthMm >= 0.4) return;
+  issues.push({
+    code,
+    severity: "info",
+    fieldPaths: [fieldPath],
+    messageKey: `Über den Taschen ist ohne Relief nur Platz für ${mmText(depthMm)} mm Farbe. Helle Farben decken so dünn oft nicht.`,
+    suggestedAction: `Platte mindestens ${mmText(enoughMm)} mm dick machen.`,
+  });
+}
+
 /** Without relief only the colour tells the motif from its surroundings. */
 export function reportFlatMarkingColor(issues: StructuredIssue[], code: StructuredIssue["code"], fieldPath: string, surfaceHex: string, markingHex: string): void {
-  if (surfaceHex.toUpperCase() !== markingHex.toUpperCase() || issues.some((i) => i.code === code)) return;
+  if (!looksAlike(surfaceHex, markingHex) || issues.some((i) => i.code === code)) return;
   issues.push({
     code,
     severity: "warning",
     fieldPaths: [fieldPath],
-    messageKey: "Ohne Relief sind Schrift und Motiv nur an ihrer Farbe zu erkennen, hier haben sie aber dieselbe Farbe wie die Fläche.",
+    messageKey: "Ohne Relief sind Schrift und Motiv nur an ihrer Farbe zu erkennen, hier haben sie aber fast dieselbe Farbe wie die Fläche.",
     suggestedAction: "Eine andere Farbe für Schrift und Motiv wählen oder mit Relief drucken.",
   });
 }

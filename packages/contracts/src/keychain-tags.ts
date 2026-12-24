@@ -171,9 +171,12 @@ export function tagPathPoints(path: string): number {
   return points <= MAX_LAYER_POINTS ? points : 0;
 }
 
+/** Raised as decoration. Pins and keys of a module are raised too, but they have to fit into a socket. */
+export const isTagRelief = (layer: TagLayer) => layer.op === "relief" && !layer.role?.startsWith("module-");
+
 /** The layers as they are built without relief: what was raised lies level with the front (see `flatMarking`). */
 export function flatTagLayers(layers: readonly TagLayer[]): TagLayer[] {
-  return layers.map((l) => (l.op === "relief" ? { ...l, op: "inset", depth: FLAT_MARKING_DEPTH_MM } : l));
+  return layers.map((l) => (isTagRelief(l) ? { ...l, op: "inset", depth: FLAT_MARKING_DEPTH_MM } : l));
 }
 
 /** Layers that were set in a font can be changed by typing. */

@@ -160,7 +160,7 @@ export function LabelsParameterPanel({
     patch((d) => {
       if (mode === "raised") d.marking = { mode: "raised", heightMm: 0.6 };
       else if (mode === "engraved") d.marking = { mode: "engraved", depthMm: 0.6 };
-      else if (mode === "flush_inlay") d.marking = { mode: "flush_inlay", depthMm: 0.8, clearanceNormalMm: 0.15 };
+      else if (mode === "flush_inlay") d.marking = { mode: "flush_inlay", depthMm: 0.6, clearanceNormalMm: 0 };
       else if (mode === "through_cut") d.marking = { mode: "through_cut" };
     });
   };

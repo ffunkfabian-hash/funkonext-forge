@@ -332,7 +332,7 @@ export function StampCraftParameterPanel({
               <option value="coupling_test">Kupplungs-Passprobe (schneller Testdruck)</option>
             </select>
           </ParameterField>
-          <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, padding: "8px 10px", borderRadius: 10, background: "var(--fnx-surface-muted)" }}>
+          {!smooth && <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13.5, padding: "8px 10px", borderRadius: 10, background: "var(--fnx-surface-muted)" }}>
             <input
               type="checkbox"
               checked={Boolean(params.previewImpression)}
@@ -341,7 +341,7 @@ export function StampCraftParameterPanel({
             <span>
               <strong>Abdruck-Vorschau (lesbar im Ton/Keks)</strong> — zeigt den fertigen Abdruck statt der gespiegelten Druckfläche
             </span>
-          </label>
+          </label>}
         </>
       )}
 

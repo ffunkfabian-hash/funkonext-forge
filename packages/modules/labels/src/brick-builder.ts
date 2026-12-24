@@ -527,18 +527,14 @@ export function validateBrickBuilderParameters(raw: Record<string, unknown>): { 
   return { valid: !issues.some((i) => i.severity === "blocker" && i.code !== "CORE.FONT_MISSING_GLYPHS"), params: p, issues };
 }
 
+/** Text level with its tile is told from it by colour only, so there it takes the first colour that stands out. */
+function labelInk(usual: string, tileHex: string, flat?: true): string {
+  return flat ? [usual, "#1E293B", "#F8FAFC"].find((ink) => contrastRatio(ink, tileHex) >= 2)! : usual;
+}
+
 /**
  * Builds one genuine watertight 8.0-mm interlocking brick manifold centered at its local origin (Z = 0..H).
  */
-/** Text level with its tile is told from it by colour only, so there it takes the first colour that stands out from every tile. */
-function labelInk(usual: string, bricks: ReadonlyArray<{ kind: BrickKind; colorHex: string; labelText?: string }>, flat?: true): string {
-  if (!flat) return usual;
-  const tiles = bricks.filter((b) => b.kind === "labeled_tile" && b.labelText?.trim());
-  const contrast = (ink: string) => Math.min(...tiles.map((b) => contrastRatio(ink, b.colorHex)));
-  const inks = [usual, "#1E293B", "#F8FAFC", "#F97316"];
-  return inks.find((ink) => contrast(ink) >= 2) ?? inks.reduce((best, ink) => (contrast(ink) > contrast(best) ? ink : best));
-}
-
 function buildSingleBrickSolid(
   Manifold: any,
   CrossSection: any,
@@ -883,7 +879,7 @@ function buildBrickBuilderGeometrySync(request: GeometryRequest, mod: ManifoldWa
     built.bodySolid.delete?.();
     if (built.labelSolid) {
       parts.push(
-        buildGeometryPart("single_brick_label", `Beschriftung (${sb.labelText})`, "insert", extractSolidFromManifold(built.labelSolid), labelInk("#F8FAFC", [sb], p.flatMarking), ["single_brick_label"])
+        buildGeometryPart("single_brick_label", `Beschriftung (${sb.labelText})`, "insert", extractSolidFromManifold(built.labelSolid), labelInk("#F8FAFC", sb.colorHex, p.flatMarking), ["single_brick_label"])
       );
       built.labelSolid.delete?.();
     }
@@ -891,7 +887,7 @@ function buildBrickBuilderGeometrySync(request: GeometryRequest, mod: ManifoldWa
     // assembly_set: Group identical color bricks cleanly (or lay out flat on Z=0 for print_plates!)
     analysis = analyzeBrickAssembly(p.bricks);
     const byColor = new Map<string, any[]>();
-    const labelsAll: any[] = [];
+    const labelsByInk = new Map<string, any[]>();
 
     // Cursor for print_plates auto-layout grouped by color
     const sortedBricks =
@@ -948,7 +944,10 @@ function buildBrickBuilderGeometrySync(request: GeometryRequest, mod: ManifoldWa
       const colKey = b.colorHex.toUpperCase();
       if (!byColor.has(colKey)) byColor.set(colKey, []);
       byColor.get(colKey)!.push(placedBody);
-      if (placedLabel) labelsAll.push(placedLabel);
+      if (placedLabel) {
+        const ink = labelInk("#F97316", b.colorHex, p.flatMarking);
+        labelsByInk.set(ink, [...(labelsByInk.get(ink) ?? []), placedLabel]);
+      }
     }
 
     let colorIdx = 1;
@@ -960,10 +959,11 @@ function buildBrickBuilderGeometrySync(request: GeometryRequest, mod: ManifoldWa
       );
       merged.delete?.();
     }
-    if (labelsAll.length > 0) {
-      const mergedLabels = labelsAll.length === 1 ? labelsAll[0]! : Manifold.union(labelsAll);
-      if (labelsAll.length > 1) for (const l of labelsAll) l.delete?.();
-      parts.push(buildGeometryPart("brick_set_labels", "Fliesen-Beschriftungen", "insert", extractSolidFromManifold(mergedLabels), labelInk("#F97316", p.bricks, p.flatMarking), ["brick_set_labels"]));
+    for (const [i, [ink, labels]] of [...labelsByInk].entries()) {
+      const mergedLabels = labels.length === 1 ? labels[0]! : Manifold.union(labels);
+      if (labels.length > 1) for (const l of labels) l.delete?.();
+      const id = i === 0 ? "brick_set_labels" : `brick_set_labels_${i + 1}`;
+      parts.push(buildGeometryPart(id, "Fliesen-Beschriftungen", "insert", extractSolidFromManifold(mergedLabels), ink, [id]));
       mergedLabels.delete?.();
     }
   }

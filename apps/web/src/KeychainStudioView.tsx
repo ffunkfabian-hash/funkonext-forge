@@ -1,6 +1,6 @@
 import React from "react";
 import {
-  MAX_TAG_TEXT, TAG_BODY_PROFILES, TAG_BOUNDS, TAG_PROBE_STEPS, paracordWorkshopUrl, tagEyeProbe, TAG_WORD_BOUNDS, dockTagMounts, flatTagThickness, hasFixedBody, isTagText, normalizeTagEdges, normalizeTagLayers, normalizeTagWord, scaleTagEdges, scaleTagLayers, type TagLayer,
+  MAX_TAG_TEXT, TAG_BODY_PROFILES, TAG_BOUNDS, TAG_PROBE_STEPS, paracordWorkshopUrl, tagEyeProbe, TAG_WORD_BOUNDS, dockTagMounts, flatTagThickness, hasFixedBody, isTagRelief, isTagText, normalizeTagEdges, normalizeTagLayers, normalizeTagWord, scaleTagEdges, scaleTagLayers, type TagLayer,
 } from "@funkonext/contracts";
 import { Badge, Button, Card, NumberField, ParameterField, resolveThumbnailUrl } from "@funkonext/ui/primitives";
 import { FontPicker } from "./FontPicker.js";
@@ -255,7 +255,7 @@ export function KeychainParameterPanel({ params: stored, geometry, onChange, onO
         </>
       )}
 
-      {(isWord || shown.some((l) => l.op === "relief") || params.flatMarking === true) && (
+      {(isWord || shown.some(isTagRelief) || params.flatMarking === true) && (
         <ReliefField
           id="tag-relief" params={params}
           onChange={(next) => onChange(next.flatMarking ? { ...next, thicknessMm: Math.max(Number(next.thicknessMm), flatTagThickness({ family: next.family, layers })) } : next)}

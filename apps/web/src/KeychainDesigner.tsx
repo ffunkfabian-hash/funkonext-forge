@@ -1,6 +1,6 @@
 import React from "react";
 import {
-  MAX_TAG_LAYERS, MAX_TAG_TEXT, TAG_DEPTH_BOUNDS, isTagText, issueUserText, tagFixFits,
+  MAX_TAG_LAYERS, MAX_TAG_TEXT, TAG_DEPTH_BOUNDS, isTagRelief, isTagText, issueUserText, tagFixFits,
   type TagFix, type TagLayer, type TagSolidProfile,
 } from "@funkonext/contracts";
 import { Button, ParameterField } from "@funkonext/ui/primitives";
@@ -91,15 +91,17 @@ export function KeychainDesigner({ params, geometry, onChange }: { params: Param
     if (!layer) return null;
     const code = layer.qr !== undefined;
     const current = layerColor(layer, params.colors);
+    // Without relief neither the height nor a shaped top is built
+    const flat = params.flatMarking === true && isTagRelief(layer);
     return (
       <>
         {(isTagText(layer) || code) && <LayerContent key={layer.id} layer={layer} idPrefix="kd" params={params} onChange={onChange} />}
-        {["relief", "inset", "engrave"].includes(layer.op) && (
+        {["relief", "inset", "engrave"].includes(layer.op) && !flat && (
           <div className="fnx-design-numbers">
             <Num label={layer.op === "relief" ? "Höhe" : "Tiefe"} unit="mm" {...TAG_DEPTH_BOUNDS} value={layer.depth} onValue={(depth) => replaceLayer({ ...layer, depth })} />
           </div>
         )}
-        {layer.op === "relief" && !code && !isTagText(layer) && (
+        {layer.op === "relief" && !flat && !code && !isTagText(layer) && (
           <ParameterField id="kd-solid" label="Aufsatz" hint="Gewölbte und spitze Aufsätze füllen Einbuchtungen und Löcher der Form aus.">
             <select
               id="kd-solid" className="fnx-select" value={layer.solid ?? "none"}

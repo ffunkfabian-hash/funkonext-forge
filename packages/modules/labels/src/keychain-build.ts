@@ -9,6 +9,8 @@ import {
   MAX_TAG_TOTAL_POINTS,
   encodeTagPath,
   getPrinterProfile,
+  isTagRelief,
+  looksAlike,
   mmText,
   resolveTagEdges,
   tagEdgeLimit,
@@ -388,7 +390,7 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
     corners += section.numVert() + (made.ink?.numVert() ?? 0);
     outlines.push(...polygonsOf(section), ...(made.ink ? polygonsOf(made.ink) : []));
     const { role } = layer;
-    const flattened = Boolean(p.flatMarking) && layer.op === "relief";
+    const flattened = Boolean(p.flatMarking) && isTagRelief(layer);
     const op = flattened ? "inset" : layer.op;
     const depth = flattened ? sunkDepth : layer.depth;
     const order = flattened ? sunkOrder(layer.depth, i) : i;
@@ -847,8 +849,13 @@ export function buildKeychainTag(wasm: any, p: KeychainTagParameters, add: TagIs
     }
   }
 
+  const bodies = [...solids].filter(([, s]) => !s.isEmpty() && s.volume() > 1e-3).sort(([a], [b]) => a - b).map(([index, solid]) => ({ index, hex: colors[index]!, solid }));
+  if (sunk.length > 0 && bodies.every((b) => looksAlike(b.hex, bodies[0]!.hex))) {
+    add("FLAT_SAME_COLOR", "warning", "colors", "Ohne Relief sind Schrift und Motiv nur an ihrer Farbe zu erkennen, der ganze Anhänger hat aber fast dieselbe Farbe.", "Eine andere Farbe für Schrift und Motiv wählen oder mit Relief drucken.");
+  }
+
   return {
-    solids: [...solids].filter(([, s]) => !s.isEmpty() && s.volume() > 1e-3).sort(([a], [b]) => a - b).map(([index, solid]) => ({ index, hex: colors[index]!, solid })),
+    solids: bodies,
     outline,
     bores: bores.flatMap(polygonsOf),
     drawn: drawn.map((d) => ({ ...d, loops: tidy(d.loops) })),
