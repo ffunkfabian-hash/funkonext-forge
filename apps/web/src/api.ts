@@ -15,6 +15,11 @@ export function setSessionChangedHandler(handler: () => void) {
   onSessionChanged = handler;
 }
 
+/** For answers that do not come through `apiRequest`, such as files. */
+export function noticeLostSession(status: number, code?: string) {
+  if (status === 401 && code === "CORE.AUTH_REQUIRED" && sessionUserId) onSessionChanged();
+}
+
 /** Signing in again in another tab replaces the token. Returns whether this page may go on with the new one. */
 async function renewCsrfToken(anyAccount: boolean): Promise<boolean> {
   const me = await fetch("/api/v1/auth/me", { credentials: "include" }).then((r) => r.json()).catch(() => null);
@@ -71,7 +76,7 @@ async function send<T>(path: string, init: RequestInit, mayRenew: boolean): Prom
     if (res.status === 403 && data.code === "CORE.CSRF_INVALID" && mayRenew && (await renewCsrfToken(path === "/auth/logout"))) {
       return send<T>(path, init, false);
     }
-    if (res.status === 401 && data.code === "CORE.AUTH_REQUIRED" && sessionUserId) onSessionChanged();
+    noticeLostSession(res.status, data.code);
     const err = new Error(friendlyErrorMessage(data.code, data.message) || `HTTP ${res.status}`);
     (err as Error & { code?: string; status?: number; serverState?: unknown }).code = data.code;
     (err as Error & { status?: number }).status = res.status;
@@ -91,7 +96,7 @@ function ownDraftKeys(userId: string): string[] {
 }
 
 export function countUnsavedDrafts(userId: string): number {
-  return ownDraftKeys(userId).filter((k) => k !== "fnx-draft:guest-pending").length;
+  return ownDraftKeys(userId).filter((k) => !k.startsWith("fnx-draft:guest-")).length;
 }
 
 export function clearUserLocalRecovery(userId: string) {

@@ -11,6 +11,9 @@ const PENDING_VISIT_KEY = "fnx-draft:guest-pending-visit";
 const PENDING_AUTO_MS = 30 * 60 * 1000;
 const PENDING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const DRAFT_MAX_COUNT = 5;
+/** Only pages anyone may see: links into the account can carry share codes. */
+const RETURN_KEY = "fnx-draft:guest-return";
+const RETURN_PATHS = /^\/(collections|schrank|paracord)(?=[/?]|$)/;
 
 export interface GuestDraft {
   moduleId: string;
@@ -133,6 +136,29 @@ export function clearGuestDraft(slug: string, storage: DraftStorage | null = bro
 export function clearGuestDraftMemory(tab: DraftStorage | null = tabStorage()): void {
   memory.clear();
   remove(PENDING_VISIT_KEY, tab);
+}
+
+/** Remembers the page someone left to sign up. The link in the confirmation e-mail opens a new tab that knows nothing of it. */
+export function rememberReturnTarget(path: string, storage: DraftStorage | null = browserStorage(), now = Date.now()): void {
+  if (RETURN_PATHS.test(path)) write(RETURN_KEY, JSON.stringify({ path, at: now }), storage);
+  else clearReturnTarget(storage);
+}
+
+export function clearReturnTarget(storage: DraftStorage | null = browserStorage()): void {
+  remove(RETURN_KEY, storage);
+}
+
+/** Gives the remembered page once, for up to a day. */
+export function takeReturnTarget(storage: DraftStorage | null = browserStorage(), now = Date.now()): string | null {
+  const raw = read(RETURN_KEY, storage);
+  clearReturnTarget(storage);
+  try {
+    const saved = JSON.parse(raw ?? "null") as { path?: unknown; at?: unknown } | null;
+    const fresh = typeof saved?.at === "number" && now - saved.at <= PENDING_MAX_AGE_MS;
+    return fresh && typeof saved.path === "string" && RETURN_PATHS.test(saved.path) ? saved.path : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface PendingSave {

@@ -26,10 +26,13 @@ import {
   clearGuestDraft,
   clearGuestDraftMemory,
   clearPendingSave,
+  clearReturnTarget,
   interruptPendingSave,
   loadGuestDraft,
   readPendingSave,
+  rememberReturnTarget,
   setPendingSave,
+  takeReturnTarget,
   type PendingSave,
 } from "./guest-draft.js";
 import {
@@ -826,6 +829,7 @@ export function App() {
     if (auth.authenticated) return askForAccount();
     const item = detailItem?.slug === slug ? detailItem : publicCollections.find((c) => c.slug === slug);
     setPendingSave(slug, item?.title ?? "");
+    clearReturnTarget();
     setReturnTo(`/collections/${slug}`);
     navigate("/auth/register");
     setNotice("Erstelle ein kostenloses Konto oder melde dich an. Deine Vorlage wird danach automatisch als Projekt gespeichert.");
@@ -885,6 +889,11 @@ export function App() {
     setSearch("");
     openEditor(route.replace("/collections/", ""));
   }, [isMember, route, search]);
+
+  // Whoever is back already needs no way back any more
+  React.useEffect(() => {
+    if (isMember && !route.startsWith("/auth/")) clearReturnTarget();
+  }, [isMember, route]);
 
   const discardPendingTemplate = (slug: string) => {
     clearPendingSave();
@@ -1094,6 +1103,7 @@ export function App() {
             onClose={() => setAccountAsk(null)}
             onNavigate={(path) => {
               setReturnTo(accountAsk);
+              rememberReturnTarget(accountAsk);
               setAccountAsk(null);
               navigate(path);
             }}
@@ -1493,6 +1503,8 @@ export function App() {
             };
 
             if (activeCustomizerSlug === slug) {
+              // The values a member left here are only known once the account is
+              if (!authChecked) return <Card>Editor wird geladen …</Card>;
               return (
                 <React.Suspense fallback={<Card>Editor wird geladen …</Card>}>
                   <PublicCustomizerView
@@ -1634,7 +1646,7 @@ export function App() {
         )}
 
         {/* EMAIL VERIFICATION & PASSWORD RESET LINKS FROM PRODUCTION EMAILS */}
-        {route === "/auth/verify" && <EmailVerifyLinkView onNavigate={navigate} onVerified={async () => void (await refreshAuth())} />}
+        {route === "/auth/verify" && <EmailVerifyLinkView isMember={isMember} onContinue={() => navigate(takeReturnTarget() ?? "/app")} onNavigate={navigate} onVerified={async () => void (await refreshAuth())} />}
         {route === "/auth/reset" && <PasswordResetLinkView onNavigate={navigate} />}
 
         {/* AUTH PAGES */}
@@ -1645,6 +1657,8 @@ export function App() {
             onNavigate={navigate}
             onSuccess={async (nextTarget) => {
               await refreshAuth();
+              const remembered = takeReturnTarget();
+              if (!returnTo && remembered) nextTarget = remembered;
               if (nextTarget && nextTarget !== "/" && nextTarget.startsWith("/") && !nextTarget.startsWith("//") && isKnownRoute(nextTarget.split("?")[0] || "/")) {
                 // z. B. Freigabe-Link /app/projects/<id>?shareCode=… : nach der Anmeldung genau dorthin zurück
                 setReturnTo(null);

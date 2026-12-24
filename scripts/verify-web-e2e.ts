@@ -376,7 +376,7 @@ try {
   if (!custBtn) throw new Error("„In 3D ansehen“ fehlt auf der Detailseite");
   await clickText("In 3D ansehen");
   // Ohne Konto: Werte sichtbar, aber gesperrt; ein Klick darauf fragt nach einem Konto
-  const locked = await waitFor(`document.querySelector("#g-len")?.closest("[inert]") && document.querySelector("figure")?.innerText.includes("50 mm")`, 12000);
+  const locked = await waitFor(`document.querySelector("#g-len")?.matches(":disabled") && document.querySelector("figure")?.innerText.includes("50 mm")`, 12000);
   if (!locked) throw new Error("Gast sieht die Vorlage nicht oder kann sie verändern");
   const lenAt = await evalJs(`(() => { const el = document.querySelector("#g-len"); el.scrollIntoView({ block: "center" }); const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
   for (const type of ["mousePressed", "mouseReleased"]) await cdp("Input.dispatchMouseEvent", { type, x: lenAt.x, y: lenAt.y, button: "left", clickCount: 1 }, sessionId);
@@ -397,9 +397,23 @@ try {
     document.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
   })()`);
   await waitFor(`Boolean(document.querySelector("#auth-vtok")?.value)`);
-  await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("E-Mail bestätigen")).click()`);
+  // Wie der Link aus der E-Mail: eine frisch geladene Seite, die von der Vorlage nichts weiß
+  const mailToken = await evalJs(`document.querySelector("#auth-vtok").value`);
+  await cdp("Page.navigate", { url: `${baseUrl}/auth/verify?token=${encodeURIComponent(mailToken)}` }, sessionId);
+  await waitFor(`document.body.innerText.includes("erfolgreich bestätigt")`, 8000);
+  await clickText("Zur Anmeldung");
+  const signIn = async () => {
+    await waitFor(`Boolean(document.querySelector("#auth-pass")) && !document.querySelector("#auth-name")`);
+    await evalJs(`(() => {
+      const set = (id, val) => { const el = document.querySelector(id); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, val); el.dispatchEvent(new Event("input", { bubbles: true })); };
+      set("#auth-email", "e2e-web@funkonext.test");
+      set("#auth-pass", "StrongWebPass123!");
+      document.querySelector("form").dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    })()`);
+  };
+  await signIn();
   // Zurück an der Vorlage, jetzt frei: Länge 50 -> 64 mm. Der Wert muss das Zurückgehen überstehen.
-  const unlocked = await waitFor(`(() => { const el = document.querySelector("#g-len"); return Boolean(el && !el.closest("[inert]") && !location.search); })()`, 12000);
+  const unlocked = await waitFor(`(() => { const el = document.querySelector("#g-len"); return Boolean(el && !el.matches(":disabled") && !location.search); })()`, 12000);
   if (!unlocked) throw new Error("Nach der Bestätigung öffnet sich die Vorlage nicht zum Anpassen: " + (await evalJs(`location.href`)));
   await evalJs(`(() => {
     const el = document.querySelector("#g-len");
@@ -1055,6 +1069,57 @@ try {
   const draftsAfter = await drafts();
   console.log("7. F18 LOCAL DRAFTS AFTER LOGOUT:", JSON.stringify({ before: draftsBefore.length, after: draftsAfter }));
   if (!loggedOut || draftsAfter.join() !== "fnx-draft:e2e:test") throw new Error("Abmelden löscht nicht genau die eigenen Entwürfe");
+
+  // 8. A visitor saves a template: after signing in it becomes a project by itself
+  await cdp("Page.navigate", { url: `${baseUrl}/collections/referenz-pruefkoerper-50x26` }, sessionId);
+  await waitFor(`[...document.querySelectorAll("button")].some((b) => b.textContent.includes("Als Projekt speichern"))`, 8000);
+  await clickText("Als Projekt speichern");
+  await waitFor(`Boolean(document.querySelector("#auth-name"))`);
+  await clickText("Anmelden", "main button");
+  await signIn();
+  if (!(await waitFor(`location.pathname.startsWith("/app/projects/")`, 12000))) throw new Error("Vorlage wird nach der Anmeldung nicht als Projekt gespeichert: " + (await evalJs(`location.href`)));
+
+  // 8b. A member's draft survives a click that is faster than the answer about the account
+  await evalJs(`(async () => {
+    const c = (await (await fetch("/api/v1/public/collections/referenz-pruefkoerper-50x26/customizer")).json()).customizer;
+    localStorage.setItem("fnx-draft:guest:referenz-pruefkoerper-50x26", JSON.stringify({ moduleId: c.moduleId, moduleVersion: c.moduleVersion, parameters: { ...c.parameters, lengthMm: 77 }, savedAt: Date.now() }));
+  })()`);
+  const { identifier: slowAuth } = await cdp("Page.addScriptToEvaluateOnNewDocument", {
+    source: `(() => { const get = window.fetch; window.fetch = async (url, ...rest) => { if (String(url).includes("/auth/me")) await new Promise((r) => setTimeout(r, 2500)); return get(url, ...rest); }; })()`,
+  }, sessionId);
+  await cdp("Page.navigate", { url: `${baseUrl}/collections/referenz-pruefkoerper-50x26` }, sessionId);
+  await waitFor(`[...document.querySelectorAll("button")].some((b) => b.textContent.includes("In 3D ansehen"))`, 8000);
+  await clickText("In 3D ansehen");
+  const keptDraft = await waitFor(`document.querySelector("#g-len")?.value === "77" && !document.querySelector("#g-len").matches(":disabled")`, 12000);
+  await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: slowAuth }, sessionId);
+  if (!keptDraft) throw new Error("Entwurf geht verloren, wenn die Antwort zum Konto spät kommt: " + (await evalJs(`document.querySelector("#g-len")?.value`)));
+
+  // 8c. The session ends in the cabinet: looking at templates leaves the member's plan alone, signing in brings it back
+  await cdp("Page.navigate", { url: `${baseUrl}/schrank` }, sessionId);
+  await waitFor(`document.querySelectorAll("[data-part]").length === 8`, 12000);
+  await evalJs(`(() => {
+    const el = document.querySelector("#fnx-cab-name");
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "Mein eigener Schrank");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await waitFor(`localStorage.getItem("fnx-draft:guest:schrank")?.includes("Mein eigener Schrank")`, 4000);
+  const errorsBeforeExpiry = consoleErrors.length;
+  await cdp("Network.deleteCookies", { name: "fnx_session", url: baseUrl }, sessionId);
+  await clickText("Projekt speichern");
+  if (!(await waitFor(`document.querySelector("#fnx-cab-name")?.matches(":disabled")`, 8000))) throw new Error("Abgelaufene Sitzung wird in der Schrank Forge nicht bemerkt");
+  consoleErrors.length = errorsBeforeExpiry; // the refused request itself
+  await clickText("Vorlagen", ".fnx-cab-page [role=tab]");
+  await waitFor(`Boolean(document.querySelector("[data-template]"))`);
+  await evalJs(`[...document.querySelectorAll("[data-template]")].at(-1).click()`);
+  await waitFor(`document.querySelector("#fnx-cab-name")?.value !== "Mein eigener Schrank"`, 4000);
+  await new Promise((r) => setTimeout(r, 700));
+  if (!(await evalJs(`localStorage.getItem("fnx-draft:guest:schrank")?.includes("Mein eigener Schrank")`))) throw new Error("Ansehen einer Vorlage überschreibt den Entwurf des Mitglieds");
+  await clickText("Anmelden", ".fnx-cab-filebuttons button");
+  await waitFor(`Boolean(document.querySelector("#fnx-account-gate-title"))`);
+  await clickText("Anmelden", '[role="dialog"] button');
+  await signIn();
+  if (!(await waitFor(`location.pathname === "/schrank" && document.querySelector("#fnx-cab-name")?.value === "Mein eigener Schrank"`, 12000))) throw new Error("Nach der Anmeldung fehlt der eigene Schrankplan: " + (await evalJs(`location.href`)));
+  console.log("8. GAST SPEICHERT NACH ANMELDUNG, ENTWÜRFE BEI SPÄTEM KONTO UND ABGELAUFENER SITZUNG: PASS");
 
   console.log(`ERRORS SUMMARY: exceptions=${exceptions.length} consoleErrors=${consoleErrors.length}`);
   if (exceptions.length || consoleErrors.length) {

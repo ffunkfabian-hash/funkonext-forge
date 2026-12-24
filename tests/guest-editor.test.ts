@@ -10,8 +10,10 @@ import {
   interruptPendingSave,
   loadGuestDraft,
   readPendingSave,
+  rememberReturnTarget,
   saveGuestDraft,
   setPendingSave,
+  takeReturnTarget,
 } from "../apps/web/src/guest-draft.js";
 import { readPath, resizeLabel, setLabelQr, setSparePartValue, sparePartFields } from "../apps/web/src/guest-parameters.js";
 import {
@@ -91,6 +93,22 @@ describe("Zwischenstand im freien Editor", () => {
     expect(readPendingSave(s, tab, HOUR)?.sameVisit).toBe(false);
     interruptPendingSave(tab);
     expect(readPendingSave(s, tab, HOUR / 4)?.sameVisit).toBe(false);
+  });
+
+  it("merkt sich die Seite vor der Anmeldung einmal, einen Tag lang und nur ohne Kontodaten", () => {
+    const s = new FakeStorage();
+    for (const path of ["/collections/a?anpassen=1", "/schrank", "/paracord?modus=frei"]) {
+      rememberReturnTarget(path, s, 0);
+      expect(takeReturnTarget(s, 23 * HOUR)).toBe(path);
+      expect(takeReturnTarget(s, 23 * HOUR)).toBeNull();
+    }
+    rememberReturnTarget("/schrank", s, 0);
+    expect(takeReturnTarget(s, 25 * HOUR)).toBeNull();
+    for (const path of ["/app/projects/p?shareCode=FF-1", "//evil.example", "/collectionsx", "https://evil.example/schrank"]) {
+      rememberReturnTarget("/schrank", s, 0);
+      rememberReturnTarget(path, s, 0);
+      expect(takeReturnTarget(s, 1), path).toBeNull();
+    }
   });
 
   it("der Speicherwunsch verfällt nach 24 Stunden und ist nach dem Einlösen weg", () => {

@@ -441,7 +441,7 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
     };
   }
 
-  // Schrank Forge (/schrank): plans drawer inserts and writes the print package in the browser, no account needed
+  // Schrank Forge (/schrank): plans drawer inserts and writes the print package in the browser; visitors without an account only look
   if (pathname === "/schrank") {
     return {
       title: "Schrank Forge · Schubladen-Einsätze planen und drucken · Funkonext Forge",
@@ -466,7 +466,7 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
     };
   }
 
-  // Paracord workshop (/paracord): lessons, practice board and calculator in the browser, no account needed
+  // Paracord workshop (/paracord): lessons, practice board and calculator in the browser; visitors without an account only look
   if (pathname === "/paracord") {
     return {
       title: "Paracord-Werkstatt · Knoten und Flechtmuster in 3D · Funkonext Forge",

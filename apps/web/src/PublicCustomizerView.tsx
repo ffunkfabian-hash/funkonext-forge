@@ -2,7 +2,7 @@ import React from "react";
 import { Badge, Button, Card, ExportBlockNotice, NumberField, ParameterField, PrintHelp, startsWithPinnedViewport, Viewport3D } from "@funkonext/ui";
 import { friendlyErrorMessage, issueUserText, modelNotice } from "@funkonext/contracts";
 import { ViewOnly } from "./AccountGate.js";
-import { apiRequest } from "./api.js";
+import { apiRequest, noticeLostSession } from "./api.js";
 import { withUniqueBlockIds } from "./design-model.js";
 import { issuesAfterPause } from "./full-check.js";
 import { clearGuestDraft, loadGuestDraft, saveGuestDraft } from "./guest-draft.js";
@@ -42,7 +42,7 @@ export function PublicCustomizerView({
   onSaveToAccount: (parameters: Record<string, any> | null) => Promise<void>;
   onClose: () => void;
 }) {
-  const [meta, setMeta] = React.useState<{ title: string; moduleId: string; moduleVersion: string } | null>(null);
+  const [meta, setMeta] = React.useState<{ title: string; moduleId: string; moduleVersion: string; forMember: boolean } | null>(null);
   const [params, setParams] = React.useState<Record<string, any> | null>(null);
   const [defaultParams, setDefaultParams] = React.useState<Record<string, any> | null>(null);
   const [preview, setPreview] = React.useState<{
@@ -70,7 +70,7 @@ export function PublicCustomizerView({
       .then((res) => {
         if (cancelled) return;
         const c = res.customizer;
-        setMeta({ title: c.title, moduleId: c.moduleId, moduleVersion: c.moduleVersion });
+        setMeta({ title: c.title, moduleId: c.moduleId, moduleVersion: c.moduleVersion, forMember: isMember });
         const draft = isMember ? loadGuestDraft(slug, { moduleId: c.moduleId, moduleVersion: c.moduleVersion }) : null;
         setRestored(Boolean(draft));
         setParams(withUniqueBlockIds(structuredClone(draft?.parameters ?? c.parameters)));
@@ -91,7 +91,8 @@ export function PublicCustomizerView({
 
   // Jede Änderung sofort sichern: Zurückgehen, Neuladen und Anmelden verlieren dann nichts.
   React.useEffect(() => {
-    if (!isMember || !meta || !params || !defaultParams) return;
+    // Values still on screen from before signing in say nothing about the draft
+    if (!isMember || !meta?.forMember || !params || !defaultParams) return;
     if (changed) saveGuestDraft(slug, { moduleId: meta.moduleId, moduleVersion: meta.moduleVersion, parameters: params });
     else clearGuestDraft(slug);
   }, [changed, params, defaultParams, meta, slug, isMember]);
@@ -150,6 +151,7 @@ export function PublicCustomizerView({
       });
       if (!res.ok) {
         const answer = await res.json().catch(() => ({}));
+        noticeLostSession(res.status, answer.code);
         throw new Error(friendlyErrorMessage(answer.code, answer.message));
       }
       const blob = await res.blob();

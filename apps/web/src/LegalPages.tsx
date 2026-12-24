@@ -91,7 +91,7 @@ export function LegalPageView({
               <li><strong>Anmeldung mit Google:</strong> Während der Weiterleitung zu Google schützt ein zusätzliches Cookie (<code>fnx_oauth_state</code>) den Vorgang. Es wird danach gelöscht, spätestens nach 10 Minuten.</li>
             )}
             <li><strong>Speicher im Browser (<code>localStorage</code>):</strong> Hier liegen deine Einstellungen, zum Beispiel Sprache, Farbschema, Ansicht, bevorzugtes Dateiformat und deine Werte für die Filamentschätzung, sowie Zwischenstände deiner Projekte (<code>fnx-draft:*</code>). Die Zwischenstände werden beim Abmelden gelöscht.</li>
-            <li><strong>Angepasste Vorlagen ohne Projekt:</strong> Änderungen an einer Vorlage, die du noch nicht als Projekt gespeichert hast, bleiben bis zu 7 Tage nur in deinem Browser (<code>fnx-draft:guest*</code>). Willst du eine Vorlage ohne Konto als Projekt speichern, merkt sich der Browser das für die Anmeldung bis zu 24 Stunden. An uns übertragen werden sie erst, wenn du eine Vorschau, einen Download oder das Speichern auslöst.</li>
+            <li><strong>Angepasste Vorlagen ohne Projekt:</strong> Änderungen an einer Vorlage, die du noch nicht als Projekt gespeichert hast, bleiben bis zu 7 Tage nur in deinem Browser (<code>fnx-draft:guest*</code>). Willst du eine Vorlage ohne Konto als Projekt speichern, merkt sich der Browser das für die Anmeldung bis zu 24 Stunden, ebenso die Seite, von der aus du dich registrierst. An uns übertragen werden sie erst, wenn du eine Vorschau, einen Download oder das Speichern auslöst.</li>
             <li><strong>Kein Tracking:</strong> Es gibt keine Analyse-, Werbe- oder Social-Media-Tracker und keine extern geladenen Schriften.</li>
           </ul>
 
@@ -147,7 +147,7 @@ export function LegalPageView({
           <h1 style={{ marginTop: 0 }}>Nutzungsbedingungen</h1>
           <h2>1. Konto und Kosten</h2>
           <p>
-            Vorlagen ansehen kannst du ohne Konto. Zum Gestalten, Speichern und Herunterladen brauchst du ein Konto. Das Konto und alle Funktionen von {LEGAL_OPERATOR.productName} sind zurzeit kostenlos. Kosten entstehen dir nur, wenn du ein kostenpflichtiges Angebot ausdrücklich bestellst.
+            Vorlagen ansehen kannst du ohne Konto. Zum Gestalten, Speichern und Herunterladen brauchst du ein Konto. Das Konto und alle Funktionen von {LEGAL_OPERATOR.productName} sind zurzeit kostenlos. Es gibt keine versteckten Abos oder Wasserzeichen. Kosten entstehen dir nur, wenn du ein kostenpflichtiges Angebot ausdrücklich bestellst.
           </p>
           <h2>2. Eigenverantwortung beim 3D-Druck</h2>
           <p>

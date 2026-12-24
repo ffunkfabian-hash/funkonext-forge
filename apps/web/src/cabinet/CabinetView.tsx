@@ -42,7 +42,7 @@ import {
 } from "@funkonext/contracts";
 import { Button, Dialog, NumberField, ParameterField, Viewport3D } from "@funkonext/ui";
 import { ViewOnly, type AskForAccount } from "../AccountGate.js";
-import { apiRequest } from "../api.js";
+import { apiRequest, noticeLostSession } from "../api.js";
 import { clearGuestDraft, loadGuestDraft, saveGuestDraft } from "../guest-draft.js";
 import {
   acceptPlan,
@@ -114,6 +114,7 @@ async function postCabinet(path: "preview" | "package", body: unknown): Promise<
     try {
       data = await res.json();
     } catch {}
+    noticeLostSession(res.status, data.code);
     throw Object.assign(new Error(friendlyErrorMessage(data.code, data.message) || `HTTP ${res.status}`), { status: res.status });
   }
   return res;
@@ -218,6 +219,17 @@ export function CabinetView({ userId, onNavigate, onNeedAccount }: { userId: str
     const timer = setTimeout(() => saveGuestDraft(DRAFT_SLUG, { moduleId: CABINET_MODULE_ID, moduleVersion: DRAFT_VERSION, parameters: plan as unknown as Record<string, unknown> }), 400);
     return () => clearTimeout(timer);
   }, [plan, project, untouched]);
+
+  // Signed in on this page: the draft from before takes the place of the template that was only looked at
+  const wasMember = React.useRef(isMember);
+  React.useEffect(() => {
+    const signedInHere = isMember && !wasMember.current;
+    wasMember.current = isMember;
+    if (!signedInHere || project || !untouched || readProjectId()) return;
+    const draft = loadGuestDraft(DRAFT_SLUG, { moduleId: CABINET_MODULE_ID, moduleVersion: DRAFT_VERSION });
+    const restored = draft ? parseCabinetPlan(draft.parameters) : null;
+    if (restored?.ok) setHistory(startHistory(restored.plan));
+  }, [isMember]);
 
   // Nicht gespeicherte Änderungen an einem Projekt aus dem Konto ebenso
   const signedIn = React.useRef(isMember);
@@ -390,7 +402,12 @@ export function CabinetView({ userId, onNavigate, onNeedAccount }: { userId: str
     if (!tpl) return;
     const next = tpl.plan();
     if (isMember) commit(next);
-    else setHistory(startHistory(next));
+    else {
+      // After the session ended this may still be a member's plan: its draft stays as it is and is back after signing in
+      setProject(null);
+      setConflict(null);
+      setHistory(startHistory(next));
+    }
     setSelected(next.items.find((it) => it.type !== "liner")?.id ?? null);
     setIsolated(null);
     setTemplateAsk(null);
@@ -570,7 +587,7 @@ export function CabinetView({ userId, onNavigate, onNeedAccount }: { userId: str
           {isMember ? (
             <Button onClick={() => onNavigate("/app")}>Meine Projekte</Button>
           ) : (
-            <Button onClick={() => onNavigate("/auth/login")}>Anmelden</Button>
+            <Button onClick={askForAccount}>Anmelden</Button>
           )}
         </div>
       </section>
@@ -662,7 +679,11 @@ export function CabinetView({ userId, onNavigate, onNeedAccount }: { userId: str
                 className="fnx-cab-board"
                 viewBox={`${-pad} ${-pad * 2.2} ${interior.w + 2 * pad} ${interior.d + pad * 3.2}`}
                 role="group"
-                aria-label={`2D-Plan des Schranks, ${mm(interior.w)} × ${mm(interior.d)} mm. Module mit Tab wählen, mit Pfeiltasten verschieben, R dreht, Entf löscht.`}
+                aria-label={
+                  isMember
+                    ? `2D-Plan des Schranks, ${mm(interior.w)} × ${mm(interior.d)} mm. Module mit Tab wählen, mit Pfeiltasten verschieben, R dreht, Entf löscht.`
+                    : `2D-Plan des Schranks, ${mm(interior.w)} × ${mm(interior.d)} mm. Module mit Tab wählen.`
+                }
                 onPointerDown={(e) => {
                   if (e.target === e.currentTarget) setSelected(null);
                 }}

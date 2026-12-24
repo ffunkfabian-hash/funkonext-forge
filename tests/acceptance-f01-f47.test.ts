@@ -101,7 +101,9 @@ describe("Funkonext Forge Fundament — Verbindliche Abnahmeszenarien F01–F47"
     // F04: Safe internal return target blocks open redirects & opens public template as private copy after register/verify
     expect(sanitizeInternalReturnTarget("https://evil.example/phish")).toBeNull();
     expect(sanitizeInternalReturnTarget("//evil.example")).toBeNull();
-    expect(sanitizeInternalReturnTarget("/collections/referenz-pruefkoerper-50x26")).toBe("/collections/referenz-pruefkoerper-50x26");
+    for (const path of ["/collections/referenz-pruefkoerper-50x26", "/collections/a?anpassen=1", "/schrank", "/schrank?projekt=p-1", "/paracord?modus=frei"]) {
+      expect(sanitizeInternalReturnTarget(path)).toBe(path);
+    }
 
     const reg = await app.inject({
       method: "POST",

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CABINET_TEMPLATES } from "../packages/contracts/src/index.js";
 import { ForgeDatabase } from "../packages/core/src/db.js";
@@ -65,10 +67,26 @@ describe("Anmeldeschranke: Gäste sehen alles, tun braucht ein Konto", () => {
     await api.app.close();
   });
 
+  it("kennt jeden öffentlichen Weg: entweder zum Ansehen oder hier als gesperrt geprüft", () => {
+    const source = readFileSync(join(import.meta.dirname, "../apps/api/src/app.ts"), "utf8");
+    const routes = [...source.matchAll(/app\.(get|post|put|patch|delete)\(\s*"\/api\/v1\/public([^"]*)"/g)].map((m) => `${m[1]!.toUpperCase()} ${m[2]}`);
+    const looking = [
+      "GET /home", "GET /collections", "GET /collections/random", "GET /collections/:slug", "GET /collections/:slug/thumbnail.png",
+      "GET /collections/:slug/customizer", "GET /share-qr.svg", "GET /faq", "GET /fonts", "GET /symbols", "GET /foundation", "GET /services",
+      "POST /takedown-reports",
+    ];
+    const locked = actions.filter(([, url]) => url.startsWith(PUBLIC)).map(([method, url]) => `${method} ${url.slice(PUBLIC.length).split("?")[0]!.replace(/^\/collections\/[^/]+/, "/collections/:slug")}`);
+    expect([...routes].sort()).toEqual([...new Set([...looking, ...locked])].sort());
+  });
+
   it("lässt Rechtsverstöße weiter ohne Konto melden", async () => {
     const api = createApiApp();
-    const res = await api.app.inject({ method: "POST", url: `${PUBLIC}/takedown-reports`, payload: {} });
-    expect(res.statusCode).not.toBe(401);
+    const res = await api.app.inject({ method: "POST", url: `${PUBLIC}/takedown-reports`, payload: {
+      reporterName: "Musterverein e. V.", reporterEmail: "recht@musterverein.test", reporterRole: "rights_holder",
+      targetUrlOrSlug: "/collections/hinge-box-klassisch", reasonCategory: "trademark",
+      description: "Unbefugte Nutzung einer eingetragenen Vereinsmarke in einer öffentlichen Sammlung.", goodFaithConfirmed: true,
+    } });
+    expect(res.statusCode).toBe(201);
     await api.app.close();
   });
 

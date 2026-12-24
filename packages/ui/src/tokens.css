@@ -1827,4 +1827,6 @@ p.fnx-internal { padding: 8px 12px; border-radius: var(--fnx-radius-sm); }
 
 /* Settings a visitor without an account can look at; a click asks for an account */
 .fnx-view-only { cursor: pointer; }
-.fnx-view-only > [inert] { opacity: 0.75; }
+.fnx-view-only > fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.fnx-view-only :is(input, select, textarea, button):disabled { pointer-events: none; }
+.fnx-view-only :is(input, select, textarea):disabled { opacity: 1; color: var(--fnx-text); -webkit-text-fill-color: var(--fnx-text); }

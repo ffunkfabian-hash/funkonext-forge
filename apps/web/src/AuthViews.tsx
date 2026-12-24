@@ -310,7 +310,12 @@ export function AuthForm({
   );
 }
 
-export function EmailVerifyLinkView({ onNavigate, onVerified }: { onNavigate: (p: string) => void; onVerified: () => Promise<void> }) {
+export function EmailVerifyLinkView({ isMember, onContinue, onNavigate, onVerified }: {
+  isMember: boolean;
+  onContinue: () => void;
+  onNavigate: (p: string) => void;
+  onVerified: () => Promise<void>;
+}) {
   const [state, setState] = React.useState<"loading" | "ok" | "error">("loading");
   const [msg, setMsg] = React.useState("E-Mail-Adresse wird bestätigt …");
 
@@ -340,7 +345,11 @@ export function EmailVerifyLinkView({ onNavigate, onVerified }: { onNavigate: (p
         <h1 style={{ margin: 0 }}>E-Mail-Bestätigung</h1>
         <p role="status">{msg}</p>
         <div style={{ display: "flex", gap: 8 }}>
-          <Button variant="primary" onClick={() => onNavigate("/auth/login")}>Zur Anmeldung</Button>
+          {isMember && state === "ok" ? (
+            <Button variant="primary" onClick={onContinue}>Weiter</Button>
+          ) : (
+            <Button variant="primary" onClick={() => onNavigate("/auth/login")}>Zur Anmeldung</Button>
+          )}
           {state === "error" && <Button onClick={() => onNavigate("/auth/register")}>Zur Registrierung</Button>}
         </div>
         {state === "error" && <ResendVerification onNavigate={onNavigate} />}
