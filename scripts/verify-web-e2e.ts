@@ -263,8 +263,8 @@ try {
 
     // Visitors turn pictures of the model, which sit above the parameters
     await cdp("Page.navigate", { url: `${baseUrl}/collections/hinge-box-klassisch` }, sessionId);
-    await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.includes("In 3D ansehen"))`, 8000);
-    await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("In 3D ansehen")).click()`);
+    await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.includes("Von allen Seiten ansehen"))`, 8000);
+    await evalJs(`[...document.querySelectorAll("button")].find(b => b.textContent.includes("Von allen Seiten ansehen")).click()`);
     const spin = await waitFor(`(() => {
       const stage = document.querySelector('[data-testid="fnx-spin"][data-ready="true"] .fnx-spin-stage');
       const aside = document.querySelector(".fnx-editor-shell > aside");
@@ -338,9 +338,9 @@ try {
 
   // 5. Public template -> Register -> Verify -> Private Studio Project with EditorShell & Viewport3D (F04, F18)
   await cdp("Page.navigate", { url: `${baseUrl}/collections/referenz-pruefkoerper-50x26` }, sessionId);
-  const custBtn = await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.includes("In 3D ansehen"))`);
-  if (!custBtn) throw new Error("„In 3D ansehen“ fehlt auf der Detailseite");
-  await clickText("In 3D ansehen");
+  const custBtn = await waitFor(`[...document.querySelectorAll("button")].some(b => b.textContent.includes("Von allen Seiten ansehen"))`);
+  if (!custBtn) throw new Error("„Von allen Seiten ansehen“ fehlt auf der Detailseite");
+  await clickText("Von allen Seiten ansehen");
   // Ohne Konto: Werte sichtbar, aber gesperrt; ein Klick darauf fragt nach einem Konto
   const locked = await waitFor(`document.querySelector("#g-len")?.matches(":disabled") && Boolean(document.querySelector('[data-testid="fnx-spin"][data-ready="true"]'))`, 45000);
   if (!locked) throw new Error("Gast sieht die Vorlage nicht oder kann sie verändern");
@@ -1065,8 +1065,8 @@ try {
     source: `(() => { const get = window.fetch; window.fetch = async (url, ...rest) => { if (String(url).includes("/auth/me")) await new Promise((r) => setTimeout(r, 2500)); return get(url, ...rest); }; })()`,
   }, sessionId);
   await cdp("Page.navigate", { url: `${baseUrl}/collections/referenz-pruefkoerper-50x26` }, sessionId);
-  await waitFor(`[...document.querySelectorAll("button")].some((b) => b.textContent.includes("In 3D ansehen"))`, 8000);
-  await clickText("In 3D ansehen");
+  await waitFor(`[...document.querySelectorAll("button")].some((b) => b.textContent.includes("Von allen Seiten ansehen"))`, 8000);
+  await clickText("Von allen Seiten ansehen");
   const keptDraft = await waitFor(`document.querySelector("#g-len")?.value === "77" && !document.querySelector("#g-len").matches(":disabled")`, 12000);
   await cdp("Page.removeScriptToEvaluateOnNewDocument", { identifier: slowAuth }, sessionId);
   if (!keptDraft) throw new Error("Entwurf geht verloren, wenn die Antwort zum Konto spät kommt: " + (await evalJs(`document.querySelector("#g-len")?.value`)));
@@ -1075,7 +1075,7 @@ try {
   for (const bp of smallScreens) {
     await cdp("Emulation.setDeviceMetricsOverride", { width: bp.width, height: bp.height, deviceScaleFactor: 2, mobile: bp.mobile }, sessionId);
     await cdp("Page.navigate", { url: `${baseUrl}/collections/hinge-box-klassisch` }, sessionId);
-    // Members customize; until the account is known the button still says "In 3D ansehen"
+    // Members customize; until the account is known the button still says "Von allen Seiten ansehen"
     const customize = `[...document.querySelectorAll("main button")].find((b) => b.textContent.trim() === "Anpassen")`;
     await waitFor(`Boolean(${customize})`, 8000);
     await evalJs(`${customize}.click()`);

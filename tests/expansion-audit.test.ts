@@ -504,7 +504,7 @@ describe("Funkonext Forge Expansion & Audit Gate Suite (Etappen 1–5)", () => {
         expect(it.previewSvg).toBeUndefined();
       }
       for (const it of items.slice(0, 5)) {
-        const detail = await api.app.inject({ method: "GET", url: `/api/v1/public/collections/${encodeURIComponent(it.slug)}` });
+        const detail = await api.app.inject({ method: "GET", url: `/api/v1/public/collections/${encodeURIComponent(it.slug)}`, headers: member() });
         expect(detail.json().item.previewSvg).toContain("viewBox=\"0 0 320 200\"");
         expect(detail.json().item.previewSvg).toContain("<polygon");
       }

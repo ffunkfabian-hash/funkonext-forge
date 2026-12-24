@@ -1182,7 +1182,7 @@ export function App() {
                     )}
                   </h2>
                   <p style={{ margin: 0, fontSize: 14, color: "var(--fnx-text-muted)" }}>
-                    {isMember ? "Öffne ein Modell, um es anzupassen und herunterzuladen." : "Öffne ein Modell, um es dir in 3D anzusehen."}
+                    {isMember ? "Öffne ein Modell, um es anzupassen und herunterzuladen." : "Öffne ein Modell, um es dir von allen Seiten anzusehen."}
                   </p>
                 </div>
                 <Button size="sm" onClick={() => navigate("/collections")}>

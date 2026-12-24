@@ -14,6 +14,7 @@ import {
   OPENAPI_SPEC,
   cabinetClipProbe,
   cabinetKit,
+  guestParameters,
   guestPreview,
   SPIN_STRIPS,
   cabinetPieceTriangles,
@@ -218,6 +219,8 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     export: new RateLimiter(30, minute, "CORE.RATE_LIMIT", "Zu viele Exporte in kurzer Zeit. Bitte warte einen Moment."),
     login: new RateLimiter(60, 5 * minute, "CORE.RATE_LIMIT_LOGIN"),
     thumbnail: new RateLimiter(240, minute, "CORE.RATE_LIMIT", "Zu viele Vorschaubilder in kurzer Zeit. Bitte warte einen Moment."),
+    // A strip of a full turn costs six times as much as a small picture; six of them make one model
+    spin: new RateLimiter(60, minute, "CORE.RATE_LIMIT", "Zu viele Ansichten in kurzer Zeit. Bitte warte einen Moment."),
     // Browsing the catalog takes a handful of requests per page, and a whole school can share one address
     catalog: new RateLimiter(600, minute, "CORE.RATE_LIMIT", "Zu viele Anfragen in kurzer Zeit. Bitte warte einen Moment."),
     sitemap: new RateLimiter(20, minute, "CORE.RATE_LIMIT", "Zu viele Anfragen in kurzer Zeit. Bitte warte einen Moment."),
@@ -457,12 +460,17 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
         requestId: req.requestId,
       });
     }
+    // The drawing shows outlines, which belong to what an account is needed for
+    if (!platform.policy.authorize(req.actor, "project.export.own").allowed) delete (item as { previewSvg?: string }).previewSvg;
     return { item };
   });
 
   // Preview pictures of models, drawn on the server: pages with many of them need no WebGL
   const thumbnails = new ThumbnailStore(options.thumbnailDir ?? null);
   const thumbInFlight = new Map<string, Promise<Buffer>>();
+  /** Strips of full turns being drawn or waiting, of all visitors together. Each takes most of a second. */
+  const MAX_SPINS_WAITING = 60;
+  let spinsWaiting = 0;
 
   type ThumbnailSpec = Pick<GeometryInput, "moduleId" | "moduleVersion" | "parameters" | "revisionId">;
   /** Small, large, or a strip of a full turn (see `SPIN_STRIPS`) */
@@ -490,13 +498,23 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     const existing = thumbInFlight.get(cacheKey);
     if (existing) return existing;
 
-    limits.thumbnail.hit(clientIp);
-    const job = drawThumbnail(spec, sizeMode, "picture")
+    const turning = isSpin(sizeMode);
+    if (turning) {
+      limits.spin.assertBelow(clientIp);
+      // Whoever comes later would only wait: better to say so, the page offers to try again
+      if (spinsWaiting >= MAX_SPINS_WAITING) throw Object.assign(new Error("CORE.RATE_LIMIT: Der Server zeichnet gerade viele Ansichten. Bitte versuche es gleich noch einmal."), { statusCode: 429 });
+      limits.spin.hit(clientIp);
+      spinsWaiting++;
+    } else limits.thumbnail.hit(clientIp);
+    const job = drawThumbnail(spec, sizeMode, turning ? "turn" : "picture")
       .then(async (png) => {
         await thumbnails.put(cacheKey, png, isPublic);
         return png;
       })
-      .finally(() => thumbInFlight.delete(cacheKey));
+      .finally(() => {
+        thumbInFlight.delete(cacheKey);
+        if (turning) spinsWaiting--;
+      });
     thumbInFlight.set(cacheKey, job);
     return job;
   };
@@ -519,17 +537,16 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     let drawn = 0;
     if (!options.prerender) return { removed, drawn };
     const stored = await thumbnails.storedKeys();
-    // The small pictures of the whole catalog come first, every page shows them
-    const wanted = [...slugs.map((slug) => ({ slug, kind: "sm" as PictureKind })), ...slugs.flatMap((slug) => spinKinds.map((kind) => ({ slug, kind })))];
-    for (const { slug, kind } of wanted) {
+    // Only the small pictures: full turns of the whole catalog would take gigabytes and hours
+    for (const slug of slugs) {
       // Without a thread every picture would keep the visitors waiting
       if (options.signal?.aborted || !compute.parallel) break;
-      const thumb = stored.has(`${keys.get(slug)}-${kind}`) ? null : catalogThumbnail(slug);
+      const thumb = stored.has(`${keys.get(slug)}-sm`) ? null : catalogThumbnail(slug);
       if (!thumb) continue;
       const started = performance.now();
       try {
         // A full disk: everything else would be drawn for nothing as well
-        if (!(await thumbnails.write(`${thumb.key}-${kind}`, await drawThumbnail(thumb.spec, kind, "background")))) break;
+        if (!(await thumbnails.write(`${thumb.key}-sm`, await drawThumbnail(thumb.spec, "sm", "background")))) break;
         drawn++;
       } catch (err) {
         if (options.signal?.aborted || !compute.parallel) break;
@@ -702,7 +719,8 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
         requestId: req.requestId,
       });
     }
-    return { customizer: { ...recipe, pictureKey: platform.catalog.getThumbnailKey(slug) } };
+    const parameters = platform.policy.authorize(req.actor, "project.export.own").allowed ? recipe.parameters : guestParameters(recipe.parameters);
+    return { customizer: { ...recipe, parameters, pictureKey: platform.catalog.getThumbnailKey(slug) } };
   });
 
   app.post("/api/v1/public/collections/:slug/preview", async (req, reply) => {

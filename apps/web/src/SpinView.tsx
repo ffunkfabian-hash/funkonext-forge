@@ -3,7 +3,6 @@ import { Button } from "@funkonext/ui/primitives";
 import { SPIN_COLUMNS, SPIN_FRAMES, SPIN_STRIPS } from "@funkonext/contracts";
 
 const FRAME_MS = 130;
-/** Dragging across the whole picture turns the model once. */
 const wrap = (frame: number) => ((frame % SPIN_FRAMES) + SPIN_FRAMES) % SPIN_FRAMES;
 
 /**
@@ -47,6 +46,8 @@ export function SpinView({ title, stripUrl, stillUrl }: {
     <div className="fnx-spin" data-testid="fnx-spin" data-ready={ready} data-frame={frame}>
       <div
         className="fnx-spin-stage"
+        role="img"
+        aria-label={title}
         onPointerDown={(e) => {
           if (!ready || e.button !== 0) return;
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -55,12 +56,13 @@ export function SpinView({ title, stripUrl, stillUrl }: {
         }}
         onPointerMove={(e) => {
           const from = drag.current;
+          // Dragging across the whole picture turns the model once
           if (from) turnTo(from.frame + Math.round(((e.clientX - from.x) / from.width) * SPIN_FRAMES));
         }}
         onPointerUp={() => { drag.current = null; }}
         onPointerCancel={() => { drag.current = null; }}
       >
-        {stillUrl && !ready && <img className="fnx-spin-still" src={stillUrl} alt="" />}
+        {stillUrl && !loaded.has(0) && <img className="fnx-spin-still" src={stillUrl} alt="" />}
         {strips.map((strip) => (
           <img
             key={`${attempt}-${strip}`}
@@ -71,7 +73,7 @@ export function SpinView({ title, stripUrl, stillUrl }: {
             style={{
               width: `${SPIN_COLUMNS * 100}%`,
               transform: `translateX(${(-(frame % SPIN_COLUMNS) * 100) / SPIN_COLUMNS}%)`,
-              visibility: ready && strip === Math.floor(frame / SPIN_COLUMNS) ? "visible" : "hidden",
+              visibility: loaded.has(strip) && strip === Math.floor(frame / SPIN_COLUMNS) ? "visible" : "hidden",
             }}
             onLoad={() => setLoaded((now) => new Set(now).add(strip))}
             onError={() => setFailed(true)}
@@ -93,7 +95,10 @@ export function SpinView({ title, stripUrl, stillUrl }: {
             <Button size="sm" onClick={() => { setFailed(false); setLoaded(new Set()); setAttempt((n) => n + 1); }}>Noch einmal versuchen</Button>
           </>
         ) : (
-          <span role="status">{`Ansichten zum Drehen werden geladen … ${loaded.size} von ${SPIN_STRIPS}`}</span>
+          <>
+            <span role="status">Ansichten zum Drehen werden geladen …</span>
+            <span aria-hidden="true">{loaded.size} / {SPIN_STRIPS}</span>
+          </>
         )}
       </div>
       <p className="fnx-spin-note">Frei drehen und zoomen kannst du mit einem kostenlosen Konto.</p>

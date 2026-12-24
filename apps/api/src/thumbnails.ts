@@ -3,9 +3,12 @@ import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/p
 import path from "node:path";
 
 const MAX_BYTES_IN_MEMORY = 48 * 1024 * 1024;
+/** Kept of full turns on disk, about 750 models; the ones drawn first go first. */
+const MAX_SPIN_BYTES = 500 * 1024 * 1024;
 const PICTURE = /\.(?:png|jpg)$/;
 /** The strips of a full turn are JPEGs, everything else is a PNG. */
-const fileName = (key: string) => key + (/-spin\d+$/.test(key) ? ".jpg" : ".png");
+const isSpin = (key: string) => /-spin\d+$/.test(key);
+const fileName = (key: string) => key + (isSpin(key) ? ".jpg" : ".png");
 
 /**
  * Finished preview pictures: the latest in memory and, with a folder, all of the public catalog on disk, so that
@@ -16,7 +19,14 @@ export class ThumbnailStore {
   private bytes = 0;
   private reported = false;
 
-  constructor(private readonly dir: string | null = null) {}
+  /** Bytes of full turns on disk, once counted */
+  private spinBytes: number | null = null;
+  private tidying: Promise<void> = Promise.resolve();
+
+  constructor(
+    private readonly dir: string | null = null,
+    private readonly maxSpinBytes = MAX_SPIN_BYTES
+  ) {}
 
   public get keepsFiles(): boolean {
     return this.dir !== null;
@@ -52,6 +62,7 @@ export class ThumbnailStore {
       await mkdir(this.dir, { recursive: true });
       await writeFile(draft, png);
       await rename(draft, this.file(key));
+      if (isSpin(key)) await (this.tidying = this.tidying.then(() => this.limitSpins(png.length)));
       return true;
     } catch (err) {
       await rm(draft, { force: true }).catch(() => {});
@@ -80,6 +91,25 @@ export class ThumbnailStore {
       if (isOld) await rm(target, { force: true }).then(() => removed++, () => {});
     }
     return removed;
+  }
+
+  private async limitSpins(added: number): Promise<void> {
+    if (this.spinBytes !== null) this.spinBytes += added;
+    if (this.spinBytes !== null && this.spinBytes <= this.maxSpinBytes) return;
+    const files = (await readdir(this.dir!).catch(() => [] as string[])).filter((f) => f.endsWith(".jpg"));
+    const known = await Promise.all(files.map(async (f) => {
+      const target = path.join(this.dir!, f);
+      return stat(target).then(({ size, mtimeMs }) => ({ target, size, mtimeMs }), () => ({ target, size: 0, mtimeMs: 0 }));
+    }));
+    let bytes = known.reduce((sum, f) => sum + f.size, 0);
+    if (bytes > this.maxSpinBytes) {
+      // Some room at once, so that this does not happen again with the next picture
+      for (const f of known.sort((a, b) => a.mtimeMs - b.mtimeMs)) {
+        if (bytes <= this.maxSpinBytes * 0.8) break;
+        await rm(f.target, { force: true }).then(() => { bytes -= f.size; }, () => {});
+      }
+    }
+    this.spinBytes = bytes;
   }
 
   private remember(key: string, png: Buffer): void {

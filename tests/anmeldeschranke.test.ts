@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import jpeg from "jpeg-js";
-import { CABINET_TEMPLATES, SPIN_COLUMNS, SPIN_FRAME, SPIN_STRIPS } from "../packages/contracts/src/index.js";
+import { CABINET_TEMPLATES, SPIN_COLUMNS, SPIN_FRAME, SPIN_STRIPS, guestParameters } from "../packages/contracts/src/index.js";
+import { tagBodyBounds } from "../apps/web/src/keychain-adapter.js";
 import { estimateMaterial, planColors } from "../packages/ui/src/print-help.js";
 import { ForgeDatabase } from "../packages/core/src/db.js";
 import { createApiApp } from "../apps/api/src/app.js";
@@ -67,11 +68,26 @@ describe("Anmeldeschranke: Gäste sehen alles, tun braucht ein Konto", () => {
 
     /** Long rows of numbers and drawings are geometry, whatever they are called. */
     const geometryIn = (value: unknown, path = ""): string[] => {
-      if (typeof value === "string") return /<svg|SECTION|[ML]-?[\d.]+[ ,]-?[\d.]+/.test(value) ? [path] : [];
-      if (Array.isArray(value) && value.length > 24 && value.every((v) => typeof v === "number" || Array.isArray(v))) return [path];
+      if (typeof value === "string") return /<svg|SECTION|[ML]-?[\d.]+[ ,]-?[\d.]+|(?:-?\d+,-?\d+ ){4}/.test(value) ? [path] : [];
+      if (Array.isArray(value) && (value.length > 16 || Array.isArray(value[4])) && value.every((v) => typeof v === "number" || Array.isArray(v))) return [path];
       return value && typeof value === "object" ? Object.entries(value).flatMap(([key, v]) => (key === "heights" ? [] : geometryIn(v, `${path}.${key}`))) : [];
     };
     expect(geometryIn(member)).not.toEqual([]);
+    // Drawn outlines in the settings: only their size is left
+    const settingsOf = async (slug: string, as?: typeof headers) => (await api.app.inject({ url: `${PUBLIC}/collections/${slug}/customizer`, headers: as })).json().customizer.parameters;
+    for (const { slug } of api.platform.catalog.queryPublicCollections({ limit: "all" }).items) {
+      const { parameters } = api.platform.catalog.getPublishedRecipeForPublicCustomizer(slug)!;
+      expect(geometryIn(guestParameters(parameters)), slug).toEqual([]);
+    }
+    for (const slug of ["anhaenger-eigene-form", "spiel-pokerchip-klassisch"]) {
+      expect(geometryIn(await settingsOf(slug)), slug).toEqual([]);
+      expect(geometryIn(await settingsOf(slug, headers)), slug).not.toEqual([]);
+      const detail = `${PUBLIC}/collections/${slug}`;
+      expect(geometryIn((await api.app.inject({ url: detail })).json()), slug).toEqual([]);
+    }
+    const [shownLayers, realLayers] = [(await settingsOf("anhaenger-eigene-form")).layers, (await settingsOf("anhaenger-eigene-form", headers)).layers];
+    expect(tagBodyBounds(shownLayers).x1).toBeCloseTo(tagBodyBounds(realLayers).x1, 1);
+
     const oneOfEach = new Map(api.platform.catalog.queryPublicCollections({ limit: "all" }).items.map((item) => [`${item.moduleId}/${item.category}`, item.slug]));
     expect(oneOfEach.size).toBeGreaterThan(9);
     for (const slug of oneOfEach.values()) {

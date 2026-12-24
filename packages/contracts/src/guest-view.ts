@@ -1,4 +1,5 @@
 /** What visitors without an account get to see of a model: pictures and figures, never its geometry. */
+import { encodeTagPath, tagLayerLoops, type TagLayer } from "./keychain-tags.js";
 import type { GeometryPart, GeometryResult, PartFigures } from "./types.js";
 
 /** A full turn of the model: `SPIN_STRIPS` pictures with `SPIN_COLUMNS` views each, next to each other. */
@@ -57,5 +58,42 @@ export function guestPreview(result: GeometryResult): GeometryResult {
       return { ...shown, figures: partFigures(part) };
     }),
     metadata: Object.fromEntries(GUEST_METADATA.filter((key) => key in metadata).map((key) => [key, metadata[key]])),
+  };
+}
+
+type Point = [number, number];
+
+/** The box around an outline. Sizes and positions next to the pictures stay right, the shape itself does not show. */
+function boxAround(loops: ReadonlyArray<ReadonlyArray<readonly [number, number]>>): Point[] {
+  const xs = loops.flatMap((loop) => loop.map((p) => p[0]));
+  const ys = loops.flatMap((loop) => loop.map((p) => p[1]));
+  if (!xs.length) return [];
+  const [x0, x1] = xs.reduce(([a, b], v) => [Math.min(a, v), Math.max(b, v)], [Infinity, -Infinity]);
+  const [y0, y1] = ys.reduce(([a, b], v) => [Math.min(a, v), Math.max(b, v)], [Infinity, -Infinity]);
+  return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+}
+
+/** The settings of a template without drawn outlines: together with the thickness they would be the model. */
+export function guestParameters(parameters: Record<string, unknown>): Record<string, unknown> {
+  const { layers, drawing } = parameters as { layers?: unknown; drawing?: { areas?: unknown } };
+  return {
+    ...parameters,
+    ...(Array.isArray(layers)
+      ? {
+          layers: (layers as TagLayer[]).map((layer) => {
+            if (!layer.path) return layer;
+            const { smooth: _smooth, ...shown } = layer;
+            return { ...shown, path: encodeTagPath([boxAround(tagLayerLoops(layer))]) };
+          }),
+        }
+      : {}),
+    ...(Array.isArray(drawing?.areas)
+      ? {
+          drawing: {
+            ...drawing,
+            areas: (drawing.areas as Array<{ points: Point[] }>).map(({ points, loops: _loops, smooth: _smooth, ...area }: any) => ({ ...area, smooth: false, points: boxAround([points]) })),
+          },
+        }
+      : {}),
   };
 }

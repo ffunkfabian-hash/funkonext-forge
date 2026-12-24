@@ -601,7 +601,7 @@ export function CabinetView({ userId, onNavigate, onNeedAccount }: { userId: str
       </div>
 
       {!isMember && (
-        <p className="fnx-cab-message">Schau dir die Vorlagen als Plan und in 3D an. Zum Ändern, Speichern und Herunterladen brauchst du ein kostenloses Konto.</p>
+        <p className="fnx-cab-message">Schau dir die Vorlagen als Plan und von allen Seiten an. Zum Ändern, Speichern und Herunterladen brauchst du ein kostenloses Konto.</p>
       )}
 
       {conflict !== null && (

@@ -1825,7 +1825,7 @@ p.fnx-internal { padding: 8px 12px; border-radius: var(--fnx-radius-sm); }
 .fnx-post-detail { display: grid; gap: 16px; }
 @media (min-width: 900px) { .fnx-post-detail:has(> .fnx-cover-photo, > .fnx-preview-box) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 
-/* Settings a visitor without an account can look at; a click asks for an account */
+/* A model as turning pictures, for visitors without an account */
 .fnx-spin { display: grid; gap: 10px; }
 .fnx-spin-stage {
   position: relative; aspect-ratio: 16 / 10; overflow: hidden; cursor: grab; touch-action: pan-y; user-select: none;
@@ -1837,6 +1837,7 @@ p.fnx-internal { padding: 8px 12px; border-radius: var(--fnx-radius-sm); }
 .fnx-spin-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 40px; font-size: 13.5px; color: var(--fnx-text-muted); }
 .fnx-spin-bar input { flex: 1 1 160px; min-width: 0; min-height: 40px; accent-color: var(--fnx-accent); }
 .fnx-spin-note { margin: 0; font-size: 13px; color: var(--fnx-text-muted); }
+/* Settings a visitor without an account can look at; a click asks for an account */
 .fnx-view-only { cursor: pointer; }
 .fnx-view-only > fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .fnx-view-only :is(input, select, textarea, button):disabled { pointer-events: none; }
