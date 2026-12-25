@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 import { exportFileBase, fileNameBase, printedTexts, tagEyeProbe } from "@funkonext/contracts";
 import { createApiApp } from "../apps/api/src/app.js";
@@ -27,6 +28,7 @@ describe("Dateinamen beim Export", () => {
     expect(exportFileBase("organizer-systems", { organizerFamily: "cable_tag", labelText: "AUX" }, "Projekt")).toBe("Kabelmarkierer-AUX");
     expect(exportFileBase("hinge-box", {}, "con")).toBe("Datei-con");
     expect(fileNameBase("COM1,5")).toBe("Datei-COM1.5");
+    expect(fileNameBase("COM¹")).toBe("Datei-COM¹");
     expect(fileNameBase("Auxiliar")).toBe("Auxiliar");
   });
 
@@ -79,6 +81,31 @@ describe("Dateinamen beim Export", () => {
         const res = await api.app.inject({ method: "POST", url: `/api/v1/public/collections/${slug}/plotter`, payload: { format, parameters: { primaryText: "CAFÉ" } } });
         expect(res.statusCode, res.body.slice(0, 200)).toBe(200);
         expect(res.headers["content-disposition"]).toBe(`attachment; filename="CAFE-Plotter.${format}"; filename*=UTF-8''CAF%C3%89-Plotter.${format}`);
+      }
+    });
+
+    it("kürzt überlange Dateinamen aus einem Projektpaket, statt daran zu rechnen", async () => {
+      const slug = "referenz-pruefkoerper-50x26";
+      const { projectId } = (await api.app.inject({ method: "POST", url: `/api/v1/projects/from-public/${slug}`, payload: {} })).json();
+      const { jobId } = (await api.app.inject({ method: "POST", url: `/api/v1/projects/${projectId}/exports`, payload: { format: "forge-project-json" } })).json();
+      const pkg = (await api.app.inject({ url: `/api/v1/exports/${jobId}/download` })).json();
+      const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0H10V10Z"/></svg>');
+      pkg.assets = [{
+        assetId: "a1", sha256: createHash("sha256").update(svg).digest("hex"), mediaType: "image/svg+xml",
+        originalFilename: `${".".repeat(200_000)} x.svg`, encoding: "base64", data: svg.toString("base64"),
+      }];
+      const imported = await api.app.inject({ method: "POST", url: "/api/v1/projects/import", payload: pkg });
+      expect(imported.statusCode, imported.body.slice(0, 300)).toBe(201);
+      const { id, original_filename: stored } = api.platform.db.db.prepare("SELECT id, original_filename FROM assets").get() as { id: string; original_filename: string };
+      expect(stored).toHaveLength(180);
+      // Names stored before the limit are still as long as they were
+      for (const [name, sent] of [[`${".".repeat(200_000)} x.svg`, null], ["Привет.svg", "datei.svg"], ["Привет.forge-project.json", "datei.forge-project.json"], ["...", "datei"], ["7.2-mm.svg", "7.2-mm.svg"]] as const) {
+        api.platform.db.db.prepare("UPDATE assets SET original_filename = ? WHERE id = ?").run(name, id);
+        const started = performance.now();
+        const header = String((await api.app.inject({ url: `/api/v1/assets/${id}/content` })).headers["content-disposition"]);
+        expect(performance.now() - started).toBeLessThan(1000);
+        expect(header.length).toBeLessThan(1000);
+        if (sent) expect(header).toContain(`filename="${sent}"`);
       }
     });
 

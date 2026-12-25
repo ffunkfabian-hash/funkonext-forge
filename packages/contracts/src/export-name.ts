@@ -21,7 +21,7 @@ const GAMES_WITH_TEXT: Record<string, string> = { poker_chip: "Pokerchip", game_
 const own = <T>(table: Record<string, T>, key: unknown): T | undefined => (Object.hasOwn(table, String(key)) ? table[String(key)] : undefined);
 
 /** Unter Windows sind das Geräte, auch mit Endung: „AUX.stl“ lässt sich dort nicht speichern. */
-const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i;
+const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])(?:\.|$)/i;
 
 function stampTexts(p: Values): unknown[] {
   switch (p.craftKind) {

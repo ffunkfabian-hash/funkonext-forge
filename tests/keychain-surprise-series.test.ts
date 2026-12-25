@@ -260,7 +260,9 @@ describe("Serie und Überraschung über die Schnittstelle", () => {
     expect(succeededCount).toBe(4);
     expect(invalidRowReports).toHaveLength(1);
     expect(manifest.plates).toEqual([{ filename: "Druckplatte-01.3mf", itemIds: ["row-1-c1", "row-1-c2", "row-1-c3", "row-2"] }]);
-    const files = unzipSync(new Uint8Array((await call("GET", `/batches/${batchId}/download`)).rawPayload));
+    const download = await call("GET", `/batches/${batchId}/download`);
+    expect(download.headers["content-disposition"]).toBe(`attachment; filename="Verein.zip"; filename*=UTF-8''Verein.zip`);
+    const files = unzipSync(new Uint8Array(download.rawPayload));
     expect(Object.keys(files).sort()).toEqual(["Druckplatte-01.3mf", "batch-manifest.json", "items/Anna.3mf", "items/Ben.3mf"]);
     const plate = validate3mf(files["Druckplatte-01.3mf"]!);
     expect(plate).toMatchObject({ valid: true, buildItemCount: 4, materialCount: 3 });

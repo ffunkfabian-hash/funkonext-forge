@@ -145,11 +145,14 @@ function networkOf(ip: string): string {
 
 /** Header values are limited to ASCII; browsers take the second name, which knows every character. */
 function contentDisposition(kind: "inline" | "attachment", filename: string): string {
+  // Imported names can have any length, a header cannot: the beginning and the extension say enough
+  const short = filename.length > 255 ? filename.slice(0, 200) + filename.slice(-55) : filename;
   // Halves of a surrogate pair cannot be encoded, control characters do not belong into a name
-  const name = filename.replace(/\p{Surrogate}|[\x00-\x1f\x7f]/gu, "") || "datei";
-  const ascii = name.normalize("NFKD").replace(/[^\x20-\x7e]/g, "").replace(/["\\]/g, "")
-    // A name in another script leaves only the extension behind
-    .replace(/^[^A-Za-z0-9]*(?=(?:\.[\w.-]*)?$)/, "datei");
+  const name = short.replace(/\p{Surrogate}|[\x00-\x1f\x7f]/gu, "") || "datei";
+  const plain = name.normalize("NFKD").replace(/[^\x20-\x7e]/g, "").replace(/["\\]/g, "");
+  // A name in another script leaves only the extension behind
+  const dot = plain.indexOf(".");
+  const ascii = /[A-Za-z0-9]/.test(dot < 0 ? plain : plain.slice(0, dot)) ? plain : `datei${/[A-Za-z0-9]/.test(plain) ? plain.slice(dot) : ""}`;
   const encoded = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
   return `${kind}; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }

@@ -1396,7 +1396,7 @@ export class ProjectService {
           `INSERT INTO assets (id, owner_id, storage_key, original_filename, media_type, byte_size, sha256, origin, license_note, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, 'project_import', 'Aus Projektpaket importiert', ?)`
         )
-        .run(newAssetId, actor.userId!, stored.storageKey, asset.originalFilename, val.detectedMediaType, stored.size, stored.sha256, now);
+        .run(newAssetId, actor.userId!, stored.storageKey, asset.originalFilename.slice(0, 180), val.detectedMediaType, stored.size, stored.sha256, now);
       added.assetIds.push(newAssetId);
       assetIdMap.set(asset.assetId, newAssetId);
       remappedAssetRefs.push({ assetId: newAssetId, sha256: stored.sha256, mediaType: val.detectedMediaType });
