@@ -121,7 +121,6 @@ export function buildRobotsTxt(baseUrl: string): string {
     "Allow: /terms",
     "Allow: /licenses",
     "Allow: /report-abuse",
-    "Allow: /paracord",
     "Allow: /schrank",
     "Allow: /api/v1/public/collections/",
     "Disallow: /api/",
@@ -168,7 +167,6 @@ export function buildSitemapXml(platform: ForgePlatform, baseUrl: string): strin
   pushUrl(`${baseUrl}/`, "daily", "1.0");
   pushUrl(`${baseUrl}/collections`, "daily", "0.95");
   pushUrl(`${baseUrl}/faq`, "weekly", "0.8");
-  pushUrl(`${baseUrl}/paracord`, "monthly", "0.6");
   pushUrl(`${baseUrl}/schrank`, "monthly", "0.6");
   pushUrl(`${baseUrl}/imprint`, "monthly", "0.3");
   pushUrl(`${baseUrl}/privacy`, "monthly", "0.3");
@@ -460,31 +458,6 @@ export function resolveRouteSeo(platform: ForgePlatform, rawUrl: string, baseUrl
           itemListElement: [
             { "@type": "ListItem", position: 1, name: "Home", item: `${baseUrl}/` },
             { "@type": "ListItem", position: 2, name: "Schrank Forge", item: `${baseUrl}/schrank` },
-          ],
-        },
-      ],
-    };
-  }
-
-  // Paracord workshop (/paracord): lessons, practice board and calculator in the browser; visitors without an account only look
-  if (pathname === "/paracord") {
-    return {
-      title: "Paracord-Werkstatt · Knoten und Flechtmuster in 3D · Funkonext Forge",
-      description:
-        "13 Paracord-Techniken Schritt für Schritt in 3D, Übungsbrett, freies Flechten und Schnurrechner für Zuschnitt und Musterzettel. Die Anleitungen sind ohne Konto offen.",
-      canonicalUrl: `${baseUrl}/paracord`,
-      robots: "index, follow",
-      ogType: "website",
-      ogImage: defaultHeroImg,
-      ogImageAlt: "Paracord-Werkstatt",
-      statusCode: 200,
-      jsonLd: [
-        {
-          "@context": "https://schema.org",
-          "@type": "BreadcrumbList",
-          itemListElement: [
-            { "@type": "ListItem", position: 1, name: "Home", item: `${baseUrl}/` },
-            { "@type": "ListItem", position: 2, name: "Paracord-Werkstatt", item: `${baseUrl}/paracord` },
           ],
         },
       ],

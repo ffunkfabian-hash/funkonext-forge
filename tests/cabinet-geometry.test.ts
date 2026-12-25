@@ -406,7 +406,7 @@ describe("Schrank Forge: Schnittstelle", () => {
     }
   }, 120_000);
 
-  it("prüft alle Namen eines Plans in einer Anfrage, ohne den einzelnen Text der Paracord-Werkstatt zu ändern", async () => {
+  it("prüft alle Namen eines Plans in einer Anfrage", async () => {
     const check = (payload: unknown) => api.app.inject({ method: "POST", url: "/api/v1/public/text-check", payload: payload as object });
     assert.equal((await check({ texts: ["Schublade 42", "Kleinteile", "BÜRO"] })).statusCode, 200);
     const blocked = await check({ texts: ["Kleinteile", "Hakenkreuz"] });
@@ -414,7 +414,7 @@ describe("Schrank Forge: Schnittstelle", () => {
     assert.equal(blocked.json().code, "CORE.CONTENT_BLOCKED");
     assert.equal((await check({ texts: Array.from({ length: 130 }, (_, i) => `Fach ${i}`) })).statusCode, 422);
     assert.equal((await check({ texts: "kein Feld" })).statusCode, 422);
-    assert.equal((await check({ text: "Herbstspirale" })).statusCode, 200);
+    assert.equal((await check({ text: "Kleinteile" })).statusCode, 422);
   });
 
   it("übernimmt Hinweise der Inhaltsprüfung in die Vorschau", async () => {
@@ -731,6 +731,6 @@ describe("Schrank Forge: Last", () => {
     const tooLarge = await check(JSON.stringify({ texts: ["Kleinteile"], pad: "x".repeat(17_000) }));
     assert.equal(tooLarge.statusCode, 413);
     assert.equal(tooLarge.json().message, "Die Datei oder Anfrage ist zu groß.");
-    assert.equal((await check(JSON.stringify({ text: "x".repeat(17_000) }))).statusCode, 413);
+    assert.equal((await check(JSON.stringify({ texts: ["x".repeat(17_000)] }))).statusCode, 413);
   });
 });

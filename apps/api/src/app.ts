@@ -1007,24 +1007,19 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     return { loops: outlines.loops, ratio: outlines.ratio };
   });
 
-  /** Checks a name the Paracord workshop keeps only in the browser, before it is stored or written to a pattern sheet. */
   /** Projektname plus Name und Schildtext je Modul eines Schrankplans (60 Module), mit etwas Luft. */
   const MAX_TEXT_CHECK_ITEMS = 2 * MAX_CABINET_ITEMS + 9;
   // Der größte Plan schickt 121 Namen und Schildtexte, zusammen 5.100 Zeichen: auch mit drei Bytes je Zeichen unter 16 KB
   app.post("/api/v1/public/text-check", { bodyLimit: 16 * 1024 }, async (req, reply) => {
     platform.policy.assert(req.actor, "project.write.own");
     limits.design.hit(req.clientIp);
-    const body = (req.body || {}) as { text?: unknown; texts?: unknown };
+    const body = (req.body || {}) as { texts?: unknown };
     const one = (v: unknown) => (typeof v === "string" ? v.trim().slice(0, 80) : "");
     // `texts`: mehrere Namen in einer Anfrage (Schrank Forge: Projekt, Module und Schilder eines Plans)
-    if (body.texts !== undefined) {
-      if (!Array.isArray(body.texts) || body.texts.length > MAX_TEXT_CHECK_ITEMS) {
-        return reply.code(422).send({ code: "CORE.VALIDATION_FAILED", message: `Höchstens ${MAX_TEXT_CHECK_ITEMS} Texte je Prüfung.`, requestId: req.requestId });
-      }
-      platform.safety.checkAndLog(req.actor, "public_preview", body.texts.map(one).filter(Boolean), { ip: req.clientIp });
-      return { ok: true };
+    if (!Array.isArray(body.texts) || body.texts.length > MAX_TEXT_CHECK_ITEMS) {
+      return reply.code(422).send({ code: "CORE.VALIDATION_FAILED", message: `Höchstens ${MAX_TEXT_CHECK_ITEMS} Texte je Prüfung.`, requestId: req.requestId });
     }
-    platform.safety.checkAndLog(req.actor, "public_preview", [one(body.text)], { ip: req.clientIp });
+    platform.safety.checkAndLog(req.actor, "public_preview", body.texts.map(one).filter(Boolean), { ip: req.clientIp });
     return { ok: true };
   });
 

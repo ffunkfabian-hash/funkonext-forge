@@ -29,7 +29,7 @@ describe("Anmeldeschranke: Gäste sehen alles, tun braucht ein Konto", () => {
     ["POST", `${PUBLIC}/design/text`, { text: "Hallo" }],
     ["POST", `${PUBLIC}/design/trace`, { svg: "<svg/>" }],
     ["POST", `${PUBLIC}/design/combine`, { operation: "union", shapes: [] }],
-    ["POST", `${PUBLIC}/text-check`, { text: "Hallo" }],
+    ["POST", `${PUBLIC}/text-check`, { texts: ["Hallo"] }],
     ["GET", `${PUBLIC}/keychain-tags/surprise?seed=1`],
     ["POST", "/api/v1/projects/from-public/hinge-box-klassisch", {}],
     ["POST", "/api/v1/catalog/hinge-box-klassisch/like", {}],

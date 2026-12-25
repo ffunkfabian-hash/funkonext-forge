@@ -18,7 +18,7 @@ export const OPENAPI_SPEC = {
     "/public/symbols": { get: { summary: "Symbole für das Zeichenfenster suchen (q, group, offset), je Seite 60 mit Umriss" } },
     "/public/keychain-tags/surprise": { get: { summary: "Schlüsselanhänger aus einem Startwert (seed) mit festen oder zufälligen Eigenschaften (shape, contour, pattern, palette, holes, eye), mit Konto" } },
     "/public/design/text": { post: { summary: "Umrisse eines Textes für das Zeichenfenster (bis 60 Zeichen, mit Konto)" } },
-    "/public/text-check": { post: { summary: "Namen vor dem Speichern im Browser auf gesperrte Inhalte prüfen: `text` (Paracord-Werkstatt) oder `texts` (Schrank Forge, höchstens 129), je bis 80 Zeichen, Anfrage bis 16 KB, mit Konto" } },
+    "/public/text-check": { post: { summary: "Namen vor dem Speichern im Browser auf gesperrte Inhalte prüfen: `texts` (Schrank Forge, höchstens 129), je bis 80 Zeichen, Anfrage bis 16 KB, mit Konto" } },
     "/public/cabinet/preview": { post: { summary: "Schrank Forge: Teile eines Schrankplans (.schrank.json, schema 1) für die 3D-Montage, Namen geprüft (mit Konto); höchstens 200 Teile und 150.000 Dreiecke je Plan (sonst 422), 60 Ansichten je Minute" } },
     "/public/cabinet/package": { post: { summary: "Schrank Forge: Druckpaket (ZIP, mit Konto), einzelne STL oder 3MF, Teilpaket nur nach Bestätigung, Clip-Passprobe; 6 Pakete je Minute und zwei zugleich je Server (sonst 429)" } },
     "/public/design/combine": { post: { summary: "Formen vereinen, abziehen, schneiden, trennen, vergrößern, runden oder umranden (mit Konto)" } },

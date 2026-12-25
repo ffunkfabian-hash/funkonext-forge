@@ -47,7 +47,7 @@ const GERMAN = /[äöüßÄÖÜ„“]|\b(der|die|das|und|oder|nicht|kein|keine|
 const looksReadable = (text: string) => LETTERS.test(text) && !/^[\w./:#@%-]*[_/#@:][\w./:#@%-]*$/.test(text) && !/^[a-z][\w-]*$/.test(text) && !/^[A-Z]+\.[A-Z0-9_]+$/.test(text);
 
 /** Namen und Kennungen, die in jeder Sprache gleich bleiben. */
-const UNTRANSLATED = new Set(["Offer", "Question", "Answer", "Content-Type", "Deutsch", "English", "Français", "Español", "Nederlands", "Supabase Storage", "Cloudinary CDN", "Paracord", "Lucy", "Cherry"]);
+const UNTRANSLATED = new Set(["Offer", "Question", "Answer", "Content-Type", "Deutsch", "English", "Français", "Español", "Nederlands", "Supabase Storage", "Cloudinary CDN", "Lucy", "Cherry"]);
 const KEYBOARD = /^(Enter|Escape|Tab|Space|Home|End|Delete|Backspace|Shift|Control|Alt|Meta|Arrow\w+|Page(Up|Down))$/;
 /** Aufrufe, die Text nur vergleichen, suchen oder an den Browser geben. */
 const CODE_CALLS = /(^|\.)(includes|indexOf|startsWith|endsWith|has|get|getAll|delete|t|split|join|replace|replaceAll|match|test|getItem|setItem|removeItem|readSetting|writeSetting|addEventListener|removeEventListener|querySelector(All)?|createElement(NS)?|setAttribute|getElementById|getContext|header|setHeader|append|closest|dispatchEvent|once|localeCompare|assert\w*|Set|Map|RegExp|Event|CustomEvent)$/;

@@ -13,7 +13,7 @@ const PENDING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const DRAFT_MAX_COUNT = 5;
 /** Only pages anyone may see: links into the account can carry share codes. */
 const RETURN_KEY = "fnx-draft:guest-return";
-const RETURN_PATHS = /^\/(collections|schrank|paracord)(?=[/?]|$)/;
+const RETURN_PATHS = /^\/(collections|schrank)(?=[/?]|$)/;
 
 export interface GuestDraft {
   moduleId: string;
