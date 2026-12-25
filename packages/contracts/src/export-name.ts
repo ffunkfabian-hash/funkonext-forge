@@ -12,8 +12,16 @@ const text = (value: unknown): string => (typeof value === "string" ? value.trim
 
 /** Zeichen, die von der Prägung eines Gadgets auf das Teil passen. */
 const GADGET_TEXT_CHARS: Record<string, number> = { shopping_token: 4, coin_slide: 3, whistle: 8, pocket_stand: 8 };
-const ORGANIZERS_WITH_TEXT = ["gridfinity_bin", "skadis_shelf", "cable_tag", "drawer_label_clip", "pill_cutter"];
-const GAMES_WITH_TEXT = ["poker_chip", "game_stone", "dice_tower", "card_box"];
+/** Bauarten, die ihren Text zeigen, mit dem Wort für den Dateinamen. */
+const GADGETS_WITH_TEXT: Record<string, string> = { shopping_token: "Einkaufschip", coin_slide: "Einkaufschip", whistle: "Signalpfeife", pocket_stand: "Handyständer" };
+const ORGANIZERS_WITH_TEXT: Record<string, string> = {
+  gridfinity_bin: "Gridfinity-Box", skadis_shelf: "Ablagebox", cable_tag: "Kabelmarkierer", drawer_label_clip: "Labelclip", pill_cutter: "Pillenteiler",
+};
+const GAMES_WITH_TEXT: Record<string, string> = { poker_chip: "Pokerchip", game_stone: "Spielstein", dice_tower: "Würfelturm", card_box: "Kartenbox" };
+const own = <T>(table: Record<string, T>, key: unknown): T | undefined => (Object.hasOwn(table, String(key)) ? table[String(key)] : undefined);
+
+/** Unter Windows sind das Geräte, auch mit Endung: „AUX.stl“ lässt sich dort nicht speichern. */
+const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i;
 
 function stampTexts(p: Values): unknown[] {
   switch (p.craftKind) {
@@ -44,7 +52,8 @@ export function printedTexts(moduleId: string, parameters: unknown): string[] {
         return blocks.filter((b) => (Number(b.fontSizeMm) || 0) === largest).map((b) => b.text);
       }
       case "keychain-tags": {
-        const layers = records(p.layers).filter((l) => !l.hidden && !l.fixed).map((l) => l.text);
+        // Die Maße auf der Passprobe einer Öse (tagEyeProbe) sind kein Text des Anhängers
+        const layers = records(p.layers).filter((l) => !l.hidden && !l.fixed && !text(l.id).startsWith("probe-size-")).map((l) => l.text);
         return p.family === "word" ? [record(p.word).text, ...layers] : layers;
       }
       case "swap-tags":
@@ -57,13 +66,13 @@ export function printedTexts(moduleId: string, parameters: unknown): string[] {
         // Die Unterzeile zählt nur, wenn es keine Hauptzeile gibt
         return p.includeCaption === false ? [] : [text(p.captionText) || p.subText];
       case "organizer-systems":
-        return ORGANIZERS_WITH_TEXT.includes(String(p.organizerFamily)) ? [p.labelText] : [];
+        return own(ORGANIZERS_WITH_TEXT, p.organizerFamily) ? [p.labelText] : [];
       case "gadgets-3d": {
-        const chars = p.carryMode === "holder_only" ? 0 : Object.hasOwn(GADGET_TEXT_CHARS, String(p.gadgetFamily)) ? GADGET_TEXT_CHARS[String(p.gadgetFamily)]! : 0;
+        const chars = p.carryMode === "holder_only" ? 0 : own(GADGET_TEXT_CHARS, p.gadgetFamily) ?? 0;
         return [text(p.monogramText).slice(0, chars)];
       }
       case "tabletop-games":
-        return GAMES_WITH_TEXT.includes(String(p.gameFamily)) && p.motifSource !== "drawing" && p.motifSource !== "svg" ? [p.valueText] : [];
+        return own(GAMES_WITH_TEXT, p.gameFamily) && p.motifSource !== "drawing" && p.motifSource !== "svg" ? [p.valueText] : [];
       case "brick-builder":
         return (p.mode === "single_brick" ? [record(p.singleBrick)] : p.mode === "assembly_set" ? records(p.bricks) : [])
           .filter((b) => b.kind === "labeled_tile").map((b) => b.labelText);
@@ -74,8 +83,21 @@ export function printedTexts(moduleId: string, parameters: unknown): string[] {
   return [...new Set(found.map(text).filter(Boolean))];
 }
 
+/** Was für ein Teil es ist, so genau wie der Dateiname es braucht: „Pokerchip“ statt „Spiele“. */
+function kindOf(moduleId: string, p: Values): string {
+  const kind = moduleId === "tabletop-games" ? own(GAMES_WITH_TEXT, p.gameFamily)
+    : moduleId === "organizer-systems" ? own(ORGANIZERS_WITH_TEXT, p.organizerFamily)
+    : moduleId === "gadgets-3d" ? own(GADGETS_WITH_TEXT, p.gadgetFamily) : undefined;
+  return kind ?? moduleLabel(moduleId);
+}
+
 /** Macht aus einem Text einen Dateinamen ohne Endung, der unter Windows, macOS und Linux gilt. Leer, wenn kein Buchstabe und keine Ziffer übrig bleibt. */
 export function fileNameBase(value: string): string {
+  const name = allowedChars(value);
+  return WINDOWS_DEVICE.test(name) ? `Datei-${name}` : name;
+}
+
+function allowedChars(value: string): string {
   const name = value
     .normalize("NFC")
     // „2.5“ und „0,4“ bleiben lesbar, alle anderen Satz- und Sonderzeichen trennen nur
@@ -91,10 +113,10 @@ export function fileNameBase(value: string): string {
 
 /**
  * Name einer Exportdatei ohne Endung: „KELLER“, sonst der Titel, sonst „3D-Modell“. Eine Zahl oder ein einzelner
- * Buchstabe sagt allein nichts und bekommt die Art des Modells davor: „Klemmbaustein-17“.
+ * Buchstabe sagt allein nichts und bekommt die Art des Modells davor: „Klemmbaustein-17“. Ebenso Namen, die Windows sperrt.
  */
 export function exportFileBase(moduleId: string, parameters: unknown, title: string): string {
-  const printed = fileNameBase(printedTexts(moduleId, parameters).join(" "));
-  if (printed) return /\p{L}{2}/u.test(printed) ? printed : fileNameBase(`${moduleLabel(moduleId)} ${printed}`);
+  const printed = allowedChars(printedTexts(moduleId, parameters).join(" "));
+  if (printed) return /\p{L}{2}/u.test(printed) && !WINDOWS_DEVICE.test(printed) ? printed : fileNameBase(`${kindOf(moduleId, record(parameters))} ${printed}`);
   return fileNameBase(title) || "3D-Modell";
 }

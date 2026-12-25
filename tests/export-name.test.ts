@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { exportFileBase, fileNameBase, printedTexts } from "@funkonext/contracts";
+import { exportFileBase, fileNameBase, printedTexts, tagEyeProbe } from "@funkonext/contracts";
 import { createApiApp } from "../apps/api/src/app.js";
 import { injectAsMember } from "./member.js";
 
@@ -18,6 +18,23 @@ describe("Dateinamen beim Export", () => {
   it("stellt Zahlen und einzelnen Buchstaben die Art des Modells voran", () => {
     expect(exportFileBase("brick-builder", { mode: "single_brick", singleBrick: { kind: "labeled_tile", labelText: "17" } }, "Projekt")).toBe("Klemmbaustein-17");
     expect(exportFileBase("swap-tags", { labelText: "A" }, "Projekt")).toBe("Wechselsystem-A");
+    expect(exportFileBase("tabletop-games", { gameFamily: "poker_chip", valueText: "25" }, "Projekt")).toBe("Pokerchip-25");
+    expect(exportFileBase("organizer-systems", { organizerFamily: "gridfinity_bin", labelText: "7" }, "Projekt")).toBe("Gridfinity-Box-7");
+    expect(exportFileBase("gadgets-3d", { gadgetFamily: "whistle", monogramText: "B" }, "Projekt")).toBe("Signalpfeife-B");
+  });
+
+  it("weicht Namen aus, die Windows für Geräte sperrt", () => {
+    expect(exportFileBase("organizer-systems", { organizerFamily: "cable_tag", labelText: "AUX" }, "Projekt")).toBe("Kabelmarkierer-AUX");
+    expect(exportFileBase("hinge-box", {}, "con")).toBe("Datei-con");
+    expect(fileNameBase("COM1,5")).toBe("Datei-COM1.5");
+    expect(fileNameBase("Auxiliar")).toBe("Auxiliar");
+  });
+
+  it("nennt die Passprobe einer Öse nach dem Anhänger und nicht nach ihren Maßen", () => {
+    const word = { family: "word", name: "Mein Anhänger", word: { text: "Anna", eye: "left", eyeMm: 5 }, layers: [], colors: ["#fff", "#000"], thicknessMm: 3 };
+    const probe = tagEyeProbe(word as never, 0.2)!;
+    expect(probe.layers!.some((l) => l.text === "+0,2")).toBe(true);
+    expect(exportFileBase("keychain-tags", probe, probe.name!)).toBe("Passprobe-für-Mein-Anhänger");
   });
 
   it("nimmt den Titel, wenn das Teil keinen Text zeigt", () => {
@@ -46,12 +63,23 @@ describe("Dateinamen beim Export", () => {
 
     it("benennt die Datei einer angepassten Vorlage nach dem neuen Text", async () => {
       const slug = "referenz-pruefkoerper-50x26";
-      const load = async (parameters: object) => {
-        const res = await api.app.inject({ method: "POST", url: `/api/v1/public/collections/${slug}/export`, payload: { format: "stl", parameters } });
+      const load = async (parameters: object, format = "stl") => {
+        const res = await api.app.inject({ method: "POST", url: `/api/v1/public/collections/${slug}/export`, payload: { format, parameters } });
         expect(res.statusCode).toBe(200);
         return String(res.headers["content-disposition"]);
       };
       expect(await load({ labelText: "TÜR 7" })).toBe(`attachment; filename="TUR-7.stl"; filename*=UTF-8''T%C3%9CR-7.stl`);
+      expect(await load({ labelText: "TÜR 7" }, "3mf")).toContain(`filename="TUR-7.3mf"`);
+      expect(await load({ labelText: "Привет" })).toContain(`filename="datei.stl"; filename*=UTF-8''%D0%9F`);
+    });
+
+    it("benennt die Datei für den Plotter nach dem Text", async () => {
+      const slug = "papier-praege-klappform-visitenkarte";
+      for (const format of ["svg", "dxf"]) {
+        const res = await api.app.inject({ method: "POST", url: `/api/v1/public/collections/${slug}/plotter`, payload: { format, parameters: { primaryText: "CAFÉ" } } });
+        expect(res.statusCode, res.body.slice(0, 200)).toBe(200);
+        expect(res.headers["content-disposition"]).toBe(`attachment; filename="CAFE-Plotter.${format}"; filename*=UTF-8''CAF%C3%89-Plotter.${format}`);
+      }
     });
 
     it("benennt den Export eines Projekts nach dem Text und die Projektdatei nach dem Titel", async () => {
@@ -71,6 +99,9 @@ describe("Dateinamen beim Export", () => {
       expect(file.headers["content-disposition"]).toContain("filename*=UTF-8''Gr%C3%B6%C3%9Fe-");
       // Umlauts must not push the 80 byte header into the triangles
       expect(file.rawPayload.subarray(0, 80).toString("latin1")).toMatch(/^Funkonext Forge Groe-Groe-Groe-Groe \(mm\)\0+$/);
+      expect((await run("3mf")).filename).toBe("Größe-Größe-Größe-Größe.3mf");
+      expect((await run("stl-zip")).filename).toMatch(/^Größe-Größe-Größe-Größe\b.*\.zip$/);
+      expect((await run("forge-project-zip")).filename).toBe(`${fileNameBase(title)}.forge-project.zip`);
       expect((await run("forge-project-json")).filename).toBe(`${fileNameBase(title)}.forge-project.json`);
     });
   });

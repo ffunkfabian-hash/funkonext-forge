@@ -8,7 +8,6 @@ import {
   CABINET_MODULE_ID,
   CABINET_TEMPLATES,
   MAX_CABINET_FILE_BYTES,
-  MAX_CABINET_ITEMS,
   MAX_CABINET_TRIANGLES,
   MATERIAL_SPECS,
   OPENAPI_SPEC,
@@ -148,7 +147,9 @@ function networkOf(ip: string): string {
 function contentDisposition(kind: "inline" | "attachment", filename: string): string {
   // Halves of a surrogate pair cannot be encoded, control characters do not belong into a name
   const name = filename.replace(/\p{Surrogate}|[\x00-\x1f\x7f]/gu, "") || "datei";
-  const ascii = name.normalize("NFKD").replace(/[^\x20-\x7e]/g, "").replace(/["\\]/g, "") || "datei";
+  const ascii = name.normalize("NFKD").replace(/[^\x20-\x7e]/g, "").replace(/["\\]/g, "")
+    // A name in another script leaves only the extension behind
+    .replace(/^[^A-Za-z0-9]*(?=(?:\.[\w.-]*)?$)/, "datei");
   const encoded = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
   return `${kind}; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
@@ -1005,22 +1006,6 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
       });
     }
     return { loops: outlines.loops, ratio: outlines.ratio };
-  });
-
-  /** Projektname plus Name und Schildtext je Modul eines Schrankplans (60 Module), mit etwas Luft. */
-  const MAX_TEXT_CHECK_ITEMS = 2 * MAX_CABINET_ITEMS + 9;
-  // Der größte Plan schickt 121 Namen und Schildtexte, zusammen 5.100 Zeichen: auch mit drei Bytes je Zeichen unter 16 KB
-  app.post("/api/v1/public/text-check", { bodyLimit: 16 * 1024 }, async (req, reply) => {
-    platform.policy.assert(req.actor, "project.write.own");
-    limits.design.hit(req.clientIp);
-    const body = (req.body || {}) as { texts?: unknown };
-    const one = (v: unknown) => (typeof v === "string" ? v.trim().slice(0, 80) : "");
-    // `texts`: mehrere Namen in einer Anfrage (Schrank Forge: Projekt, Module und Schilder eines Plans)
-    if (!Array.isArray(body.texts) || body.texts.length > MAX_TEXT_CHECK_ITEMS) {
-      return reply.code(422).send({ code: "CORE.VALIDATION_FAILED", message: `Höchstens ${MAX_TEXT_CHECK_ITEMS} Texte je Prüfung.`, requestId: req.requestId });
-    }
-    platform.safety.checkAndLog(req.actor, "public_preview", body.texts.map(one).filter(Boolean), { ip: req.clientIp });
-    return { ok: true };
   });
 
   /** Outlines of an uploaded picture (already reduced to one bit per pixel in the browser) or SVG for the design window. */

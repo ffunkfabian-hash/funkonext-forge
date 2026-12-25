@@ -16,7 +16,7 @@ const SOURCES = ["apps/web/src", "packages/ui/src", "packages/contracts/src", "p
 
 /**
  * Bleibt deutsch: Rechtstexte (verbindlich ist die deutsche Fassung), Katalogeinträge und ihre Vorlagen (Inhalte,
- * keine Oberfläche), Texte für Suchmaschinen und Meldungen, die nur im Protokoll des Servers stehen.
+ * keine Oberfläche), Dateinamen, Texte für Suchmaschinen und Meldungen, die nur im Protokoll des Servers stehen.
  */
 const SKIPPED_FILES = [
   "apps/web/src/LegalPages.tsx", "apps/web/src/legal-config.ts", "apps/web/src/i18n/", "packages/ui/src/i18n/",
@@ -24,7 +24,7 @@ const SKIPPED_FILES = [
  "packages/modules/labels/src/templates.ts", "packages/modules/labels/src/keychain-templates.ts",
   "packages/modules/labels/src/gadget-templates.ts", "packages/modules/labels/src/tabletop-templates.ts", "packages/modules/labels/src/keychain-designs.ts",
   "packages/modules/spare-parts/src/templates.ts",
-  "packages/contracts/src/openapi.ts", "packages/core/src/content-guard.ts", "packages/core/src/cloud-sync.ts", "packages/core/src/mail-texts.ts",
+  "packages/contracts/src/openapi.ts", "packages/contracts/src/export-name.ts", "packages/core/src/content-guard.ts", "packages/core/src/cloud-sync.ts", "packages/core/src/mail-texts.ts",
 ];
 
 /** Eigenschaften und Attribute, deren Text man liest. */
