@@ -406,17 +406,6 @@ describe("Schrank Forge: Schnittstelle", () => {
     }
   }, 120_000);
 
-  it("prüft alle Namen eines Plans in einer Anfrage, ohne den einzelnen Text der Paracord-Werkstatt zu ändern", async () => {
-    const check = (payload: unknown) => api.app.inject({ method: "POST", url: "/api/v1/public/text-check", payload: payload as object });
-    assert.equal((await check({ texts: ["Schublade 42", "Kleinteile", "BÜRO"] })).statusCode, 200);
-    const blocked = await check({ texts: ["Kleinteile", "Hakenkreuz"] });
-    assert.equal(blocked.statusCode, 400);
-    assert.equal(blocked.json().code, "CORE.CONTENT_BLOCKED");
-    assert.equal((await check({ texts: Array.from({ length: 130 }, (_, i) => `Fach ${i}`) })).statusCode, 422);
-    assert.equal((await check({ texts: "kein Feld" })).statusCode, 422);
-    assert.equal((await check({ text: "Herbstspirale" })).statusCode, 200);
-  });
-
   it("übernimmt Hinweise der Inhaltsprüfung in die Vorschau", async () => {
     const plan = load("schublade-42.schrank.json");
     plan.items[0]!.name = "LEGO Steine";
@@ -720,17 +709,4 @@ describe("Schrank Forge: Last", () => {
     assert.ok(performance.now() - started < 200, "antwortet, während das Paket entsteht");
     assert.equal((await busy).statusCode, 200);
   }, 120_000);
-
-  it("nimmt bei der Namensprüfung höchstens 16 KB an", async () => {
-    const check = (payload: string) => local.app.inject({ method: "POST", url: "/api/v1/public/text-check", headers: { "content-type": "application/json" }, payload, remoteAddress: "10.8.5.1" });
-    // Der größte Plan: Projektname, 60 Modulnamen und 60 Schildtexte, jedes Zeichen drei Bytes lang
-    const texts = ["€".repeat(60), ...Array.from({ length: 60 }, (_, i) => `${i}`.padEnd(60, "€")), ...Array.from({ length: 60 }, (_, i) => `${i}`.padEnd(24, "€"))];
-    const largest = JSON.stringify({ texts });
-    assert.ok(Buffer.byteLength(largest) > 15_000 && Buffer.byteLength(largest) < 16 * 1024);
-    assert.equal((await check(largest)).statusCode, 200);
-    const tooLarge = await check(JSON.stringify({ texts: ["Kleinteile"], pad: "x".repeat(17_000) }));
-    assert.equal(tooLarge.statusCode, 413);
-    assert.equal(tooLarge.json().message, "Die Datei oder Anfrage ist zu groß.");
-    assert.equal((await check(JSON.stringify({ text: "x".repeat(17_000) }))).statusCode, 413);
-  });
 });

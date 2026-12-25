@@ -49,5 +49,6 @@ Jedes neue Modul muss bestehen:
 - Texte stehen auf Deutsch im Quelltext und sind zugleich der Schlüssel. Die Übersetzung setzt `packages/ui/src/i18n` beim Zeichnen ein; außerhalb von JSX (Seitentitel, eigenes DOM) nimmt man `tr("…")` aus `@funkonext/contracts`.
 - Neue Texte gehören in `packages/contracts/src/locales/en.json`, Titel und Beschreibungen von Katalogmodellen in `en-catalog.json`. Wechselnde Teile heißen `{0}`, `{1}` …; Emojis vorn und Pfeile hinten bleiben weg.
 - `npx tsx scripts/i18n-texts.ts` nennt fehlende Texte, `tests/i18n.test.ts` schlägt bei Lücken fehl.
+- Exportdateien heißen nach dem Text auf dem Modell, sonst nach dem Titel. Welche Felder das sind, steht in `printedTexts` (`packages/contracts/src/export-name.ts`); ein neues Modul mit Text trägt sich dort ein.
 - Zahlen und Daten formatiert man mit `textLocale()` statt `"de-DE"`. Anzeigenamen, Kommentare und Nachrichten von Mitgliedern bekommen `translate="no"`.
 - `LegalPages.tsx` bleibt absichtlich deutsch.

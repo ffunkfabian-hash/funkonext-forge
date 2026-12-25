@@ -98,7 +98,7 @@ describe("Zwischenstand im freien Editor", () => {
 
   it("merkt sich die Seite vor der Anmeldung einmal, einen Tag lang und nur ohne Kontodaten", () => {
     const s = new FakeStorage();
-    for (const path of ["/collections/a?anpassen=1", "/schrank", "/paracord?modus=frei"]) {
+    for (const path of ["/collections/a?anpassen=1", "/schrank"]) {
       rememberReturnTarget(path, s, 0);
       expect(peekReturnTarget(s, 23 * HOUR)).toBe(path);
       expect(takeReturnTarget(s, 23 * HOUR)).toBe(path);

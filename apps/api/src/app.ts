@@ -8,7 +8,6 @@ import {
   CABINET_MODULE_ID,
   CABINET_TEMPLATES,
   MAX_CABINET_FILE_BYTES,
-  MAX_CABINET_ITEMS,
   MAX_CABINET_TRIANGLES,
   MATERIAL_SPECS,
   OPENAPI_SPEC,
@@ -28,6 +27,7 @@ import {
   type LocaleCode,
   type StructuredIssue,
   type ThemeMode,
+  exportFileBase,
 } from "@funkonext/contracts";
 import {
   ForgePlatform,
@@ -145,9 +145,14 @@ function networkOf(ip: string): string {
 
 /** Header values are limited to ASCII; browsers take the second name, which knows every character. */
 function contentDisposition(kind: "inline" | "attachment", filename: string): string {
+  // Imported names can have any length, a header cannot: the beginning and the extension say enough
+  const short = filename.length > 255 ? filename.slice(0, 200) + filename.slice(-55) : filename;
   // Halves of a surrogate pair cannot be encoded, control characters do not belong into a name
-  const name = filename.replace(/\p{Surrogate}|[\x00-\x1f\x7f]/gu, "") || "datei";
-  const ascii = name.normalize("NFKD").replace(/[^\x20-\x7e]/g, "").replace(/["\\]/g, "") || "datei";
+  const name = short.replace(/\p{Surrogate}|[\x00-\x1f\x7f]/gu, "") || "datei";
+  const plain = name.normalize("NFKD").replace(/[^\x20-\x7e]/g, "").replace(/["\\]/g, "");
+  // A name in another script leaves only the extension behind
+  const dot = plain.indexOf(".");
+  const ascii = /[A-Za-z0-9]/.test(dot < 0 ? plain : plain.slice(0, dot)) ? plain : `datei${/[A-Za-z0-9]/.test(plain) ? plain.slice(dot) : ""}`;
   const encoded = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
   return `${kind}; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
@@ -813,8 +818,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
             inputDigest: geom.inputDigest,
           })
         : exportBinaryStl(geom.parts, `Funkonext Forge ${slug} (mm)`);
-    const safeFilename = `${slug.replace(/[^a-zA-Z0-9_-]/g, "_")}.${format}`;
-    reply.header("Content-Disposition", `attachment; filename="${safeFilename}"`);
+    reply.header("Content-Disposition", contentDisposition("attachment", `${exportFileBase(recipe.moduleId, mergedParams, recipe.title)}.${format}`));
     reply.type("application/octet-stream");
     return reply.send(Buffer.from(bytes));
   });
@@ -1007,27 +1011,6 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     return { loops: outlines.loops, ratio: outlines.ratio };
   });
 
-  /** Checks a name the Paracord workshop keeps only in the browser, before it is stored or written to a pattern sheet. */
-  /** Projektname plus Name und Schildtext je Modul eines Schrankplans (60 Module), mit etwas Luft. */
-  const MAX_TEXT_CHECK_ITEMS = 2 * MAX_CABINET_ITEMS + 9;
-  // Der größte Plan schickt 121 Namen und Schildtexte, zusammen 5.100 Zeichen: auch mit drei Bytes je Zeichen unter 16 KB
-  app.post("/api/v1/public/text-check", { bodyLimit: 16 * 1024 }, async (req, reply) => {
-    platform.policy.assert(req.actor, "project.write.own");
-    limits.design.hit(req.clientIp);
-    const body = (req.body || {}) as { text?: unknown; texts?: unknown };
-    const one = (v: unknown) => (typeof v === "string" ? v.trim().slice(0, 80) : "");
-    // `texts`: mehrere Namen in einer Anfrage (Schrank Forge: Projekt, Module und Schilder eines Plans)
-    if (body.texts !== undefined) {
-      if (!Array.isArray(body.texts) || body.texts.length > MAX_TEXT_CHECK_ITEMS) {
-        return reply.code(422).send({ code: "CORE.VALIDATION_FAILED", message: `Höchstens ${MAX_TEXT_CHECK_ITEMS} Texte je Prüfung.`, requestId: req.requestId });
-      }
-      platform.safety.checkAndLog(req.actor, "public_preview", body.texts.map(one).filter(Boolean), { ip: req.clientIp });
-      return { ok: true };
-    }
-    platform.safety.checkAndLog(req.actor, "public_preview", [one(body.text)], { ip: req.clientIp });
-    return { ok: true };
-  });
-
   /** Outlines of an uploaded picture (already reduced to one bit per pixel in the browser) or SVG for the design window. */
   app.post("/api/v1/public/design/trace", { bodyLimit: MAX_SVG_PARSE_CHARS * 2 + 64 * 1024 }, async (req, reply) => {
     platform.policy.assert(req.actor, "project.write.own");
@@ -1114,8 +1097,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
         requestId: req.requestId,
       });
     }
-    const safeFilename = `${slug.replace(/[^a-zA-Z0-9_-]/g, "_")}_plotter.${format}`;
-    reply.header("Content-Disposition", `attachment; filename="${safeFilename}"`);
+    reply.header("Content-Disposition", contentDisposition("attachment", `${exportFileBase(recipe.moduleId, mergedParams, recipe.title)}-Plotter.${format}`));
     reply.type(format === "dxf" ? "application/dxf" : "image/svg+xml; charset=utf-8");
     return reply.send(content);
   });
@@ -1540,7 +1522,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   app.get("/api/v1/exports/:jobId/download", async (req, reply) => {
     const { jobId } = req.params as { jobId: string };
     const file = platform.exports.downloadExport(req.actor, jobId);
-    reply.header("Content-Disposition", `attachment; filename="${file.filename}"`);
+    reply.header("Content-Disposition", contentDisposition("attachment", file.filename));
     reply.header("X-Content-SHA256", file.sha256);
     reply.type("application/octet-stream");
     return reply.send(Buffer.from(file.bytes));
@@ -1692,7 +1674,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   app.get("/api/v1/batches/:batchId/download", async (req, reply) => {
     const { batchId } = req.params as { batchId: string };
     const dl = platform.batches.downloadBatch(req.actor, batchId);
-    reply.header("Content-Disposition", `attachment; filename="${dl.filename}"`);
+    reply.header("Content-Disposition", contentDisposition("attachment", dl.filename));
     reply.type("application/zip");
     return reply.send(Buffer.from(dl.bytes));
   });

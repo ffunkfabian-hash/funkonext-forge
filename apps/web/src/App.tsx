@@ -54,7 +54,6 @@ import {
   SunIcon,
   UserIcon,
   UsersIcon,
-  WrenchIcon,
   MessageIcon,
 } from "./Icons.js";
 import { AccountMenu } from "./AccountMenu.js";
@@ -158,9 +157,6 @@ const AdminWorkspace = React.lazy(() =>
 );
 const LegalPageView = React.lazy(() =>
   import("./LegalPages.js").then((m) => ({ default: m.LegalPageView }))
-);
-const ParacordView = React.lazy(() =>
-  import("./paracord/ParacordView.js").then((m) => ({ default: m.ParacordView }))
 );
 const CabinetView = React.lazy(() =>
   import("./cabinet/CabinetView.js").then((m) => ({ default: m.CabinetView }))
@@ -494,17 +490,6 @@ export function App() {
                 })),
               }
             : null,
-      });
-      return;
-    }
-    if (route === "/paracord") {
-      applyClientSeo({
-        locale,
-        title: "Paracord-Werkstatt · Knoten und Flechtmuster in 3D · Funkonext Forge",
-        description:
-          "13 Paracord-Techniken Schritt für Schritt in 3D, Übungsbrett, freies Flechten und Schnurrechner für Zuschnitt und Musterzettel. Die Anleitungen sind ohne Konto offen.",
-        canonicalPath: "/paracord",
-        jsonLd: null,
       });
       return;
     }
@@ -1018,7 +1003,6 @@ export function App() {
                   <div className="fnx-sidebar-section">Neu erstellen</div>
                   {GENERATORS.map((g) => sideLink(g.path, g.label, <g.Icon />))}
                   <div className="fnx-sidebar-section">Werkzeuge</div>
-                  {sideLink("/paracord", "Paracord-Werkstatt", <WrenchIcon />)}
                   {sideLink("/schrank", "Schrank Forge", <GridIcon />)}
                 </>
               )}
@@ -1963,7 +1947,6 @@ export function App() {
           {(route === "/imprint" || route === "/privacy" || route === "/terms" || route === "/licenses" || route === "/report-abuse") && (
             <LegalPageView route={route} onNavigate={navigate} />
           )}
-          {route === "/paracord" && (authChecked ? <ParacordView isMember={isMember} onNeedAccount={askForAccount} /> : <Card>Wird geladen …</Card>)}
           {route === "/schrank" && (authChecked ? <CabinetView userId={isMember ? auth.user.id : null} onNavigate={navigate} onNeedAccount={askForAccount} /> : <Card>Wird geladen …</Card>)}
         </React.Suspense>
         </>
@@ -1976,7 +1959,6 @@ export function App() {
               <span><strong>{t("brand.name")}</strong> · {t("brand.tagline")} · Core 1.0.0</span>
               <nav className="fnx-footer-links" aria-label="Rechtliches und Hilfe">
                 <a href="/faq" onClick={(e) => { e.preventDefault(); navigate("/faq"); }}>{t("nav.faq")}</a>
-                <a href="/paracord" onClick={(e) => { e.preventDefault(); navigate("/paracord"); }}>Paracord-Werkstatt</a>
                 <a href="/schrank" onClick={(e) => { e.preventDefault(); navigate("/schrank"); }}>Schrank Forge</a>
                 <a href="/imprint" onClick={(e) => { e.preventDefault(); navigate("/imprint"); }}>{t("footer.imprint")}</a>
                 <a href="/privacy" onClick={(e) => { e.preventDefault(); navigate("/privacy"); }}>{t("footer.privacy")}</a>

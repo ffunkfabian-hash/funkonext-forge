@@ -136,7 +136,7 @@ export function sanitizeInternalReturnTarget(raw: string | null | undefined): st
   const trimmed = raw.trim();
   if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.includes("\\")) return null;
   if (/^\/[a-zA-Z0-9._/?=&%-]+$/.test(trimmed)) {
-    const allowedPrefixes = ["/app", "/collections", "/schrank", "/paracord", "/faq", "/moderation", "/admin"];
+    const allowedPrefixes = ["/app", "/collections", "/schrank", "/faq", "/moderation", "/admin"];
     if (trimmed === "/" || allowedPrefixes.some((p) => trimmed.startsWith(p))) {
       return trimmed;
     }

@@ -6,6 +6,7 @@ export * from "./openapi.js";
 export * from "./platform-foundation.js";
 export * from "./connectors.js";
 export * from "./display.js";
+export * from "./export-name.js";
 export * from "./game-objects.js";
 export * from "./contact-qr.js";
 export * from "./vector-icons.js";

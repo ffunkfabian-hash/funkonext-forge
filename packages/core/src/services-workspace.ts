@@ -23,6 +23,8 @@ import {
   CORE_UNITS,
   applyFitDeltaToFitDefinition,
   computeInputDigest,
+  exportFileBase,
+  fileNameBase,
   getPrinterProfile,
   validateFitDefinition,
   validateFitTestVariant,
@@ -1394,7 +1396,7 @@ export class ProjectService {
           `INSERT INTO assets (id, owner_id, storage_key, original_filename, media_type, byte_size, sha256, origin, license_note, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, 'project_import', 'Aus Projektpaket importiert', ?)`
         )
-        .run(newAssetId, actor.userId!, stored.storageKey, asset.originalFilename, val.detectedMediaType, stored.size, stored.sha256, now);
+        .run(newAssetId, actor.userId!, stored.storageKey, asset.originalFilename.slice(0, 180), val.detectedMediaType, stored.size, stored.sha256, now);
       added.assetIds.push(newAssetId);
       assetIdMap.set(asset.assetId, newAssetId);
       remappedAssetRefs.push({ assetId: newAssetId, sha256: stored.sha256, mediaType: val.detectedMediaType });
@@ -1683,17 +1685,19 @@ export class ExportService {
       let bytes: Uint8Array;
       let filename: string;
       let manifest: Record<string, unknown>;
-      const safeTitle = proj.title.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48) || "funkonext_part";
+      // A project file holds the whole project and keeps its title; everything to print is named after its text
+      const projectName = fileNameBase(proj.title) || "Projekt";
+      const modelName = exportFileBase(rev.moduleId, rev.parameters, proj.title);
 
       if (input.format === "forge-project-json" || input.format === "forge-project-zip") {
         const pkg = this.projects.exportTransferPackage(actor, input.projectId, revId);
         const jsonBytes = strToU8(JSON.stringify(pkg, null, 2));
         if (input.format === "forge-project-json") {
           bytes = jsonBytes;
-          filename = `${safeTitle}.forge-project.json`;
+          filename = `${projectName}.forge-project.json`;
         } else {
           bytes = zipSync({ "forge-project.json": jsonBytes }, { level: 6 });
-          filename = `${safeTitle}.forge-project.zip`;
+          filename = `${projectName}.forge-project.zip`;
         }
         manifest = { format: input.format, completeness: pkg.completeness, missingDependencies: pkg.missingDependencies };
       } else {
@@ -1741,8 +1745,8 @@ export class ExportService {
         };
 
         if (input.format === "stl") {
-          bytes = exportBinaryStl(geo.parts, `Funkonext Forge ${safeTitle} (mm)`);
-          filename = `${safeTitle}.stl`;
+          bytes = exportBinaryStl(geo.parts, `Funkonext Forge ${modelName} (mm)`);
+          filename = `${modelName}.stl`;
         } else if (input.format === "3mf") {
           bytes = export3mf(geo.parts, {
             title: proj.title,
@@ -1750,10 +1754,10 @@ export class ExportService {
             engineVersion: geo.engineVersion,
             inputDigest: geo.inputDigest,
           });
-          filename = `${safeTitle}.3mf`;
+          filename = `${modelName}.3mf`;
         } else {
           bytes = exportStlZip(geo.parts, manifest);
-          filename = `${safeTitle}-stl-parts.zip`;
+          filename = `${modelName}-stl-parts.zip`;
         }
       }
 
@@ -2414,7 +2418,7 @@ export class BatchService {
     if (!bytes) throw new Error("CORE.STORAGE_MISSING");
     return {
       bytes,
-      filename: `${String(row.title).replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 48) || "batch"}.zip`,
+      filename: `${fileNameBase(String(row.title)) || "Serie"}.zip`,
       manifest: JSON.parse(String(row.manifest_json)),
     };
   }
