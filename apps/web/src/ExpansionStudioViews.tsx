@@ -39,7 +39,7 @@ function downloadTextBlob(content: string, filename: string, mime: string) {
  */
 export function QualityGateBanner({
   geometry,
-  filePrefix = "funkonext_forge",
+  filePrefix = "3D-Modell",
 }: {
   geometry: GeometryResult | null | undefined;
   filePrefix?: string;
@@ -133,13 +133,13 @@ export function QualityGateBanner({
             <Button
               size="sm"
               variant="primary"
-              onClick={() => downloadTextBlob(plotterSvg, `${filePrefix}_plotter.svg`, "image/svg+xml;charset=utf-8")}
+              onClick={() => downloadTextBlob(plotterSvg, `${filePrefix}-Plotter.svg`, "image/svg+xml;charset=utf-8")}
             >
               ⬇ Plotter-SVG (mm)
             </Button>
             <Button
               size="sm"
-              onClick={() => downloadTextBlob(plotterDxf, `${filePrefix}_plotter.dxf`, "application/dxf")}
+              onClick={() => downloadTextBlob(plotterDxf, `${filePrefix}-Plotter.dxf`, "application/dxf")}
             >
               ⬇ Plotter-DXF (R12 mm)
             </Button>

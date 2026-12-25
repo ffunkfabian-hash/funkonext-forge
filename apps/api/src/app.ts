@@ -28,6 +28,7 @@ import {
   type LocaleCode,
   type StructuredIssue,
   type ThemeMode,
+  exportFileBase,
 } from "@funkonext/contracts";
 import {
   ForgePlatform,
@@ -813,8 +814,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
             inputDigest: geom.inputDigest,
           })
         : exportBinaryStl(geom.parts, `Funkonext Forge ${slug} (mm)`);
-    const safeFilename = `${slug.replace(/[^a-zA-Z0-9_-]/g, "_")}.${format}`;
-    reply.header("Content-Disposition", `attachment; filename="${safeFilename}"`);
+    reply.header("Content-Disposition", contentDisposition("attachment", `${exportFileBase(recipe.moduleId, mergedParams, recipe.title)}.${format}`));
     reply.type("application/octet-stream");
     return reply.send(Buffer.from(bytes));
   });
@@ -1109,8 +1109,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
         requestId: req.requestId,
       });
     }
-    const safeFilename = `${slug.replace(/[^a-zA-Z0-9_-]/g, "_")}_plotter.${format}`;
-    reply.header("Content-Disposition", `attachment; filename="${safeFilename}"`);
+    reply.header("Content-Disposition", contentDisposition("attachment", `${exportFileBase(recipe.moduleId, mergedParams, recipe.title)}-Plotter.${format}`));
     reply.type(format === "dxf" ? "application/dxf" : "image/svg+xml; charset=utf-8");
     return reply.send(content);
   });
@@ -1535,7 +1534,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   app.get("/api/v1/exports/:jobId/download", async (req, reply) => {
     const { jobId } = req.params as { jobId: string };
     const file = platform.exports.downloadExport(req.actor, jobId);
-    reply.header("Content-Disposition", `attachment; filename="${file.filename}"`);
+    reply.header("Content-Disposition", contentDisposition("attachment", file.filename));
     reply.header("X-Content-SHA256", file.sha256);
     reply.type("application/octet-stream");
     return reply.send(Buffer.from(file.bytes));
@@ -1687,7 +1686,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   app.get("/api/v1/batches/:batchId/download", async (req, reply) => {
     const { batchId } = req.params as { batchId: string };
     const dl = platform.batches.downloadBatch(req.actor, batchId);
-    reply.header("Content-Disposition", `attachment; filename="${dl.filename}"`);
+    reply.header("Content-Disposition", contentDisposition("attachment", dl.filename));
     reply.type("application/zip");
     return reply.send(Buffer.from(dl.bytes));
   });
