@@ -28,7 +28,7 @@ Mit dieser Einrichtung betreibst du die **komplette** neue Plattform (**Web-App 
 1. Erstelle auf [github.com/new](https://github.com/new) ein neues Repository namens `funkonext-forge` (öffentlich = unbegrenzte kostenlose GitHub-Actions-Minuten!).
 2. Führe in PowerShell aus:
    ```powershell
-   cd G:\FORGE_ThreeJS\funkonext-forge
+   cd K:\Agent\Projekt.Funkonext.Forge
    git init
    git branch -M main
    git add .
@@ -109,7 +109,7 @@ Danach:
 
 Wenn du später etwas änderst:
 ```powershell
-cd G:\FORGE_ThreeJS\funkonext-forge
+cd K:\Agent\Projekt.Funkonext.Forge
 npm run typecheck; npm test
 git add .
 git commit -m "Neue Funktion oder Verbesserung"
