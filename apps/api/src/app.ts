@@ -8,7 +8,6 @@ import {
   CABINET_MODULE_ID,
   CABINET_TEMPLATES,
   MAX_CABINET_FILE_BYTES,
-  MAX_CABINET_ITEMS,
   MAX_CABINET_TRIANGLES,
   MATERIAL_SPECS,
   OPENAPI_SPEC,
@@ -28,6 +27,7 @@ import {
   type LocaleCode,
   type StructuredIssue,
   type ThemeMode,
+  exportFileBase,
 } from "@funkonext/contracts";
 import {
   ForgePlatform,
@@ -145,9 +145,14 @@ function networkOf(ip: string): string {
 
 /** Header values are limited to ASCII; browsers take the second name, which knows every character. */
 function contentDisposition(kind: "inline" | "attachment", filename: string): string {
+  // Imported names can have any length, a header cannot: the beginning and the extension say enough
+  const short = filename.length > 255 ? filename.slice(0, 200) + filename.slice(-55) : filename;
   // Halves of a surrogate pair cannot be encoded, control characters do not belong into a name
-  const name = filename.replace(/\p{Surrogate}|[\x00-\x1f\x7f]/gu, "") || "datei";
-  const ascii = name.normalize("NFKD").replace(/[^\x20-\x7e]/g, "").replace(/["\\]/g, "") || "datei";
+  const name = short.replace(/\p{Surrogate}|[\x00-\x1f\x7f]/gu, "") || "datei";
+  const plain = name.normalize("NFKD").replace(/[^\x20-\x7e]/g, "").replace(/["\\]/g, "");
+  // A name in another script leaves only the extension behind
+  const dot = plain.indexOf(".");
+  const ascii = /[A-Za-z0-9]/.test(dot < 0 ? plain : plain.slice(0, dot)) ? plain : `datei${/[A-Za-z0-9]/.test(plain) ? plain.slice(dot) : ""}`;
   const encoded = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
   return `${kind}; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
@@ -162,7 +167,7 @@ function isAllowedOrigin(origin: string): boolean {
 export interface ApiAppResult {
   app: FastifyInstance;
   platform: ForgePlatform;
-  maintainThumbnails(options: { prerender: boolean; signal?: AbortSignal }): Promise<{ removed: number; drawn: number }>;
+  maintainThumbnails(options: { prerender: boolean; turns?: number; signal?: AbortSignal }): Promise<{ removed: number; drawn: number; turned: number }>;
 }
 
 export interface ApiAppOptions extends PlatformOptions {
@@ -536,35 +541,76 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     return { key, spec: { moduleId, moduleVersion, parameters, revisionId: `thumb:pub:${slug}` } };
   };
 
-  /** Tidies the stored pictures and, if asked to, draws the missing ones whenever nothing else is to be computed. */
-  const maintainThumbnails = async (options: { prerender: boolean; signal?: AbortSignal }): Promise<{ removed: number; drawn: number }> => {
-    if (!thumbnails.keepsFiles) return { removed: 0, drawn: 0 };
+  /** The models visitors come across first: home page and catalog as they open, what search engines are shown, then what members like most. */
+  const popularSlugs = async (count: number): Promise<string[]> => {
+    const slugs = new Set<string>();
+    for (const [sort, n] of [["for_you", 144], ["recommended", 48], ["popular", count]] as const) {
+      for (const item of platform.catalog.queryPublicCollections({ sort, limit: "all" }).items.slice(0, n)) slugs.add(item.slug);
+      // Each of these takes a while: requests in between
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    return [...slugs].slice(0, count);
+  };
+
+  /**
+   * Tidies the stored pictures and, if asked to, draws the missing ones whenever nothing else is to be computed: the
+   * small ones of the whole catalog and full turns of the `turns` most popular models.
+   */
+  const maintainThumbnails = async (options: { prerender: boolean; turns?: number; signal?: AbortSignal }): Promise<{ removed: number; drawn: number; turned: number }> => {
+    const done = { removed: 0, drawn: 0, turned: 0 };
+    if (!thumbnails.keepsFiles) return done;
     const slugs = platform.catalog.queryPublicCollections({ limit: "all" }).items.map((item) => item.slug);
     const keys = new Map(slugs.map((slug) => [slug, platform.catalog.getThumbnailKey(slug) ?? ""]));
     const kept = [...keys.values()].flatMap((key) => ["sm", "lg", ...spinKinds].map((kind) => `${key}-${kind}`));
-    const removed = await thumbnails.removeAllExcept(new Set([...kept, ...CABINET_TEMPLATES.flatMap((t) => spinKinds.map((kind) => `${cabinetPictureKey(t)}-${kind}`))]));
-    let drawn = 0;
-    if (!options.prerender) return { removed, drawn };
-    const stored = await thumbnails.storedKeys();
-    // Only the small pictures: full turns of the whole catalog would take gigabytes and hours
-    for (const slug of slugs) {
-      // Without a thread every picture would keep the visitors waiting
-      if (options.signal?.aborted || !compute.parallel) break;
-      const thumb = stored.has(`${keys.get(slug)}-sm`) ? null : catalogThumbnail(slug);
-      if (!thumb) continue;
+    done.removed = await thumbnails.removeAllExcept(new Set([...kept, ...CABINET_TEMPLATES.flatMap((t) => spinKinds.map((kind) => `${cabinetPictureKey(t)}-${kind}`))]));
+    if (!options.prerender) return done;
+
+    // Without a thread every picture would keep the visitors waiting
+    const over = () => options.signal?.aborted || !compute.parallel;
+    /** Bytes of the stored picture, 0 for a model that cannot be drawn, or null when there is no use in going on. */
+    const drawAhead = async (slug: string, kind: PictureKind): Promise<number | null> => {
+      if (over()) return null;
+      // A visitor may be waiting for the same picture right now
+      await thumbInFlight.get(`${keys.get(slug)}-${kind}`)?.catch(() => {});
+      const stored = await thumbnails.sizeOf(`${keys.get(slug)}-${kind}`);
+      const thumb = stored > 0 ? null : catalogThumbnail(slug);
+      if (!thumb) return stored;
       const started = performance.now();
+      let bytes = 0;
       try {
+        const picture = await drawThumbnail(thumb.spec, kind, "background");
         // A full disk: everything else would be drawn for nothing as well
-        if (!(await thumbnails.write(`${thumb.key}-sm`, await drawThumbnail(thumb.spec, "sm", "background")))) break;
-        drawn++;
+        if (!(await thumbnails.write(`${thumb.key}-${kind}`, picture))) return null;
+        bytes = picture.length;
+        if (isSpin(kind)) done.turned++;
+        else done.drawn++;
       } catch (err) {
-        if (options.signal?.aborted || !compute.parallel) break;
+        if (over()) return null;
         console.error(`[thumbnails] ${slug}:`, err instanceof Error ? err.message : err);
       }
       // Half the time off, for other things running on the same machine
       await new Promise((resolve) => setTimeout(resolve, performance.now() - started));
+      return bytes;
+    };
+
+    const popular = options.turns ? await popularSlugs(options.turns) : [];
+    // Before anything is drawn: a full folder must not lose the popular ones that are there already
+    await thumbnails.keepLongest(popular.flatMap((slug) => spinKinds.map((kind) => `${keys.get(slug)}-${kind}`)));
+    for (const slug of popular) if ((await drawAhead(slug, "sm")) === null) return done;
+    // Full turns of the whole catalog would take gigabytes and hours
+    let room = thumbnails.spinBytesAhead;
+    for (const slug of popular) {
+      if (room <= 0) break;
+      for (const kind of spinKinds) {
+        const bytes = await drawAhead(slug, kind);
+        if (bytes === null) return done;
+        // What fails once would fail with the other strips as well, each time for up to three minutes
+        if (bytes === 0) break;
+        room -= bytes;
+      }
     }
-    return { removed, drawn };
+    for (const slug of slugs) if ((await drawAhead(slug, "sm")) === null) break;
+    return done;
   };
 
   const cabinetPictureKey = (template: (typeof CABINET_TEMPLATES)[number]) => thumbnailKey(JSON.stringify(template.plan()));
@@ -813,8 +859,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
             inputDigest: geom.inputDigest,
           })
         : exportBinaryStl(geom.parts, `Funkonext Forge ${slug} (mm)`);
-    const safeFilename = `${slug.replace(/[^a-zA-Z0-9_-]/g, "_")}.${format}`;
-    reply.header("Content-Disposition", `attachment; filename="${safeFilename}"`);
+    reply.header("Content-Disposition", contentDisposition("attachment", `${exportFileBase(recipe.moduleId, mergedParams, recipe.title)}.${format}`));
     reply.type("application/octet-stream");
     return reply.send(Buffer.from(bytes));
   });
@@ -1007,27 +1052,6 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     return { loops: outlines.loops, ratio: outlines.ratio };
   });
 
-  /** Checks a name the Paracord workshop keeps only in the browser, before it is stored or written to a pattern sheet. */
-  /** Projektname plus Name und Schildtext je Modul eines Schrankplans (60 Module), mit etwas Luft. */
-  const MAX_TEXT_CHECK_ITEMS = 2 * MAX_CABINET_ITEMS + 9;
-  // Der größte Plan schickt 121 Namen und Schildtexte, zusammen 5.100 Zeichen: auch mit drei Bytes je Zeichen unter 16 KB
-  app.post("/api/v1/public/text-check", { bodyLimit: 16 * 1024 }, async (req, reply) => {
-    platform.policy.assert(req.actor, "project.write.own");
-    limits.design.hit(req.clientIp);
-    const body = (req.body || {}) as { text?: unknown; texts?: unknown };
-    const one = (v: unknown) => (typeof v === "string" ? v.trim().slice(0, 80) : "");
-    // `texts`: mehrere Namen in einer Anfrage (Schrank Forge: Projekt, Module und Schilder eines Plans)
-    if (body.texts !== undefined) {
-      if (!Array.isArray(body.texts) || body.texts.length > MAX_TEXT_CHECK_ITEMS) {
-        return reply.code(422).send({ code: "CORE.VALIDATION_FAILED", message: `Höchstens ${MAX_TEXT_CHECK_ITEMS} Texte je Prüfung.`, requestId: req.requestId });
-      }
-      platform.safety.checkAndLog(req.actor, "public_preview", body.texts.map(one).filter(Boolean), { ip: req.clientIp });
-      return { ok: true };
-    }
-    platform.safety.checkAndLog(req.actor, "public_preview", [one(body.text)], { ip: req.clientIp });
-    return { ok: true };
-  });
-
   /** Outlines of an uploaded picture (already reduced to one bit per pixel in the browser) or SVG for the design window. */
   app.post("/api/v1/public/design/trace", { bodyLimit: MAX_SVG_PARSE_CHARS * 2 + 64 * 1024 }, async (req, reply) => {
     platform.policy.assert(req.actor, "project.write.own");
@@ -1114,8 +1138,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
         requestId: req.requestId,
       });
     }
-    const safeFilename = `${slug.replace(/[^a-zA-Z0-9_-]/g, "_")}_plotter.${format}`;
-    reply.header("Content-Disposition", `attachment; filename="${safeFilename}"`);
+    reply.header("Content-Disposition", contentDisposition("attachment", `${exportFileBase(recipe.moduleId, mergedParams, recipe.title)}-Plotter.${format}`));
     reply.type(format === "dxf" ? "application/dxf" : "image/svg+xml; charset=utf-8");
     return reply.send(content);
   });
@@ -1540,7 +1563,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   app.get("/api/v1/exports/:jobId/download", async (req, reply) => {
     const { jobId } = req.params as { jobId: string };
     const file = platform.exports.downloadExport(req.actor, jobId);
-    reply.header("Content-Disposition", `attachment; filename="${file.filename}"`);
+    reply.header("Content-Disposition", contentDisposition("attachment", file.filename));
     reply.header("X-Content-SHA256", file.sha256);
     reply.type("application/octet-stream");
     return reply.send(Buffer.from(file.bytes));
@@ -1692,7 +1715,7 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
   app.get("/api/v1/batches/:batchId/download", async (req, reply) => {
     const { batchId } = req.params as { batchId: string };
     const dl = platform.batches.downloadBatch(req.actor, batchId);
-    reply.header("Content-Disposition", `attachment; filename="${dl.filename}"`);
+    reply.header("Content-Disposition", contentDisposition("attachment", dl.filename));
     reply.type("application/zip");
     return reply.send(Buffer.from(dl.bytes));
   });

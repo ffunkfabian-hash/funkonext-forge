@@ -1,5 +1,5 @@
 import React from "react";
-import { CABINET_MODULE_ID, moduleLabel, issueUserText, type ExportFormat, type GeometryResult, type LocaleCode, type ReferenceCouponParameters, textLocale } from "@funkonext/contracts";
+import { CABINET_MODULE_ID, exportFileBase, moduleLabel, issueUserText, type ExportFormat, type GeometryResult, type LocaleCode, type ReferenceCouponParameters, textLocale } from "@funkonext/contracts";
 import { Badge, Button, Card, DimensionInput, EditorShell, ExportDialog, ParameterField } from "@funkonext/ui";
 import { apiRequest, duplicateProject } from "./api.js";
 import { useOnce } from "./once.js";
@@ -523,7 +523,7 @@ export function StudioProjectView({
         }
       />
 
-      <QualityGateBanner geometry={geometry} filePrefix={project.title.replace(/[^a-zA-Z0-9_-]/g, "_")} />
+      <QualityGateBanner geometry={geometry} filePrefix={exportFileBase(project.moduleId, params, project.title)} />
 
       {!readOnly && project.moduleId === "labels" && (
         <LabelsCsvBatchPanel projectId={projectId} onBeforeRun={ensureSaved} textBlockId={params.textBlocks?.[0]?.id || "text-main"} />

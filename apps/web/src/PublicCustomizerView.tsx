@@ -1,6 +1,6 @@
 import React from "react";
 import { Badge, Button, Card, ExportBlockNotice, NumberField, ParameterField, PrintHelp, startsWithPinnedViewport, Viewport3D } from "@funkonext/ui";
-import { friendlyErrorMessage, issueUserText, modelNotice } from "@funkonext/contracts";
+import { exportFileBase, friendlyErrorMessage, issueUserText, modelNotice } from "@funkonext/contracts";
 import { ViewOnly } from "./AccountGate.js";
 import { apiRequest, noticeLostSession } from "./api.js";
 import { withUniqueBlockIds } from "./design-model.js";
@@ -140,6 +140,7 @@ export function PublicCustomizerView({
     };
   }, [params, slug, isMember]);
 
+  const fileBase = exportFileBase(meta?.moduleId ?? "", params, meta?.title ?? slug);
   const downloadFormat = async (format: "stl" | "3mf") => {
     if (!isMember) return onNeedAccount();
     if (!params) return;
@@ -162,7 +163,7 @@ export function PublicCustomizerView({
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `${slug}.${format}`;
+      a.download = `${fileBase}.${format}`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 2500);
     } catch (err: any) {
@@ -220,7 +221,7 @@ export function PublicCustomizerView({
   const hints = [...new Set((preview?.issues || []).filter((i) => !isBlocking(i)).map((i) => issueUserText(i)))];
   const qualityCard = (
     <div style={{ display: "grid", gap: 12 }}>
-      <QualityGateBanner geometry={preview as any} filePrefix={slug} />
+      <QualityGateBanner geometry={preview as any} filePrefix={fileBase} />
       <PrintHelp parts={preview?.parts ?? []} />
     </div>
   );

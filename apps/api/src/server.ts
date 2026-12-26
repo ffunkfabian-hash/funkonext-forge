@@ -1,4 +1,5 @@
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { availableParallelism, totalmem } from "node:os";
 import path from "node:path";
 import {
   DevCapturedMailTransport,
@@ -11,6 +12,7 @@ import {
 } from "@funkonext/core";
 import { createApiApp } from "./app.js";
 import { compressBytes, pickEncoding } from "./compression.js";
+import { defaultComputeThreads } from "./compute.js";
 import { buildContentSecurityPolicy, injectSeoIntoHtml, parseValidHttpOrigin, resolvePublicBaseUrl, resolveRouteSeo } from "./seo.js";
 
 const port = Number(process.env.PORT || 3081);
@@ -89,9 +91,22 @@ if (process.env.BREVO_API_KEY?.trim()) {
 
 // Render's free instances have a tenth of a processor core and 512 MB: too little for a second thread or for drawing ahead
 const smallHost = Boolean(process.env.RENDER);
+const isPublic = process.env.NODE_ENV === "production" && !smallHost;
+// A container may use less than the machine has. Without a limit the number is 0 or larger than the machine.
+const memory = Math.min(totalmem(), process.constrainedMemory() || Infinity);
+const numberSetting = (name: string, fallback: number): number => {
+  const text = process.env[name]?.trim();
+  if (!text) return fallback;
+  const value = Number(text);
+  if (Number.isFinite(value)) return Math.max(0, Math.round(value));
+  console.warn(`[api] ${name}=${text} ist keine Zahl, es gilt die Vorgabe ${fallback}.`);
+  return fallback;
+};
+// On somebody's own computer one thread is enough and leaves the rest to other programs
+const computeThreads = numberSetting("FORGE_COMPUTE_THREADS", smallHost ? 0 : isPublic ? defaultComputeThreads(availableParallelism(), memory) : 1);
 const { app, platform, maintainThumbnails } = createApiApp({
   dbPath,
-  computeThreads: Math.max(0, Math.min(8, Math.round(Number(process.env.FORGE_COMPUTE_THREADS ?? (smallHost ? 0 : 1)) || 0))),
+  computeThreads: Math.min(8, computeThreads),
   thumbnailDir: process.env.FORGE_THUMBNAIL_DIR?.trim() || path.join(path.dirname(dbPath), "thumbnails"),
   storageDir,
   objectStore: cloudStore,
@@ -160,11 +175,13 @@ const runMaintenance = async () => {
 void runMaintenance();
 setInterval(() => void runMaintenance(), 6 * 3600_000).unref();
 
-// Draws the pictures of the whole catalog once, so that nobody has to wait for them
-const prerender = process.env.FORGE_PRERENDER_THUMBNAILS?.trim() || (process.env.NODE_ENV === "production" && !smallHost ? "1" : "0");
+// Draws the small pictures of the whole catalog and full turns of the most popular models once, so that nobody has to wait for them
+const prerender = process.env.FORGE_PRERENDER_THUMBNAILS?.trim() || (isPublic ? "1" : "0");
+// With less than about 1 GB the memory is needed for the visitors
+const turns = numberSetting("FORGE_PRERENDER_SPINS", smallHost || memory < 0.9 * 1024 ** 3 ? 0 : 300);
 setTimeout(() => {
-  maintainThumbnails({ prerender: prerender === "1", signal: stopping.signal })
-    .then(({ removed, drawn }) => console.log(`[thumbnails] ${drawn} Vorschaubilder vorab gezeichnet, ${removed} veraltete entfernt.`))
+  maintainThumbnails({ prerender: prerender === "1", turns, signal: stopping.signal })
+    .then(({ removed, drawn, turned }) => console.log(`[thumbnails] ${drawn} Vorschaubilder und ${turned} Streifen von Drehansichten vorab gezeichnet, ${removed} veraltete entfernt.`))
     .catch((err) => console.error("[thumbnails] Vorabzeichnen fehlgeschlagen:", err));
 }, 10_000).unref();
 

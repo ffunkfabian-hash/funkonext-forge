@@ -20,7 +20,8 @@ export function exportBinaryStl(parts: GeometryPart[], headerText = "Funkonext F
   const buffer = new ArrayBuffer(84 + totalTriangles * 50);
   const view = new DataView(buffer);
   const bytes = new Uint8Array(buffer);
-  const headerBytes = strToU8(headerText.slice(0, 80));
+  // The header has room for 80 bytes; only in ASCII is that as many characters
+  const headerBytes = strToU8(headerText.normalize("NFKD").replace(/[^\x20-\x7e]/g, "").slice(0, 80));
   bytes.set(headerBytes, 0);
   view.setUint32(80, totalTriangles, true);
 

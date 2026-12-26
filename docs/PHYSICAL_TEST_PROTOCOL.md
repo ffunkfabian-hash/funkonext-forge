@@ -85,7 +85,7 @@
 
 ### 5. Musterwalze / Prägeordner + 2D-Plotter-Schnittbogen (`stamp-craft` → `pattern_roller`)
 - **G3 (2D-CAM / Plotter-Prüfung):**
-  - [ ] Heruntergeladene `_plotter.svg` bzw. `_plotter.dxf` öffnet maßhaltig 1:1 (`85 × 55 mm` Visitenkarte oder `148 × 105 mm` Klappkarte)
+  - [ ] Heruntergeladene `…-Plotter.svg` bzw. `…-Plotter.dxf` öffnet maßhaltig 1:1 (`85 × 55 mm` Visitenkarte oder `148 × 105 mm` Klappkarte)
   - [ ] Ebenen `CUT`, `SCORE_FOLD`, `EMBOSS_REF` und `ALIGNMENT_MARKS` sind getrennt anwählbar
 - **G4 (Praxistest):**
   - [ ] Geplottete Karte (250–300 g/m² Karton) passt exakt in die Ausrichtkante des 3D-gedruckten Prägeordners bzw. unter die Musterwalze

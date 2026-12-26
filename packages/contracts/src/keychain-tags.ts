@@ -317,27 +317,6 @@ export const tagFixFits = (layer: TagLayer | undefined, fix: TagFix): boolean =>
 export const TAG_PROBE_STEPS = [0.1, 0.2, 0.3] as const;
 
 /**
- * Width and height of the eye in mm, as the Paracord workshop compares them with two cords side by side. A turned
- * opening keeps its own sides, because only its long and short side count. Null if the tag has no eye.
- */
-export function tagEyeOpening(p: Pick<KeychainTagParameters, "family" | "word" | "layers">): { width: number; height: number } | null {
-  const bore = p.family === "word"
-    ? (p.word.eye === "none" ? null : { w: p.word.eyeMm, h: p.word.eyeMm })
-    : p.layers.find((l) => !l.hidden && l.op === "cut" && l.role === "bore" && l.path);
-  if (!bore || !(bore.w > 0) || !(bore.h > 0)) return null;
-  const r = (v: number) => Math.round(v * 100) / 100;
-  return { width: r(bore.w), height: r(bore.h) };
-}
-
-/** Address of the Paracord workshop with the eye of a tag, or null if it has none. */
-export function paracordWorkshopUrl(p: Pick<KeychainTagParameters, "family" | "word" | "layers" | "name">): string | null {
-  const eye = tagEyeOpening(p);
-  if (!eye) return null;
-  const query = new URLSearchParams({ from: (String(p.name ?? "").trim() || "Schlüsselanhänger").slice(0, 75), eyeWidth: String(eye.width), eyeHeight: String(eye.height) });
-  return `/paracord?${query.toString()}`;
-}
-
-/**
  * A strip with the opening of the eye three times: as set and twice a step larger, each marked with its size. Printed
  * on the same printer, it shows which size a key ring really goes through. Null if the tag has no eye.
  */

@@ -16,7 +16,7 @@ const SOURCES = ["apps/web/src", "packages/ui/src", "packages/contracts/src", "p
 
 /**
  * Bleibt deutsch: Rechtstexte (verbindlich ist die deutsche Fassung), Katalogeinträge und ihre Vorlagen (Inhalte,
- * keine Oberfläche), Texte für Suchmaschinen und Meldungen, die nur im Protokoll des Servers stehen.
+ * keine Oberfläche), Dateinamen, Texte für Suchmaschinen und Meldungen, die nur im Protokoll des Servers stehen.
  */
 const SKIPPED_FILES = [
   "apps/web/src/LegalPages.tsx", "apps/web/src/legal-config.ts", "apps/web/src/i18n/", "packages/ui/src/i18n/",
@@ -24,7 +24,7 @@ const SKIPPED_FILES = [
  "packages/modules/labels/src/templates.ts", "packages/modules/labels/src/keychain-templates.ts",
   "packages/modules/labels/src/gadget-templates.ts", "packages/modules/labels/src/tabletop-templates.ts", "packages/modules/labels/src/keychain-designs.ts",
   "packages/modules/spare-parts/src/templates.ts",
-  "packages/contracts/src/openapi.ts", "packages/core/src/content-guard.ts", "packages/core/src/cloud-sync.ts", "packages/core/src/mail-texts.ts",
+  "packages/contracts/src/openapi.ts", "packages/contracts/src/export-name.ts", "packages/core/src/content-guard.ts", "packages/core/src/cloud-sync.ts", "packages/core/src/mail-texts.ts",
 ];
 
 /** Eigenschaften und Attribute, deren Text man liest. */
@@ -47,7 +47,7 @@ const GERMAN = /[äöüßÄÖÜ„“]|\b(der|die|das|und|oder|nicht|kein|keine|
 const looksReadable = (text: string) => LETTERS.test(text) && !/^[\w./:#@%-]*[_/#@:][\w./:#@%-]*$/.test(text) && !/^[a-z][\w-]*$/.test(text) && !/^[A-Z]+\.[A-Z0-9_]+$/.test(text);
 
 /** Namen und Kennungen, die in jeder Sprache gleich bleiben. */
-const UNTRANSLATED = new Set(["Offer", "Question", "Answer", "Content-Type", "Deutsch", "English", "Français", "Español", "Nederlands", "Supabase Storage", "Cloudinary CDN", "Paracord", "Lucy", "Cherry"]);
+const UNTRANSLATED = new Set(["Offer", "Question", "Answer", "Content-Type", "Deutsch", "English", "Français", "Español", "Nederlands", "Supabase Storage", "Cloudinary CDN", "Lucy", "Cherry"]);
 const KEYBOARD = /^(Enter|Escape|Tab|Space|Home|End|Delete|Backspace|Shift|Control|Alt|Meta|Arrow\w+|Page(Up|Down))$/;
 /** Aufrufe, die Text nur vergleichen, suchen oder an den Browser geben. */
 const CODE_CALLS = /(^|\.)(includes|indexOf|startsWith|endsWith|has|get|getAll|delete|t|split|join|replace|replaceAll|match|test|getItem|setItem|removeItem|readSetting|writeSetting|addEventListener|removeEventListener|querySelector(All)?|createElement(NS)?|setAttribute|getElementById|getContext|header|setHeader|append|closest|dispatchEvent|once|localeCompare|assert\w*|Set|Map|RegExp|Event|CustomEvent)$/;
