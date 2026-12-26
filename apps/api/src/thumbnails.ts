@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const MAX_BYTES_IN_MEMORY = 48 * 1024 * 1024;
-/** Kept of full turns on disk, about 750 models; the ones drawn first go first. */
+/** Kept of full turns on disk, about 700 models; the ones not read for the longest time go first. */
 const MAX_SPIN_BYTES = 500 * 1024 * 1024;
 const PICTURE = /\.(?:png|jpg)$/;
+/** How exactly the files show when a picture was last looked at */
+const TOUCH_EVERY_MS = 60_000;
 /** The strips of a full turn are JPEGs, everything else is a PNG. */
 const isSpin = (key: string) => /-spin\d+$/.test(key);
 const fileName = (key: string) => key + (isSpin(key) ? ".jpg" : ".png");
@@ -16,6 +18,8 @@ const fileName = (key: string) => key + (isSpin(key) ? ".jpg" : ".png");
  */
 export class ThumbnailStore {
   private readonly memory = new Map<string, Buffer>();
+  /** When the file of a full turn in memory was last marked as used */
+  private readonly touched = new Map<string, number>();
   private bytes = 0;
   private reported = false;
 
@@ -38,12 +42,14 @@ export class ThumbnailStore {
       // Moves to the end: what was not used for the longest time goes first
       this.memory.delete(key);
       this.memory.set(key, cached);
+      if (isSpin(key) && Date.now() - (this.touched.get(key) ?? 0) >= TOUCH_EVERY_MS) this.touch(key);
       return cached;
     }
     if (!this.dir) return null;
     const stored = await readFile(this.file(key)).catch(() => null);
     if (!stored?.length) return null;
     this.remember(key, stored);
+    if (isSpin(key)) this.touch(key);
     return stored;
   }
 
@@ -72,9 +78,21 @@ export class ThumbnailStore {
     }
   }
 
-  public async storedKeys(): Promise<Set<string>> {
-    const files = this.dir ? await readdir(this.dir).catch(() => [] as string[]) : [];
-    return new Set(files.filter((f) => PICTURE.test(f)).map((f) => f.replace(PICTURE, "")));
+  /** Bytes of a stored picture, 0 if there is none. */
+  public async sizeOf(key: string): Promise<number> {
+    return this.dir ? stat(this.file(key)).then((s) => s.size, () => 0) : 0;
+  }
+
+  /** Marks stored full turns as just used, the most important first, so that they stay longest. */
+  public async keepLongest(keys: readonly string[]): Promise<void> {
+    if (!this.dir) return;
+    const now = Date.now();
+    for (const [i, key] of keys.entries()) await utimes(this.file(key), new Date(now - i), new Date(now - i)).catch(() => {});
+  }
+
+  /** What may be drawn ahead of full turns. The rest of the room stays for those visitors ask for. */
+  public get spinBytesAhead(): number {
+    return this.maxSpinBytes * 0.6;
   }
 
   /** Deletes pictures of changed or withdrawn models and of earlier generators, and what a crash left behind. */
@@ -112,6 +130,13 @@ export class ThumbnailStore {
     this.spinBytes = bytes;
   }
 
+  /** Full turns are limited: what is still looked at must not go first, even while it comes from memory. */
+  private touch(key: string): void {
+    if (!this.dir) return;
+    this.touched.set(key, Date.now());
+    void utimes(this.file(key), new Date(), new Date()).catch(() => {});
+  }
+
   private remember(key: string, png: Buffer): void {
     this.forget(key);
     this.memory.set(key, png);
@@ -122,6 +147,7 @@ export class ThumbnailStore {
   private forget(key: string): void {
     this.bytes -= this.memory.get(key)?.length ?? 0;
     this.memory.delete(key);
+    this.touched.delete(key);
   }
 
   private file(key: string): string {

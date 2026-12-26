@@ -4,6 +4,14 @@ import type { ForgePlatform, PrivateGeometryData } from "@funkonext/core";
 import { combineOutlines, renderMeshSpinStrip, renderMeshStudioThumbnailPng, tracePicture, traceSvg } from "@funkonext/geometry";
 import { ForgeFileError, buildCabinetPackage, readForgeFile, surpriseTag, type CabinetPackageJob } from "@funkonext/module-labels";
 
+/**
+ * Compute threads for a public server that does not name a number. One core stays free for answering, and each thread
+ * needs about 250 MB, so a machine with 2 GB gets one and one with 4 GB up to three.
+ */
+export function defaultComputeThreads(cores: number, memoryBytes: number): number {
+  return Math.max(1, Math.min(3, cores - 1, Math.round(memoryBytes / 1024 ** 3) - 1));
+}
+
 export interface ThumbnailSize {
   width: number;
   height: number;

@@ -167,7 +167,7 @@ function isAllowedOrigin(origin: string): boolean {
 export interface ApiAppResult {
   app: FastifyInstance;
   platform: ForgePlatform;
-  maintainThumbnails(options: { prerender: boolean; signal?: AbortSignal }): Promise<{ removed: number; drawn: number }>;
+  maintainThumbnails(options: { prerender: boolean; turns?: number; signal?: AbortSignal }): Promise<{ removed: number; drawn: number; turned: number }>;
 }
 
 export interface ApiAppOptions extends PlatformOptions {
@@ -541,35 +541,76 @@ export function createApiApp(options: ApiAppOptions = {}): ApiAppResult {
     return { key, spec: { moduleId, moduleVersion, parameters, revisionId: `thumb:pub:${slug}` } };
   };
 
-  /** Tidies the stored pictures and, if asked to, draws the missing ones whenever nothing else is to be computed. */
-  const maintainThumbnails = async (options: { prerender: boolean; signal?: AbortSignal }): Promise<{ removed: number; drawn: number }> => {
-    if (!thumbnails.keepsFiles) return { removed: 0, drawn: 0 };
+  /** The models visitors come across first: home page and catalog as they open, what search engines are shown, then what members like most. */
+  const popularSlugs = async (count: number): Promise<string[]> => {
+    const slugs = new Set<string>();
+    for (const [sort, n] of [["for_you", 144], ["recommended", 48], ["popular", count]] as const) {
+      for (const item of platform.catalog.queryPublicCollections({ sort, limit: "all" }).items.slice(0, n)) slugs.add(item.slug);
+      // Each of these takes a while: requests in between
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    return [...slugs].slice(0, count);
+  };
+
+  /**
+   * Tidies the stored pictures and, if asked to, draws the missing ones whenever nothing else is to be computed: the
+   * small ones of the whole catalog and full turns of the `turns` most popular models.
+   */
+  const maintainThumbnails = async (options: { prerender: boolean; turns?: number; signal?: AbortSignal }): Promise<{ removed: number; drawn: number; turned: number }> => {
+    const done = { removed: 0, drawn: 0, turned: 0 };
+    if (!thumbnails.keepsFiles) return done;
     const slugs = platform.catalog.queryPublicCollections({ limit: "all" }).items.map((item) => item.slug);
     const keys = new Map(slugs.map((slug) => [slug, platform.catalog.getThumbnailKey(slug) ?? ""]));
     const kept = [...keys.values()].flatMap((key) => ["sm", "lg", ...spinKinds].map((kind) => `${key}-${kind}`));
-    const removed = await thumbnails.removeAllExcept(new Set([...kept, ...CABINET_TEMPLATES.flatMap((t) => spinKinds.map((kind) => `${cabinetPictureKey(t)}-${kind}`))]));
-    let drawn = 0;
-    if (!options.prerender) return { removed, drawn };
-    const stored = await thumbnails.storedKeys();
-    // Only the small pictures: full turns of the whole catalog would take gigabytes and hours
-    for (const slug of slugs) {
-      // Without a thread every picture would keep the visitors waiting
-      if (options.signal?.aborted || !compute.parallel) break;
-      const thumb = stored.has(`${keys.get(slug)}-sm`) ? null : catalogThumbnail(slug);
-      if (!thumb) continue;
+    done.removed = await thumbnails.removeAllExcept(new Set([...kept, ...CABINET_TEMPLATES.flatMap((t) => spinKinds.map((kind) => `${cabinetPictureKey(t)}-${kind}`))]));
+    if (!options.prerender) return done;
+
+    // Without a thread every picture would keep the visitors waiting
+    const over = () => options.signal?.aborted || !compute.parallel;
+    /** Bytes of the stored picture, 0 for a model that cannot be drawn, or null when there is no use in going on. */
+    const drawAhead = async (slug: string, kind: PictureKind): Promise<number | null> => {
+      if (over()) return null;
+      // A visitor may be waiting for the same picture right now
+      await thumbInFlight.get(`${keys.get(slug)}-${kind}`)?.catch(() => {});
+      const stored = await thumbnails.sizeOf(`${keys.get(slug)}-${kind}`);
+      const thumb = stored > 0 ? null : catalogThumbnail(slug);
+      if (!thumb) return stored;
       const started = performance.now();
+      let bytes = 0;
       try {
+        const picture = await drawThumbnail(thumb.spec, kind, "background");
         // A full disk: everything else would be drawn for nothing as well
-        if (!(await thumbnails.write(`${thumb.key}-sm`, await drawThumbnail(thumb.spec, "sm", "background")))) break;
-        drawn++;
+        if (!(await thumbnails.write(`${thumb.key}-${kind}`, picture))) return null;
+        bytes = picture.length;
+        if (isSpin(kind)) done.turned++;
+        else done.drawn++;
       } catch (err) {
-        if (options.signal?.aborted || !compute.parallel) break;
+        if (over()) return null;
         console.error(`[thumbnails] ${slug}:`, err instanceof Error ? err.message : err);
       }
       // Half the time off, for other things running on the same machine
       await new Promise((resolve) => setTimeout(resolve, performance.now() - started));
+      return bytes;
+    };
+
+    const popular = options.turns ? await popularSlugs(options.turns) : [];
+    // Before anything is drawn: a full folder must not lose the popular ones that are there already
+    await thumbnails.keepLongest(popular.flatMap((slug) => spinKinds.map((kind) => `${keys.get(slug)}-${kind}`)));
+    for (const slug of popular) if ((await drawAhead(slug, "sm")) === null) return done;
+    // Full turns of the whole catalog would take gigabytes and hours
+    let room = thumbnails.spinBytesAhead;
+    for (const slug of popular) {
+      if (room <= 0) break;
+      for (const kind of spinKinds) {
+        const bytes = await drawAhead(slug, kind);
+        if (bytes === null) return done;
+        // What fails once would fail with the other strips as well, each time for up to three minutes
+        if (bytes === 0) break;
+        room -= bytes;
+      }
     }
-    return { removed, drawn };
+    for (const slug of slugs) if ((await drawAhead(slug, "sm")) === null) break;
+    return done;
   };
 
   const cabinetPictureKey = (template: (typeof CABINET_TEMPLATES)[number]) => thumbnailKey(JSON.stringify(template.plan()));

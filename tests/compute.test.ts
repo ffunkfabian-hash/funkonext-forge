@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { Agent, request } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -11,7 +11,7 @@ import { GeometryCache, type AuthActor } from "@funkonext/core";
 import { CURATED_LABEL_TEMPLATES } from "@funkonext/module-labels";
 import { CURATED_SPARE_PART_TEMPLATES } from "@funkonext/module-spare-parts";
 import { createApiApp, type ApiAppResult } from "../apps/api/src/app.js";
-import { LocalCompute, ThreadedCompute, type ComputeTasks } from "../apps/api/src/compute.js";
+import { LocalCompute, ThreadedCompute, defaultComputeThreads, type ComputeTasks } from "../apps/api/src/compute.js";
 import { ThumbnailStore } from "../apps/api/src/thumbnails.js";
 import { injectAsMember } from "./member.js";
 
@@ -294,7 +294,7 @@ describe("Vorschaubilder auf der Festplatte", () => {
     const again = await second.app.inject({ url });
     expect(again.body).toBe("von der Platte");
     expect(again.headers.etag).toBe(drawn.headers.etag);
-    expect(await second.maintainThumbnails({ prerender: false })).toEqual({ removed: 2, drawn: 0 });
+    expect(await second.maintainThumbnails({ prerender: false })).toEqual({ removed: 2, drawn: 0, turned: 0 });
     expect(readdirSync(thumbnailDir).sort()).toEqual([file, "neu.tmp"].sort());
     await second.app.close();
   });
@@ -314,16 +314,52 @@ describe("Vorschaubilder auf der Festplatte", () => {
     await app.close();
   });
 
+  it("zeichnen auch die Drehansichten beliebter Vorlagen vorab, nach deren kleinen Bildern und vor dem übrigen Katalog", async () => {
+    const thumbnailDir = join(dir, "vorab-drehen");
+    const { app, platform, maintainThumbnails } = createApiApp({ thumbnailDir, computeThreads: 1 });
+    const popular = platform.catalog.queryPublicCollections({ sort: "for_you", limit: "all" }).items.slice(0, 2).map((i) => i.slug);
+    const [first, second] = popular.map((slug) => platform.catalog.getThumbnailKey(slug));
+    const files = () => readdirSync(thumbnailDir).filter((f) => !f.endsWith(".tmp"));
+    const small = () => files().filter((f) => f.endsWith(".png"));
+    const spins = (key: string | null | undefined) => Array.from({ length: 6 }, (_, i) => `${key}-spin${i}.jpg`);
+    const stop = new AbortController();
+    const work = maintainThumbnails({ prerender: true, turns: 2, signal: stop.signal });
+    await vi.waitFor(() => expect(small().length).toBeGreaterThan(2), { timeout: 100_000, interval: 50 });
+    stop.abort();
+    const { turned } = await work;
+    expect(turned).toBe(12);
+    expect(files()).toEqual(expect.arrayContaining([`${first}-sm.png`, `${second}-sm.png`, ...spins(first), ...spins(second)]));
+    expect(files().filter((f) => f.endsWith(".jpg"))).toHaveLength(12);
+    const madeAt = (file: string) => statSync(join(thumbnailDir, file)).mtimeMs;
+    expect(Math.max(madeAt(`${first}-sm.png`), madeAt(`${second}-sm.png`))).toBeLessThanOrEqual(madeAt(spins(first)[0]!));
+    // What is there already is not drawn again
+    const prepare = vi.spyOn(platform.geometry, "prepare");
+    const before = small().length;
+    utimesSync(join(thumbnailDir, spins(first)[0]!), 1, 1);
+    const over = new AbortController();
+    const again = maintainThumbnails({ prerender: true, turns: 2, signal: over.signal });
+    // By then it is past the popular ones and draws others
+    await vi.waitFor(() => expect(small().length).toBeGreaterThan(before), { timeout: 30_000, interval: 50 });
+    over.abort();
+    expect((await again).turned).toBe(0);
+    const drawn = prepare.mock.calls.map(([spec]) => spec.revisionId);
+    expect(drawn.length).toBeGreaterThan(0);
+    // but counts as used, so that a full folder loses others first
+    expect(madeAt(spins(first)[0]!)).toBeGreaterThan(1000);
+    for (const slug of popular) expect(drawn).not.toContain(`thumb:pub:${slug}`);
+    await app.close();
+  }, 120_000);
+
   it("werden nicht vorab gezeichnet, wenn das den Server aufhält oder nichts gespeichert werden kann", async () => {
     const report = vi.spyOn(console, "error").mockImplementation(() => {});
     const alone = createApiApp({ thumbnailDir: join(dir, "ohne-thread") });
-    expect(await alone.maintainThumbnails({ prerender: true })).toEqual({ removed: 0, drawn: 0 });
+    expect(await alone.maintainThumbnails({ prerender: true, turns: 5 })).toEqual({ removed: 0, drawn: 0, turned: 0 });
     await alone.app.close();
     const full = join(dir, "voll");
     writeFileSync(full, "");
     const { app, platform, maintainThumbnails } = createApiApp({ thumbnailDir: full, computeThreads: 1 });
     const prepare = vi.spyOn(platform.geometry, "prepare");
-    expect(await maintainThumbnails({ prerender: true })).toEqual({ removed: 0, drawn: 0 });
+    expect(await maintainThumbnails({ prerender: true })).toEqual({ removed: 0, drawn: 0, turned: 0 });
     expect(prepare).toHaveBeenCalledTimes(1);
     await app.close();
     report.mockRestore();
@@ -341,7 +377,7 @@ describe("Vorschaubilder auf der Festplatte", () => {
     report.mockRestore();
   });
 
-  it("behalten von Drehansichten nur so viel, wie auf die Platte soll, die ältesten gehen zuerst", async () => {
+  it("behalten von Drehansichten nur so viel, wie auf die Platte soll, die am längsten nicht gebrauchten gehen zuerst", async () => {
     const thumbnailDir = join(dir, "drehen");
     const store = new ThumbnailStore(thumbnailDir, 1000);
     await store.write("klein-sm", Buffer.alloc(5000));
@@ -351,6 +387,44 @@ describe("Vorschaubilder auf der Festplatte", () => {
     }
     // The fourth and the sixth exceed the limit, each time down to 800 bytes
     expect(readdirSync(thumbnailDir).sort()).toEqual(["klein-sm.png", "m4-spin0.jpg", "m5-spin0.jpg"]);
+    // Read from disk, as after a restart: the older one is in use again and stays
+    const later = new ThumbnailStore(thumbnailDir, 1000);
+    await later.get("m4-spin0");
+    await vi.waitFor(() => expect(statSync(join(thumbnailDir, "m4-spin0.jpg")).mtimeMs).toBeGreaterThan(5000));
+    await later.write("m6-spin0", Buffer.alloc(250));
+    await later.write("m7-spin0", Buffer.alloc(200));
+    expect(readdirSync(thumbnailDir)).toContain("m4-spin0.jpg");
+    expect(readdirSync(thumbnailDir)).not.toContain("m5-spin0.jpg");
+  });
+
+  it("behalten Drehansichten, die ständig aus dem Arbeitsspeicher kommen", async () => {
+    const thumbnailDir = join(dir, "drehen-speicher");
+    const store = new ThumbnailStore(thumbnailDir, 1000);
+    const age = (key: string, at: number) => utimesSync(join(thumbnailDir, `${key}.jpg`), at, at);
+    await store.put("beliebt-spin0", Buffer.alloc(300), true);
+    await store.write("selten-spin0", Buffer.alloc(300));
+    age("beliebt-spin0", 1);
+    age("selten-spin0", 2);
+    await store.get("beliebt-spin0");
+    await vi.waitFor(() => expect(statSync(join(thumbnailDir, "beliebt-spin0.jpg")).mtimeMs).toBeGreaterThan(5000));
+    await store.write("neu1-spin0", Buffer.alloc(300));
+    await store.write("neu2-spin0", Buffer.alloc(200));
+    expect(readdirSync(thumbnailDir).sort()).toEqual(["beliebt-spin0.jpg", "neu1-spin0.jpg", "neu2-spin0.jpg"]);
+  });
+
+  it("verlieren beim Vorabzeichnen in einen vollen Ordner zuerst, was nicht beliebt ist", async () => {
+    const thumbnailDir = join(dir, "drehen-voll");
+    const earlier = new ThumbnailStore(thumbnailDir, 1000);
+    for (const [i, key] of ["pop0", "pop1", "besucher"].entries()) {
+      await earlier.write(`${key}-spin0`, Buffer.alloc(300));
+      utimesSync(join(thumbnailDir, `${key}-spin0.jpg`), i + 1, i + 1);
+    }
+    const store = new ThumbnailStore(thumbnailDir, 1000);
+    await store.keepLongest(["pop0-spin0", "pop1-spin0", "fehlt-spin0"]);
+    const at = (key: string) => statSync(join(thumbnailDir, `${key}-spin0.jpg`)).mtimeMs;
+    expect(at("pop0")).toBeGreaterThan(at("pop1"));
+    await store.write("fehlt-spin0", Buffer.alloc(200));
+    expect(readdirSync(thumbnailDir).sort()).toEqual(["fehlt-spin0.jpg", "pop0-spin0.jpg", "pop1-spin0.jpg"]);
   });
 
   it("Drehansichten lassen Vorschaubildern den Vortritt, auch ohne eigenen Thread", async () => {
@@ -366,7 +440,15 @@ describe("Vorschaubilder auf der Festplatte", () => {
     const thumbnailDir = join(dir, "community");
     const store = new ThumbnailStore(thumbnailDir);
     await store.put("beitrag-sm", Buffer.from("privat"), false);
-    expect([...(await store.storedKeys())]).toEqual([]);
+    expect(await store.sizeOf("beitrag-sm")).toBe(0);
     expect(await new ThumbnailStore(thumbnailDir).get("beitrag-sm")).toBeNull();
+  });
+});
+
+describe("Vorgabe für Rechen-Threads", () => {
+  it("richtet sich nach Kernen und Speicher und lässt einen Kern frei", () => {
+    const gb = 1024 ** 3;
+    const cases = [[1, 1, 1], [2, 2, 1], [2, 8, 1], [4, 1.9, 1], [4, 3.8, 3], [4, 3, 2], [8, 0.5, 1], [16, 64, 3]] as const;
+    for (const [cores, memory, threads] of cases) expect(defaultComputeThreads(cores, memory * gb), `${cores} Kerne, ${memory} GB`).toBe(threads);
   });
 });
